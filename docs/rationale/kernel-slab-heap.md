@@ -22,7 +22,10 @@ needing more takes a wider class or falls back to Tier 0 (`small_class`).
 
 ## Bad-free story
 
-Tier 1 checks, in O(1) after an arena-membership scan: header magic, header
+Tier 1 checks, in O(1) after an O(arenas) arena-membership walk (the arena
+count is Tier 1's live footprint over ~64 KiB of class slots; one arena was
+measured at the prompt and after the bench on both arches —
+`docs/decisions/slab-free-walks-arenas.md`): header magic, header
 class equal to the layout's class, slot offset a multiple of the class size,
 slot index inside capacity, and the slot's bitmap bit set. A wild pointer
 that happens to carry the magic into a same-class slab is not caught — the

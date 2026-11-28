@@ -678,6 +678,25 @@ mod tests {
     }
 
     #[test]
+    fn a_free_walks_a_long_arena_chain() {
+        let slots_per_arena = slab_capacity(512) * (ARENA_PAGES - 1);
+        let mut fixture = Fixture::new(20 * ARENA_WORST_CHARGE);
+        let mut slots = Vec::new();
+        for _ in 0..20 * slots_per_arena {
+            slots.push(fixture.alloc(512, 8));
+        }
+        assert_eq!(fixture.heap.arena_count(), 20);
+        fixture.dealloc(slots[0], 512, 8);
+        assert_eq!(
+            fixture.heap.bad_free, 0,
+            "the oldest arena sits at the end of the walk and is still found"
+        );
+        let reuse = fixture.alloc(512, 8);
+        assert_eq!(reuse, slots[0]);
+        fixture.dealloc(reuse, 512, 8);
+    }
+
+    #[test]
     fn arenas_shrink_to_the_cached_page_plus_the_spare() {
         let region = 2 * ARENA_WORST_CHARGE;
         let mut fixture = Fixture::new(region);
