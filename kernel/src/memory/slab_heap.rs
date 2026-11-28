@@ -124,8 +124,10 @@ impl SlabHeap {
 
     /// Free routes only by the layout's class and validates magic, class,
     /// slot offset, capacity and the bitmap bit; failures log and leak the
-    /// slot. A page that ends up with every slot free is retired back to
-    /// its arena. See docs/rationale/kernel-slab-heap.md.
+    /// slot. A fully-free page retires to its arena unless it is the
+    /// class's only page: that one stays linked, empty and valid, so an
+    /// alloc/free loop never rebuilds a free chain.
+    /// See docs/rationale/kernel-slab-heap.md.
     pub(crate) unsafe fn deallocate(
         &mut self,
         tier0: &mut FreeListAllocator,
@@ -163,14 +165,17 @@ impl SlabHeap {
             return;
         }
         let was_full = unsafe { (*header).free_count == 0 };
-        unsafe {
+        let (free_count, next) = unsafe {
             bitmap_clear(header, slot_index);
             (addr as *mut usize).write((*header).free_head);
             (*header).free_head = addr;
             (*header).free_count += 1;
-        }
-        if unsafe { (*header).free_count } == slab_capacity(class) {
-            unsafe { self.retire_page(tier0, index, page, arena) };
+            ((*header).free_count, (*header).next)
+        };
+        if free_count == slab_capacity(class) {
+            if !(self.partial[index] == page && next == 0) {
+                unsafe { self.retire_page(tier0, index, page, arena) };
+            }
         } else if was_full {
             self.push_partial(index, page);
         }
@@ -529,6 +534,32 @@ mod tests {
     }
 
     #[test]
+    fn a_single_object_loop_keeps_one_page_per_class() {
+        let mut fixture = Fixture::new(REGION_BYTES);
+        let first = fixture.alloc(16, 8);
+        assert!(!first.is_null());
+        let charged = fixture.tier0.stats().free_bytes;
+        for _ in 0..1000 {
+            fixture.dealloc(first, 16, 8);
+            let again = fixture.alloc(16, 8);
+            assert_eq!(again, first);
+        }
+        assert_eq!(fixture.heap.arena_count(), 1, "one arena, fetched once");
+        assert_eq!(
+            fixture.tier0.stats().free_bytes,
+            charged,
+            "no Tier 0 traffic after the first allocation"
+        );
+        fixture.dealloc(first, 16, 8);
+        assert_eq!(
+            fixture.heap.live_slabs(0),
+            1,
+            "the empty page stays on the class list, so take_slab_page ran once"
+        );
+        assert_eq!(fixture.heap.bad_free, 0);
+    }
+
+    #[test]
     fn a_slab_fills_and_the_next_slot_spills_to_a_fresh_page() {
         let mut fixture = Fixture::new(REGION_BYTES);
         let capacity = slab_capacity(64);
@@ -600,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retired_page_returns_to_the_arena_and_is_reused() {
+    fn a_retired_page_returns_to_the_arena_and_the_last_page_is_cached() {
         let mut fixture = Fixture::new(REGION_BYTES);
         let capacity = slab_capacity(512);
         let mut slots = Vec::new();
@@ -613,21 +644,27 @@ mod tests {
         for slot in slots {
             fixture.dealloc(slot, 512, 8);
         }
+        assert_eq!(
+            fixture.heap.live_slabs(18),
+            1,
+            "the full page retired while the spill page still had a peer"
+        );
         fixture.dealloc(spill, 512, 8);
+        assert_eq!(fixture.heap.live_slabs(18), 1, "the class caches its last page");
         let free_before = fixture.tier0.stats().free_bytes;
         let reuse = fixture.alloc(512, 8);
-        assert_eq!(reuse as usize & !(PAGE - 1), page);
+        assert_eq!(reuse, spill, "the cached page answers without rebuilding");
         assert_eq!(
             fixture.tier0.stats().free_bytes,
             free_before,
-            "the reused page comes from the arena, not from Tier 0"
+            "the cached page is not Tier 0 traffic"
         );
         fixture.dealloc(reuse, 512, 8);
         assert_eq!(fixture.heap.bad_free, 0);
     }
 
     #[test]
-    fn empty_arenas_shrink_to_the_single_spare() {
+    fn arenas_shrink_to_the_cached_page_plus_the_spare() {
         let region = 2 * ARENA_WORST_CHARGE;
         let mut fixture = Fixture::new(region);
         let slots_per_arena = slab_capacity(512) * (ARENA_PAGES - 1);
@@ -639,21 +676,25 @@ mod tests {
         for slot in slots {
             fixture.dealloc(slot, 512, 8);
         }
-        assert_eq!(fixture.heap.arena_count(), SPARE_ARENAS);
+        assert_eq!(
+            fixture.heap.arena_count(),
+            SPARE_ARENAS + 1,
+            "one arena holds the class's cached page, the spare waits beside it"
+        );
         assert_eq!(fixture.heap.bad_free, 0);
         let free_before = fixture.tier0.stats().free_bytes;
         let slot = fixture.alloc(512, 8);
         assert!(!slot.is_null());
-        assert_eq!(fixture.heap.arena_count(), SPARE_ARENAS);
+        assert_eq!(fixture.heap.arena_count(), SPARE_ARENAS + 1);
         assert_eq!(
             fixture.tier0.stats().free_bytes,
             free_before,
-            "the spare arena serves the request without a Tier 0 fetch"
+            "the cached page serves the request without a Tier 0 fetch"
         );
     }
 
     #[test]
-    fn a_stale_free_into_a_released_arena_is_rejected() {
+    fn a_stale_free_into_a_retired_page_is_rejected() {
         let region = 2 * ARENA_WORST_CHARGE;
         let mut fixture = Fixture::new(region);
         let slots_per_arena = slab_capacity(512) * (ARENA_PAGES - 1);
@@ -665,7 +706,7 @@ mod tests {
         for slot in slots {
             fixture.dealloc(slot, 512, 8);
         }
-        assert_eq!(fixture.heap.arena_count(), SPARE_ARENAS);
+        assert_eq!(fixture.heap.arena_count(), SPARE_ARENAS + 1);
         fixture.dealloc(stale, 512, 8);
         assert_eq!(fixture.heap.bad_free, 1);
     }
@@ -772,19 +813,27 @@ mod tests {
             fixture.dealloc(ptr, size, 8);
         }
         assert!(peak_arenas >= 2);
-        assert_eq!(fixture.heap.arena_count(), SPARE_ARENAS);
+        let arenas = fixture.heap.arena_count();
+        assert!(
+            arenas >= SPARE_ARENAS && arenas <= SPARE_ARENAS + CLASS_COUNT,
+            "one cached page per class, each pinning its arena, plus the spare: {arenas}"
+        );
         let charge_min = ARENA_PAGES * PAGE + ALLOC_HDR + BACKREF_BYTES;
         let charge_max = charge_min + 4 * core::mem::size_of::<usize>();
         let retained = fixture.tier0.stats().free_bytes;
         assert!(
-            retained >= baseline_free - charge_max && retained <= baseline_free - charge_min,
+            retained >= baseline_free - (SPARE_ARENAS + CLASS_COUNT) * charge_max
+                && retained <= baseline_free - charge_min,
             "retained {} baseline {}",
             retained,
             baseline_free
         );
         assert_eq!(fixture.heap.bad_free, 0);
         for index in 0..CLASS_COUNT {
-            assert_eq!(fixture.heap.partial[index], 0, "no page stays on a class list");
+            assert!(
+                fixture.heap.live_slabs(index) <= 1,
+                "each class caches at most one empty page"
+            );
         }
     }
 }

@@ -41,13 +41,18 @@ narrows the window by not consulting any per-allocation table. Failures log
   cells through `dealloc_owned` for the same reason: user space allocated
   them with the `Alloc` syscall, so a `Box::from_raw` drop would free a
   Tier 0 block through the Tier 1 route.
-- A slab page is on its class partial list exactly while it has free slots
-  and is not fully free: `free_count` `0 → 1` links it, `→ 0` unlinks it,
-  and reaching full capacity retires it to its arena. A retired page gets
-  its magic cleared, so a stale free into it lands on `bad-magic`. An arena
-  whose last slab page retires is given back to Tier 0 unless it is the
-  single spare; `SPARE_ARENAS = 1` gives the hysteresis that stops a
-  boundary workload from thrashing Tier 0 with fetch-and-return cycles.
+- A slab page is on its class partial list from its first free slot
+  through full capacity: `free_count` `0 → 1` links it, `→ 0` unlinks it.
+  Reaching full capacity retires the page to its arena **unless it is the
+  class's only page**: the class's last page stays linked, empty and valid
+  — magic and bitmap intact — so an allocate/free loop on one object never
+  rebuilds a free chain, which would make the pair O(capacity). A retired
+  page gets its magic cleared, so a stale free into it lands on
+  `bad-magic`. The cache costs at most one empty page per class, each able
+  to pin its arena. An arena whose last slab page retires is given back to
+  Tier 0 unless it is the single spare; `SPARE_ARENAS = 1` gives the
+  hysteresis that stops a boundary workload from thrashing Tier 0 with
+  fetch-and-return cycles.
 - `realloc` returns the same pointer when `realloc_same_class` says the new
   size maps to the same class (the slot is already wide enough); any other
   case routes an inline alloc-copy-free through the two tiers. The trait
