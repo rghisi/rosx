@@ -195,13 +195,15 @@ impl SlabHeap {
                 arena = unsafe { self.grow_arena(tier0)? };
             }
             let a = arena as *mut ArenaHeader;
-            if unsafe { (*a).magic } != ARENA_MAGIC {
+            let (magic, pages_free, used_pages, next) =
+                unsafe { ((*a).magic, (*a).pages_free, (*a).used_pages, (*a).next) };
+            if magic != ARENA_MAGIC {
                 self.bad_free("bad-arena-magic", arena);
                 return None;
             }
-            if unsafe { (*a).pages_free } > 0 {
+            if pages_free > 0 {
                 let mut bit = 0;
-                while bit < ARENA_PAGES && unsafe { (*a).used_pages } & (1 << bit) != 0 {
+                while bit < ARENA_PAGES && used_pages & (1 << bit) != 0 {
                     bit += 1;
                 }
                 if bit < ARENA_PAGES {
@@ -241,7 +243,7 @@ impl SlabHeap {
                     (*a).pages_free = 0;
                 }
             }
-            arena = unsafe { (*a).next };
+            arena = next;
         }
     }
 
@@ -317,22 +319,34 @@ impl SlabHeap {
     }
 
     /// Unlinks the arena and hands its one Tier 0 block back; the caller
-    /// proved it holds no slab. See docs/rationale/kernel-slab-heap.md.
+    /// proved it holds no slab. An arena the chain does not contain is
+    /// reported and kept: Tier 0 must never see bytes it could hand to
+    /// another owner while a walk still reads them. See
+    /// docs/rationale/kernel-slab-heap.md.
     unsafe fn release_arena(&mut self, tier0: &mut FreeListAllocator, arena: usize) {
+        if self.unlink_arena(arena) {
+            unsafe { tier0.deallocate(arena as *mut u8, PAGE) };
+        } else {
+            self.bad_free("arena-chain", arena);
+        }
+    }
+
+    fn unlink_arena(&mut self, arena: usize) -> bool {
         unsafe {
             if self.arenas == arena {
                 self.arenas = (*(arena as *const ArenaHeader)).next;
-            } else {
-                let mut prev = self.arenas;
-                while prev != 0 && (*(prev as *const ArenaHeader)).next != arena {
-                    prev = (*(prev as *const ArenaHeader)).next;
-                }
-                if prev != 0 {
-                    (*(prev as *mut ArenaHeader)).next = (*(arena as *const ArenaHeader)).next;
-                }
+                return true;
             }
+            let mut prev = self.arenas;
+            while prev != 0 && (*(prev as *const ArenaHeader)).next != arena {
+                prev = (*(prev as *const ArenaHeader)).next;
+            }
+            if prev == 0 {
+                return false;
+            }
+            (*(prev as *mut ArenaHeader)).next = (*(arena as *const ArenaHeader)).next;
+            true
         }
-        unsafe { tier0.deallocate(arena as *mut u8, PAGE) };
     }
 
     fn push_partial(&mut self, index: usize, page: usize) {
@@ -709,6 +723,34 @@ mod tests {
         assert_eq!(fixture.heap.arena_count(), SPARE_ARENAS + 1);
         fixture.dealloc(stale, 512, 8);
         assert_eq!(fixture.heap.bad_free, 1);
+    }
+
+    #[test]
+    fn an_unlinkable_arena_is_kept_and_reported() {
+        let region = 2 * ARENA_WORST_CHARGE;
+        let mut fixture = Fixture::new(region);
+        let slots_per_arena = slab_capacity(512) * (ARENA_PAGES - 1);
+        let mut slots = Vec::new();
+        for _ in 0..2 * slots_per_arena {
+            slots.push(fixture.alloc(512, 8));
+        }
+        assert_eq!(fixture.heap.arena_count(), 2);
+        let (head, orphan) = unsafe {
+            let head = fixture.heap.arenas;
+            let orphan = (*(head as *const ArenaHeader)).next;
+            (*(head as *mut ArenaHeader)).next = 0;
+            (head, orphan)
+        };
+        let free_before = fixture.tier0.stats().free_bytes;
+        unsafe { fixture.heap.release_arena(&mut fixture.tier0, orphan) };
+        assert_eq!(fixture.heap.bad_free, 1, "the failed unlink is reported");
+        assert_eq!(
+            fixture.tier0.stats().free_bytes,
+            free_before,
+            "the arena the chain misses is not handed to Tier 0"
+        );
+        assert_eq!(fixture.heap.arenas, head, "the live chain is untouched");
+        drop(slots);
     }
 
     #[test]
