@@ -289,4 +289,5 @@ Review R4 | an `--update-baseline` run on a transient mid-commit state wrote `un
 Review R5 | `check-style` first run: unsafe 396 > 388 — five of eight new tokens were per-call `unsafe {}` in the two new unit tests; folded each test into one block and recorded the 388→391 raise | TASK | 1 round
 Review R6 | `gh api -X PATCH repos/rghisi/rosx/pulls/198 -F body=@file` issued with `-F title=` overwrote the PR title; recovered the old value from the issue-timeline `renamed` event | ENV-TRAP | 0
 Review R7 | Option B first cut removed `slab_bytes`/`slab_pages` from `MemoryStats` and the kernel rejected `stats()`/`PolicyStats`/the `slab_heap` import as dead code; the review kept `stats()`, so `MemoryManager::stats()` had to stay its production caller — restored the manager shape with the slab fields kernel-side only | TASK | 1 compile round
+Review R8 | the stats-deletion first build failed: the struct, the impl and the fields went but the trait's `fn stats(&self) -> PolicyStats;` declaration was missed (semicolon-bodied, easy to skip in the grep list); one-line removal after the error | TASK | 1 compile round
 
