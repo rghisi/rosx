@@ -56,6 +56,25 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
         self.is_setup.store(true, Ordering::SeqCst);
     }
 
+    fn with_tiers<R>(&self, run: impl FnOnce(&mut FreeListAllocator, &mut A) -> R) -> R {
+        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
+            && self.cpu.borrow().unwrap().are_interrupts_enabled();
+        if interrupts_enabled {
+            self.cpu.borrow().unwrap().disable_interrupts();
+        }
+        let result = {
+            let slot = self.allocator.borrow_mut();
+            let tier0 = slot
+                .as_mut()
+                .expect("MemoryManager not bootstrapped");
+            run(tier0, self.kernel_allocator.borrow_mut())
+        };
+        if interrupts_enabled {
+            self.cpu.borrow().unwrap().enable_interrupts();
+        }
+        result
+    }
+
     #[cfg(test)]
     pub(crate) fn ensure_test_memory() {
         static BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
@@ -108,104 +127,34 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
     }
 
     pub(crate) unsafe fn alloc_with_owner(&self, layout: Layout, owner: BlockOwner) -> *mut u8 {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        let result = unsafe {
-            self.allocator
-                .borrow_mut()
-                .as_mut()
-                .expect("MemoryManager not bootstrapped")
-                .allocate(layout, owner)
-        };
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
-        match result {
-            Ok(ptr) => ptr,
-            Err(_) => ptr::null_mut(),
-        }
+        self.with_tiers(|tier0, _| unsafe { tier0.allocate(layout, owner) })
+            .unwrap_or(ptr::null_mut())
     }
 
     pub(crate) unsafe fn dealloc_owned(&self, ptr: *mut u8, layout: Layout) {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        unsafe {
-            self.allocator
-                .borrow_mut()
-                .as_mut()
-                .expect("MemoryManager not bootstrapped")
-                .deallocate(ptr, layout.align())
-        };
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
+        self.with_tiers(|tier0, _| unsafe { tier0.deallocate(ptr, layout.align()) });
     }
 
     pub(crate) fn group_bytes(&self, group_id: usize) -> usize {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        let bytes = self
-            .allocator
-            .borrow()
-            .as_ref()
-            .expect("MemoryManager not bootstrapped")
-            .group_bytes(group_id);
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
-        bytes
+        self.with_tiers(|tier0, _| tier0.group_bytes(group_id))
     }
 
     pub(crate) unsafe fn release_group_allocations(&self, group_id: usize) {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        unsafe {
-            self.allocator
-                .borrow_mut()
-                .as_mut()
-                .expect("MemoryManager not bootstrapped")
-                .deallocate_by_owner(group_id)
-        };
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
+        self.with_tiers(|tier0, _| unsafe { tier0.deallocate_by_owner(group_id) });
     }
 
     pub(crate) fn release_held(&self) -> usize {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        let returned = self
-            .allocator
-            .borrow_mut()
-            .as_mut()
-            .expect("MemoryManager not bootstrapped")
-            .release_held();
-        if let Some(memory_blocks) = self.memory_blocks.borrow_mut().as_mut() {
-            for i in 0..memory_blocks.count {
-                if memory_blocks.blocks[i].use_ == crate::memory::BlockUse::Held {
-                    memory_blocks.blocks[i].use_ = crate::memory::BlockUse::Free;
+        self.with_tiers(|tier0, _| {
+            let returned = tier0.release_held();
+            if let Some(memory_blocks) = self.memory_blocks.borrow_mut().as_mut() {
+                for i in 0..memory_blocks.count {
+                    if memory_blocks.blocks[i].use_ == crate::memory::BlockUse::Held {
+                        memory_blocks.blocks[i].use_ = crate::memory::BlockUse::Free;
+                    }
                 }
             }
-        }
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
-        returned
+            returned
+        })
     }
 
     #[cfg(not(test))]
@@ -230,61 +179,15 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
 
 unsafe impl<A: KernelMemoryAllocator> GlobalAlloc for MemoryManager<A> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        let pointer = {
-            let slot = self.allocator.borrow_mut();
-            let tier0 = slot
-                .as_mut()
-                .expect("MemoryManager not bootstrapped");
-            self.kernel_allocator.borrow_mut().allocate(tier0, layout)
-        };
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
-        pointer
+        self.with_tiers(|tier0, policy| policy.allocate(tier0, layout))
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        let slot = self.allocator.borrow_mut();
-        let tier0 = slot
-            .as_mut()
-            .expect("MemoryManager not bootstrapped");
-        self.kernel_allocator
-            .borrow_mut()
-            .deallocate(tier0, ptr, layout);
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
+        self.with_tiers(|tier0, policy| policy.deallocate(tier0, ptr, layout));
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        let pointer = {
-            let slot = self.allocator.borrow_mut();
-            let tier0 = slot
-                .as_mut()
-                .expect("MemoryManager not bootstrapped");
-            self.kernel_allocator
-                .borrow_mut()
-                .reallocate(tier0, ptr, layout, new_size)
-        };
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
-        pointer
+        self.with_tiers(|tier0, policy| policy.reallocate(tier0, ptr, layout, new_size))
     }
 }
 
@@ -454,6 +357,19 @@ mod tests {
         let ptr = unsafe { manager.alloc_with_owner(layout, BlockOwner::Group(1)) };
         assert!(!ptr.is_null());
         unsafe { manager.dealloc_owned(ptr, layout) };
+    }
+
+    #[test]
+    #[should_panic(expected = "a Tier 0 owner block reached the slab")]
+    fn a_group_block_freed_through_the_policy_trips_the_routing_guard() {
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let layout = Layout::from_size_align(64, 8).unwrap();
+        unsafe {
+            let ptr = manager.alloc_with_owner(layout, BlockOwner::Group(7));
+            assert!(!ptr.is_null());
+            manager.dealloc(ptr, layout);
+        }
     }
 
     #[test]

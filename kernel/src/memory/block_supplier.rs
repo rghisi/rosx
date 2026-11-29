@@ -8,6 +8,10 @@ pub(crate) trait BlockSupplier {
     fn allocate_block(&mut self, layout: Layout, owner: BlockOwner) -> BlockResult;
 
     fn free_block(&mut self, pointer: *mut u8, align: usize);
+
+    fn owns_pointer(&self, _pointer: *mut u8) -> bool {
+        false
+    }
 }
 
 impl BlockSupplier for FreeListAllocator {
@@ -21,5 +25,9 @@ impl BlockSupplier for FreeListAllocator {
     /// leaks what it rejects. See docs/rationale/kernel-slab-heap.md.
     fn free_block(&mut self, pointer: *mut u8, align: usize) {
         unsafe { self.deallocate(pointer, align) }
+    }
+
+    fn owns_pointer(&self, pointer: *mut u8) -> bool {
+        self.is_live_payload(pointer)
     }
 }

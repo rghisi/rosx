@@ -142,6 +142,10 @@ impl SlabHeap {
             return;
         };
         let Some(arena) = self.arena_of(addr) else {
+            debug_assert!(
+                !tier0.owns_pointer(ptr),
+                "a Tier 0 owner block reached the slab: free it with dealloc_owned"
+            );
             self.bad_free("outside-arenas", addr);
             return;
         };

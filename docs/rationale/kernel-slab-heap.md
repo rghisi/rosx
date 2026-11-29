@@ -31,7 +31,16 @@ slot index inside capacity, and the slot's bitmap bit set. A wild pointer
 that happens to carry the magic into a same-class slab is not caught — the
 old Tier 0 live list did not defend against aliasing either, but Tier 1
 narrows the window by not consulting any per-allocation table. Failures log
-`BAD-FREE slab <reason>` (first ten) and leak the slot.
+`BAD-FREE slab <reason>` (first ten) and leak the slot. On the
+`outside-arenas` path a `debug_assert!` asks the supplier `owns_pointer`: a
+pointer that is a live Tier 0 alloc-list payload means the caller routed an
+owner block through `dealloc` instead of `dealloc_owned` (the handle option
+and its gap for the group sweep:
+`docs/decisions/owner-block-routing-handle-deferred.md`). The membership
+walk matches the plain payload offset and the backref payload offset — the
+latter confirmed by the backref word itself, which covers the
+alignment-fallback layout whose payload offset is not derivable from the
+header — and reads no memory outside a matched live block.
 
 ## Invariants relied on
 
