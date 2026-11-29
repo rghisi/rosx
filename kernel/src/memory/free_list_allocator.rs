@@ -247,6 +247,37 @@ impl FreeListAllocator {
             })
     }
 
+    /// True when the pointer is the payload of a live alloc-list block.
+    /// A plain payload follows the header; a backref payload follows the
+    /// header slot and is confirmed by its own backref word, which also
+    /// covers the alignment-fallback layout whose payload offset is not
+    /// derivable. The walk is the slab heap's routing guard only, never a
+    /// hot path. See docs/rationale/kernel-slab-heap.md.
+    pub(crate) fn is_live_payload(&self, pointer: *mut u8) -> bool {
+        let mut current = self.alloc_head;
+        while !current.is_null() {
+            let (found, next) = unsafe {
+                let plain = (current as *const u8).add(ALLOC_HDR);
+                let backed = (current as *const u8).add(ALLOC_HDR + BACKREF_BYTES);
+                let hit = if plain == pointer {
+                    true
+                } else if backed != pointer {
+                    false
+                } else {
+                    let backref = (pointer as usize).wrapping_sub(BACKREF_BYTES);
+                    backref.wrapping_sub((backref as *const usize).read_unaligned())
+                        == current as usize
+                };
+                (hit, (*current).next)
+            };
+            if found {
+                return true;
+            }
+            current = next;
+        }
+        false
+    }
+
     pub(crate) fn stats(&self) -> FreeListStats {
         let mut free_bytes = 0usize;
         let mut free_block_count = 0usize;
@@ -673,6 +704,27 @@ mod tests {
         let layout = Layout::from_size_align(64, 8).unwrap();
         let result = unsafe { alloc.allocate(layout, BlockOwner::Group(1)) };
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn is_live_payload_finds_plain_and_backed_blocks_only_while_live() {
+        let mut memory = vec![0u8; 64 * 1024];
+        let base = memory.as_mut_ptr() as usize;
+        let mut alloc = make_allocator(&[(base, 64 * 1024)]);
+        let plain = Layout::from_size_align(64, 8).unwrap();
+        let backed = Layout::from_size_align(64, 1024).unwrap();
+        unsafe {
+            let plain_ptr = alloc.allocate(plain, BlockOwner::Group(3)).unwrap();
+            let backed_ptr = alloc.allocate(backed, BlockOwner::Stack(3)).unwrap();
+            assert!(alloc.is_live_payload(plain_ptr), "plain payload is on the list");
+            assert!(alloc.is_live_payload(backed_ptr), "backref payload is on the list");
+            assert!(!alloc.is_live_payload(plain_ptr.add(8)));
+            assert!(!alloc.is_live_payload(plain_ptr.wrapping_sub(1)));
+            alloc.deallocate(plain_ptr, 8);
+            alloc.deallocate(backed_ptr, 1024);
+            assert!(!alloc.is_live_payload(plain_ptr), "a freed block leaves the list");
+            assert!(!alloc.is_live_payload(backed_ptr), "a freed block leaves the list");
+        }
     }
 
     #[test]
