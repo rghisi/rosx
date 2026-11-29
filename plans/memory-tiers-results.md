@@ -199,7 +199,8 @@ still needs more.
   trim returned one 64 KiB arena that K1 had held, so free rose 127,856 →
   127,920 relative to K1 and above the S3 release-boot floor; the
   `rom_release` pin (a floor) is unchanged and passes. x86_32 verified in
-  the integration suite below.
+  the integration suite below. (Superseded by K4: with the per-class page
+  cache the prompt reads 127,856 KiB free again.)
 
 ## K3 — the same protocol on the final head (2026-11-27)
 
@@ -224,7 +225,9 @@ throughout on both arches.
 Tier 1 at the prompt: **one arena** on both arches (15 classes on x86_64,
 13 on x86_32 share its 15 slab pages); the post-busy `tier0` free moves by
 8 KiB on x86_64 and 0 B on x86_32, never a 64 KiB step, so the arena count
-stayed 1 through both benches.
+stayed 1 through both benches. (Superseded by K4: the per-class page cache
+lands each boot-touched class's last page, and the prompt now holds two
+arenas.)
 
 ### Tier 0 host cost and fragmentation (K3 re-run)
 
@@ -243,7 +246,9 @@ post-busy (x86_64 free blocks 46 → 47).
 | x86_32 | 1 457 KiB | 128 202 KiB | +51 KiB used |
 
 The growth is the single retained arena (64 KiB) minus the ≈ 13–19 KiB of
-Tier 0 headers the ~165 small kernel blocks no longer pay.
+Tier 0 headers the ~165 small kernel blocks no longer pay. (Superseded by
+K4 below: the page cache retains a second arena, the prompt reads 127,856 /
+128,142 KiB free and the growth is +109 / +115 KiB.)
 
 ### Reading
 
@@ -256,3 +261,37 @@ None of the three things that would justify a page tier — O(live) free on
 stacks/program memory/user blocks, fragmentation, or allocation failure —
 is material. `docs/decisions/page-tier-tlsf-deferred.md` is marked decided:
 `FreeListAllocator` stays the lowest tier and no follow-up plan opens.
+
+## K4 — the prompt after the review round (2026-11-29)
+
+The review round changed what the prompt holds: the page-retention rule
+(`c38b063`, PR #198) keeps one empty, valid page on each class's list, and
+Option B (`809e39d`) reverted the snapshot wire so `mem` again reads
+`used = total − free`, counting held arenas as plain used. Measured on
+`be6ddff` + the revert, `mem` at the prompt plus a throwaway kernel-side
+Tier 1 probe in `SlabHeap::stats` (disposable, never committed — the K0
+harness discipline; both arches deterministic across repeats; host load
+< 0.25 on 4 cores, no other suite live):
+
+| arch | arenas | pages in use | classes on lists | bad_free | used | free | total | largest free | free blocks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| x86_64 | 2 | 18 | 18 | 0 | 1,739 KiB | 127,856 KiB | 129,596 KiB | 127,169 KiB | 47 |
+| x86_32 | 2 | 17 | 17 | 0 | 1,521 KiB | 128,142 KiB | 129,664 KiB | 127,401 KiB | 60 |
+
+Boot footprint against `main` (`main@325cf5f`, unchanged since K0: 1,630 /
+1,406 KiB used): **+109 KiB used on x86_64, +115 KiB on x86_32**. The extra
+arena costs exactly 64 KiB at the prompt versus K3 (free 127,912 → 127,856
+and 128,202 → 128,142): boot touches 18 classes (17 on x86_32), each now
+caching its last empty page, and 18 cached pages no longer fit the 15 slab
+pages of K3's single arena, so a second arena is fetched and kept — one
+more held Tier 0 block on top of K3's accounting.
+
+Reading: the retention cache buys the O(1) alloc/free pair the review
+asked for (without it, a single-object loop rewrites a whole slab free
+chain with IF=0) and costs one 64 KiB arena — 0.08%/0.09% of the 128 MiB
+machines — with the `arena_of` walk now two hops instead of one. The cost
+is acceptable on x86_32, the 486 baseline: it is a rounding error against
+its 128 MiB floor, benches and `rom_release` pass at the re-pinned floors
+(127,848 / 128,134 KiB, `be6ddff`), and nothing near an arena fetch fails.
+The K3 traffic picture and host cost tables stand — the Tier 0 code has
+not moved — except that one more arena is held.
