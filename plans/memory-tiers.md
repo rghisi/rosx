@@ -288,4 +288,5 @@ Review R4 | doc on `impl BlockSupplier::allocate_block` flagged offending: the c
 Review R4 | an `--update-baseline` run on a transient mid-commit state wrote `unsafe kernel 384`; the final 388 count was then refused as a raise against the on-disk baseline, and the fix was `git checkout HEAD -- xtask/style-baseline.txt` before re-ratcheting | ENV-TRAP | 1 round
 Review R5 | `check-style` first run: unsafe 396 > 388 — five of eight new tokens were per-call `unsafe {}` in the two new unit tests; folded each test into one block and recorded the 388→391 raise | TASK | 1 round
 Review R6 | `gh api -X PATCH repos/rghisi/rosx/pulls/198 -F body=@file` issued with `-F title=` overwrote the PR title; recovered the old value from the issue-timeline `renamed` event | ENV-TRAP | 0
+Review R7 | Option B first cut removed `slab_bytes`/`slab_pages` from `MemoryStats` and the kernel rejected `stats()`/`PolicyStats`/the `slab_heap` import as dead code; the review kept `stats()`, so `MemoryManager::stats()` had to stay its production caller — restored the manager shape with the slab fields kernel-side only | TASK | 1 compile round
 
