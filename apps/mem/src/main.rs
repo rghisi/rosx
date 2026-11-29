@@ -33,10 +33,7 @@ fn in_kib(bytes: u64) -> u64 {
 }
 
 fn used_bytes(snapshot: &MemorySnapshot) -> u64 {
-    snapshot
-        .total_bytes
-        .saturating_sub(snapshot.free_bytes)
-        .saturating_sub(snapshot.slab_bytes)
+    snapshot.total_bytes.saturating_sub(snapshot.free_bytes)
 }
 
 fn used_percentage(snapshot: &MemorySnapshot) -> u64 {
@@ -61,11 +58,6 @@ fn report(snapshot: &MemorySnapshot) {
         in_kib(snapshot.largest_free_block)
     );
     println!("  free blocks: {}", snapshot.free_block_count);
-    println!(
-        "  slab:     {} KiB held, {} pages in use",
-        in_kib(snapshot.slab_bytes),
-        snapshot.slab_pages
-    );
     println!("  uptime: {} s", snapshot.uptime_ms / 1000);
 }
 

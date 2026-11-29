@@ -128,8 +128,6 @@ fn snapshot(stats: MemoryStats, uptime_ms: u64) -> MemorySnapshot {
         largest_free_block: stats.largest_free_block as u64,
         free_block_count: stats.free_block_count as u64,
         uptime_ms,
-        slab_bytes: stats.slab_bytes as u64,
-        slab_pages: stats.slab_pages as u64,
     }
 }
 
@@ -159,8 +157,6 @@ mod tests {
             largest_free_block: 256 * 1024,
             free_block_count: 3,
             uptime_ms: 1234,
-            slab_bytes: 64 * 1024,
-            slab_pages: 2,
         }
     }
 
