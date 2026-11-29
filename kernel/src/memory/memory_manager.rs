@@ -7,7 +7,6 @@ use crate::kernel_cell::KernelCell;
 use crate::memory::MemoryBlocks;
 use crate::memory::free_list_allocator::{BlockOwner, FreeListAllocator};
 use crate::memory::kernel_allocator::{KernelMemoryAllocator, KernelSlabAllocator};
-use crate::memory::slab_heap;
 
 #[cfg_attr(not(test), global_allocator)]
 pub(crate) static MEMORY_MANAGER: MemoryManager = MemoryManager::new(KernelSlabAllocator::new());
@@ -23,8 +22,6 @@ pub(crate) struct MemoryStats {
     pub free_bytes: usize,
     pub largest_free_block: usize,
     pub free_block_count: usize,
-    pub slab_bytes: usize,
-    pub slab_pages: usize,
 }
 
 pub(crate) struct MemoryManager<A: KernelMemoryAllocator = KernelSlabAllocator> {
@@ -112,7 +109,6 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
             .as_ref()
             .expect("MemoryManager not bootstrapped")
             .stats();
-        let slab = self.kernel_allocator.borrow().stats();
         if interrupts_enabled {
             self.cpu.borrow().unwrap().enable_interrupts();
         }
@@ -121,8 +117,6 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
             free_bytes: free_list.free_bytes,
             largest_free_block: free_list.largest_free_block,
             free_block_count: free_list.free_block_count,
-            slab_bytes: slab.slab_arenas * slab_heap::ARENA_PAGES * slab_heap::PAGE,
-            slab_pages: slab.slab_pages,
         }
     }
 
@@ -254,13 +248,6 @@ mod tests {
         fn deallocate<S: BlockSupplier>(&mut self, tier0: &mut S, pointer: *mut u8, layout: Layout) {
             tier0.free_block(pointer, layout.align());
         }
-
-        fn stats(&self) -> crate::memory::kernel_allocator::PolicyStats {
-            crate::memory::kernel_allocator::PolicyStats {
-                slab_pages: 0,
-                slab_arenas: 0,
-            }
-        }
     }
 
     #[test]
@@ -271,7 +258,6 @@ mod tests {
         let ptr = unsafe { manager.alloc(layout) };
         assert!(!ptr.is_null());
         assert_eq!(used(&manager), 64 + ALLOC_HDR);
-        assert_eq!(manager.stats().slab_bytes, 0, "the pass-through holds no arenas");
         unsafe { manager.dealloc(ptr, layout) };
         assert_eq!(used(&manager), 0);
     }

@@ -145,8 +145,6 @@ mod tests {
             free_bytes: 512 * 1024,
             largest_free_block: 256 * 1024,
             free_block_count: 3,
-            slab_bytes: 64 * 1024,
-            slab_pages: 2,
         }
     }
 

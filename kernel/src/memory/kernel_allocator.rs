@@ -4,12 +4,6 @@ use crate::memory::block_supplier::BlockSupplier;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::memory::slab_heap::{SlabHeap, realloc_same_class, small_class};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) struct PolicyStats {
-    pub slab_pages: usize,
-    pub slab_arenas: usize,
-}
-
 pub(crate) trait KernelMemoryAllocator {
     fn allocate<S: BlockSupplier>(&mut self, tier0: &mut S, layout: Layout) -> *mut u8;
 
@@ -50,8 +44,6 @@ pub(crate) trait KernelMemoryAllocator {
         }
         new_pointer
     }
-
-    fn stats(&self) -> PolicyStats;
 }
 
 pub(crate) struct KernelSlabAllocator {
@@ -97,9 +89,5 @@ impl KernelMemoryAllocator for KernelSlabAllocator {
 
     fn same_slot_resize(&self, layout: &Layout, new_size: usize) -> bool {
         realloc_same_class(layout, new_size)
-    }
-
-    fn stats(&self) -> PolicyStats {
-        self.slab.stats()
     }
 }

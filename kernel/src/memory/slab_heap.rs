@@ -2,7 +2,6 @@ use core::alloc::Layout;
 
 use crate::memory::block_supplier::BlockSupplier;
 use crate::memory::free_list_allocator::BlockOwner;
-use crate::memory::kernel_allocator::PolicyStats;
 
 pub(crate) const PAGE: usize = 4096;
 pub(crate) const ARENA_PAGES: usize = 16;
@@ -383,23 +382,6 @@ impl SlabHeap {
             }
             (*header).prev = 0;
             (*header).next = 0;
-        }
-    }
-
-    pub(crate) fn stats(&self) -> PolicyStats {
-        let mut arenas = 0usize;
-        let mut pages = 0usize;
-        let mut arena = self.arenas;
-        unsafe {
-            while arena != 0 {
-                arenas += 1;
-                pages += (*(arena as *const ArenaHeader)).used_pages.count_ones() as usize;
-                arena = (*(arena as *const ArenaHeader)).next;
-            }
-        }
-        PolicyStats {
-            slab_pages: pages.saturating_sub(arenas),
-            slab_arenas: arenas,
         }
     }
 

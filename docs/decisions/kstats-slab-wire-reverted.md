@@ -1,7 +1,7 @@
 ---
 status: decided
 date: 2026-11-29
-revisit-when: slab introspection is genuinely needed from user space, or the snapshot payload budget forces a layout decision
+revisit-when: a real consumer of slab statistics appears (for example a `kstatsd` field with maintainer approval)
 ---
 
 ## Question
@@ -16,9 +16,11 @@ Revert, as the maintainer ruled in the thread ("Let's go with Option B", comment
 `MemorySnapshot`, `encode_memory_snapshot`, `decode_memory_snapshot` and their tests drop the
 slab fields; schema returns to 2 and `SNAPSHOT_BYTES` to 41 (19 spare payload bytes); `apps/mem`
 keeps `used = total - free` and has no `slab:` line, so held slab arenas read as plain used
-memory, as in K3. `KernelMemoryAllocator::stats()`, `SlabHeap::stats()` and `MemoryStats`' slab
-fields stay kernel-side (the review directed keeping `stats()`), so the policy remains
-introspectable without an ABI cost.
+memory, as in K3. The follow-up review ruled that the kernel-side statistics left without a
+production caller must go too: `PolicyStats`, `KernelMemoryAllocator::stats`, `SlabHeap::stats`
+and the `slab_bytes`/`slab_pages` fields of `MemoryStats` are deleted (the kernel unsafe
+baseline ratchets down with them). No slab statistics exist anywhere; the policy's shape stays
+internal to `SlabHeap`.
 
 ## Alternatives
 Option A: keep schema 3 with written maintainer approval and a plan for the remaining 3 payload
