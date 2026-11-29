@@ -7,6 +7,7 @@ use crate::kernel_cell::KernelCell;
 use crate::memory::MemoryBlocks;
 use crate::memory::free_list_allocator::{BlockOwner, FreeListAllocator};
 use crate::memory::kernel_allocator::{KernelMemoryAllocator, KernelSlabAllocator};
+use crate::memory::slab_heap;
 
 #[cfg_attr(not(test), global_allocator)]
 pub(crate) static MEMORY_MANAGER: MemoryManager = MemoryManager::new(KernelSlabAllocator::new());
@@ -22,9 +23,11 @@ pub(crate) struct MemoryStats {
     pub free_bytes: usize,
     pub largest_free_block: usize,
     pub free_block_count: usize,
+    pub slab_bytes: usize,
+    pub slab_pages: usize,
 }
 
-pub struct MemoryManager<A: KernelMemoryAllocator = KernelSlabAllocator> {
+pub(crate) struct MemoryManager<A: KernelMemoryAllocator = KernelSlabAllocator> {
     allocator: KernelCell<Option<FreeListAllocator>>,
     kernel_allocator: KernelCell<A>,
     is_setup: AtomicBool,
@@ -90,6 +93,7 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
             .as_ref()
             .expect("MemoryManager not bootstrapped")
             .stats();
+        let slab = self.kernel_allocator.borrow().stats();
         if interrupts_enabled {
             self.cpu.borrow().unwrap().enable_interrupts();
         }
@@ -98,6 +102,8 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
             free_bytes: free_list.free_bytes,
             largest_free_block: free_list.largest_free_block,
             free_block_count: free_list.free_block_count,
+            slab_bytes: slab.slab_arenas * slab_heap::ARENA_PAGES * slab_heap::PAGE,
+            slab_pages: slab.slab_pages,
         }
     }
 
@@ -202,7 +208,8 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
         returned
     }
 
-    pub fn print_config(&self) {
+    #[cfg(not(test))]
+    pub(crate) fn print_config(&self) {
         let memory_blocks = self.memory_blocks.borrow();
         let memory_blocks = memory_blocks.as_ref().expect("MemoryManager not bootstrapped");
         let mut total_size: usize = 0;
@@ -284,6 +291,7 @@ unsafe impl<A: KernelMemoryAllocator> GlobalAlloc for MemoryManager<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::block_supplier::BlockSupplier;
     use crate::memory::free_list_allocator::{ALLOC_HDR, BACKREF_BYTES, BLOCK_HDR};
     use crate::memory::slab_heap;
     use crate::platform::cpu::Cpu;
@@ -336,22 +344,19 @@ mod tests {
     struct PassThrough;
 
     impl KernelMemoryAllocator for PassThrough {
-        fn allocate(&mut self, tier0: &mut FreeListAllocator, layout: Layout) -> *mut u8 {
-            unsafe { tier0.allocate(layout, BlockOwner::Kernel) }.unwrap_or(core::ptr::null_mut())
+        fn allocate<S: BlockSupplier>(&mut self, tier0: &mut S, layout: Layout) -> *mut u8 {
+            tier0.allocate_block(layout, BlockOwner::Kernel).unwrap_or(core::ptr::null_mut())
         }
 
-        fn deallocate(&mut self, tier0: &mut FreeListAllocator, pointer: *mut u8, layout: Layout) {
-            unsafe { tier0.deallocate(pointer, layout.align()) };
+        fn deallocate<S: BlockSupplier>(&mut self, tier0: &mut S, pointer: *mut u8, layout: Layout) {
+            tier0.free_block(pointer, layout.align());
         }
 
-        fn reallocate(
-            &mut self,
-            _tier0: &mut FreeListAllocator,
-            _pointer: *mut u8,
-            _layout: Layout,
-            _new_size: usize,
-        ) -> *mut u8 {
-            unimplemented!()
+        fn stats(&self) -> crate::memory::kernel_allocator::PolicyStats {
+            crate::memory::kernel_allocator::PolicyStats {
+                slab_pages: 0,
+                slab_arenas: 0,
+            }
         }
     }
 
@@ -363,6 +368,7 @@ mod tests {
         let ptr = unsafe { manager.alloc(layout) };
         assert!(!ptr.is_null());
         assert_eq!(used(&manager), 64 + ALLOC_HDR);
+        assert_eq!(manager.stats().slab_bytes, 0, "the pass-through holds no arenas");
         unsafe { manager.dealloc(ptr, layout) };
         assert_eq!(used(&manager), 0);
     }

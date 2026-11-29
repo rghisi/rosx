@@ -1,7 +1,7 @@
 use crate::ipc::MESSAGE_PAYLOAD_BYTES;
 
 pub const KSTATSD_SERVICE_NAME: &str = "KSTATSD";
-pub const SNAPSHOT_SCHEMA_VERSION: u8 = 2;
+pub const SNAPSHOT_SCHEMA_VERSION: u8 = 3;
 const OP_MEMORY_SNAPSHOT: u8 = 0;
 const OP_PROCESS_TABLE: u8 = 1;
 
@@ -32,7 +32,9 @@ const FREE_BYTES_OFFSET: usize = 9;
 const LARGEST_FREE_BLOCK_OFFSET: usize = 17;
 const FREE_BLOCK_COUNT_OFFSET: usize = 25;
 const UPTIME_MS_OFFSET: usize = 33;
-pub const SNAPSHOT_BYTES: usize = 41;
+const SLAB_BYTES_OFFSET: usize = 41;
+const SLAB_PAGES_OFFSET: usize = 49;
+pub const SNAPSHOT_BYTES: usize = 57;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum KstatsRequest {
@@ -56,6 +58,8 @@ pub struct MemorySnapshot {
     pub largest_free_block: u64,
     pub free_block_count: u64,
     pub uptime_ms: u64,
+    pub slab_bytes: u64,
+    pub slab_pages: u64,
 }
 
 pub fn encode_memory_request() -> [u8; MESSAGE_PAYLOAD_BYTES] {
@@ -80,6 +84,8 @@ pub fn encode_memory_snapshot(snapshot: &MemorySnapshot) -> [u8; MESSAGE_PAYLOAD
     write_u64(&mut data, LARGEST_FREE_BLOCK_OFFSET, snapshot.largest_free_block);
     write_u64(&mut data, FREE_BLOCK_COUNT_OFFSET, snapshot.free_block_count);
     write_u64(&mut data, UPTIME_MS_OFFSET, snapshot.uptime_ms);
+    write_u64(&mut data, SLAB_BYTES_OFFSET, snapshot.slab_bytes);
+    write_u64(&mut data, SLAB_PAGES_OFFSET, snapshot.slab_pages);
     data
 }
 
@@ -93,6 +99,8 @@ pub fn decode_memory_snapshot(data: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Option<Memo
         largest_free_block: read_u64(data, LARGEST_FREE_BLOCK_OFFSET),
         free_block_count: read_u64(data, FREE_BLOCK_COUNT_OFFSET),
         uptime_ms: read_u64(data, UPTIME_MS_OFFSET),
+        slab_bytes: read_u64(data, SLAB_BYTES_OFFSET),
+        slab_pages: read_u64(data, SLAB_PAGES_OFFSET),
     })
 }
 
@@ -195,6 +203,8 @@ mod tests {
             largest_free_block: 0x0404_0404_0404_0404,
             free_block_count: 0x0505_0505_0505_0505,
             uptime_ms: 0x0606_0606_0606_0606,
+            slab_bytes: 0x0707_0707_0707_0707,
+            slab_pages: 0x0808_0808_0808_0808,
         }
     }
 
@@ -229,7 +239,14 @@ mod tests {
         let data = encode_memory_snapshot(&snapshot);
         assert_eq!(data[VERSION_OFFSET], SNAPSHOT_SCHEMA_VERSION);
         assert_eq!(&data[TOTAL_BYTES_OFFSET..FREE_BYTES_OFFSET], &snapshot.total_bytes.to_le_bytes());
-        assert_eq!(&data[UPTIME_MS_OFFSET..SNAPSHOT_BYTES], &snapshot.uptime_ms.to_le_bytes());
+        assert_eq!(
+            &data[UPTIME_MS_OFFSET..SLAB_BYTES_OFFSET],
+            &snapshot.uptime_ms.to_le_bytes()
+        );
+        assert_eq!(
+            &data[SLAB_PAGES_OFFSET..SNAPSHOT_BYTES],
+            &snapshot.slab_pages.to_le_bytes()
+        );
     }
 
     #[test]
@@ -253,6 +270,8 @@ mod tests {
             largest_free_block: 0,
             free_block_count: 0,
             uptime_ms: 0,
+            slab_bytes: 0,
+            slab_pages: 0,
         };
         let data = encode_memory_snapshot(&snapshot);
         assert_eq!(decode_memory_snapshot(&data), Some(snapshot));

@@ -1,6 +1,8 @@
 use core::alloc::Layout;
 
-use crate::memory::free_list_allocator::{BlockOwner, FreeListAllocator};
+use crate::memory::block_supplier::BlockSupplier;
+use crate::memory::free_list_allocator::BlockOwner;
+use crate::memory::kernel_allocator::PolicyStats;
 
 pub(crate) const PAGE: usize = 4096;
 pub(crate) const ARENA_PAGES: usize = 16;
@@ -88,9 +90,9 @@ impl SlabHeap {
     /// Slots are popped from the class partial list, or from a fresh slab
     /// page grown through Tier 0; every header and free-chain write is
     /// raw. See docs/rationale/kernel-slab-heap.md.
-    pub(crate) unsafe fn allocate(
+    pub(crate) unsafe fn allocate<S: BlockSupplier>(
         &mut self,
-        tier0: &mut FreeListAllocator,
+        tier0: &mut S,
         layout: Layout,
     ) -> *mut u8 {
         let Some(index) = small_class(&layout) else {
@@ -128,9 +130,9 @@ impl SlabHeap {
     /// class's only page: that one stays linked, empty and valid, so an
     /// alloc/free loop never rebuilds a free chain.
     /// See docs/rationale/kernel-slab-heap.md.
-    pub(crate) unsafe fn deallocate(
+    pub(crate) unsafe fn deallocate<S: BlockSupplier>(
         &mut self,
-        tier0: &mut FreeListAllocator,
+        tier0: &mut S,
         ptr: *mut u8,
         layout: Layout,
     ) {
@@ -183,9 +185,9 @@ impl SlabHeap {
 
     /// Takes a free arena page and writes its slab header and slot chain.
     /// See docs/rationale/kernel-slab-heap.md.
-    unsafe fn take_slab_page(
+    unsafe fn take_slab_page<S: BlockSupplier>(
         &mut self,
-        tier0: &mut FreeListAllocator,
+        tier0: &mut S,
         index: usize,
     ) -> Option<usize> {
         let class = CLASS_SIZES[index];
@@ -250,9 +252,9 @@ impl SlabHeap {
     /// Fetches an arena as one page-aligned Tier 0 block and writes its
     /// header; Tier 0 failure is a null return, never a panic. See
     /// docs/rationale/kernel-slab-heap.md.
-    unsafe fn grow_arena(&mut self, tier0: &mut FreeListAllocator) -> Option<usize> {
+    unsafe fn grow_arena<S: BlockSupplier>(&mut self, tier0: &mut S) -> Option<usize> {
         let layout = Layout::from_size_align(ARENA_PAGES * PAGE, PAGE).ok()?;
-        let ptr = unsafe { tier0.allocate(layout, BlockOwner::Kernel) }.ok()?;
+        let ptr = tier0.allocate_block(layout, BlockOwner::Kernel).ok()?;
         let arena = ptr as usize;
         let header = arena as *mut ArenaHeader;
         unsafe {
@@ -282,9 +284,9 @@ impl SlabHeap {
     /// frees land in `bad-magic`, returns the page to its arena, and gives
     /// the arena back to Tier 0 when more than the spare arenas sit empty.
     /// See docs/rationale/kernel-slab-heap.md.
-    unsafe fn retire_page(
+    unsafe fn retire_page<S: BlockSupplier>(
         &mut self,
-        tier0: &mut FreeListAllocator,
+        tier0: &mut S,
         index: usize,
         page: usize,
         arena: usize,
@@ -323,9 +325,9 @@ impl SlabHeap {
     /// reported and kept: Tier 0 must never see bytes it could hand to
     /// another owner while a walk still reads them. See
     /// docs/rationale/kernel-slab-heap.md.
-    unsafe fn release_arena(&mut self, tier0: &mut FreeListAllocator, arena: usize) {
+    unsafe fn release_arena<S: BlockSupplier>(&mut self, tier0: &mut S, arena: usize) {
         if self.unlink_arena(arena) {
-            unsafe { tier0.deallocate(arena as *mut u8, PAGE) };
+            tier0.free_block(arena as *mut u8, PAGE);
         } else {
             self.bad_free("arena-chain", arena);
         }
@@ -377,6 +379,23 @@ impl SlabHeap {
             }
             (*header).prev = 0;
             (*header).next = 0;
+        }
+    }
+
+    pub(crate) fn stats(&self) -> PolicyStats {
+        let mut arenas = 0usize;
+        let mut pages = 0usize;
+        let mut arena = self.arenas;
+        unsafe {
+            while arena != 0 {
+                arenas += 1;
+                pages += (*(arena as *const ArenaHeader)).used_pages.count_ones() as usize;
+                arena = (*(arena as *const ArenaHeader)).next;
+            }
+        }
+        PolicyStats {
+            slab_pages: pages.saturating_sub(arenas),
+            slab_arenas: arenas,
         }
     }
 
@@ -432,7 +451,8 @@ unsafe fn bitmap_test(header: *const SlabHeader, index: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::free_list_allocator::{ALLOC_HDR, BACKREF_BYTES};
+    use crate::memory::block_supplier::BlockSupplier;
+    use crate::memory::free_list_allocator::{AllocError, FreeListAllocator, ALLOC_HDR, BACKREF_BYTES};
     use crate::memory::{MAX_MEMORY_BLOCKS, MemoryBlock, MemoryBlocks};
     use core::alloc::Layout;
 
@@ -808,6 +828,77 @@ mod tests {
     fn zero_size_requests_never_reach_the_slab() {
         let layout = Layout::from_size_align(0, 8).unwrap();
         assert_eq!(small_class(&layout), None);
+    }
+
+    struct MockSupplier {
+        next: usize,
+        end: usize,
+        fetched: usize,
+        returned: usize,
+    }
+
+    impl BlockSupplier for MockSupplier {
+        fn allocate_block(
+            &mut self,
+            layout: Layout,
+            _owner: BlockOwner,
+        ) -> Result<*mut u8, AllocError> {
+            let start = (self.next + layout.align() - 1) & !(layout.align() - 1);
+            if start + ARENA_PAGES * PAGE > self.end {
+                return Err(AllocError::OutOfMemory);
+            }
+            self.next = start + ARENA_PAGES * PAGE;
+            self.fetched += 1;
+            Ok(start as *mut u8)
+        }
+
+        fn free_block(&mut self, _pointer: *mut u8, _align: usize) {
+            self.returned += 1;
+        }
+    }
+
+    struct MockFixture {
+        supplier: MockSupplier,
+        heap: SlabHeap,
+    }
+
+    impl MockFixture {
+        fn alloc(&mut self, layout: Layout) -> *mut u8 {
+            unsafe { self.heap.allocate(&mut self.supplier, layout) }
+        }
+
+        fn dealloc(&mut self, ptr: *mut u8, layout: Layout) {
+            unsafe { self.heap.deallocate(&mut self.supplier, ptr, layout) };
+        }
+    }
+
+    #[test]
+    fn the_slab_runs_over_a_bare_block_supplier() {
+        let region = vec![0u8; ARENA_PAGES * PAGE + PAGE].leak();
+        let base = (region.as_mut_ptr() as usize + PAGE - 1) & !(PAGE - 1);
+        let mut fixture = MockFixture {
+            supplier: MockSupplier {
+                next: base,
+                end: base + ARENA_PAGES * PAGE,
+                fetched: 0,
+                returned: 0,
+            },
+            heap: SlabHeap::new(),
+        };
+        let layout = Layout::from_size_align(32, 8).unwrap();
+        let first = fixture.alloc(layout);
+        assert!(!first.is_null());
+        for _ in 0..100 {
+            fixture.dealloc(first, layout);
+            assert_eq!(fixture.alloc(layout), first);
+        }
+        assert_eq!(fixture.supplier.fetched, 1, "one arena, fetched once");
+        assert_eq!(
+            fixture.supplier.returned, 0,
+            "the cached page keeps the arena from leaving"
+        );
+        fixture.dealloc(first, layout);
+        assert_eq!(fixture.heap.bad_free, 0);
     }
 
     struct XorShift(u64);

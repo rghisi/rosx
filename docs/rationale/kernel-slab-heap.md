@@ -56,11 +56,12 @@ narrows the window by not consulting any per-allocation table. Failures log
   Tier 0 unless it is the single spare; `SPARE_ARENAS = 1` gives the
   hysteresis that stops a boundary workload from thrashing Tier 0 with
   fetch-and-return cycles.
-- `realloc` returns the same pointer when `realloc_same_class` says the new
-  size maps to the same class (the slot is already wide enough); any other
-  case routes an inline alloc-copy-free through the two tiers. The trait
-  default is never called by path — a path call would resolve back to this
-  override (see `docs/todo/allocator-realloc-tail-extension.md`).
+- `realloc` returns the same pointer when the policy's `same_slot_resize`
+  hook (the slab's `realloc_same_class`) says the new size fits the same
+  slot; any other case runs an inline alloc-copy-free through the two tiers
+  in the trait's default `reallocate`. The `GlobalAlloc` path still resolves
+  through the manager's override, never a boxed default (see
+  `docs/todo/allocator-realloc-tail-extension.md`).
 - Single core, kernel runs allocator calls with IF=0 (`MemoryManager`
   guards), so no locking and no atomics in Tier 1.
 
@@ -70,8 +71,9 @@ A `dealloc` routed by a different predicate than `alloc` frees a block the
 other tier never gave out. Writing a slot's free-list link into an allocated
 slot (a missed bitmap check) corrupts the class free chain. Growing arenas
 while a cell is re-borrowed would alias the allocator; the
-`KernelMemoryAllocator` interface therefore takes `&mut FreeListAllocator`
-as a parameter instead of owning Tier 0.
+`KernelMemoryAllocator` and `SlabHeap` interfaces therefore take the lower
+tier as `&mut impl BlockSupplier` (the allocate/free face of
+`free_list_allocator::BlockSupplier`) instead of owning it.
 
 ## Evidence
 
