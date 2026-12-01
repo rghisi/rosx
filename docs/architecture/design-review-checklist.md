@@ -1,83 +1,122 @@
 # Design review checklist
 
-Lessons from the review of PR #198 (Tier 1 slab heap and the `KernelMemoryAllocator` policy). Read this before you change a kernel subsystem, a trait boundary, a crate dependency or a wire format. Each rule says what to check and what went wrong when nobody checked.
+These rules apply to all code in RosX: the kernel, `system`, `usrlib`, the protocols, the filesystems, the daemons and the apps. Read them before you change a subsystem, a trait boundary, a crate dependency or a wire format.
+
+The rules came from the review of PR #198 (the slab heap and the `KernelMemoryAllocator` policy). Each rule has an **Example** from that review. The example shows the rule. It is not the limit of the rule. Apply each rule to the code you change.
+
+This file follows ASD-STE100 (Simplified Technical English):
+
+- One sentence gives one instruction or one fact.
+- A requirement uses "must". A prohibition uses "must not". A possibility uses "can".
+- A term has one meaning. See the glossary at the end.
 
 ## Invariants
 
-- A claim in a doc or a comment is a contract. If the code does not meet it, change the code or change the claim in the same commit.
-- A lower tier is named by a trait, not by a concrete type.
-- Routing between tiers is decided in one place and is checked by a guard or by types, not by caller habit.
-- A change to `system` or `protocol/*` needs the maintainer's approval first.
-- A measurement in a plan or a PR description is valid only for the commit it was taken on.
+- A claim in a document or a comment is a contract. If the code does not meet the claim, change the code or the claim in the same commit.
+- A module names the layer below it by a trait. It does not name a concrete type.
+- One piece of code decides a route. A guard or a type checks the route. The habit of the caller does not.
+- A change to `system` or `protocol/*` needs the approval of the maintainer first.
+- A measurement is valid only for the commit on which it was taken.
 
-## 1. Layering and dependencies
+## 1. Layers and dependencies
 
-- **Arrows point down only.** `memory_manager` → policy → `slab_heap` → `BlockSupplier` → `free_list_allocator`. A new `use` that points up or sideways is a design change. Say so in the PR.
-- **Name the lower tier by a trait.** A trait method that takes `&mut FreeListAllocator` lets a policy replace the upper tier only, and makes every test build a full fixture. Take `&mut impl BlockSupplier` instead. PR #198 started with the concrete type.
-- **Keep the trait small.** Two methods (allocate with an owner, free) is a good size. Put shared logic in default trait methods, not in each implementation. A test double must never need `unimplemented!()`.
-- **A trait with one production implementation needs a reason.** The reason may be "pluggable at boot" (see AGENTS.md) or "testable without the lower tier". Write the reason in the PR.
-- **Test scaffolding stays in `#[cfg(test)]`.** Every production item has a non-test caller.
-- **Generic parameters: default them.** `MemoryManager<A = KernelSlabAllocator>` keeps the static and every call site unchanged. Do the same for new policies.
+- **A dependency points down only.** A new `use` that points up or sideways is a design change. Say so in the PR description.
+  - Example: `memory_manager` uses the policy. The policy uses `slab_heap`. `slab_heap` uses `BlockSupplier`. `BlockSupplier` is implemented by `free_list_allocator`.
+- **Name a lower layer by a trait.** A concrete type in a signature ties the upper layer to one implementation. Each test then needs a full fixture.
+  - Example: a method that takes `&mut FreeListAllocator` must take `&mut impl BlockSupplier`.
+- **Keep a trait small.** Put shared logic in default methods. A test double must not need `unimplemented!()`.
+  - Example: `BlockSupplier` has two methods: allocate with an owner, and free.
+- **A trait with one production implementation needs a reason.** Write the reason in the PR description. A valid reason is "pluggable at boot" or "testable without the lower layer".
+- **Keep test scaffolding in `#[cfg(test)]`.** Each production item must have a caller that is not a test.
+- **Give a new generic parameter a default.** Existing statics and call sites then stay unchanged.
+  - Example: `MemoryManager<A = KernelSlabAllocator>`.
 
 ## 2. Ownership and routing
 
-- **One predicate routes alloc and free.** `small_class(&Layout)` is used on both sides. Never route a free by pointer range alone, and never route differently in `realloc`.
-- **Owner blocks never reach the policy.** `Group` and `Stack` blocks use `alloc_with_owner` and `dealloc_owned` or `deallocate_by_owner`. The plain `GlobalAlloc::dealloc` is for policy blocks only.
-- **A convention that types cannot enforce needs a guard.** At minimum: a `debug_assert!` on the failure path, a `bad_free` report in release, and a unit test that breaks the convention on purpose. If you defer a typed handle, write a decision record that names the reason (the group sweep frees blocks that no handle can describe).
-- **When you add a new allocation path, list every free path for it.** PR #198 first missed `Syscall::Dealloc`, `TaskStack::drop` and the `kernel_box` cells. The boot log showed `BAD-FREE` twice per step.
-- **Failure policy:** a failed validation logs and leaks. It never frees on a guess, and never panics in release.
+- **Use one predicate to route both directions.** The predicate that routes a create must route the matching release. Do not route a release by an address range alone. Do not route a resize in a different way.
+  - Example: `small_class(&Layout)` routes `alloc`, `dealloc` and `realloc`.
+- **An owned resource must not reach the code that does not own it.** An owned resource uses the release call of its owner.
+  - Example: `Group` and `Stack` blocks use `dealloc_owned` or `deallocate_by_owner`. The plain `GlobalAlloc::dealloc` is for policy blocks only.
+- **Add a guard for a convention that types cannot enforce.** The guard has three parts: a `debug_assert!` on the failure path, a report in the release build, and a unit test that breaks the convention on purpose. If you do not add a typed handle, write a decision record with the reason.
+  - Example: the group sweep frees blocks that no handle can describe. The decision record names this reason.
+- **When you add a path that creates a resource, list each path that releases it.** Then check each path in the code.
+  - Example: PR #198 missed `Syscall::Dealloc`, `TaskStack::drop` and the `kernel_box` cells. The boot log showed `BAD-FREE` twice for each step.
+- **A failed validation logs and keeps the resource.** It must not release the resource on a guess. It must not panic in the release build.
 
-## 3. Complexity claims
+## 3. Cost claims
 
-- **State the cost for each operation.** Write "O(1)", "O(arenas)" or "O(live)" in the doc, and make the doc match the code. A linear walk on the free path is not O(1).
-- **Name the bound.** For "O(n)", say what bounds n, and where it was measured.
-- **IF=0 code has a budget.** Anything that runs with interrupts off must have a bound you can state. Add a unit test at a large n (20 arenas, 1000 loops).
-- **Check the hot loop.** For each cache or trim rule, trace this loop: allocate one object, free it, repeat. If it builds or frees a page, an arena or a chain each time, add hysteresis. PR #198 retired a page on every free until a review found it.
-- **Hysteresis costs memory.** State what the cache pins (one page per class can pin arenas) and re-measure the boot footprint.
+- **State the cost of each operation.** Write the cost in the document, for example "O(1)", "O(arenas)" or "O(live)". The document must match the code.
+  - Example: a linear walk on the free path is not O(1).
+- **Name the bound.** For "O(n)", write what limits n and where you measured it.
+- **Code that runs with IF=0 needs a bound that you can state.** Add a unit test with a large n, for example 20 arenas or 1000 loop turns.
+- **Trace the hot loop.** Take each cache, trim or retry rule. Trace this loop: create one object, release it, repeat. If the loop builds or frees a large unit each time, add hysteresis.
+  - Example: PR #198 retired a page on each free until a review found it.
+- **Hysteresis costs resources.** State what the cache holds. Measure the footprint again.
+  - Example: one page for each class can hold many arenas.
 
-## 4. Failure paths in unsafe allocator code
+## 4. Failure paths in unsafe code
 
-- **Check the result of every unlink.** If the walk does not find the node, do not free the node. Report it and keep it.
-- **Never give Tier 0 bytes that a walk still reads.**
-- **Read a header once.** Many separate raw reads of one header make the `unsafe` count grow and hide stale-read bugs.
-- **Every new `unsafe` item** has the ≤ 6 line doc that links `docs/rationale/<slug>.md`. A higher `unsafe` count needs a decision record in the same commit.
+- **Check the result of each step that changes shared state.** If an unlink does not find the node, do not free the node. Report it and keep it.
+- **Do not give a lower layer a resource that a walk still reads.**
+- **Read a header or a descriptor one time.** Many separate raw reads make the `unsafe` count grow. They also hide stale-read bugs.
+- **Each new `unsafe` item needs a short doc comment (6 lines at most) that links `docs/rationale/<slug>.md`.** A higher `unsafe` count needs a decision record in the same commit.
 
-## 5. Wire formats and ABI
+## 5. Contracts and wire formats
 
-- **`system` and `protocol/*` hold numbers and layouts only.** A new field in `MemorySnapshot` changes the wire. Stop and ask the maintainer first, even if the change looks small.
-- **Check the budget.** `MESSAGE_PAYLOAD_BYTES` is 60. Write down how many bytes stay free after your change, and who uses them next.
-- **Prefer a kernel-side change.** If a number is for the kernel only, do not put it on the wire.
-- **A kernel change that needs a wire change is two changes.** Split them into two commits, so the wire commit can be reverted alone.
+- **`system` and `protocol/*` hold numbers and layouts only.** Do not put policy or mechanism there.
+- **A new field in a shared layout changes the wire.** Stop and ask the maintainer first, also when the change is small.
+  - Example: a new field in `MemorySnapshot`.
+- **Check the size budget.** Write down how many bytes stay free after your change and who needs them next.
+  - Example: `MESSAGE_PAYLOAD_BYTES` is 60.
+- **Prefer a change on the kernel side.** If only the kernel uses a value, do not put the value on the wire.
+- **Split a kernel change that needs a wire change into two commits.** Then you can revert the wire commit alone.
+- **Validate once, in the kernel.** User space carries opaque tokens. It does not validate them again.
 
-## 6. Accounting and diagnostics
+## 6. Accounting and visibility
 
-- **A partition must still partition.** After a change, `used + free = total`, and each live byte is in exactly one bucket. Do not move live objects out of `used` because they sit in a cache.
-- **Every new tier shows in `kstatsd` and `mem`.** Held-but-idle memory must be visible without being hidden from `used`.
-- **Update the consumers.** Tests that parse `mem` output (for example `rom_release`) change in the same commit.
+- **A partition must stay a partition.** After a change, each live item is in exactly one bucket, and the parts add up to the total. Do not move a live item out of its bucket because a cache holds it.
+  - Example: `used + free = total`.
+- **Show each new tier or state to the operator.** Memory that is held but idle must be visible. It must not be hidden from the live count.
+  - Example: the new tier appears in `kstatsd` and `mem`.
+- **Update each consumer in the same commit.** A test that parses the output of a tool changes when the output changes.
+  - Example: `rom_release` parses the `mem` output.
 
-## 7. Measurements and docs
+## 7. Measurements and documents
 
-- **Re-measure after each behavior change.** A cache, trim or routing rule moves the numbers. Re-run the boot measurement on both architectures.
-- **Pin floors to the measured value minus a small margin** (at most 8 KiB). A floor 64 KiB under the real value hides a leaked arena.
-- **Keep one source of truth.** When a number changes, update `plans/*-results.md`, the PR description and the pinned test in the same series of commits.
-- **x86_32 is the 486 baseline.** Memory cost matters more there. State the x86_32 cost of every footprint change.
-- **Update the PR description through the REST API** (`gh api -X PATCH`), as AGENTS.md says.
+- **Measure again after each change in behavior.** Do this on both architectures.
+- **Set a floor to the measured value minus a small margin.** The margin is 8 KiB at most. A large margin hides a leak.
+  - Example: a floor 64 KiB under the real value hides a leaked arena.
+- **Keep one source of truth.** When a number changes, update the plan results, the PR description and the pinned test in the same series of commits.
+- **State the x86_32 cost.** The 486 baseline has little memory and no floating point. State the cost of each change in footprint or in instructions.
+- **Update the PR description through the REST API** (`gh api -X PATCH`), as `AGENTS.md` says.
 
 ## 8. Process
 
-- **Do not widen the scope of a review fix.** Fix what the comment says. If you want more, open a `docs/todo/` file or a decision record.
-- **A deferred choice is a decision record** with `status`, a reason and a `revisit-when`.
-- **Commit one fix at a time,** with `cargo xtask check` green, and name the review comment in the message.
-- **Say what you did not run.** Unit tests are not the QEMU suites. Report which one passed.
+- **Do not widen the scope of a review fix.** Fix what the comment says. For more work, open a `docs/todo/` file or a decision record.
+- **A deferred choice is a decision record.** It has a `status`, a reason and a `revisit-when`.
+- **Commit one fix at a time.** `cargo xtask check` must pass for each commit. Name the review comment in the message.
+- **Say what you did not run.** Unit tests are not the QEMU suites. Report which suite passed.
 
 ## Review questions
 
-Ask these before you open the PR:
+Ask these questions before you open the PR:
 
-1. Does each doc claim match the code, line by line?
-2. Which type or trait does this module name from a lower layer? Is it a trait?
-3. Who can call free with the wrong routing? What stops them?
-4. What does the allocate-one, free-one loop cost?
-5. What did I add to `system`? Did the maintainer approve it?
-6. Which numbers in the plan and the PR description are now old?
+1. Does each claim in a document match the code, line by line?
+2. Which types does this module name from a lower layer? Is each one a trait?
+3. Who can call the release path with the wrong route? What stops them?
+4. What does the create-one, release-one loop cost?
+5. What did I add to `system` or `protocol/*`? Did the maintainer approve it?
+6. Which numbers in the plan and in the PR description are now old?
 7. What is the x86_32 cost?
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| Layer | A group of modules at one level. A layer uses only the layers below it. |
+| Route | The choice of which code handles a request. |
+| Guard | A check that stops a wrong use at run time or at build time. |
+| Hysteresis | A margin that stops a repeated change of state in a loop. |
+| Bound | The upper limit of the work that an operation can do. |
+| Wire | The bytes that cross a boundary between the kernel and user space, or between two tasks. |
+| Decision record | A file in `docs/decisions/` that describes a deferred choice. |
