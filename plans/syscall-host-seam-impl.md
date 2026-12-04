@@ -109,9 +109,19 @@ Tests (+9 process, +1 port): register-only decodes; the three decode rejections;
 
 ### M4 — documentation
 
+New `docs/architecture/syscall-edge.md`: the invariants (routing-only `handle_syscall`; pure `decode`; no `unsafe`/`services()`/`kernel()` in `syscall/*` except the `UserMemory` adapter's dereferences and its `take_boxed` free and the `hosts.rs` production structs; caller/group resolve inside hosts; `Future::report`; the fixed orders) and the design narrative. `AGENTS.md` gained the matching invariants-index line. `docs/rationale/x86_32-int80-entry.md` still matches: the `handle_syscall` signature and the IF window are unchanged. No doc elsewhere mentioned `take_kernel_box` or the syscall arms.
+
+- `cargo xtask check > /tmp/opencode/m4-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
+
 ### V — merge evidence
 
-(`cargo xtask verify` command, exit code, log path, stage list, per-arch results; release kernel size before and after, both arches)
+### V — merge evidence
+
+Quiet-host gate first: `pgrep -x 'qemu-system-x86'` → 0 processes; load 0.57 on 4 cores.
+
+- `cargo xtask verify > /tmp/opencode/verify.log 2>&1; echo $?` → `0` (elapsed 6 min 28 s from the chain's start/end stamps, warm target). Tail: `==> verify: gate, build, integration on every arch, and boot-test all green`; `==> boot-test: 26 checkpoints, 0 failures, 0 skipped`. `[IRQGUARD]` appears 0 times; `FAILED` lines 0 across the whole log (4202 `test ... ok` lines total).
+- Per-arch integration: x86_64 stage 2101 ok / 0 failed; x86_32 stage 2101 ok / 0 failed (kernel lib 637 both arches). The edge's suites, x86_64 / x86_32: `shell_single_shots` 1/1 ok, `ipc_ping` 1/1, `ipc_bulk`+`ipc_random` 1/1, `boot_and_exit_status` 1/1, `ctrl_c` 1/1, `elf_launch_failure` 2/2, `disk_boot` 4/4, `ata_identify`/`ata_read`/`ata_write` 1/1 each (`ata_stress` opt-in, ignored on both), `ne2k_smoke`/`ne2k_watch` 1/1 (`ne2kd`'s and `atad`'s real `PortAcquire`/`PortIn`/`PortOut` traffic drives `KernelPortHost` in these boots), `ip_slirp`/`arp_slirp` 1/1, `rom_release` 1/1, `ted_edit` 6/6, `vfs_hdd_flow` 1/1. Bench/measure suites ignored as designed.
+- Release kernel size after the seam: x86_64 `target/rosx/release/rosx` **1,380,816 bytes**; x86_32 `target/rosx-i486/release/rosx-x86_32` **281,636 bytes**. No size floor is pinned in the repo, so nothing to ratchet; the numbers are recorded for the PR.
 
 ## Friction log
 
@@ -130,3 +140,4 @@ M3.3 | test build failed: `use std::format;` copied from the futures test module
 M3.5 | first fake-host draft funnelled every result through one `Vec<usize>` and mis-typed `bind`/`write_data`; replaced with per-type result queues before compiling | TASK | 1 round
 M3.6 | the process-routing edit matched the Print..Exit block but left the pattern header dangling over the Alloc arm plus four stale arms; one repair edit | TASK | 1 round
 M3.6 | two test failures taught: `first_argument` yields the whole first argument (`"rxfs --doom"`, not the program name) and `kprintln!` unwraps to a panic under `cfg(test)` (the default-output `Once` is set only in production) | MISSING-FACT | 1 round
+V | three tries to pair `Running tests/<name>` with its `test result` line (`grep -A` too short, `paste` off-by-one) before an awk state machine worked; the verdict itself never needed it — the exit code and the 0-failure greps were the evidence | TASK | 2 rounds
