@@ -8,11 +8,10 @@ use system::syscall_numbers::SyscallNum;
 use system::error::ErrorCode;
 use system::ipc::Message;
 use crate::handle::{FutureHandle, IpcConnectionHandle, IpcBindingHandle, IpcDataHandle};
+use crate::future::FutureReport;
 use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::FutureOwner;
 use crate::memory::free_list_allocator::BlockOwner;
-use crate::future::TaskCompletionFuture;
-use crate::ipc::message_future::IpcMessageFuture;
 use crate::task::{first_argument, new_entrypoint_task, validate_arguments_blob};
 use system::waitset::WaitEvent;
 
@@ -72,19 +71,14 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             let Ok(future) = kernel().wait_future(handle) else {
                 return ErrorCode::FutureAlreadyConsumed.to_reg();
             };
-            if let Some(ipc) = future.as_any().downcast_ref::<IpcMessageFuture>() {
-                return match ipc.result() {
-                    Ok(message) if out_ptr != 0 => { unsafe { core::ptr::write(out_ptr as *mut Message, message) }; 0 }
-                    Ok(_) => 0,
-                    Err(e) => ErrorCode::from(e).to_reg(),
-                };
+            match future.report() {
+                FutureReport::Message(message) if out_ptr != 0 => { unsafe { core::ptr::write(out_ptr as *mut Message, message) }; 0 }
+                FutureReport::Message(_) => 0,
+                FutureReport::Status(status) if out_ptr != 0 => { unsafe { core::ptr::write(out_ptr as *mut i32, status) }; 0 }
+                FutureReport::Status(_) => 0,
+                FutureReport::Failed(code) => code.to_reg(),
+                FutureReport::Nothing => 0,
             }
-            if let Some(completion) = future.as_any().downcast_ref::<TaskCompletionFuture>() {
-                if out_ptr != 0 {
-                    unsafe { core::ptr::write(out_ptr as *mut i32, completion.status()) };
-                }
-            }
-            0
         }
         Ok(SyscallNum::IsFutureCompleted) => {
             let Some(handle) = FutureHandle::from_packed(arg1 as usize) else { return 0 };

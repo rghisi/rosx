@@ -8,6 +8,7 @@ Host: Linux x86_64, 4 cores. Toolchain: nightly per `rust-toolchain.toml` (`rust
 
 - M0 keeps `#[cfg(not(test))]` on the five arms that read `Kernel::port_io`/`port_pool` (the spike's only compile blockers) and adds a `#[cfg(test)] Ok(_) => 0` arm so the match stays exhaustive without them. The M3 `port` commit removes these last walls. Reason: the plan commits only what passes the gate, and moving the fields is the port domain's own step.
 - `install_stub_kernel` in `kernel.rs`'s `#[cfg(test)]` module became `pub(crate)` so the syscall tests can drive `handle_syscall` through the same stub kernel the kernel tests use. Test scaffolding stays under `cfg(test)`.
+- M1: `FutureReport` is `pub`, not the plan's `pub(crate)` — a method of the `pub trait Future` cannot name a `pub(crate)` type (private-in-public). It stays kernel-internal: `kernel` is used only by the two `arch` crates and the enum touches no wire.
 
 ## Milestones
 
@@ -23,6 +24,13 @@ Characterisation tests: 20 tests in `kernel/src/syscall.rs`'s new `#[cfg(test)] 
 - `cargo xtask check > m0-gate.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
 
 ### M1 — futures report their own result
+
+`FutureReport { Nothing, Message(Message), Status(i32), Failed(ErrorCode) }` and a default `Future::report` landed in `future/mod.rs`. `TaskCompletionFuture::report` returns `Status(self.status())`; `IpcMessageFuture::report` maps `result()` to `Message(m)` / `Failed(ErrorCode::from(e))`. The `WaitFuture` arm became one `match future.report()` — the two `downcast_ref` calls and the imports of `IpcMessageFuture` and `TaskCompletionFuture` are gone from the syscall file. The rewrite keeps every bit: message written only when `out_ptr != 0`, a failed IPC future ignores `out_ptr`, status written when `out_ptr != 0`, `Nothing` and unconsumed-outcome paths return `0`, errors go through `ErrorCode::to_reg()`.
+
+Tests: `message_future.rs` gained a test module — message ready, error set, unfilled (reports `IpcReceiveNoMessagesAvailable`); `future/mod.rs` gained the stamped-status report and the default `Nothing` for `TimeFuture` and `WaitsetFuture`. The M0 `WaitFuture` characterisation tests (untokenized handle, waitset leaf, completed plain future) passed **unchanged** — the neutrality check the plan asked for.
+
+- `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 587 passed; 0 failed` (+5).
+- `cargo xtask check > m1-gate.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
 
 ### M2 — the `UserMemory` port
 
@@ -41,3 +49,6 @@ Characterisation tests: 20 tests in `kernel/src/syscall.rs`'s new `#[cfg(test)] 
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+
+M0 | first `cargo test -p kernel --lib` failed: two `WaitsetDetach` test calls missed the 4th `handle_syscall` argument | TASK | 1 round
+M0 | drafted a test with an `unsafe` block, then recalled AGENTS.md counts `unsafe` in `cfg(test)` code; replaced with a group-accounting assertion before the gate | MISSING-FACT | 0

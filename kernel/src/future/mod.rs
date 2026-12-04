@@ -10,6 +10,8 @@ use crate::irq_guard::IrqCell;
 use crate::task::{GroupId, TaskHandle};
 use crate::ports::driven::ForWakingTasks;
 use self::waitset::{AttachError, ParentLink, WaitsetFuture, WaitsetTake, WAITSET_CHILD_CAPACITY};
+use system::error::ErrorCode;
+use system::ipc::Message;
 use system::waitset::WaitEvent;
 
 pub(crate) const FUTURE_SLOTS: usize = 1024;
@@ -23,6 +25,14 @@ pub enum FutureOwner {
     Free,
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum FutureReport {
+    Nothing,
+    Message(Message),
+    Status(i32),
+    Failed(ErrorCode),
+}
+
 pub trait Future: Send + Sync {
     fn is_completed(&self) -> bool;
 
@@ -32,6 +42,10 @@ pub trait Future: Send + Sync {
     /// notification-driven futures (e.g. TimeFuture) where the
     /// TimerManager flips the flag.
     fn complete(&mut self) {}
+
+    fn report(&self) -> FutureReport {
+        FutureReport::Nothing
+    }
 
     fn as_any(&self) -> &dyn Any;
 
@@ -108,6 +122,10 @@ impl Future for TaskCompletionFuture {
 
     fn owner(&self) -> TaskHandle {
         self.owner
+    }
+
+    fn report(&self) -> FutureReport {
+        FutureReport::Status(self.status())
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -1419,6 +1437,22 @@ mod tests {
 
         assert!(!registry.by_owner.contains_key(&victim));
         assert_eq!(registry.discard_owned(victim, None), alloc::vec![]);
+    }
+
+    #[test]
+    fn task_completion_future_reports_its_stamped_status() {
+        setup();
+        let mut completion = TaskCompletionFuture::owned_by(TaskHandle::new(90, 0));
+        let status = system::exit::clean_status(9).unwrap();
+        completion.stamp(status);
+        assert_eq!(completion.report(), FutureReport::Status(status));
+    }
+
+    #[test]
+    fn time_future_and_a_waitset_report_nothing() {
+        setup();
+        assert_eq!(TimeFuture::owned_by(GHOST_OWNER).report(), FutureReport::Nothing);
+        assert_eq!(WaitsetFuture::owned_by(GHOST_OWNER).report(), FutureReport::Nothing);
     }
 }
 
