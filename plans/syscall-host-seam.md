@@ -1,6 +1,6 @@
 # Syscall host seam — decode, dispatch and result delivery without the kernel globals
 
-> **Status:** proposed. Written 2026-12-04 against `main@08ff6c7` (the task lifecycle extraction, PR #207, is merged).
+> **Status:** done on branch `plan-syscall-host-seam` (2026-12-04, PR #208); evidence log and review round in `plans/syscall-host-seam-impl.md`. Written 2026-12-04 against `main@08ff6c7` (the task lifecycle extraction, PR #207, is merged).
 > **Origin:** item 2 of the kernel coupling survey that followed PR #205 (`docs/architecture/design-review-checklist.md`). Item 1 is `plans/task-lifecycle-extraction.md`.
 > **Evidence base:** a read of `kernel/src/syscall.rs`, `kernel/src/future/mod.rs`, `kernel/src/ipc/message_future.rs`, `kernel/src/kernel.rs` and the two `arch/*/src/cpu.rs` call sites. Function and arm names are cited instead of line numbers, because `syscall.rs` changes often; re-verify every claim before editing. Nothing here was built or run by the author of this plan. Claims the author could not prove are marked **unverified** and routed to the milestone that must prove them.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md` and `docs/architecture/design-review-checklist.md` first.
