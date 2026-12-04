@@ -12,9 +12,9 @@ use crate::kprintln;
 #[cfg(not(test))]
 use crate::platform::portio::{PortIo, PortRange};
 
+use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::state::{ExecutionContext, ExecutionState};
 use crate::task::TaskState;
-use crate::task::TaskState::Terminated;
 use crate::task::{SharedTask, Task, TaskHandle, YieldReason};
 use crate::ports::driven::ForExpiringTimers;
 use crate::ports::driven::ForManagingTasks;
@@ -94,12 +94,6 @@ pub fn kernel() -> &'static mut Kernel {
     unsafe { &mut **KERNEL_PTR.borrow() }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) enum KillError {
-    TargetTerminated,
-    TargetRunning,
-}
-
 pub struct Kernel {
     cpu: &'static dyn Cpu,
     pub(crate) elf_arch: &'static dyn ElfArch,
@@ -107,6 +101,7 @@ pub struct Kernel {
     pub(crate) port_io: &'static dyn PortIo,
     #[cfg(not(test))]
     pub(crate) port_pool: &'static [PortRange],
+    lifecycle: TaskLifecycle,
     pub(crate) execution_state: ExecutionState,
 }
 
@@ -143,6 +138,7 @@ impl Kernel {
             port_io,
             #[cfg(not(test))]
             port_pool,
+            lifecycle: TaskLifecycle::production(),
             execution_state: ExecutionState {
                 scheduler: scheduler_task_handler,
                 current_task: None,
@@ -331,82 +327,19 @@ impl Kernel {
     pub(crate) fn terminate_with_status(&mut self, status: i32) -> ! {
         self.execution_state.preemption_enabled = false;
         if let Some(task_handle) = self.execution_state.current_task.take() {
-            let group = services().task_manager.borrow().get_group(task_handle);
-            let completion = services()
-                .task_manager
-                .borrow()
-                .get_completion_future(task_handle);
-            if let Some(completion_handle) = completion {
-                services().future_registry.borrow_mut().notify_with_status(completion_handle, status);
-            }
-            services()
-                .task_manager
-                .borrow_mut()
-                .set_state(task_handle, Terminated);
-            self.reap_task_resources(task_handle, completion);
-            crate::platform::portio::revoke(task_handle);
-            if let Some(group) = group {
-                if !services().task_manager.borrow().group_has_live_members(group) {
-                    services().future_registry.borrow_mut().reclaim_group(group);
-                    unsafe { services().memory_manager.release_group_allocations(group.value()) };
-                }
-            }
+            self.lifecycle.terminate(task_handle, status);
             self.execution_state.current_task = Some(task_handle);
         }
         self.execution_state.switch_to_scheduler();
         unreachable!()
     }
 
-    pub(crate) fn reap_task_resources(
-        &mut self,
-        task: TaskHandle,
-        spare_completion: Option<FutureHandle>,
-    ) {
-        services().future_registry.borrow_mut().discard_waiter(task);
-        services().ipc_manager.borrow_mut().close_connections_of(task);
-        let orphaned = services()
-            .future_registry
-            .borrow_mut()
-            .discard_owned(task, spare_completion);
-        if !orphaned.is_empty() {
-            services().ipc_manager.borrow_mut().discard_parked_futures(&orphaned);
-            services().timer_manager.borrow_mut().discard_futures(&orphaned);
-        }
-    }
-
     pub(crate) fn kill_task(&mut self, completion: FutureHandle) -> Result<(), KillError> {
-        let owner = services()
-            .future_registry
-            .borrow_mut()
-            .completion_owner(completion)
-            .ok_or(KillError::TargetTerminated)?;
-        if Some(owner) == self.execution_state.current_task {
-            return Err(KillError::TargetRunning);
-        }
-        match services().task_manager.borrow().get_state(owner) {
-            TaskState::Terminated => return Err(KillError::TargetTerminated),
-            TaskState::Running => return Err(KillError::TargetRunning),
-            _ => {}
-        }
         let prev = self.execution_state.preemption_enabled;
         self.execution_state.preemption_enabled = false;
-        services()
-            .future_registry
-            .borrow_mut()
-            .notify_with_status(completion, system::exit::interrupted_status());
-        services().task_manager.borrow_mut().set_state(owner, Terminated);
-        self.reap_task_resources(owner, Some(completion));
-        crate::platform::portio::revoke(owner);
-        let group = services().task_manager.borrow().get_group(owner);
-        if let Some(group) = group {
-            if !services().task_manager.borrow().group_has_live_members(group) {
-                services().future_registry.borrow_mut().reclaim_group(group);
-                unsafe { services().memory_manager.release_group_allocations(group.value()) };
-            }
-        }
-        services().scheduler.borrow_mut().handle_termination(owner);
+        let killed = self.lifecycle.kill(completion, self.execution_state.current_task);
         self.execution_state.preemption_enabled = prev;
-        Ok(())
+        killed
     }
 
     #[inline(always)]
@@ -436,7 +369,7 @@ impl Kernel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     struct StubCpu;
@@ -464,7 +397,7 @@ mod tests {
         fn apply_relocation(&self, _base: usize, _offset: usize, _info: u64, _addend: i64) {}
     }
 
-    fn add_created_task(name: &'static str) -> TaskHandle {
+    pub(crate) fn add_created_task(name: &'static str) -> TaskHandle {
         services().task_manager.borrow_mut().add_task(Task::new(name, 0x1000, 0)).unwrap()
     }
 
@@ -473,6 +406,7 @@ mod tests {
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
             cpu,
             elf_arch: Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
+            lifecycle: TaskLifecycle::production(),
             execution_state: ExecutionState {
                 scheduler,
                 current_task,
@@ -483,6 +417,10 @@ mod tests {
             },
         }));
         *KERNEL_PTR.borrow_mut() = kernel as *mut Kernel;
+    }
+
+    pub(crate) fn uninstall_stub_kernel() {
+        *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     fn yield_reason_of(handle: TaskHandle) -> Option<YieldReason> {
@@ -560,14 +498,14 @@ mod tests {
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
-    fn spawn_paired(name: &'static str) -> (TaskHandle, crate::handle::FutureHandle) {
+    pub(crate) fn spawn_paired(name: &'static str) -> (TaskHandle, crate::handle::FutureHandle) {
         let task = Task::new(name, 0x1000, 0);
         kernel()
             .schedule_with_task_handle(task, FutureOwner::Kernel)
             .expect("schedule a paired task")
     }
 
-    fn install_kill_stage() -> TaskHandle {
+    pub(crate) fn install_kill_stage() -> TaskHandle {
         crate::kernel_services::init();
         crate::scheduler::wire_scheduler_for_tests();
         let scheduler = add_created_task("[T] kill-scheduler");
@@ -576,7 +514,7 @@ mod tests {
         killer
     }
 
-    fn completion_status(handle: crate::handle::FutureHandle) -> i32 {
+    pub(crate) fn completion_status(handle: crate::handle::FutureHandle) -> i32 {
         let consumed = services()
             .future_registry
             .borrow_mut()
@@ -983,63 +921,6 @@ mod tests {
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
-    #[test]
-    fn the_reap_clears_connections_futures_and_timer_entries_alike() {
-        install_kill_stage();
-        services()
-            .ipc_manager
-            .borrow_mut()
-            .bind_service("REAP-BODY")
-            .expect("bind the reap-body service");
-        let (victim, completion) = spawn_paired("[T] reap-body");
-        let connection = services()
-            .ipc_manager
-            .borrow_mut()
-            .connect("REAP-BODY", victim)
-            .expect("victim connects");
-        let parked = services()
-            .ipc_manager
-            .borrow_mut()
-            .receive_message_async(connection, FutureOwner::Kernel, victim)
-            .unwrap();
-        let sleeper = services()
-            .future_registry
-            .borrow_mut()
-            .register(Box::new(TimeFuture::owned_by(victim)), FutureOwner::Kernel)
-            .expect("register the victim's sleep future");
-        services()
-            .timer_manager
-            .borrow_mut()
-            .add_sleep(0, 10_000, sleeper);
-        let server = add_created_task("[T] reap-body-server");
-
-        services()
-            .task_manager
-            .borrow_mut()
-            .set_state(victim, crate::task::TaskState::Terminated);
-        kernel().reap_task_resources(victim, Some(completion));
-
-        assert_eq!(services().future_registry.borrow_mut().get(parked), None);
-        assert_eq!(services().future_registry.borrow_mut().get(sleeper), None);
-        assert_eq!(completion_status(completion), system::exit::clean_status(0).unwrap());
-        assert_eq!(
-            services().ipc_manager.borrow_mut().send_message(
-                server,
-                &system::ipc::Message::new(
-                    connection.pack() as u32,
-                    &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]
-                )
-            ),
-            Err(crate::ipc::errors::IpcSendError::ConnectionNotFound)
-        );
-        assert!(!services()
-            .timer_manager
-            .borrow_mut()
-            .pop_expired(20_000)
-            .is_some_and(|expired| expired.contains(&sleeper)));
-        *KERNEL_PTR.borrow_mut() = null_mut();
-    }
-
     fn exhaust_future_registry() -> Vec<FutureHandle> {
         let mut fillers = Vec::new();
         while let Some(handle) = services()
@@ -1121,6 +1002,57 @@ mod tests {
         let report = report.into_any().downcast::<TaskCompletionFuture>().unwrap();
         assert!(report.is_completed());
         assert_eq!(report.status(), system::exit::clean_status(5).unwrap());
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn terminate_wakes_a_parked_waiter_with_the_status_and_spares_the_completion() {
+        install_kill_stage();
+        let (victim, completion) = spawn_paired("[T] exit-waited");
+        let watcher = add_created_task("[T] exit-watcher");
+        services().future_registry.borrow_mut().register_waiter(completion, watcher);
+        let sleeper = services()
+            .future_registry
+            .borrow_mut()
+            .register(Box::new(TimeFuture::owned_by(victim)), FutureOwner::Kernel)
+            .expect("register the victim's sleep future");
+        kernel().execution_state.current_task = Some(victim);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            kernel().terminate_with_status(system::exit::clean_status(7).unwrap())
+        }));
+        assert!(outcome.is_err());
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(watcher),
+            crate::task::TaskState::Ready
+        );
+        assert_eq!(completion_status(completion), system::exit::clean_status(7).unwrap());
+        assert_eq!(services().future_registry.borrow_mut().get(sleeper), None);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn terminate_surrenders_the_dying_tasks_port_grants() {
+        install_kill_stage();
+        let pool: &'static [crate::platform::portio::PortRange] =
+            Box::leak(Box::new([crate::platform::portio::PortRange::new(0x630, 0x63F)]));
+        let (victim, _completion) = spawn_paired("[T] exit-ports");
+        crate::platform::portio::authorize_acquire(victim, 0x630, 0x63F, pool)
+            .expect("victim acquires the range");
+        kernel().execution_state.current_task = Some(victim);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            kernel().terminate_with_status(system::exit::clean_status(0).unwrap())
+        }));
+        assert!(outcome.is_err());
+
+        let heir = add_created_task("[T] exit-port-heir");
+        assert_eq!(
+            crate::platform::portio::authorize_acquire(heir, 0x630, 0x63F, pool),
+            Ok(())
+        );
+        crate::platform::portio::authorize_release(heir, 0x630, 0x63F).ok();
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 }

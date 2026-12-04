@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use crate::future::{Future, FutureOwner};
 use crate::handle::FutureHandle;
 use system::ipc::Message;
-use crate::task::{TaskHandle, TaskState, YieldReason};
+use crate::task::{GroupId, TaskHandle, TaskState, YieldReason};
 
 pub(crate) trait ForWakingTasks: Send + Sync {
     fn wake_tasks(&self, handles: Vec<TaskHandle>);
@@ -45,4 +45,33 @@ pub trait ForManagingTasks: Send + Sync {
     fn get_state(&self, handle: TaskHandle) -> TaskState;
     fn set_state(&self, handle: TaskHandle, state: TaskState);
     fn remove_task(&self, handle: TaskHandle);
+}
+
+pub(crate) trait ForReadingTaskRecords: Send + Sync {
+    fn state(&self, task: TaskHandle) -> TaskState;
+    fn group(&self, task: TaskHandle) -> Option<GroupId>;
+    fn completion_future(&self, task: TaskHandle) -> Option<FutureHandle>;
+    fn group_has_live_members(&self, group: GroupId) -> bool;
+    fn mark_terminated(&self, task: TaskHandle);
+}
+
+pub(crate) trait ForSettlingCompletions: Send + Sync {
+    fn owner_of(&self, completion: FutureHandle) -> Option<TaskHandle>;
+    fn settle(&self, completion: FutureHandle, status: i32);
+}
+
+pub(crate) trait ForDiscardingTaskResources: Send + Sync {
+    fn discard(&self, task: TaskHandle, spare_completion: Option<FutureHandle>);
+}
+
+pub(crate) trait ForRevokingPortGrants: Send + Sync {
+    fn revoke(&self, task: TaskHandle);
+}
+
+pub(crate) trait ForReleasingGroupResources: Send + Sync {
+    fn release(&self, group: GroupId);
+}
+
+pub(crate) trait ForRetiringTasks: Send + Sync {
+    fn retire(&self, task: TaskHandle);
 }
