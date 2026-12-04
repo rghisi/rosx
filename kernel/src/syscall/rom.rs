@@ -22,7 +22,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, _arg2: usize, _arg3: usiz
     match request {
         SyscallNum::RomMap => Decoded::Request(Request::Map { out_ptr: UserAddr(arg1) }),
         SyscallNum::RomRelease => Decoded::Request(Request::Release),
-        _ => unreachable!("domain() routes every other number elsewhere"),
+        _ => unreachable!(),
     }
 }
 

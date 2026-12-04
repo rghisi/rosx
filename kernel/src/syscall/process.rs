@@ -75,7 +75,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(completion) => Decoded::Request(Request::Kill { completion }),
             None => Decoded::Reply(ErrorCode::TaskKillTargetTerminated.to_reg()),
         },
-        _ => unreachable!("domain() routes every other number elsewhere"),
+        _ => unreachable!(),
     }
 }
 

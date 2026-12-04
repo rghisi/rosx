@@ -137,6 +137,21 @@ One commit per comment per the design-review checklist. Decisions taken inside f
 ## Second review round (comments on `af60386`, 2026-12-04)
 
 - Comments baseline (review 4805326884): the `FakeUserMemory` struct and `alloc` carried doc comments on safe items, which the comment rule forbids and the baseline raise merely papered over. Both comments deleted; `check-style --update-baseline` (no raise) dropped `comments kernel/src/syscall/user_memory.rs 4` from the baseline; the decision record `gate-baseline-comments-raised-2026-12-04.md` is deleted with it. The arena/record explanation lives here and in the PR description instead.
+- Real layout in the fake (review 4805326895): the three hand-written encoders (`write_message`, `write_wait_event`, `write_rom_ref`) are deleted — each now `poke`s the value into the arena with the fake's `ptr::write` and records the arena bytes after the write, so the log is the type's memory image whatever its layout. A new test pins every recorded byte string against `core::slice::from_raw_parts` of the written value; that is one test-only `unsafe` block, kernel 384→385, record `docs/decisions/gate-baseline-unsafe-raised-2026-12-04-3.md`.
+- Size audit (review 4805326900), x86_32 and x86_64 release kernels, each commit rebuilt with `cargo build --release -p <kernel> --target <spec>` (ELFs and build logs kept):
+
+  | Commit | x86_32 | Δ | x86_64 | Δ |
+  |---|---|---|---|---|
+  | `325cf5f` (pre-refactor base) | 268,796 | — | — | — |
+  | `276e85a` (= `d9fb41e^`, end of M-stage) | 281,636 | — | 1,380,816 | — |
+  | `d9fb41e` (shared `Decoded` + `unreachable!("…")` messages) | 286,792 | **+5,156** | 1,383,552 | **+2,736** |
+  | `ad9b769` (`domain()`) | 286,940 | +148 | 1,383,664 | +112 |
+  | `bdfa463` (typed fields) | 286,852 | −88 | 1,383,648 | −16 |
+  | `d93060b` (borrowed envelope) | 286,940 | +88 | 1,383,584 | −64 |
+  | `2079b7f` (fake, test-only) | 286,940 | 0 | (no production change) | 0 |
+  | head with bare `unreachable!()` | 282,844 | −4,096 | 1,383,464 | −120 |
+
+  The biggest riser is `d9fb41e`, named by the audit. Cause, measured on the saved ELFs: the six `unreachable!("domain() routes every other number elsewhere")` arms embedded per-site panic-format code and merged `.rodata` copies of the string (`strings` found three copies of the 85-byte message; `276e85a` → `d9fb41e` sections: `.text` +288, `.rodata` +760, `.data` +64 on x86_32). The file-size jump exceeded the content jump because the kernel ELF aligns file offsets to 0x1000 — 1.1 KB of content crossed a page boundary and cost 5 KB of file. Per the review, the messages became bare `unreachable!()`: x86_32 dropped one full page (286,940 → 282,844) and the review round's remaining real cost over `276e85a` is `.text` +176 / `.rodata` +208 / `.data` +32 = 416 B; x86_64 keeps the merged string in one copy only, so its 2,736 B rise was mostly the `Decoded`/decode codegen reshuffle and the bare form recovers 120 B file / 200 B content, leaving `.text` +416 / `.rodata` +1,016 / `.data` +96 = 1,528 B real — the per-panic-site `Location` metadata and the decode-per-domain shape the review itself asked for. Final sizes recorded above and in the PR description.
 
 ## Friction log
 

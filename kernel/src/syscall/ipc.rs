@@ -89,7 +89,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(token) => Decoded::Request(Request::ReleaseData { token }),
             None => Decoded::Reply(ErrorCode::IpcDataNotFound.to_reg()),
         },
-        _ => unreachable!("domain() routes every other number elsewhere"),
+        _ => unreachable!(),
     }
 }
 

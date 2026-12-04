@@ -29,7 +29,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Ok(layout) => Decoded::Request(Request::Dealloc { ptr: arg1, layout }),
             Err(_) => Decoded::Reply(0),
         },
-        _ => unreachable!("domain() routes every other number elsewhere"),
+        _ => unreachable!(),
     }
 }
 

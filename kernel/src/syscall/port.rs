@@ -74,7 +74,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
         SyscallNum::PortRelease => Decoded::Request(Request::Release { raw_base: arg1, raw_end: arg2 }),
         SyscallNum::IrqSubscribe => Decoded::Request(Request::Subscribe { raw_irq: arg1 }),
         SyscallNum::IrqClear => Decoded::Request(Request::Clear { raw_irq: arg1 }),
-        _ => unreachable!("domain() routes every other number elsewhere"),
+        _ => unreachable!(),
     }
 }
 

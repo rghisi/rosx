@@ -91,7 +91,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(set) => Decoded::Request(Request::DropWaitset { set }),
             None => Decoded::Reply(0),
         },
-        _ => unreachable!("domain() routes every other number elsewhere"),
+        _ => unreachable!(),
     }
 }
 
