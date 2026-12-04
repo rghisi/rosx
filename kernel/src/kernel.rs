@@ -1123,6 +1123,57 @@ mod tests {
         assert_eq!(report.status(), system::exit::clean_status(5).unwrap());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
+
+    #[test]
+    fn terminate_wakes_a_parked_waiter_with_the_status_and_spares_the_completion() {
+        install_kill_stage();
+        let (victim, completion) = spawn_paired("[T] exit-waited");
+        let watcher = add_created_task("[T] exit-watcher");
+        services().future_registry.borrow_mut().register_waiter(completion, watcher);
+        let sleeper = services()
+            .future_registry
+            .borrow_mut()
+            .register(Box::new(TimeFuture::owned_by(victim)), FutureOwner::Kernel)
+            .expect("register the victim's sleep future");
+        kernel().execution_state.current_task = Some(victim);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            kernel().terminate_with_status(system::exit::clean_status(7).unwrap())
+        }));
+        assert!(outcome.is_err());
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(watcher),
+            crate::task::TaskState::Ready
+        );
+        assert_eq!(completion_status(completion), system::exit::clean_status(7).unwrap());
+        assert_eq!(services().future_registry.borrow_mut().get(sleeper), None);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn terminate_surrenders_the_dying_tasks_port_grants() {
+        install_kill_stage();
+        let pool: &'static [crate::platform::portio::PortRange] =
+            Box::leak(Box::new([crate::platform::portio::PortRange::new(0x630, 0x63F)]));
+        let (victim, _completion) = spawn_paired("[T] exit-ports");
+        crate::platform::portio::authorize_acquire(victim, 0x630, 0x63F, pool)
+            .expect("victim acquires the range");
+        kernel().execution_state.current_task = Some(victim);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            kernel().terminate_with_status(system::exit::clean_status(0).unwrap())
+        }));
+        assert!(outcome.is_err());
+
+        let heir = add_created_task("[T] exit-port-heir");
+        assert_eq!(
+            crate::platform::portio::authorize_acquire(heir, 0x630, 0x63F, pool),
+            Ok(())
+        );
+        crate::platform::portio::authorize_release(heir, 0x630, 0x63F).ok();
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
 }
 
 #[cfg(not(test))]
