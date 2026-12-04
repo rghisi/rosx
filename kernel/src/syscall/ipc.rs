@@ -113,13 +113,10 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
                 Err(error) => error.to_reg(),
             }
         }
-        Request::SendMessage { envelope_ptr } => {
-            let envelope = user.read_message(envelope_ptr);
-            match host.send_message(&envelope) {
-                Ok(()) => 0,
-                Err(error) => error.to_reg(),
-            }
-        }
+        Request::SendMessage { envelope_ptr } => match host.send_message(user.read_message(envelope_ptr)) {
+            Ok(()) => 0,
+            Err(error) => error.to_reg(),
+        },
         Request::Receive { connection } => match host.receive(connection) {
             Some(handle) => handle.pack(),
             None => ErrorCode::FutureCapacityExhausted.to_reg(),
@@ -309,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn send_message_copies_the_envelope_before_the_manager_call() {
+    fn send_message_borrows_the_envelope_for_the_manager_call() {
         let message = Message::new(7, &[0x5A; MESSAGE_PAYLOAD_BYTES]);
         let arena = &mut [0u8; 256];
         let base = arena.as_mut_ptr() as usize;

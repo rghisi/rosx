@@ -12,7 +12,7 @@ pub(crate) trait UserMemory {
 
     fn read_bytes(&self, at: UserAddr, len: usize) -> &[u8];
 
-    fn read_message(&self, at: UserAddr) -> Message;
+    fn read_message(&self, at: UserAddr) -> &Message;
 
     fn write_message(&self, at: UserAddr, message: Message);
 
@@ -47,6 +47,13 @@ impl KernelUserMemory {
     /// See docs/rationale/user-memory-access.md.
     fn poke<T>(&self, at: UserAddr, value: T) {
         unsafe { core::ptr::write(at.0 as *mut T, value) }
+    }
+
+    /// Views the `T` at a user address as a borrow, so no bytes are copied on
+    /// the way to a manager call; the parked-task trust of `bytes` applies.
+    /// See docs/rationale/user-memory-access.md.
+    fn borrowed<T>(&self, at: UserAddr) -> &T {
+        unsafe { &*(at.0 as *const T) }
     }
 
     /// Views `len` user bytes as a slice. One borrow at a time; the bytes are
@@ -88,8 +95,8 @@ impl UserMemory for KernelUserMemory {
         self.bytes(at, len)
     }
 
-    fn read_message(&self, at: UserAddr) -> Message {
-        self.peek::<Message>(at)
+    fn read_message(&self, at: UserAddr) -> &Message {
+        self.borrowed(at)
     }
 
     fn write_message(&self, at: UserAddr, message: Message) {
@@ -163,7 +170,7 @@ pub(crate) mod tests {
             KernelUserMemory.read_bytes(at, len)
         }
 
-        fn read_message(&self, at: UserAddr) -> Message {
+        fn read_message(&self, at: UserAddr) -> &Message {
             KernelUserMemory.read_message(at)
         }
 
@@ -222,7 +229,7 @@ pub(crate) mod tests {
 
         let message = Message::new(3, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         fake.write_message(UserAddr(base), message);
-        assert_eq!(fake.read_message(UserAddr(base)), message);
+        assert_eq!(*fake.read_message(UserAddr(base)), message);
     }
 
     #[test]

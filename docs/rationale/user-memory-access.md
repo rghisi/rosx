@@ -17,6 +17,8 @@ access into `kernel/src/syscall/user_memory.rs`.
 - A handler borrows from `UserMemory` at most once at a time and drops the borrow before
   the next borrow or the manager call that consumes it. `write_bytes_mut` hands out
   `&mut [u8]` from `&self`; overlapping borrows would be an aliasing violation.
+  `read_message` hands out `&Message` for exactly one manager call — the same borrow
+  discipline as a slice, and no copy of the envelope on the send path.
 - `take_boxed` reads the value out of usrlib's `kernel_box` cell and frees the cell with
   `dealloc_owned`; the freed cell is the box, not the bytes it points at.
 
