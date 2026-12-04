@@ -53,7 +53,24 @@ Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m3-check.log 2>&1; echo 
 
 ### V — merge evidence
 
-(`cargo xtask verify` command, exit code, log path, stage list, per-arch suite results)
+Quiet-host gate per `AGENTS.md`: before launching, `cat /proc/loadavg` read `0.38 0.24 0.20` against `nproc`=4 and `pgrep -x 'qemu-system-x86'` matched 0 processes; no other suite was live during the run.
+
+Command: `cargo xtask verify > /tmp/opencode/task-lifecycle/verify.log 2>&1; echo $?` → `verify-exit=0`. The log is complete (5,641 lines, ends with the verdict line, no truncation): `==> verify: gate, build, integration on every arch, and boot-test all green`.
+
+Stage list read from the log: check-style, check-arch ("dependency arrows and 486 feature floor hold"), check-isa ("kernel and 43 user ELFs are 486-clean"), build x86_64, integration x86_64, build x86_32, integration x86_32, boot-test ("26 checkpoints, 0 failures, 0 skipped").
+
+Suites per arch: 39 integration suite binaries ran under `integration x86_64` and 39 under `integration x86_32`; `test result: FAILED` appears 0 times in the log. Death-path suites on both arches (each 1 passed, 0 failed — once in each arch section):
+
+| Suite | x86_64 | x86_32 |
+|---|---|---|
+| `boot_and_exit_status` (terminate, status stamping) | ok 7.04s | ok 7.12s |
+| `ctrl_c` (kill of foreground, background spared) | ok 5.54s | ok 5.55s |
+| `shell_single_shots` (the `leaky` group-reclaim witness) | ok 3.60s | ok 3.63s |
+| `ps_listing` (group accounting after deaths) | ok 2.54s | ok 2.59s |
+
+The plan's `kill_resource_sweep` and `future_ownership` suite names have no files; their coverage is carried by the suites above (noted in "Where reality differed").
+
+`[IRQGUARD]`: the string appears 0 times in the verify log — the interrupt-discipline invariant held, so no stop condition fired. The boot-test line `PASS real-kernel-boot64 — timed out` is the designed pass form: `xtask/src/boot_test.rs` declares `expected: ExitVerdict::TimedOut` for `real-kernel-boot32/64` (the kernel boots to the prompt and stays), gated on the boot console lines and the absence of `!!! PANIC !!!`.
 
 ## Friction log
 
