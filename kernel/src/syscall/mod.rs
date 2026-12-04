@@ -1,34 +1,26 @@
+pub(crate) mod user_memory;
+
 use core::alloc::Layout;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::platform::output::print;
+use self::user_memory::{KernelUserMemory, UserAddr, UserMemory};
 use system::syscall_numbers::SyscallNum;
 use system::error::ErrorCode;
-use system::ipc::Message;
 use crate::handle::{FutureHandle, IpcConnectionHandle, IpcBindingHandle, IpcDataHandle};
 use crate::future::FutureReport;
 use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::FutureOwner;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::task::{first_argument, new_entrypoint_task, validate_arguments_blob};
-use system::waitset::WaitEvent;
-
-/// usrlib's `kernel_box` cells are `Alloc`-syscall blocks: owner-tagged
-/// Tier 0 memory. Read the value and free the cell through `dealloc_owned`;
-/// dropping it as a `Box` would route a small layout to Tier 1, which never
-/// handed the block out. See docs/rationale/kernel-slab-heap.md.
-unsafe fn take_kernel_box<T>(addr: usize) -> T {
-    let value = unsafe { (addr as *const T).read() };
-    unsafe { services().memory_manager.dealloc_owned(addr as *mut u8, Layout::new::<T>()) };
-    value
-}
 
 pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
+    let user = KernelUserMemory;
     match SyscallNum::try_from(num) {
         Ok(SyscallNum::Print) => {
-            let s = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(arg1 as *const u8, arg2)) };
+            let s = user.read_str(UserAddr(arg1), arg2);
             print(format_args!("{}", s));
             0
         }
@@ -72,9 +64,9 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 return ErrorCode::FutureAlreadyConsumed.to_reg();
             };
             match future.report() {
-                FutureReport::Message(message) if out_ptr != 0 => { unsafe { core::ptr::write(out_ptr as *mut Message, message) }; 0 }
+                FutureReport::Message(message) if out_ptr != 0 => { user.write_message(UserAddr(out_ptr), message); 0 }
                 FutureReport::Message(_) => 0,
-                FutureReport::Status(status) if out_ptr != 0 => { unsafe { core::ptr::write(out_ptr as *mut i32, status) }; 0 }
+                FutureReport::Status(status) if out_ptr != 0 => { user.write_i32(UserAddr(out_ptr), status); 0 }
                 FutureReport::Status(_) => 0,
                 FutureReport::Failed(code) => code.to_reg(),
                 FutureReport::Nothing => 0,
@@ -103,10 +95,10 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
         }
         Ok(SyscallNum::LoadElf) => {
             if arg1 == 0 { return u64::MAX as usize; }
-            let elf_bytes: &[u8] = unsafe { take_kernel_box(arg1) };
+            let elf_bytes: &[u8] = user.take_boxed(UserAddr(arg1));
             if arg3 > system::args::MAX_ARGUMENT_BYTES { return ErrorCode::ElfArgumentLimitExceeded.to_reg(); }
             if arg2 == 0 || arg3 == 0 { return ErrorCode::ElfArgumentBlobMalformed.to_reg(); }
-            let blob = unsafe { core::slice::from_raw_parts(arg2 as *const u8, arg3) };
+            let blob = user.read_bytes(UserAddr(arg2), arg3);
             if let Err(code) = validate_arguments_blob(blob) { return code.to_reg(); }
             let Some(name) = first_argument(blob) else {
                 return ErrorCode::ElfArgumentBlobMalformed.to_reg();
@@ -120,7 +112,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             }
         }
         Ok(SyscallNum::IpcConnect) => {
-            let service: &str = unsafe { take_kernel_box(arg1) };
+            let service: &str = user.take_boxed(UserAddr(arg1));
             match services().ipc_manager.borrow_mut().connect(service, kernel().execution_state.current_task()) {
                 Ok(handle) => handle.pack(),
                 Err(e) => ErrorCode::from(e).to_reg(),
@@ -133,15 +125,15 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             0usize
         }
         Ok(SyscallNum::IpcBind) => {
-            let service: &str = unsafe { take_kernel_box(arg1) };
+            let service: &str = user.take_boxed(UserAddr(arg1));
             match services().ipc_manager.borrow_mut().bind_service(service) {
                 Ok(handle) => handle.pack(),
                 Err(e) => ErrorCode::from(e).to_reg(),
             }
         }
         Ok(SyscallNum::IpcSendMessage) => {
-            let envelope = unsafe { &*(arg1 as *const Message) };
-            match services().ipc_manager.borrow_mut().send_message(kernel().execution_state.current_task(), envelope) {
+            let envelope = user.read_message(UserAddr(arg1));
+            match services().ipc_manager.borrow_mut().send_message(kernel().execution_state.current_task(), &envelope) {
                 Ok(()) => 0,
                 Err(e) => ErrorCode::from(e).to_reg(),
             }
@@ -178,7 +170,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             let Some(connection) = IpcConnectionHandle::from_packed(arg1) else {
                 return ErrorCode::IpcSendConnectionNotFound.to_reg();
             };
-            let payload = unsafe { core::slice::from_raw_parts(arg2 as *const u8, arg3) };
+            let payload = user.read_bytes(UserAddr(arg2), arg3);
             match services().ipc_manager.borrow_mut().write_data(kernel().execution_state.current_task(), connection, payload) {
                 Ok(handle) => handle.pack(),
                 Err(e) => ErrorCode::from(e).to_reg(),
@@ -188,7 +180,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             let Some(token) = IpcDataHandle::from_packed(arg1) else {
                 return ErrorCode::IpcDataNotFound.to_reg();
             };
-            let dst = unsafe { core::slice::from_raw_parts_mut(arg2 as *mut u8, arg3) };
+            let dst = user.write_bytes_mut(UserAddr(arg2), arg3);
             match services().ipc_manager.borrow_mut().read_data(kernel().execution_state.current_task(), token, dst) {
                 Ok(bytes_copied) => bytes_copied,
                 Err(e) => ErrorCode::from(e).to_reg(),
@@ -206,7 +198,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
         Ok(SyscallNum::RomMap) => match current_group_owner() {
             FutureOwner::Group(group) => match crate::rom::map(group) {
                 Ok(view) => {
-                    unsafe { (arg1 as *mut system::rom::RomRef).write(view) };
+                    user.write_rom_ref(UserAddr(arg1), view);
                     0
                 }
                 Err(error) => error.to_reg(),
@@ -253,7 +245,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             match kernel().wait_waitset(set) {
                 Ok(event) => {
                     if out_ptr != 0 {
-                        unsafe { core::ptr::write(out_ptr as *mut WaitEvent, event) };
+                        user.write_wait_event(UserAddr(out_ptr), event);
                     }
                     0
                 }
@@ -274,7 +266,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 Ok(_) if arg3 == 0 => ErrorCode::PortRequestInvalid.to_reg(),
                 Ok((port, width)) => {
                     let value = kernel().port_io.read(port, width);
-                    unsafe { core::ptr::write(arg3 as *mut u32, value) };
+                    user.write_u32(UserAddr(arg3), value);
                     0
                 }
             }
@@ -296,7 +288,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             match crate::platform::portio::authorize_block(task, arg1, arg3) {
                 Err(code) => code.to_reg(),
                 Ok((port, count)) => {
-                    let destination = unsafe { core::slice::from_raw_parts_mut(arg2 as *mut u16, count) };
+                    let destination = user.write_words_mut(UserAddr(arg2), count);
                     kernel().port_io.read_words(port, destination);
                     0
                 }
@@ -308,7 +300,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             match crate::platform::portio::authorize_block(task, arg1, arg3) {
                 Err(code) => code.to_reg(),
                 Ok((port, count)) => {
-                    let source = unsafe { core::slice::from_raw_parts(arg2 as *const u16, count) };
+                    let source = user.read_words(UserAddr(arg2), count);
                     kernel().port_io.write_words(port, source);
                     0
                 }
