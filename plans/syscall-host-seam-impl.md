@@ -85,6 +85,15 @@ Tests (+7 fake, +2 characterisation): every call decodes; authorization answers 
 - `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 619 passed; 0 failed` (+9).
 - `cargo xtask check > /tmp/opencode/m34-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`. `grep 'cfg(test)' kernel/src/syscall/` is empty; `unsafe kernel 379` unchanged.
 
+#### M3.5 — ipc
+
+`syscall/ipc.rs`: `IpcHost` (connect, disconnect, bind, send_message, receive, accept, write_data, read_data, release_data — the caller task and `current_group_owner()` resolve inside `KernelIpcHost`), `decode` doing every `from_packed` gate with its exact error (`Disconnect` absent is silently 0; `Receive`/`Accept` → `Unknown`; `WriteData` → `IpcSendConnectionNotFound`; `ReadData`/`ReleaseData` → `IpcDataNotFound`), and `handle` keeping the traps: `Connect`/`Bind` `take_boxed` the name cell **before** the manager answers, `Send` reads the envelope first, `Read` borrows the user destination before the manager fills it. `KernelIpcHost` converts every manager error with the same `ErrorCode::from`.
+
+Tests (+8): all six handle-error replies; valid-handle decodes incl. raw name/envelope cells; connect/bind prove the box is taken (counter) and the name reaches the manager; send copies the envelope by value then maps 0-or-error; receive/accept pack-or-capacity; write forwards the exact payload bytes; read answers the byte count written into a real destination; disconnect/release answer zero through the host.
+
+- `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 627 passed; 0 failed` (+8).
+- `cargo xtask check > /tmp/opencode/m35-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
+
 ### M4 — documentation
 
 ### V — merge evidence
@@ -105,3 +114,4 @@ M3.1 | one routing edit matched too little context and duplicated a match arm; s
 M3.2 | compile failed on `unsafe { alloc_with_owner(..) } as usize` — a cast directly on an unsafe block needs parentheses, which the original arm had and transcription dropped | TASK | 1 round
 M3.2 | had to read `xtask/src/check_style.rs` to confirm the doc-comment rule (an `unsafe` item needs no comment; a comment on one must link a rationale page) before writing `KernelMemoryHost`, and re-read the plan's DoD sentence to confirm the host-struct exception covers those allocator `unsafe` blocks | MISSING-FACT | 1 read
 M3.3 | test build failed: `use std::format;` copied from the futures test module but `format!` never used — rom fake records literal strings | TASK | 1 round
+M3.5 | first fake-host draft funnelled every result through one `Vec<usize>` and mis-typed `bind`/`write_data`; replaced with per-type result queues before compiling | TASK | 1 round

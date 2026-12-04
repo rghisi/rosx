@@ -1,18 +1,20 @@
 use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::{Future, FutureOwner};
-use crate::handle::FutureHandle;
+use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::platform::portio::PortWidth;
 use crate::task::GroupId;
 use super::futures::FuturesHost;
+use super::ipc::IpcHost;
 use super::memory::MemoryHost;
 use super::port::PortHost;
 use super::rom::RomHost;
 use alloc::boxed::Box;
 use core::alloc::Layout;
 use system::error::ErrorCode;
+use system::ipc::Message;
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
 
@@ -112,7 +114,6 @@ impl RomHost for KernelRomHost {
 }
 
 pub(crate) struct KernelPortHost;
-
 impl PortHost for KernelPortHost {
     fn authorize_single(&self, raw_port: usize, raw_width: usize) -> Result<(u16, PortWidth), ErrorCode> {
         let task = kernel().execution_state.current_task();
@@ -149,5 +150,63 @@ impl PortHost for KernelPortHost {
 
     fn write_words(&self, port: u16, source: &[u16]) {
         kernel().port_io.write_words(port, source);
+    }
+}
+
+pub(crate) struct KernelIpcHost;
+
+impl IpcHost for KernelIpcHost {
+    fn connect(&self, service: &str) -> Result<IpcConnectionHandle, ErrorCode> {
+        services().ipc_manager.borrow_mut().connect(service, kernel().execution_state.current_task()).map_err(ErrorCode::from)
+    }
+
+    fn disconnect(&self, connection: IpcConnectionHandle) {
+        services().ipc_manager.borrow_mut().disconnect(connection);
+    }
+
+    fn bind(&self, service: &str) -> Result<IpcBindingHandle, ErrorCode> {
+        services().ipc_manager.borrow_mut().bind_service(service).map_err(ErrorCode::from)
+    }
+
+    fn send_message(&self, envelope: &Message) -> Result<(), ErrorCode> {
+        services().ipc_manager.borrow_mut().send_message(kernel().execution_state.current_task(), envelope).map_err(ErrorCode::from)
+    }
+
+    fn receive(&self, connection: IpcConnectionHandle) -> Option<FutureHandle> {
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .receive_message_async(connection, current_group_owner(), kernel().execution_state.current_task())
+    }
+
+    fn accept(&self, binding: IpcBindingHandle) -> Option<FutureHandle> {
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .accept_message_async(binding, current_group_owner(), kernel().execution_state.current_task())
+    }
+
+    fn write_data(&self, connection: IpcConnectionHandle, payload: &[u8]) -> Result<IpcDataHandle, ErrorCode> {
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .write_data(kernel().execution_state.current_task(), connection, payload)
+            .map_err(ErrorCode::from)
+    }
+
+    fn read_data(&self, token: IpcDataHandle, destination: &mut [u8]) -> Result<usize, ErrorCode> {
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .read_data(kernel().execution_state.current_task(), token, destination)
+            .map_err(ErrorCode::from)
+    }
+
+    fn release_data(&self, token: IpcDataHandle) -> Result<(), ErrorCode> {
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .release_data(kernel().execution_state.current_task(), token)
+            .map_err(ErrorCode::from)
     }
 }

@@ -1,0 +1,388 @@
+use super::user_memory::{UserAddr, UserMemory};
+use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
+use system::error::ErrorCode;
+use system::ipc::Message;
+use system::syscall_numbers::SyscallNum;
+
+pub(crate) trait IpcHost {
+    fn connect(&self, service: &str) -> Result<IpcConnectionHandle, ErrorCode>;
+
+    fn disconnect(&self, connection: IpcConnectionHandle);
+
+    fn bind(&self, service: &str) -> Result<IpcBindingHandle, ErrorCode>;
+
+    fn send_message(&self, envelope: &Message) -> Result<(), ErrorCode>;
+
+    fn receive(&self, connection: IpcConnectionHandle) -> Option<FutureHandle>;
+
+    fn accept(&self, binding: IpcBindingHandle) -> Option<FutureHandle>;
+
+    fn write_data(&self, connection: IpcConnectionHandle, payload: &[u8]) -> Result<IpcDataHandle, ErrorCode>;
+
+    fn read_data(&self, token: IpcDataHandle, destination: &mut [u8]) -> Result<usize, ErrorCode>;
+
+    fn release_data(&self, token: IpcDataHandle) -> Result<(), ErrorCode>;
+}
+
+pub(crate) enum Request {
+    Connect {
+        name_ptr: usize,
+    },
+    Disconnect {
+        connection: IpcConnectionHandle,
+    },
+    Bind {
+        name_ptr: usize,
+    },
+    SendMessage {
+        envelope_ptr: usize,
+    },
+    Receive {
+        connection: IpcConnectionHandle,
+    },
+    Accept {
+        binding: IpcBindingHandle,
+    },
+    WriteData {
+        connection: IpcConnectionHandle,
+        src_ptr: usize,
+        len: usize,
+    },
+    ReadData {
+        token: IpcDataHandle,
+        dst_ptr: usize,
+        len: usize,
+    },
+    ReleaseData {
+        token: IpcDataHandle,
+    },
+}
+
+pub(crate) enum Decoded {
+    Request(Request),
+    Reply(usize),
+}
+
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded {
+    match request {
+        SyscallNum::IpcConnect => Decoded::Request(Request::Connect { name_ptr: arg1 }),
+        SyscallNum::IpcDisconnect => match IpcConnectionHandle::from_packed(arg1) {
+            Some(connection) => Decoded::Request(Request::Disconnect { connection }),
+            None => Decoded::Reply(0),
+        },
+        SyscallNum::IpcBind => Decoded::Request(Request::Bind { name_ptr: arg1 }),
+        SyscallNum::IpcSendMessage => Decoded::Request(Request::SendMessage { envelope_ptr: arg1 }),
+        SyscallNum::IpcReceiveMessage => match IpcConnectionHandle::from_packed(arg1) {
+            Some(connection) => Decoded::Request(Request::Receive { connection }),
+            None => Decoded::Reply(ErrorCode::Unknown.to_reg()),
+        },
+        SyscallNum::IpcAcceptMessage => match IpcBindingHandle::from_packed(arg1) {
+            Some(binding) => Decoded::Request(Request::Accept { binding }),
+            None => Decoded::Reply(ErrorCode::Unknown.to_reg()),
+        },
+        SyscallNum::IpcDataWrite => match IpcConnectionHandle::from_packed(arg1) {
+            Some(connection) => Decoded::Request(Request::WriteData { connection, src_ptr: arg2, len: arg3 }),
+            None => Decoded::Reply(ErrorCode::IpcSendConnectionNotFound.to_reg()),
+        },
+        SyscallNum::IpcDataRead => match IpcDataHandle::from_packed(arg1) {
+            Some(token) => Decoded::Request(Request::ReadData { token, dst_ptr: arg2, len: arg3 }),
+            None => Decoded::Reply(ErrorCode::IpcDataNotFound.to_reg()),
+        },
+        SyscallNum::IpcDataRelease => match IpcDataHandle::from_packed(arg1) {
+            Some(token) => Decoded::Request(Request::ReleaseData { token }),
+            None => Decoded::Reply(ErrorCode::IpcDataNotFound.to_reg()),
+        },
+        _ => Decoded::Reply(0),
+    }
+}
+
+pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
+    match request {
+        Request::Connect { name_ptr } => {
+            let service: &str = user.take_boxed(UserAddr(name_ptr));
+            match host.connect(service) {
+                Ok(handle) => handle.pack(),
+                Err(error) => error.to_reg(),
+            }
+        }
+        Request::Disconnect { connection } => {
+            host.disconnect(connection);
+            0
+        }
+        Request::Bind { name_ptr } => {
+            let service: &str = user.take_boxed(UserAddr(name_ptr));
+            match host.bind(service) {
+                Ok(handle) => handle.pack(),
+                Err(error) => error.to_reg(),
+            }
+        }
+        Request::SendMessage { envelope_ptr } => {
+            let envelope = user.read_message(UserAddr(envelope_ptr));
+            match host.send_message(&envelope) {
+                Ok(()) => 0,
+                Err(error) => error.to_reg(),
+            }
+        }
+        Request::Receive { connection } => match host.receive(connection) {
+            Some(handle) => handle.pack(),
+            None => ErrorCode::FutureCapacityExhausted.to_reg(),
+        },
+        Request::Accept { binding } => match host.accept(binding) {
+            Some(handle) => handle.pack(),
+            None => ErrorCode::FutureCapacityExhausted.to_reg(),
+        },
+        Request::WriteData { connection, src_ptr, len } => {
+            let payload = user.read_bytes(UserAddr(src_ptr), len);
+            match host.write_data(connection, payload) {
+                Ok(handle) => handle.pack(),
+                Err(error) => error.to_reg(),
+            }
+        }
+        Request::ReadData { token, dst_ptr, len } => {
+            let destination = user.write_bytes_mut(UserAddr(dst_ptr), len);
+            match host.read_data(token, destination) {
+                Ok(bytes_copied) => bytes_copied,
+                Err(error) => error.to_reg(),
+            }
+        }
+        Request::ReleaseData { token } => match host.release_data(token) {
+            Ok(()) => 0,
+            Err(error) => error.to_reg(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syscall::user_memory::tests::FakeUserMemory;
+    use core::cell::RefCell;
+    use std::format;
+    use std::string::{String, ToString};
+    use std::vec::Vec;
+    use system::ipc::MESSAGE_PAYLOAD_BYTES;
+
+    struct FakeHost {
+        calls: RefCell<Vec<String>>,
+        envelopes: RefCell<Vec<Message>>,
+        payloads: RefCell<Vec<Vec<u8>>>,
+        connections: RefCell<Vec<Result<IpcConnectionHandle, ErrorCode>>>,
+        bindings: RefCell<Vec<Result<IpcBindingHandle, ErrorCode>>>,
+        tokens: RefCell<Vec<Result<IpcDataHandle, ErrorCode>>>,
+        statuses: RefCell<Vec<Result<(), ErrorCode>>>,
+        futures: RefCell<Vec<Option<FutureHandle>>>,
+        read_fills: RefCell<Vec<(Vec<u8>, usize)>>,
+    }
+
+    impl FakeHost {
+        fn new() -> Self {
+            Self {
+                calls: RefCell::new(Vec::new()),
+                envelopes: RefCell::new(Vec::new()),
+                payloads: RefCell::new(Vec::new()),
+                connections: RefCell::new(Vec::new()),
+                bindings: RefCell::new(Vec::new()),
+                tokens: RefCell::new(Vec::new()),
+                statuses: RefCell::new(Vec::new()),
+                futures: RefCell::new(Vec::new()),
+                read_fills: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+
+        fn record(&self, call: String) {
+            self.calls.borrow_mut().push(call);
+        }
+    }
+
+    impl IpcHost for FakeHost {
+        fn connect(&self, service: &str) -> Result<IpcConnectionHandle, ErrorCode> {
+            self.record(format!("connect {service}"));
+            self.connections.borrow_mut().remove(0)
+        }
+
+        fn disconnect(&self, connection: IpcConnectionHandle) {
+            self.record(format!("disconnect {}", connection.pack()));
+        }
+
+        fn bind(&self, service: &str) -> Result<IpcBindingHandle, ErrorCode> {
+            self.record(format!("bind {service}"));
+            self.bindings.borrow_mut().remove(0)
+        }
+
+        fn send_message(&self, envelope: &Message) -> Result<(), ErrorCode> {
+            self.record(format!("send_message {}", envelope.conn()));
+            self.envelopes.borrow_mut().push(*envelope);
+            self.statuses.borrow_mut().remove(0)
+        }
+
+        fn receive(&self, connection: IpcConnectionHandle) -> Option<FutureHandle> {
+            self.record(format!("receive {}", connection.pack()));
+            self.futures.borrow_mut().remove(0)
+        }
+
+        fn accept(&self, binding: IpcBindingHandle) -> Option<FutureHandle> {
+            self.record(format!("accept {}", binding.pack()));
+            self.futures.borrow_mut().remove(0)
+        }
+
+        fn write_data(&self, connection: IpcConnectionHandle, payload: &[u8]) -> Result<IpcDataHandle, ErrorCode> {
+            self.record(format!("write_data {}", connection.pack()));
+            self.payloads.borrow_mut().push(payload.to_vec());
+            self.tokens.borrow_mut().remove(0)
+        }
+
+        fn read_data(&self, token: IpcDataHandle, destination: &mut [u8]) -> Result<usize, ErrorCode> {
+            self.record(format!("read_data {}", token.pack()));
+            let (fill, copied) = self.read_fills.borrow_mut().remove(0);
+            if copied == 0 {
+                return Err(ErrorCode::IpcDataNotReadable);
+            }
+            destination[..copied].copy_from_slice(&fill[..copied]);
+            Ok(copied)
+        }
+
+        fn release_data(&self, token: IpcDataHandle) -> Result<(), ErrorCode> {
+            self.record(format!("release_data {}", token.pack()));
+            self.statuses.borrow_mut().remove(0)
+        }
+    }
+
+    const NOT_A_TOKEN: usize = system::error::ERROR_BIT | 1;
+    const SHAPED_BUT_ABSENT: usize = 0x7FFF_FFFF;
+
+    #[test]
+    fn decode_answers_the_handle_errors_without_requests() {
+        assert!(matches!(decode(SyscallNum::IpcDisconnect, NOT_A_TOKEN, 0, 0), Decoded::Reply(0)));
+        assert!(matches!(
+            decode(SyscallNum::IpcReceiveMessage, NOT_A_TOKEN, 0, 0),
+            Decoded::Reply(value) if value == ErrorCode::Unknown.to_reg()
+        ));
+        assert!(matches!(
+            decode(SyscallNum::IpcAcceptMessage, NOT_A_TOKEN, 0, 0),
+            Decoded::Reply(value) if value == ErrorCode::Unknown.to_reg()
+        ));
+        assert!(matches!(
+            decode(SyscallNum::IpcDataWrite, NOT_A_TOKEN, 0, 0),
+            Decoded::Reply(value) if value == ErrorCode::IpcSendConnectionNotFound.to_reg()
+        ));
+        assert!(matches!(
+            decode(SyscallNum::IpcDataRead, NOT_A_TOKEN, 0, 0),
+            Decoded::Reply(value) if value == ErrorCode::IpcDataNotFound.to_reg()
+        ));
+        assert!(matches!(
+            decode(SyscallNum::IpcDataRelease, NOT_A_TOKEN, 0, 0),
+            Decoded::Reply(value) if value == ErrorCode::IpcDataNotFound.to_reg()
+        ));
+    }
+
+    #[test]
+    fn decode_turns_valid_handles_into_domain_requests() {
+        assert!(matches!(decode(SyscallNum::IpcConnect, 0x900, 0, 0), Decoded::Request(Request::Connect { name_ptr: 0x900 })));
+        assert!(matches!(
+            decode(SyscallNum::IpcDisconnect, SHAPED_BUT_ABSENT, 0, 0),
+            Decoded::Request(Request::Disconnect { .. })
+        ));
+        assert!(matches!(decode(SyscallNum::IpcBind, 0x900, 0, 0), Decoded::Request(Request::Bind { name_ptr: 0x900 })));
+        assert!(matches!(
+            decode(SyscallNum::IpcDataWrite, SHAPED_BUT_ABSENT, 0x800, 32),
+            Decoded::Request(Request::WriteData { src_ptr: 0x800, len: 32, .. })
+        ));
+        assert!(matches!(decode(SyscallNum::WaitFuture, 0, 0, 0), Decoded::Reply(0)));
+    }
+
+    #[test]
+    fn connect_and_bind_take_the_name_before_the_manager_answers() {
+        let cell: &str = "vfs";
+        let fake = FakeUserMemory::new();
+        let host = FakeHost::new();
+        host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(4, 1)));
+        let value = handle(&host, &fake, Request::Connect { name_ptr: &cell as *const &str as usize });
+        assert_eq!(value, IpcConnectionHandle::new(4, 1).pack());
+        assert_eq!(host.calls(), vec!["connect vfs".to_string()]);
+        assert_eq!(fake.take_boxed_count(), 1);
+
+        let host = FakeHost::new();
+        host.bindings.borrow_mut().push(Err(ErrorCode::IpcServerNotFound));
+        let value = handle(&host, &FakeUserMemory::new(), Request::Bind { name_ptr: &cell as *const &str as usize });
+        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
+        assert_eq!(host.calls(), vec!["bind vfs".to_string()]);
+    }
+
+    #[test]
+    fn send_message_copies_the_envelope_before_the_manager_call() {
+        let message = Message::new(7, &[0x5A; MESSAGE_PAYLOAD_BYTES]);
+        let arena = &mut [0u8; 256];
+        let base = arena.as_mut_ptr() as usize;
+        let fake = FakeUserMemory::new();
+        fake.write_message(UserAddr(base), message);
+
+        let host = FakeHost::new();
+        host.statuses.borrow_mut().push(Ok(()));
+        assert_eq!(handle(&host, &fake, Request::SendMessage { envelope_ptr: base }), 0);
+        assert_eq!(host.envelopes.borrow().as_slice(), &[message]);
+
+        let host = FakeHost::new();
+        host.statuses.borrow_mut().push(Err(ErrorCode::IpcSendConnectionCongested));
+        assert_eq!(
+            handle(&host, &fake, Request::SendMessage { envelope_ptr: base }),
+            ErrorCode::IpcSendConnectionCongested.to_reg()
+        );
+    }
+
+    #[test]
+    fn receive_and_accept_pack_or_report_capacity() {
+        let host = FakeHost::new();
+        let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        host.futures.borrow_mut().push(Some(future));
+        let connection = IpcConnectionHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Receive { connection }), future.pack());
+
+        let host = FakeHost::new();
+        host.futures.borrow_mut().push(None);
+        let binding = IpcBindingHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        assert_eq!(
+            handle(&host, &FakeUserMemory::new(), Request::Accept { binding }),
+            ErrorCode::FutureCapacityExhausted.to_reg()
+        );
+    }
+
+    #[test]
+    fn data_write_forwards_the_payload_and_packs_the_token() {
+        let source = *b"payload";
+        let host = FakeHost::new();
+        host.tokens.borrow_mut().push(Ok(IpcDataHandle::new(3, 1)));
+        let connection = IpcConnectionHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        let value = handle(&host, &FakeUserMemory::new(), Request::WriteData { connection, src_ptr: source.as_ptr() as usize, len: 7 });
+        assert_eq!(value, IpcDataHandle::new(3, 1).pack());
+        assert_eq!(host.payloads.borrow().as_slice(), &[b"payload".to_vec()]);
+    }
+
+    #[test]
+    fn data_read_writes_through_the_host_and_answers_the_byte_count() {
+        let host = FakeHost::new();
+        host.read_fills.borrow_mut().push((b"abc".to_vec(), 3));
+        let mut destination = [0u8; 4];
+        let token = IpcDataHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        let value = handle(&host, &FakeUserMemory::new(), Request::ReadData { token, dst_ptr: destination.as_mut_ptr() as usize, len: 4 });
+        assert_eq!(value, 3);
+        assert_eq!(&destination, b"abc\0");
+    }
+
+    #[test]
+    fn disconnect_and_release_answer_zero_through_the_host() {
+        let host = FakeHost::new();
+        let connection = IpcConnectionHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Disconnect { connection }), 0);
+        assert_eq!(host.calls(), vec![format!("disconnect {}", connection.pack())]);
+
+        let host = FakeHost::new();
+        host.statuses.borrow_mut().push(Ok(()));
+        let token = IpcDataHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::ReleaseData { token }), 0);
+        assert_eq!(host.calls(), vec![format!("release_data {}", token.pack())]);
+    }
+}

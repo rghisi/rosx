@@ -1,5 +1,6 @@
 pub(crate) mod futures;
 pub(crate) mod hosts;
+pub(crate) mod ipc;
 pub(crate) mod memory;
 pub(crate) mod port;
 pub(crate) mod rom;
@@ -9,11 +10,11 @@ use alloc::vec::Vec;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::platform::output::print;
-use self::hosts::{current_group_owner, KernelFuturesHost, KernelMemoryHost, KernelPortHost, KernelRomHost};
+use self::hosts::{current_group_owner, KernelFuturesHost, KernelIpcHost, KernelMemoryHost, KernelPortHost, KernelRomHost};
 use self::user_memory::{KernelUserMemory, UserAddr, UserMemory};
 use system::syscall_numbers::SyscallNum;
 use system::error::ErrorCode;
-use crate::handle::{FutureHandle, IpcConnectionHandle, IpcBindingHandle, IpcDataHandle};
+use crate::handle::FutureHandle;
 use crate::future::FutureOwner;
 use crate::task::{first_argument, new_entrypoint_task, validate_arguments_blob};
 pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
@@ -84,88 +85,10 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 }
             }
         }
-        Ok(SyscallNum::IpcConnect) => {
-            let service: &str = user.take_boxed(UserAddr(arg1));
-            match services().ipc_manager.borrow_mut().connect(service, kernel().execution_state.current_task()) {
-                Ok(handle) => handle.pack(),
-                Err(e) => ErrorCode::from(e).to_reg(),
-            }
-        }
-        Ok(SyscallNum::IpcDisconnect) => {
-            if let Some(connection_handle) = IpcConnectionHandle::from_packed(arg1) {
-                services().ipc_manager.borrow_mut().disconnect(connection_handle);
-            }
-            0usize
-        }
-        Ok(SyscallNum::IpcBind) => {
-            let service: &str = user.take_boxed(UserAddr(arg1));
-            match services().ipc_manager.borrow_mut().bind_service(service) {
-                Ok(handle) => handle.pack(),
-                Err(e) => ErrorCode::from(e).to_reg(),
-            }
-        }
-        Ok(SyscallNum::IpcSendMessage) => {
-            let envelope = user.read_message(UserAddr(arg1));
-            match services().ipc_manager.borrow_mut().send_message(kernel().execution_state.current_task(), &envelope) {
-                Ok(()) => 0,
-                Err(e) => ErrorCode::from(e).to_reg(),
-            }
-        }
-        Ok(SyscallNum::IpcReceiveMessage) => match IpcConnectionHandle::from_packed(arg1) {
-            Some(connection_handle) => {
-                let caller = kernel().execution_state.current_task();
-                match services()
-                    .ipc_manager
-                    .borrow_mut()
-                    .receive_message_async(connection_handle, current_group_owner(), caller)
-                {
-                    Some(handle) => handle.pack(),
-                    None => ErrorCode::FutureCapacityExhausted.to_reg(),
-                }
-            }
-            None => ErrorCode::Unknown.to_reg(),
-        },
-        Ok(SyscallNum::IpcAcceptMessage) => match IpcBindingHandle::from_packed(arg1) {
-            Some(binding_handle) => {
-                let caller = kernel().execution_state.current_task();
-                match services()
-                    .ipc_manager
-                    .borrow_mut()
-                    .accept_message_async(binding_handle, current_group_owner(), caller)
-                {
-                    Some(handle) => handle.pack(),
-                    None => ErrorCode::FutureCapacityExhausted.to_reg(),
-                }
-            }
-            None => ErrorCode::Unknown.to_reg(),
-        },
-        Ok(SyscallNum::IpcDataWrite) => {
-            let Some(connection) = IpcConnectionHandle::from_packed(arg1) else {
-                return ErrorCode::IpcSendConnectionNotFound.to_reg();
-            };
-            let payload = user.read_bytes(UserAddr(arg2), arg3);
-            match services().ipc_manager.borrow_mut().write_data(kernel().execution_state.current_task(), connection, payload) {
-                Ok(handle) => handle.pack(),
-                Err(e) => ErrorCode::from(e).to_reg(),
-            }
-        }
-        Ok(SyscallNum::IpcDataRead) => {
-            let Some(token) = IpcDataHandle::from_packed(arg1) else {
-                return ErrorCode::IpcDataNotFound.to_reg();
-            };
-            let dst = user.write_bytes_mut(UserAddr(arg2), arg3);
-            match services().ipc_manager.borrow_mut().read_data(kernel().execution_state.current_task(), token, dst) {
-                Ok(bytes_copied) => bytes_copied,
-                Err(e) => ErrorCode::from(e).to_reg(),
-            }
-        }
-        Ok(SyscallNum::IpcDataRelease) => {
-            let Some(token) = IpcDataHandle::from_packed(arg1) else {
-                return ErrorCode::IpcDataNotFound.to_reg();
-            };
-            match services().ipc_manager.borrow_mut().release_data(kernel().execution_state.current_task(), token) {
-                Ok(()) => 0,
-                Err(e) => ErrorCode::from(e).to_reg(),
+        Ok(request @ (SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease)) => {
+            match ipc::decode(request, arg1, arg2, arg3) {
+                ipc::Decoded::Reply(value) => value,
+                ipc::Decoded::Request(request) => ipc::handle(&KernelIpcHost, &user, request),
             }
         }
         Ok(request @ (SyscallNum::RomMap | SyscallNum::RomRelease)) => {
