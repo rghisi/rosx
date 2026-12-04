@@ -149,9 +149,6 @@ pub(crate) mod tests {
 
     const ARENA_BYTES: usize = 16 * 1024;
 
-    /// A `UserMemory` backed by its own leaked `Vec<u8>` arena: every read and
-    /// write touches only bytes the fake allocated, and every value write is
-    /// recorded as `(address, little-endian bytes)` for test assertions.
     pub(crate) struct FakeUserMemory {
         base: usize,
         next: Cell<usize>,
@@ -165,7 +162,6 @@ pub(crate) mod tests {
             Self { base: arena.as_ptr() as usize, next: Cell::new(0), take_boxed_count: Cell::new(0), writes: RefCell::new(Vec::new()) }
         }
 
-        /// Hands out the next eight-aligned address in the arena.
         pub(crate) fn alloc(&self, len: usize) -> usize {
             let at = self.base + self.next.get();
             assert!(len <= ARENA_BYTES - self.next.get(), "fake arena exhausted");

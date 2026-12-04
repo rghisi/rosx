@@ -21,7 +21,6 @@ comments kernel/src/scheduler/algorithm.rs 9
 comments kernel/src/scheduler/fifo_strategy.rs 1
 comments kernel/src/scheduler/mlfq_strategy.rs 27
 comments kernel/src/scheduler/scheduler.rs 7
-comments kernel/src/syscall/user_memory.rs 4
 comments protocol/net/src/arp.rs 8
 comments protocol/net/src/ipv4.rs 1
 comments tests-integration/tests/shell_background.rs 3
