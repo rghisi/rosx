@@ -4,9 +4,11 @@ use crate::handle::FutureHandle;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::free_list_allocator::BlockOwner;
+use crate::platform::portio::PortWidth;
 use crate::task::GroupId;
 use super::futures::FuturesHost;
 use super::memory::MemoryHost;
+use super::port::PortHost;
 use super::rom::RomHost;
 use alloc::boxed::Box;
 use core::alloc::Layout;
@@ -106,5 +108,46 @@ impl RomHost for KernelRomHost {
             Some(group) => crate::rom::release(group),
             None => Err(ErrorCode::RomNotOwner),
         }
+    }
+}
+
+pub(crate) struct KernelPortHost;
+
+impl PortHost for KernelPortHost {
+    fn authorize_single(&self, raw_port: usize, raw_width: usize) -> Result<(u16, PortWidth), ErrorCode> {
+        let task = kernel().execution_state.current_task();
+        crate::platform::portio::authorize_single(task, raw_port, raw_width)
+    }
+
+    fn authorize_block(&self, raw_port: usize, raw_count: usize) -> Result<(u16, usize), ErrorCode> {
+        let task = kernel().execution_state.current_task();
+        crate::platform::portio::authorize_block(task, raw_port, raw_count)
+    }
+
+    fn acquire(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
+        let task = kernel().execution_state.current_task();
+        let pool = kernel().port_pool;
+        crate::platform::portio::authorize_acquire(task, raw_base, raw_end, pool)
+    }
+
+    fn release(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
+        let task = kernel().execution_state.current_task();
+        crate::platform::portio::authorize_release(task, raw_base, raw_end)
+    }
+
+    fn read(&self, port: u16, width: PortWidth) -> u32 {
+        kernel().port_io.read(port, width)
+    }
+
+    fn write(&self, port: u16, value: u32, width: PortWidth) {
+        kernel().port_io.write(port, value, width);
+    }
+
+    fn read_words(&self, port: u16, destination: &mut [u16]) {
+        kernel().port_io.read_words(port, destination);
+    }
+
+    fn write_words(&self, port: u16, source: &[u16]) {
+        kernel().port_io.write_words(port, source);
     }
 }

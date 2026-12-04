@@ -74,6 +74,17 @@ Tests (+4): both calls decode (a foreign request decodes to `Reply(0)`); map wri
 - `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 610 passed; 0 failed` (+4).
 - `cargo xtask check > /tmp/opencode/m33-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
 
+#### M3.4 — port
+
+`syscall/port.rs`: `PortHost` with the authorization methods separate from the raw io (`authorize_single`/`authorize_block`/`acquire`/`release` + `read`/`write`/`read_words`/`write_words`) — required by the order the old arms fixed: `PortIn` answers an authorization error **before** the null-out-pointer check, and never reads the hardware when `out_ptr` is 0. `KernelPortHost` forwards to `portio::authorize_*` and `kernel().port_io`/`port_pool`.
+
+The wall came down (the M0 spike's finding): `Kernel::port_io`/`port_pool` lost all four `#[cfg(not(test))]` gates in `kernel.rs` (fields, `Kernel::new` reads and struct literal) — the field gating was circular bookkeeping, the fields accept any stub; the `use crate::platform::portio::{PortIo, PortRange}` import ungated with them; the kernel test module gained `StubPortIo` (returns 0, absorbs writes) and `install_stub_kernel` passes it with `port_pool: &[]`. The `#[cfg(test)] Ok(_) => 0` wildcard in `handle_syscall` died with the five gated arms, and `PortRelease` routed with its siblings.
+
+Tests (+7 fake, +2 characterisation): every call decodes; authorization answers before the out-pointer (no read recorded); null out-pointer reads nothing; in reads-then-writes, out writes after authorization; blocks move words both ways; a block refused authorizes without io; acquire/release map 0-or-error. New `handle_syscall`-level tests that were **impossible before the wall fell**: `PortIn` with an ungranted task → `PortAccessDenied` through `KernelPortHost` and the real grant table; `PortOut` width 3 → `PortRequestInvalid` before any write.
+
+- `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 619 passed; 0 failed` (+9).
+- `cargo xtask check > /tmp/opencode/m34-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`. `grep 'cfg(test)' kernel/src/syscall/` is empty; `unsafe kernel 379` unchanged.
+
 ### M4 — documentation
 
 ### V — merge evidence

@@ -1,6 +1,7 @@
 pub(crate) mod futures;
 pub(crate) mod hosts;
 pub(crate) mod memory;
+pub(crate) mod port;
 pub(crate) mod rom;
 pub(crate) mod user_memory;
 
@@ -8,7 +9,7 @@ use alloc::vec::Vec;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::platform::output::print;
-use self::hosts::{current_group_owner, KernelFuturesHost, KernelMemoryHost, KernelRomHost};
+use self::hosts::{current_group_owner, KernelFuturesHost, KernelMemoryHost, KernelPortHost, KernelRomHost};
 use self::user_memory::{KernelUserMemory, UserAddr, UserMemory};
 use system::syscall_numbers::SyscallNum;
 use system::error::ErrorCode;
@@ -173,68 +174,10 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 rom::Decoded::Request(request) => rom::handle(&KernelRomHost, &user, request),
             }
         }
-        #[cfg(not(test))]
-        Ok(SyscallNum::PortIn) => {
-            let task = kernel().execution_state.current_task();
-            match crate::platform::portio::authorize_single(task, arg1, arg2) {
-                Err(code) => code.to_reg(),
-                Ok(_) if arg3 == 0 => ErrorCode::PortRequestInvalid.to_reg(),
-                Ok((port, width)) => {
-                    let value = kernel().port_io.read(port, width);
-                    user.write_u32(UserAddr(arg3), value);
-                    0
-                }
-            }
-        }
-        #[cfg(not(test))]
-        Ok(SyscallNum::PortOut) => {
-            let task = kernel().execution_state.current_task();
-            match crate::platform::portio::authorize_single(task, arg1, arg3) {
-                Err(code) => code.to_reg(),
-                Ok((port, width)) => {
-                    kernel().port_io.write(port, arg2 as u32, width);
-                    0
-                }
-            }
-        }
-        #[cfg(not(test))]
-        Ok(SyscallNum::PortInBlock) => {
-            let task = kernel().execution_state.current_task();
-            match crate::platform::portio::authorize_block(task, arg1, arg3) {
-                Err(code) => code.to_reg(),
-                Ok((port, count)) => {
-                    let destination = user.write_words_mut(UserAddr(arg2), count);
-                    kernel().port_io.read_words(port, destination);
-                    0
-                }
-            }
-        }
-        #[cfg(not(test))]
-        Ok(SyscallNum::PortOutBlock) => {
-            let task = kernel().execution_state.current_task();
-            match crate::platform::portio::authorize_block(task, arg1, arg3) {
-                Err(code) => code.to_reg(),
-                Ok((port, count)) => {
-                    let source = user.read_words(UserAddr(arg2), count);
-                    kernel().port_io.write_words(port, source);
-                    0
-                }
-            }
-        }
-        #[cfg(not(test))]
-        Ok(SyscallNum::PortAcquire) => {
-            let task = kernel().execution_state.current_task();
-            let pool = kernel().port_pool;
-            match crate::platform::portio::authorize_acquire(task, arg1, arg2, pool) {
-                Ok(()) => 0,
-                Err(code) => code.to_reg(),
-            }
-        }
-        Ok(SyscallNum::PortRelease) => {
-            let task = kernel().execution_state.current_task();
-            match crate::platform::portio::authorize_release(task, arg1, arg2) {
-                Ok(()) => 0,
-                Err(code) => code.to_reg(),
+        Ok(request @ (SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease)) => {
+            match port::decode(request, arg1, arg2, arg3) {
+                port::Decoded::Reply(value) => value,
+                port::Decoded::Request(request) => port::handle(&KernelPortHost, &user, request),
             }
         }
         Ok(SyscallNum::IrqSubscribe) => match crate::platform::interrupt::subscribe(arg1 as u32) {
@@ -269,8 +212,6 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 }
             }
         }
-        #[cfg(test)]
-        Ok(_) => 0,
         Err(_) => 0,
     }
 }
@@ -545,5 +486,26 @@ mod tests {
     #[test]
     fn load_elf_with_a_null_elf_cell_returns_max() {
         assert_eq!(handle_syscall(SyscallNum::LoadElf as usize, 0, 0, 0), u64::MAX as usize);
+    }
+
+    #[test]
+    fn port_in_without_a_grant_returns_access_denied() {
+        with_stub_kernel(|| {
+            let mut out: u32 = 0;
+            assert_eq!(
+                handle_syscall(SyscallNum::PortIn as usize, 0x3F8, 1, &mut out as *mut u32 as usize),
+                ErrorCode::PortAccessDenied.to_reg()
+            );
+        });
+    }
+
+    #[test]
+    fn port_out_with_a_bad_width_is_refused_before_the_write() {
+        with_stub_kernel(|| {
+            assert_eq!(
+                handle_syscall(SyscallNum::PortOut as usize, 0x3F8, 0x55, 3),
+                ErrorCode::PortRequestInvalid.to_reg()
+            );
+        });
     }
 }
