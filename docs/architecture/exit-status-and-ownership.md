@@ -8,6 +8,7 @@
 - Exit reasons are `Clean`, `Panicked` and `Interrupted`; user space can only carry `Clean` codes.
 - `Kill` (syscall 42) terminates another task through its completion-future handle; it refuses the caller and any `Running` target, and stamps `Interrupted(0)` before any teardown.
 - Every future carries its owning task; the lifecycle discard step (`ForDiscardingTaskResources::discard`) runs on both death paths (`Exit` and `Kill`) and consumes every future the task registered except its completion future and closes its IPC connections; revoking its ports is the separate `ForRevokingPortGrants::revoke` step of `TaskLifecycle::teardown`.
+- "Reap" means consuming a completion future's exit report. The teardown step that frees a dead task's futures, connections and timers is the discard step (`ForDiscardingTaskResources`), never a reap.
 - A closed connection makes the next `ipc_send` answer `ConnectionNotFound`; that failure is the only teardown notice.
 - `WaitFuture` consumes a future once; a second waiter gets `FutureAlreadyConsumed`, never a kernel panic.
 - Every future registry slot carries a `FutureOwner`; a loaded-image group forfeits its unreaped reports when its last live member terminates (`FutureRegistry::reclaim_group`).
