@@ -1,15 +1,19 @@
+use crate::elf::ElfError;
 use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::{Future, FutureOwner};
 use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
 use crate::kernel::kernel;
 use crate::kernel_services::services;
+use crate::lifecycle::KillError;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::platform::portio::PortWidth;
-use crate::task::GroupId;
+use crate::task::{new_entrypoint_task, GroupId};
+use alloc::vec::Vec;
 use super::futures::FuturesHost;
 use super::ipc::IpcHost;
 use super::memory::MemoryHost;
 use super::port::PortHost;
+use super::process::ProcessHost;
 use super::rom::RomHost;
 use alloc::boxed::Box;
 use core::alloc::Layout;
@@ -151,6 +155,20 @@ impl PortHost for KernelPortHost {
     fn write_words(&self, port: u16, source: &[u16]) {
         kernel().port_io.write_words(port, source);
     }
+
+    fn irq_subscribe(&self, raw_irq: usize) -> Result<(), ErrorCode> {
+        crate::platform::interrupt::subscribe(raw_irq as u32).map_err(|error| match error {
+            crate::platform::interrupt::InterruptError::InvalidIrq => ErrorCode::IrqRequestInvalid,
+            crate::platform::interrupt::InterruptError::Unsupported => ErrorCode::IrqControllerUnavailable,
+        })
+    }
+
+    fn irq_clear(&self, raw_irq: usize) -> Result<(), ErrorCode> {
+        crate::platform::interrupt::clear(raw_irq as u32).map_err(|error| match error {
+            crate::platform::interrupt::InterruptError::InvalidIrq => ErrorCode::IrqRequestInvalid,
+            crate::platform::interrupt::InterruptError::Unsupported => ErrorCode::IrqControllerUnavailable,
+        })
+    }
 }
 
 pub(crate) struct KernelIpcHost;
@@ -208,5 +226,45 @@ impl IpcHost for KernelIpcHost {
             .borrow_mut()
             .release_data(kernel().execution_state.current_task(), token)
             .map_err(ErrorCode::from)
+    }
+}
+
+pub(crate) struct KernelProcessHost;
+
+impl ProcessHost for KernelProcessHost {
+    fn print(&self, text: &str) {
+        crate::platform::output::print(format_args!("{text}"));
+    }
+
+    fn now(&self) -> u64 {
+        kernel().get_system_time()
+    }
+
+    fn sleep(&self, millis: u64) -> Result<(), ()> {
+        kernel().sleep(millis, current_group_owner())
+    }
+
+    fn spawn(&self, entry: usize) -> Option<FutureHandle> {
+        let caller = kernel().execution_state.current_task();
+        let caller_group = services().task_manager.borrow().get_group(caller);
+        caller_group.and_then(|group| kernel().schedule(new_entrypoint_task(entry, group), FutureOwner::Group(group)).ok())
+    }
+
+    fn task_yield(&self) {
+        kernel().task_yield();
+    }
+
+    fn terminate(&self, status: i32) -> ! {
+        kernel().terminate_with_status(status)
+    }
+
+    fn load_elf(&self, name: &str, elf: &[u8], arguments_blob: Vec<u8>) -> Result<FutureHandle, ElfError> {
+        kernel()
+            .load_elf_program(name, elf, arguments_blob, current_group_owner())
+            .inspect_err(|error| crate::kprintln!("[ELF] '{name}' rejected: {error:?}"))
+    }
+
+    fn kill(&self, completion: FutureHandle) -> Result<(), KillError> {
+        kernel().kill_task(completion)
     }
 }

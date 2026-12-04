@@ -19,6 +19,10 @@ pub(crate) trait PortHost {
     fn read_words(&self, port: u16, destination: &mut [u16]);
 
     fn write_words(&self, port: u16, source: &[u16]);
+
+    fn irq_subscribe(&self, raw_irq: usize) -> Result<(), ErrorCode>;
+
+    fn irq_clear(&self, raw_irq: usize) -> Result<(), ErrorCode>;
 }
 
 pub(crate) enum Request {
@@ -50,6 +54,12 @@ pub(crate) enum Request {
         raw_base: usize,
         raw_end: usize,
     },
+    Subscribe {
+        raw_irq: usize,
+    },
+    Clear {
+        raw_irq: usize,
+    },
 }
 
 pub(crate) enum Decoded {
@@ -65,6 +75,8 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
         SyscallNum::PortOutBlock => Decoded::Request(Request::OutBlock { raw_port: arg1, src_ptr: arg2, raw_count: arg3 }),
         SyscallNum::PortAcquire => Decoded::Request(Request::Acquire { raw_base: arg1, raw_end: arg2 }),
         SyscallNum::PortRelease => Decoded::Request(Request::Release { raw_base: arg1, raw_end: arg2 }),
+        SyscallNum::IrqSubscribe => Decoded::Request(Request::Subscribe { raw_irq: arg1 }),
+        SyscallNum::IrqClear => Decoded::Request(Request::Clear { raw_irq: arg1 }),
         _ => Decoded::Reply(0),
     }
 }
@@ -111,6 +123,14 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
             Ok(()) => 0,
             Err(error) => error.to_reg(),
         },
+        Request::Subscribe { raw_irq } => match host.irq_subscribe(raw_irq) {
+            Ok(()) => 0,
+            Err(error) => error.to_reg(),
+        },
+        Request::Clear { raw_irq } => match host.irq_clear(raw_irq) {
+            Ok(()) => 0,
+            Err(error) => error.to_reg(),
+        },
     }
 }
 
@@ -128,6 +148,7 @@ mod tests {
         single_grants: RefCell<Vec<Result<(u16, PortWidth), ErrorCode>>>,
         block_grants: RefCell<Vec<Result<(u16, usize), ErrorCode>>>,
         pool_grants: RefCell<Vec<Result<(), ErrorCode>>>,
+        irqs: RefCell<Vec<Result<(), ErrorCode>>>,
         reads: RefCell<Vec<u32>>,
     }
 
@@ -138,6 +159,7 @@ mod tests {
                 single_grants: RefCell::new(Vec::new()),
                 block_grants: RefCell::new(Vec::new()),
                 pool_grants: RefCell::new(Vec::new()),
+                irqs: RefCell::new(Vec::new()),
                 reads: RefCell::new(Vec::new()),
             }
         }
@@ -190,6 +212,16 @@ mod tests {
 
         fn write_words(&self, port: u16, source: &[u16]) {
             self.record(format!("write_words {port} {:?}", source));
+        }
+
+        fn irq_subscribe(&self, raw_irq: usize) -> Result<(), ErrorCode> {
+            self.record(format!("irq_subscribe {raw_irq}"));
+            self.irqs.borrow_mut().remove(0)
+        }
+
+        fn irq_clear(&self, raw_irq: usize) -> Result<(), ErrorCode> {
+            self.record(format!("irq_clear {raw_irq}"));
+            self.irqs.borrow_mut().remove(0)
         }
     }
 
@@ -290,6 +322,23 @@ mod tests {
         assert_eq!(
             handle(&host, &FakeUserMemory::new(), Request::Release { raw_base: 0x10, raw_end: 0x20 }),
             ErrorCode::PortAccessDenied.to_reg()
+        );
+    }
+
+    #[test]
+    fn irq_calls_decode_and_map_the_controller_error() {
+        assert!(matches!(decode(SyscallNum::IrqSubscribe, 0x24, 0, 0), Decoded::Request(Request::Subscribe { raw_irq: 0x24 })));
+        assert!(matches!(decode(SyscallNum::IrqClear, 0x24, 0, 0), Decoded::Request(Request::Clear { raw_irq: 0x24 })));
+
+        let host = FakeHost::new();
+        host.irqs.borrow_mut().push(Ok(()));
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Subscribe { raw_irq: 0x24 }), 0);
+
+        let host = FakeHost::new();
+        host.irqs.borrow_mut().push(Err(ErrorCode::IrqControllerUnavailable));
+        assert_eq!(
+            handle(&host, &FakeUserMemory::new(), Request::Clear { raw_irq: 0x24 }),
+            ErrorCode::IrqControllerUnavailable.to_reg()
         );
     }
 }

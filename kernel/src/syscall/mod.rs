@@ -3,20 +3,13 @@ pub(crate) mod hosts;
 pub(crate) mod ipc;
 pub(crate) mod memory;
 pub(crate) mod port;
+pub(crate) mod process;
 pub(crate) mod rom;
 pub(crate) mod user_memory;
 
-use alloc::vec::Vec;
-use crate::kernel::kernel;
-use crate::kernel_services::services;
-use crate::platform::output::print;
-use self::hosts::{current_group_owner, KernelFuturesHost, KernelIpcHost, KernelMemoryHost, KernelPortHost, KernelRomHost};
-use self::user_memory::{KernelUserMemory, UserAddr, UserMemory};
+use self::hosts::{KernelFuturesHost, KernelIpcHost, KernelMemoryHost, KernelPortHost, KernelProcessHost, KernelRomHost};
+use self::user_memory::KernelUserMemory;
 use system::syscall_numbers::SyscallNum;
-use system::error::ErrorCode;
-use crate::handle::FutureHandle;
-use crate::future::FutureOwner;
-use crate::task::{first_argument, new_entrypoint_task, validate_arguments_blob};
 pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let user = KernelUserMemory;
     match SyscallNum::try_from(num) {
@@ -26,63 +19,16 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 futures::Decoded::Request(request) => futures::handle(&KernelFuturesHost, &user, request),
             }
         }
-        Ok(SyscallNum::Print) => {
-            let s = user.read_str(UserAddr(arg1), arg2);
-            print(format_args!("{}", s));
-            0
-        }
-        Ok(SyscallNum::Sleep) => {
-            let millis = arg1 as u64;
-            match kernel().sleep(millis, current_group_owner()) {
-                Ok(()) => 0,
-                Err(_) => ErrorCode::FutureCapacityExhausted.to_reg(),
+        Ok(request @ (SyscallNum::Print | SyscallNum::Sleep | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill)) => {
+            match process::decode(request, arg1, arg2, arg3) {
+                process::Decoded::Reply(value) => value,
+                process::Decoded::Request(request) => process::handle(&KernelProcessHost, &user, request),
             }
         }
-        Ok(SyscallNum::Now) => kernel().get_system_time() as usize,
-        Ok(SyscallNum::Spawn) => {
-            let caller = kernel().execution_state.current_task();
-            let caller_group = services().task_manager.borrow().get_group(caller);
-            match caller_group
-                .and_then(|group| {
-                    kernel()
-                        .schedule(new_entrypoint_task(arg1, group), FutureOwner::Group(group))
-                        .ok()
-                })
-            {
-                Some(handle) => handle.pack(),
-                None => u64::MAX as usize,
-            }
-        }
-        Ok(SyscallNum::Yield) => {
-            kernel().task_yield();
-            0
-        }
-        Ok(SyscallNum::Exit) => match system::exit::status_for_exit_request(arg1 as u32) {
-            Some(status) => kernel().terminate_with_status(status),
-            None => ErrorCode::ExitCodeOutOfRange.to_reg(),
-        },
         Ok(request @ (SyscallNum::Alloc | SyscallNum::Dealloc)) => {
             match memory::decode(request, arg1, arg2, arg3) {
                 memory::Decoded::Reply(value) => value,
                 memory::Decoded::Request(request) => memory::handle(&KernelMemoryHost, request),
-            }
-        }
-        Ok(SyscallNum::LoadElf) => {
-            if arg1 == 0 { return u64::MAX as usize; }
-            let elf_bytes: &[u8] = user.take_boxed(UserAddr(arg1));
-            if arg3 > system::args::MAX_ARGUMENT_BYTES { return ErrorCode::ElfArgumentLimitExceeded.to_reg(); }
-            if arg2 == 0 || arg3 == 0 { return ErrorCode::ElfArgumentBlobMalformed.to_reg(); }
-            let blob = user.read_bytes(UserAddr(arg2), arg3);
-            if let Err(code) = validate_arguments_blob(blob) { return code.to_reg(); }
-            let Some(name) = first_argument(blob) else {
-                return ErrorCode::ElfArgumentBlobMalformed.to_reg();
-            };
-            match kernel().load_elf_program(name, elf_bytes, Vec::from(blob), current_group_owner()) {
-                Ok(handle) => handle.pack(),
-                Err(error) => {
-                    crate::kprintln!("[ELF] '{name}' rejected: {error:?}");
-                    u64::MAX as usize
-                }
             }
         }
         Ok(request @ (SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease)) => {
@@ -97,42 +43,10 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 rom::Decoded::Request(request) => rom::handle(&KernelRomHost, &user, request),
             }
         }
-        Ok(request @ (SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease)) => {
+        Ok(request @ (SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease | SyscallNum::IrqSubscribe | SyscallNum::IrqClear)) => {
             match port::decode(request, arg1, arg2, arg3) {
                 port::Decoded::Reply(value) => value,
                 port::Decoded::Request(request) => port::handle(&KernelPortHost, &user, request),
-            }
-        }
-        Ok(SyscallNum::IrqSubscribe) => match crate::platform::interrupt::subscribe(arg1 as u32) {
-            Ok(()) => 0,
-            Err(crate::platform::interrupt::InterruptError::InvalidIrq) => {
-                ErrorCode::IrqRequestInvalid.to_reg()
-            }
-            Err(crate::platform::interrupt::InterruptError::Unsupported) => {
-                ErrorCode::IrqControllerUnavailable.to_reg()
-            }
-        },
-        Ok(SyscallNum::IrqClear) => match crate::platform::interrupt::clear(arg1 as u32) {
-            Ok(()) => 0,
-            Err(crate::platform::interrupt::InterruptError::InvalidIrq) => {
-                ErrorCode::IrqRequestInvalid.to_reg()
-            }
-            Err(crate::platform::interrupt::InterruptError::Unsupported) => {
-                ErrorCode::IrqControllerUnavailable.to_reg()
-            }
-        },
-        Ok(SyscallNum::Kill) => {
-            let Some(completion) = FutureHandle::from_packed(arg1) else {
-                return ErrorCode::TaskKillTargetTerminated.to_reg();
-            };
-            match kernel().kill_task(completion) {
-                Ok(()) => 0,
-                Err(crate::lifecycle::KillError::TargetTerminated) => {
-                    ErrorCode::TaskKillTargetTerminated.to_reg()
-                }
-                Err(crate::lifecycle::KillError::TargetRunning) => {
-                    ErrorCode::TaskKillTargetRunning.to_reg()
-                }
             }
         }
         Err(_) => 0,
@@ -142,11 +56,15 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::future::{Future, TimeFuture};
+    use crate::future::{Future, FutureOwner, TimeFuture};
+    use crate::handle::FutureHandle;
+    use crate::kernel::kernel;
     use crate::kernel::tests::{add_created_task, install_stub_kernel, uninstall_stub_kernel};
+    use crate::kernel_services::services;
     use crate::memory::memory_manager::MemoryManager;
     use crate::task::TaskHandle;
     use core::any::Any;
+    use system::error::ErrorCode;
 
     struct CompletedFuture {
         owner: TaskHandle,

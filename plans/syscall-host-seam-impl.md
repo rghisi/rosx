@@ -94,6 +94,19 @@ Tests (+8): all six handle-error replies; valid-handle decodes incl. raw name/en
 - `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 627 passed; 0 failed` (+8).
 - `cargo xtask check > /tmp/opencode/m35-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
 
+#### M3.6 — process (+ the Irq arms into port)
+
+`syscall/process.rs`: `ProcessHost` (`print`, `now`, `sleep`, `spawn`, `task_yield`, `terminate -> !`, `load_elf`, `kill`), `decode` answering the register-only rejections (`Exit` code beyond `MAX_EXIT_CODE` → `ExitCodeOutOfRange`; `LoadElf` null cell → `u64::MAX`; untokenized `Kill` → `TaskKillTargetTerminated`) and typing the rest, `handle` keeping the LoadElf trap exactly: box taken first (rejected calls still free it), limit check, malformed check, `validate_arguments_blob`, `first_argument`, then the host. The ELF rejection `kprintln` moved into `KernelProcessHost::load_elf` (`inspect_err`) — under `cfg(test)` the default output `Once` is unset and printing unwraps to panic, so the log line (identical string, same device, same moment) belongs to the kernel edge. `Exit` diverges through the host; the fake panics recognisably.
+
+`syscall/port.rs` also gained `irq_subscribe`/`irq_clear` (the plan's port-domain grouping); `KernelPortHost` maps `InterruptError::{InvalidIrq, Unsupported}` as the old arms did.
+
+`syscall/mod.rs` is now pure routing: one arm per domain, `Err(_) => 0`; `kernel`/`services`/`ErrorCode`/`FutureHandle` imports moved into the `#[cfg(test)]` module — no production global is named outside `hosts.rs` (plus the `take_boxed` free half in `user_memory.rs`, by M2 design).
+
+Tests (+9 process, +1 port): register-only decodes; the three decode rejections; print/now/yield; sleep capacity, spawn pack/max; the box-before-checks proof (rejects with `blob_ptr == 0` and oversize still take the box — counter 2, host never called); valid blob reaches the host with name `"rxfs --doom"` (the whole first argument, as `first_argument` defines it) and the exact elf/blob lengths; malformed blob and host rejection answers; kill maps both errors; exit panics through the fake; irq decode and controller-error mapping.
+
+- `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 637 passed; 0 failed` (+10).
+- `cargo xtask check > /tmp/opencode/m36-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
+
 ### M4 — documentation
 
 ### V — merge evidence
@@ -115,3 +128,5 @@ M3.2 | compile failed on `unsafe { alloc_with_owner(..) } as usize` — a cast d
 M3.2 | had to read `xtask/src/check_style.rs` to confirm the doc-comment rule (an `unsafe` item needs no comment; a comment on one must link a rationale page) before writing `KernelMemoryHost`, and re-read the plan's DoD sentence to confirm the host-struct exception covers those allocator `unsafe` blocks | MISSING-FACT | 1 read
 M3.3 | test build failed: `use std::format;` copied from the futures test module but `format!` never used — rom fake records literal strings | TASK | 1 round
 M3.5 | first fake-host draft funnelled every result through one `Vec<usize>` and mis-typed `bind`/`write_data`; replaced with per-type result queues before compiling | TASK | 1 round
+M3.6 | the process-routing edit matched the Print..Exit block but left the pattern header dangling over the Alloc arm plus four stale arms; one repair edit | TASK | 1 round
+M3.6 | two test failures taught: `first_argument` yields the whole first argument (`"rxfs --doom"`, not the program name) and `kprintln!` unwraps to a panic under `cfg(test)` (the default-output `Once` is set only in production) | MISSING-FACT | 1 round
