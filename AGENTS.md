@@ -72,7 +72,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Rules enforced by `cargo xtask check`
 
-- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly (`*.S`, `asm!`/`global_asm!` bodies) keeps its mandatory register and calling-convention comments. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
+- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly (`*.S`, `asm!`/`global_asm!` bodies) keeps its mandatory register and calling-convention comments. The exception is a permission, not a duty: an item containing `unsafe` may carry no comment at all — the gate fails a doc comment that lacks a rationale link or runs past 6 lines, never an undocumented `unsafe` item. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
 - **`#[allow]`** is banned; use `#[expect(lint, reason = "...")]` and never without the maintainer's approval for that specific case. The existing `#[allow]` attributes are baselined.
 - **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`.
 - **Dependency arrows** and the 486 feature floor: `xtask/arch-rules.txt`.
