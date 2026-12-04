@@ -2,7 +2,7 @@ pub(crate) mod adapters;
 
 use crate::handle::FutureHandle;
 use crate::ports::driven::{
-    ForReadingTaskRecords, ForReapingTaskResources, ForReleasingGroupResources,
+    ForDiscardingTaskResources, ForReadingTaskRecords, ForReleasingGroupResources,
     ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
 };
 use crate::task::{TaskHandle, TaskState};
@@ -16,7 +16,7 @@ pub(crate) enum KillError {
 pub(crate) struct LifecyclePorts {
     pub(crate) records: &'static dyn ForReadingTaskRecords,
     pub(crate) completions: &'static dyn ForSettlingCompletions,
-    pub(crate) reaper: &'static dyn ForReapingTaskResources,
+    pub(crate) discarder: &'static dyn ForDiscardingTaskResources,
     pub(crate) ports: &'static dyn ForRevokingPortGrants,
     pub(crate) groups: &'static dyn ForReleasingGroupResources,
     pub(crate) scheduler: &'static dyn ForRetiringTasks,
@@ -58,7 +58,7 @@ impl TaskLifecycle {
             self.ports.completions.settle(completion, status);
         }
         self.ports.records.mark_terminated(task);
-        self.ports.reaper.reap(task, completion);
+        self.ports.discarder.discard(task, completion);
         self.ports.ports.revoke(task);
         if let Some(group) = self.ports.records.group(task) {
             if !self.ports.records.group_has_live_members(group) {
@@ -85,7 +85,7 @@ mod tests {
     enum Event {
         Settle(FutureHandle, i32),
         MarkTerminated(TaskHandle),
-        Reap(TaskHandle),
+        Discard(TaskHandle),
         Revoke(TaskHandle),
         ReleaseGroup(GroupId),
         Retire(TaskHandle),
@@ -115,7 +115,7 @@ mod tests {
         TaskLifecycle::new(LifecyclePorts {
             records: f,
             completions: f,
-            reaper: f,
+            discarder: f,
             ports: f,
             groups: f,
             scheduler: f,
@@ -153,9 +153,9 @@ mod tests {
         }
     }
 
-    impl ForReapingTaskResources for Fake {
-        fn reap(&self, task: TaskHandle, _spare_completion: Option<FutureHandle>) {
-            self.events.borrow_mut().push(Event::Reap(task));
+    impl ForDiscardingTaskResources for Fake {
+        fn discard(&self, task: TaskHandle, _spare_completion: Option<FutureHandle>) {
+            self.events.borrow_mut().push(Event::Discard(task));
         }
     }
 
@@ -187,7 +187,7 @@ mod tests {
             vec![
                 Event::Settle(COMPLETION, system::exit::clean_status(3).unwrap()),
                 Event::MarkTerminated(VICTIM),
-                Event::Reap(VICTIM),
+                Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
                 Event::ReleaseGroup(group),
             ]
@@ -204,7 +204,7 @@ mod tests {
             vec![
                 Event::Settle(COMPLETION, system::exit::clean_status(0).unwrap()),
                 Event::MarkTerminated(VICTIM),
-                Event::Reap(VICTIM),
+                Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
             ]
         );
@@ -220,7 +220,7 @@ mod tests {
             events(f),
             vec![
                 Event::MarkTerminated(VICTIM),
-                Event::Reap(VICTIM),
+                Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
                 Event::ReleaseGroup(group),
             ]
@@ -237,7 +237,7 @@ mod tests {
             vec![
                 Event::Settle(COMPLETION, system::exit::clean_status(0).unwrap()),
                 Event::MarkTerminated(VICTIM),
-                Event::Reap(VICTIM),
+                Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
             ]
         );
@@ -296,7 +296,7 @@ mod tests {
             vec![
                 Event::Settle(COMPLETION, system::exit::interrupted_status()),
                 Event::MarkTerminated(VICTIM),
-                Event::Reap(VICTIM),
+                Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
                 Event::ReleaseGroup(group),
                 Event::Retire(VICTIM),

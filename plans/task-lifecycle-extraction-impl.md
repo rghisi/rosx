@@ -4,7 +4,7 @@ Parent document: `plans/task-lifecycle-extraction.md`. Base: `main@ded79bd`. Run
 
 ## Decisions taken
 
-(none yet; record each deviation from the plan's decisions D1-D5 here with its reason)
+- **D6 — rename `reap` to `discard`** (PR review, naming comment after M3). In this code base "reap" already means "consume a completion future's exit report" (`docs/architecture/exit-status-and-ownership.md`: the parent must reap, unreaped reports are forfeited, the shell reaps jobs). The port does the opposite: it spares that future. The rename uses the verb the body itself calls (`discard_waiter`, `discard_owned`, `discard_futures`): `ForReapingTaskResources` → `ForDiscardingTaskResources`, method `reap` → `discard`, `TaskReaper` → `TaskResourceDiscarder`, `LifecyclePorts::reaper` → `discarder`, `Event::Reap` → `Event::Discard`, test `the_reap_clears_connections_futures_and_timer_entries_alike` → `the_discard_clears_connections_futures_and_timer_entries_alike`. Rename only: the body and its internal order did not change.
 
 ## Milestones
 
@@ -32,7 +32,7 @@ Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m0-check.log 2>&1; echo 
 
 ### M1 + M2 — lifecycle, adapters, switch-over
 
-One commit, "Extract the task lifecycle behind narrow ports", as the plan requires: `TaskLifecycle` has no production caller between M1 and M2, and a production item with no non-test caller is banned.
+One commit, "Extract the task lifecycle behind narrow ports", as the plan requires: `TaskLifecycle` has no production caller between M1 and M2, and a production item with no non-test caller is banned. (Names in this section predate D6: at this commit the discard step was still called `reap`.)
 
 - Six `For...` ports added to `ports/driven.rs` exactly as the plan specifies; `lifecycle/mod.rs` holds `TaskLifecycle`, `LifecyclePorts`, `KillError` (moved from `kernel.rs`, no re-export kept — `syscall.rs` switched to `crate::lifecycle::KillError`) and the single `teardown`; nine unit tests drive it through one recording fake and touch no global (grep confirms no `services()`, `kernel()`, `kernel_services::init` or `MEMORY_MANAGER` in the file).
 - `lifecycle/adapters.rs` holds one struct per port over the leaked `KernelCell` managers (`Box::leak` like `kernel_services::init`) plus `TaskLifecycle::production()`. The reaper body moved verbatim (`discard_waiter` → `close_connections_of` → `discard_owned` → parked/timer prune), and the group-release adapter holds the only `unsafe` (`reclaim_group` then `release_group_allocations`, in that order) with its doc linking `docs/rationale/group-stamped-program-memory.md`, which still describes the group release — no new rationale file needed.

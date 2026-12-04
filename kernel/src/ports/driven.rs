@@ -60,8 +60,8 @@ pub(crate) trait ForSettlingCompletions: Send + Sync {
     fn settle(&self, completion: FutureHandle, status: i32);
 }
 
-pub(crate) trait ForReapingTaskResources: Send + Sync {
-    fn reap(&self, task: TaskHandle, spare_completion: Option<FutureHandle>);
+pub(crate) trait ForDiscardingTaskResources: Send + Sync {
+    fn discard(&self, task: TaskHandle, spare_completion: Option<FutureHandle>);
 }
 
 pub(crate) trait ForRevokingPortGrants: Send + Sync {

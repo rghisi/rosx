@@ -6,7 +6,7 @@ use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
 use crate::memory::memory_manager::MemoryManager;
 use crate::ports::driven::{
-    ForReadingTaskRecords, ForReapingTaskResources, ForReleasingGroupResources,
+    ForDiscardingTaskResources, ForReadingTaskRecords, ForReleasingGroupResources,
     ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
 };
 use crate::scheduler::{Scheduler, TimerManager};
@@ -49,14 +49,14 @@ impl ForSettlingCompletions for CompletionSettler {
     }
 }
 
-struct TaskReaper {
+struct TaskResourceDiscarder {
     future_registry: &'static KernelCell<FutureRegistry>,
     ipc_manager: &'static KernelCell<IpcManager>,
     timer_manager: &'static KernelCell<TimerManager>,
 }
 
-impl ForReapingTaskResources for TaskReaper {
-    fn reap(&self, task: TaskHandle, spare_completion: Option<FutureHandle>) {
+impl ForDiscardingTaskResources for TaskResourceDiscarder {
+    fn discard(&self, task: TaskHandle, spare_completion: Option<FutureHandle>) {
         self.future_registry.borrow_mut().discard_waiter(task);
         self.ipc_manager.borrow_mut().close_connections_of(task);
         let orphaned = self
@@ -114,11 +114,11 @@ impl TaskLifecycle {
             completions: Box::leak(Box::new(CompletionSettler {
                 future_registry: s.future_registry,
             })) as &'static dyn ForSettlingCompletions,
-            reaper: Box::leak(Box::new(TaskReaper {
+            discarder: Box::leak(Box::new(TaskResourceDiscarder {
                 future_registry: s.future_registry,
                 ipc_manager: s.ipc_manager,
                 timer_manager: s.timer_manager,
-            })) as &'static dyn ForReapingTaskResources,
+            })) as &'static dyn ForDiscardingTaskResources,
             ports: Box::leak(Box::new(PortGrantRevoker)) as &'static dyn ForRevokingPortGrants,
             groups: Box::leak(Box::new(GroupReleaser {
                 future_registry: s.future_registry,
@@ -138,18 +138,18 @@ mod tests {
     use crate::kernel::tests::{add_created_task, completion_status, install_kill_stage, spawn_paired, uninstall_stub_kernel};
 
     #[test]
-    fn the_reap_clears_connections_futures_and_timer_entries_alike() {
+    fn the_discard_clears_connections_futures_and_timer_entries_alike() {
         install_kill_stage();
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("REAP-BODY")
-            .expect("bind the reap-body service");
-        let (victim, completion) = spawn_paired("[T] reap-body");
+            .bind_service("DISCARD-BODY")
+            .expect("bind the discard-body service");
+        let (victim, completion) = spawn_paired("[T] discard-body");
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("REAP-BODY", victim)
+            .connect("DISCARD-BODY", victim)
             .expect("victim connects");
         let parked = services()
             .ipc_manager
@@ -165,18 +165,18 @@ mod tests {
             .timer_manager
             .borrow_mut()
             .add_sleep(0, 10_000, sleeper);
-        let server = add_created_task("[T] reap-body-server");
+        let server = add_created_task("[T] discard-body-server");
 
         services()
             .task_manager
             .borrow_mut()
             .set_state(victim, crate::task::TaskState::Terminated);
-        let reaper = TaskReaper {
+        let discarder = TaskResourceDiscarder {
             future_registry: services().future_registry,
             ipc_manager: services().ipc_manager,
             timer_manager: services().timer_manager,
         };
-        reaper.reap(victim, Some(completion));
+        discarder.discard(victim, Some(completion));
 
         assert_eq!(services().future_registry.borrow_mut().get(parked), None);
         assert_eq!(services().future_registry.borrow_mut().get(sleeper), None);

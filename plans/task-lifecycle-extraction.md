@@ -43,6 +43,8 @@ Port traits go in `kernel/src/ports/driven.rs`, next to the existing ones, with 
 
 Names follow the existing `For...` convention. The signatures are the intended shape; adjust names, not responsibilities.
 
+> **Renamed in review (impl-log D6):** the resource-discard port and its parts carry the verb `discard`, not `reap` — in this code base "reap" means "consume a completion future's exit report", the opposite of what this port does. References to the old `Kernel::reap_task_resources` method below are history: that is where the body came from.
+
 ```rust
 pub(crate) trait ForReadingTaskRecords: Send + Sync {
     fn state(&self, task: TaskHandle) -> TaskState;
@@ -57,8 +59,8 @@ pub(crate) trait ForSettlingCompletions: Send + Sync {
     fn settle(&self, completion: FutureHandle, status: i32);
 }
 
-pub(crate) trait ForReapingTaskResources: Send + Sync {
-    fn reap(&self, task: TaskHandle, spare_completion: Option<FutureHandle>);
+pub(crate) trait ForDiscardingTaskResources: Send + Sync {
+    fn discard(&self, task: TaskHandle, spare_completion: Option<FutureHandle>);
 }
 
 pub(crate) trait ForRevokingPortGrants: Send + Sync {
@@ -77,7 +79,7 @@ pub(crate) trait ForRetiringTasks: Send + Sync {
 Notes on each:
 
 - `ForReadingTaskRecords` is lifecycle-specific. Do not widen the scheduler's `ForManagingTasks` (it has three methods and a different consumer).
-- `ForReapingTaskResources::reap` is the body of today's `reap_task_resources` (`kernel.rs:360-375`) moved verbatim into the adapter: `discard_waiter`, `close_connections_of`, `discard_owned`, then, if the orphan list is non-empty, `discard_parked_futures` and the timer `discard_futures`. Its internal order is part of the contract (`docs/architecture/exit-status-and-ownership.md`, "Death resource sweep"). Do not reorder it and do not split it in this PR.
+- `ForDiscardingTaskResources::discard` is the body of today's `reap_task_resources` (`kernel.rs:360-375`) moved verbatim into the adapter: `discard_waiter`, `close_connections_of`, `discard_owned`, then, if the orphan list is non-empty, `discard_parked_futures` and the timer `discard_futures`. Its internal order is part of the contract (`docs/architecture/exit-status-and-ownership.md`, "Death resource sweep"). Do not reorder it and do not split it in this PR.
 - `ForReleasingGroupResources::release` runs `FutureRegistry::reclaim_group(group)` and then `MemoryManager::release_group_allocations(group.value())`, in that order, as today. The `unsafe` call lives only in this adapter.
 - `ForRetiringTasks::retire` is `Scheduler::handle_termination`.
 - `ForSettlingCompletions` replaces the registry calls `completion_owner` and `notify_with_status`. `settle` must keep stamping and waking in the same registry borrow (invariant in `exit-status-and-ownership.md`); the adapter calls the existing `notify_with_status` once.
@@ -88,7 +90,7 @@ Notes on each:
 pub(crate) struct LifecyclePorts {
     pub(crate) records: &'static dyn ForReadingTaskRecords,
     pub(crate) completions: &'static dyn ForSettlingCompletions,
-    pub(crate) reaper: &'static dyn ForReapingTaskResources,
+    pub(crate) discarder: &'static dyn ForDiscardingTaskResources,
     pub(crate) ports: &'static dyn ForRevokingPortGrants,
     pub(crate) groups: &'static dyn ForReleasingGroupResources,
     pub(crate) scheduler: &'static dyn ForRetiringTasks,
@@ -108,7 +110,7 @@ impl TaskLifecycle {
 
 1. `completions.settle(completion, status)` when a completion exists.
 2. `records.mark_terminated(task)`.
-3. `reaper.reap(task, completion)`.
+3. `discarder.discard(task, completion)`.
 4. `ports.revoke(task)`.
 5. `records.group(task)`; if `Some(group)` and `!records.group_has_live_members(group)`, `groups.release(group)`.
 
@@ -188,7 +190,7 @@ Gate: `cargo xtask check`.
 2. The group-release adapter holds the one `unsafe { release_group_allocations(...) }` call. Give that item the `///` doc comment the style gate requires: at most 6 lines, linking `docs/rationale/group-stamped-program-memory.md` (check that the rationale still describes the group release; if it does not, add a short `docs/rationale/` file for it instead).
 3. Add `lifecycle: TaskLifecycle` to `Kernel`. Update the one `Kernel { ... }` literal in `Kernel::new` and the literal in the `kernel.rs` test module (`:473`).
 4. Rewrite `terminate_with_status` and `kill_task` as described above. Delete `Kernel::reap_task_resources` and the two copies of steps 1-5. Update `syscall.rs:375` for the `KillError` path.
-5. Move `kernel.rs:1020`'s test of the reap body next to the reaper adapter, still using the global services (it is an adapter test).
+5. Move `kernel.rs:1020`'s test of the discard body next to the `TaskResourceDiscarder` adapter, still using the global services (it is an adapter test).
 6. Update the `unsafe` baseline: two `unsafe` blocks in `kernel.rs` go away and one appears in the adapter, a net decrease. Run `cargo xtask check-style` and, if it reports the baseline can ratchet down, run `cargo xtask check-style --update-baseline` and commit `xtask/style-baseline.txt` in this same commit. Do not pass `--allow-increase`. New files count only after `git add`.
 7. Check the 32-bit hazards and the dependency-arrow rules (`xtask/arch-rules.txt`): the new module is inside `kernel`, which depends only on `system`, so no arrow changes.
 
