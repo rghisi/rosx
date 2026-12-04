@@ -37,6 +37,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - `kernel/` is platform-agnostic and `no_std`, depends only on `system`; all hardware goes through HAL traits (`Cpu`, `ElfArch`, `PortIo`). — `docs/architecture/scheduling-and-interrupts.md`
 - Kernel code runs with IF=0; level-triggered IRQ lines stay masked until the driver calls `IrqClear`; `Kernel::maybe_resched()` is the only forced context-switch site; `[IRQGUARD]` must stay silent. — `docs/architecture/scheduling-and-interrupts.md`
 - Futures and IPC are notification-driven; the kernel never interprets IPC payloads. — `docs/architecture/ipc-and-futures.md`
+- `handle_syscall` only routes; `decode` is pure; the `UserMemory` adapter owns user-address dereferences and the `hosts.rs` structs own the `kernel()`/`services()` calls. — `docs/architecture/syscall-edge.md`
 - A task's exit status rides its completion future; future slots are owned by loaded-image groups and swept with the group, and a dying task's own futures and connections are reaped on both `Exit` and `Kill`. — `docs/architecture/exit-status-and-ownership.md`
 - User memory is owned by loaded-image groups; task stacks are not freed by group reclaim. — `docs/architecture/memory.md`
 - The ELF image and argv are group-owned, loaded eagerly at the load call; the kernel retains no ELF bytes after a load. — `docs/architecture/memory.md`
