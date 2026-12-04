@@ -257,5 +257,5 @@ If the work finds a related issue, write a `docs/todo/` file; do not widen this 
 - Every syscall has a unit test through a fake host; each order-sensitive trap has its own test.
 - The M0 characterisation tests pass unchanged on the last commit.
 - `cargo xtask check` is green on every commit; `cargo xtask verify` is green on the final head, with evidence in the PR.
-- The `unsafe` count in `kernel` does not rise; the release kernel size on both arches is recorded.
+- The `unsafe` count in `kernel` does not rise, except by review-approved, test-only blocks, each carrying a decision record written through the gate's own `check-style --update-baseline --allow-increase`; the release kernel size on both arches is recorded.
 - `plans/syscall-host-seam-impl.md` holds the evidence and friction logs, and the PR description follows `.github/pull_request_template.md`.
