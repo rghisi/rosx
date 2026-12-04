@@ -4,10 +4,14 @@ use crate::handle::FutureHandle;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::free_list_allocator::BlockOwner;
+use crate::task::GroupId;
 use super::futures::FuturesHost;
 use super::memory::MemoryHost;
+use super::rom::RomHost;
 use alloc::boxed::Box;
 use core::alloc::Layout;
+use system::error::ErrorCode;
+use system::rom::RomRef;
 use system::waitset::WaitEvent;
 
 pub(crate) fn current_group_owner() -> FutureOwner {
@@ -77,5 +81,30 @@ impl MemoryHost for KernelMemoryHost {
     /// pointer against its ledger. See docs/rationale/group-stamped-program-memory.md.
     fn dealloc_owned(&self, ptr: usize, layout: Layout) {
         unsafe { services().memory_manager.dealloc_owned(ptr as *mut u8, layout) };
+    }
+}
+
+fn caller_group() -> Option<GroupId> {
+    match current_group_owner() {
+        FutureOwner::Group(group) => Some(group),
+        _ => None,
+    }
+}
+
+pub(crate) struct KernelRomHost;
+
+impl RomHost for KernelRomHost {
+    fn map(&self) -> Result<RomRef, ErrorCode> {
+        match caller_group() {
+            Some(group) => crate::rom::map(group),
+            None => Err(ErrorCode::RomNotOwner),
+        }
+    }
+
+    fn release(&self) -> Result<usize, ErrorCode> {
+        match caller_group() {
+            Some(group) => crate::rom::release(group),
+            None => Err(ErrorCode::RomNotOwner),
+        }
     }
 }

@@ -65,6 +65,15 @@ Tests (+5): malformed layouts answer without a request (both syscalls, zero-alig
 - `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 606 passed; 0 failed` (+5).
 - `cargo xtask check > /tmp/opencode/m32-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
 
+#### M3.3 — rom
+
+`syscall/rom.rs`: `RomHost` (`map()`, `release()` — the caller's group is the host's business, not the wire's), `decode` turning both calls into requests with no numeric validation to do, `handle<H: RomHost>` keeping the unconditional `write_rom_ref` on success and the `Err → to_reg` mapping. `KernelRomHost` in `hosts.rs` keeps the group-or-`RomNotOwner` rule through one private `caller_group()` helper shared by both methods — the rule the old arms restated twice now has one home.
+
+Tests (+4): both calls decode (a foreign request decodes to `Reply(0)`); map writes the view through user memory and answers 0; map answers the host error with a sentinel proving nothing was written; release answers host bytes or error.
+
+- `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 610 passed; 0 failed` (+4).
+- `cargo xtask check > /tmp/opencode/m33-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
+
 ### M4 — documentation
 
 ### V — merge evidence
@@ -84,3 +93,4 @@ M3.1 | error-table test needed `[(fn() -> AttachError, ErrorCode); 4]`: `AttachE
 M3.1 | one routing edit matched too little context and duplicated a match arm; second edit to remove the copy | TASK | 1 round
 M3.2 | compile failed on `unsafe { alloc_with_owner(..) } as usize` — a cast directly on an unsafe block needs parentheses, which the original arm had and transcription dropped | TASK | 1 round
 M3.2 | had to read `xtask/src/check_style.rs` to confirm the doc-comment rule (an `unsafe` item needs no comment; a comment on one must link a rationale page) before writing `KernelMemoryHost`, and re-read the plan's DoD sentence to confirm the host-struct exception covers those allocator `unsafe` blocks | MISSING-FACT | 1 read
+M3.3 | test build failed: `use std::format;` copied from the futures test module but `format!` never used — rom fake records literal strings | TASK | 1 round

@@ -1,13 +1,14 @@
 pub(crate) mod futures;
 pub(crate) mod hosts;
 pub(crate) mod memory;
+pub(crate) mod rom;
 pub(crate) mod user_memory;
 
 use alloc::vec::Vec;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::platform::output::print;
-use self::hosts::{current_group_owner, KernelFuturesHost, KernelMemoryHost};
+use self::hosts::{current_group_owner, KernelFuturesHost, KernelMemoryHost, KernelRomHost};
 use self::user_memory::{KernelUserMemory, UserAddr, UserMemory};
 use system::syscall_numbers::SyscallNum;
 use system::error::ErrorCode;
@@ -166,23 +167,12 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 Err(e) => ErrorCode::from(e).to_reg(),
             }
         }
-        Ok(SyscallNum::RomMap) => match current_group_owner() {
-            FutureOwner::Group(group) => match crate::rom::map(group) {
-                Ok(view) => {
-                    user.write_rom_ref(UserAddr(arg1), view);
-                    0
-                }
-                Err(error) => error.to_reg(),
-            },
-            _ => ErrorCode::RomNotOwner.to_reg(),
-        },
-        Ok(SyscallNum::RomRelease) => match current_group_owner() {
-            FutureOwner::Group(group) => match crate::rom::release(group) {
-                Ok(bytes) => bytes,
-                Err(error) => error.to_reg(),
-            },
-            _ => ErrorCode::RomNotOwner.to_reg(),
-        },
+        Ok(request @ (SyscallNum::RomMap | SyscallNum::RomRelease)) => {
+            match rom::decode(request, arg1) {
+                rom::Decoded::Reply(value) => value,
+                rom::Decoded::Request(request) => rom::handle(&KernelRomHost, &user, request),
+            }
+        }
         #[cfg(not(test))]
         Ok(SyscallNum::PortIn) => {
             let task = kernel().execution_state.current_task();
