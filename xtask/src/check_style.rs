@@ -12,6 +12,7 @@ const HAZARD_TOKENS: [&str; 4] = ["f32", "f64", "AtomicU64", "AtomicI64"];
 const BASELINE_PATH: &str = "xtask/style-baseline.txt";
 
 pub const GATES: [&str; 3] = ["comments", "allow", "unsafe"];
+const RAISABLE_GATE: &str = "unsafe";
 
 pub type Baseline = BTreeMap<(String, String), usize>;
 
@@ -161,6 +162,14 @@ pub fn increases(baseline: &Baseline, actual: &Baseline) -> Vec<(String, String,
         .collect()
 }
 
+fn frozen_raises(raised: &[(String, String, usize, usize)]) -> Vec<String> {
+    raised
+        .iter()
+        .filter(|(gate, ..)| gate != RAISABLE_GATE)
+        .map(|(gate, key, allowed, count)| format!("{gate}: {key} {allowed} -> {count}"))
+        .collect()
+}
+
 pub fn compare_baseline(baseline: &Baseline, actual: &Baseline) -> Vec<String> {
     let mut violations: Vec<String> = increases(baseline, actual)
         .into_iter()
@@ -303,6 +312,13 @@ pub fn update_baseline(root: &Path, allow_increase: Option<&str>) -> Result<Vec<
     let mut messages = Vec::new();
     if let Some(existing) = &existing {
         let raised = increases(existing, &actual);
+        let frozen = frozen_raises(&raised);
+        if !frozen.is_empty() {
+            return Err(format!(
+                "the comments and allow ratchets only go down: fix the cause (delete the doc comment, or replace #[allow] with #[expect]); only the unsafe ratchet rises, with --allow-increase \"<reason>\":\n  {}",
+                frozen.join("\n  ")
+            ));
+        }
         if !raised.is_empty() {
             let Some(reason) = allow_increase else {
                 let listing: Vec<String> = raised
@@ -503,5 +519,17 @@ mod tests {
         let dirs = vec!["kernel".to_string()];
         let actual = actual_baseline(&reports, &dirs);
         assert_eq!(actual.get(&("unsafe".into(), "kernel".into())), Some(&3));
+    }
+
+    #[test]
+    fn only_the_unsafe_ratchet_may_rise() {
+        let raised = vec![
+            ("comments".to_string(), "kernel/src/a.rs".to_string(), 0, 4),
+            ("allow".to_string(), "kernel/src/b.rs".to_string(), 1, 2),
+            ("unsafe".to_string(), "kernel".to_string(), 384, 385),
+        ];
+        assert_eq!(frozen_raises(&raised), ["comments: kernel/src/a.rs 0 -> 4", "allow: kernel/src/b.rs 1 -> 2"]);
+        assert!(frozen_raises(&raised[2..]).is_empty());
+        assert!(frozen_raises(&[]).is_empty());
     }
 }

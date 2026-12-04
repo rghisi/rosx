@@ -93,7 +93,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 - A choice not needed now becomes a file in `docs/decisions/` (descriptive kebab-case name, `status: open`, a `revisit-when` trigger; see its README); work continues on the chosen default.
 - Work noticed but out of scope becomes a file in `docs/todo/`; delete it in the commit that completes the work.
-- Raising a gate baseline needs a decision record in the same commit (`check-style --update-baseline --allow-increase "<reason>"` writes it).
+- Raising a gate baseline needs a decision record in the same commit (`check-style --update-baseline --allow-increase "<reason>"` writes it); the `unsafe` ratchet is the only one that rises — `check-style` refuses a `comments` or `allow` raise even with `--allow-increase`.
 - Design rationale for one piece of low-level code goes in `docs/rationale/`.
 
 ## Toolchain notes
