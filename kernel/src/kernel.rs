@@ -401,7 +401,7 @@ pub(crate) mod tests {
         services().task_manager.borrow_mut().add_task(Task::new(name, 0x1000, 0)).unwrap()
     }
 
-    fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
+    pub(crate) fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
             cpu,
