@@ -4,6 +4,7 @@ use system::error::ErrorCode;
 use system::ipc::Message;
 use system::syscall_numbers::SyscallNum;
 
+use super::Decoded;
 pub(crate) trait IpcHost {
     fn connect(&self, service: &str) -> Result<IpcConnectionHandle, ErrorCode>;
 
@@ -58,12 +59,8 @@ pub(crate) enum Request {
     },
 }
 
-pub(crate) enum Decoded {
-    Request(Request),
-    Reply(usize),
-}
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::IpcConnect => Decoded::Request(Request::Connect { name_ptr: arg1 }),
         SyscallNum::IpcDisconnect => match IpcConnectionHandle::from_packed(arg1) {
@@ -92,7 +89,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(token) => Decoded::Request(Request::ReleaseData { token }),
             None => Decoded::Reply(ErrorCode::IpcDataNotFound.to_reg()),
         },
-        _ => Decoded::Reply(0),
+        _ => unreachable!("domain() routes every other number elsewhere"),
     }
 }
 
@@ -291,7 +288,6 @@ mod tests {
             decode(SyscallNum::IpcDataWrite, SHAPED_BUT_ABSENT, 0x800, 32),
             Decoded::Request(Request::WriteData { src_ptr: 0x800, len: 32, .. })
         ));
-        assert!(matches!(decode(SyscallNum::WaitFuture, 0, 0, 0), Decoded::Reply(0)));
     }
 
     #[test]

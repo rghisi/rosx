@@ -1,6 +1,7 @@
 use core::alloc::Layout;
 use system::syscall_numbers::SyscallNum;
 
+use super::Decoded;
 pub(crate) trait MemoryHost {
     fn alloc_for_caller_group(&self, layout: Layout) -> usize;
 
@@ -17,12 +18,8 @@ pub(crate) enum Request {
     },
 }
 
-pub(crate) enum Decoded {
-    Request(Request),
-    Reply(usize),
-}
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::Alloc => match Layout::from_size_align(arg1, arg2) {
             Ok(layout) => Decoded::Request(Request::Alloc { layout }),
@@ -32,7 +29,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Ok(layout) => Decoded::Request(Request::Dealloc { ptr: arg1, layout }),
             Err(_) => Decoded::Reply(0),
         },
-        _ => Decoded::Reply(0),
+        _ => unreachable!("domain() routes every other number elsewhere"),
     }
 }
 
@@ -108,7 +105,6 @@ mod tests {
             decode(SyscallNum::Dealloc, 0x8000, 64, 8),
             Decoded::Request(Request::Dealloc { ptr, layout }) if ptr == 0x8000 && layout.size() == 64 && layout.align() == 8
         ));
-        assert!(matches!(decode(SyscallNum::WaitFuture, 64, 8, 0), Decoded::Reply(0)));
     }
 
     #[test]

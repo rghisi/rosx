@@ -3,6 +3,7 @@ use system::error::ErrorCode;
 use system::rom::RomRef;
 use system::syscall_numbers::SyscallNum;
 
+use super::Decoded;
 pub(crate) trait RomHost {
     fn map(&self) -> Result<RomRef, ErrorCode>;
 
@@ -16,16 +17,12 @@ pub(crate) enum Request {
     Release,
 }
 
-pub(crate) enum Decoded {
-    Request(Request),
-    Reply(usize),
-}
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize) -> Decoded {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, _arg2: usize, _arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::RomMap => Decoded::Request(Request::Map { out_ptr: arg1 }),
         SyscallNum::RomRelease => Decoded::Request(Request::Release),
-        _ => Decoded::Reply(0),
+        _ => unreachable!("domain() routes every other number elsewhere"),
     }
 }
 
@@ -91,9 +88,8 @@ mod tests {
 
     #[test]
     fn decode_turns_both_rom_calls_into_requests() {
-        assert!(matches!(decode(SyscallNum::RomMap, 0x900), Decoded::Request(Request::Map { out_ptr: 0x900 })));
-        assert!(matches!(decode(SyscallNum::RomRelease, 0), Decoded::Request(Request::Release)));
-        assert!(matches!(decode(SyscallNum::WaitFuture, 0), Decoded::Reply(0)));
+        assert!(matches!(decode(SyscallNum::RomMap, 0x900, 0, 0), Decoded::Request(Request::Map { out_ptr: 0x900 })));
+        assert!(matches!(decode(SyscallNum::RomRelease, 0, 0, 0), Decoded::Request(Request::Release)));
     }
 
     #[test]

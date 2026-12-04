@@ -3,6 +3,7 @@ use super::user_memory::{UserAddr, UserMemory};
 use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
 
+use super::Decoded;
 pub(crate) trait PortHost {
     fn authorize_single(&self, raw_port: usize, raw_width: usize) -> Result<(u16, PortWidth), ErrorCode>;
 
@@ -62,12 +63,8 @@ pub(crate) enum Request {
     },
 }
 
-pub(crate) enum Decoded {
-    Request(Request),
-    Reply(usize),
-}
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::PortIn => Decoded::Request(Request::In { raw_port: arg1, raw_width: arg2, out_ptr: arg3 }),
         SyscallNum::PortOut => Decoded::Request(Request::Out { raw_port: arg1, value: arg2, raw_width: arg3 }),
@@ -77,7 +74,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
         SyscallNum::PortRelease => Decoded::Request(Request::Release { raw_base: arg1, raw_end: arg2 }),
         SyscallNum::IrqSubscribe => Decoded::Request(Request::Subscribe { raw_irq: arg1 }),
         SyscallNum::IrqClear => Decoded::Request(Request::Clear { raw_irq: arg1 }),
-        _ => Decoded::Reply(0),
+        _ => unreachable!("domain() routes every other number elsewhere"),
     }
 }
 
@@ -245,7 +242,6 @@ mod tests {
         ));
         assert!(matches!(decode(SyscallNum::PortAcquire, 0x10, 0x20, 0), Decoded::Request(Request::Acquire { raw_base: 0x10, raw_end: 0x20 })));
         assert!(matches!(decode(SyscallNum::PortRelease, 0x10, 0x20, 0), Decoded::Request(Request::Release { raw_base: 0x10, raw_end: 0x20 })));
-        assert!(matches!(decode(SyscallNum::WaitFuture, 0, 0, 0), Decoded::Reply(0)));
     }
 
     #[test]

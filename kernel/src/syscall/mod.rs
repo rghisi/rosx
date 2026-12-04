@@ -10,43 +10,49 @@ pub(crate) mod user_memory;
 use self::hosts::{KernelFuturesHost, KernelIpcHost, KernelMemoryHost, KernelPortHost, KernelProcessHost, KernelRomHost};
 use self::user_memory::KernelUserMemory;
 use system::syscall_numbers::SyscallNum;
+
+pub(crate) enum Decoded<R> {
+    Request(R),
+    Reply(usize),
+}
+
 pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let user = KernelUserMemory;
     match SyscallNum::try_from(num) {
         Ok(request @ (SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop)) => {
             match futures::decode(request, arg1, arg2, arg3) {
-                futures::Decoded::Reply(value) => value,
-                futures::Decoded::Request(request) => futures::handle(&KernelFuturesHost, &user, request),
+                Decoded::Reply(value) => value,
+                Decoded::Request(request) => futures::handle(&KernelFuturesHost, &user, request),
             }
         }
         Ok(request @ (SyscallNum::Print | SyscallNum::Sleep | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill)) => {
             match process::decode(request, arg1, arg2, arg3) {
-                process::Decoded::Reply(value) => value,
-                process::Decoded::Request(request) => process::handle(&KernelProcessHost, &user, request),
+                Decoded::Reply(value) => value,
+                Decoded::Request(request) => process::handle(&KernelProcessHost, &user, request),
             }
         }
         Ok(request @ (SyscallNum::Alloc | SyscallNum::Dealloc)) => {
             match memory::decode(request, arg1, arg2, arg3) {
-                memory::Decoded::Reply(value) => value,
-                memory::Decoded::Request(request) => memory::handle(&KernelMemoryHost, request),
+                Decoded::Reply(value) => value,
+                Decoded::Request(request) => memory::handle(&KernelMemoryHost, request),
             }
         }
         Ok(request @ (SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease)) => {
             match ipc::decode(request, arg1, arg2, arg3) {
-                ipc::Decoded::Reply(value) => value,
-                ipc::Decoded::Request(request) => ipc::handle(&KernelIpcHost, &user, request),
+                Decoded::Reply(value) => value,
+                Decoded::Request(request) => ipc::handle(&KernelIpcHost, &user, request),
             }
         }
         Ok(request @ (SyscallNum::RomMap | SyscallNum::RomRelease)) => {
-            match rom::decode(request, arg1) {
-                rom::Decoded::Reply(value) => value,
-                rom::Decoded::Request(request) => rom::handle(&KernelRomHost, &user, request),
+            match rom::decode(request, arg1, arg2, arg3) {
+                Decoded::Reply(value) => value,
+                Decoded::Request(request) => rom::handle(&KernelRomHost, &user, request),
             }
         }
         Ok(request @ (SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease | SyscallNum::IrqSubscribe | SyscallNum::IrqClear)) => {
             match port::decode(request, arg1, arg2, arg3) {
-                port::Decoded::Reply(value) => value,
-                port::Decoded::Request(request) => port::handle(&KernelPortHost, &user, request),
+                Decoded::Reply(value) => value,
+                Decoded::Request(request) => port::handle(&KernelPortHost, &user, request),
             }
         }
         Err(_) => 0,

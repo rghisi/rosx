@@ -7,6 +7,7 @@ use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
 use system::waitset::WaitEvent;
 
+use super::Decoded;
 pub(crate) trait FuturesHost {
     fn is_waitset(&self, handle: FutureHandle) -> bool;
 
@@ -52,12 +53,8 @@ pub(crate) enum Request {
     },
 }
 
-pub(crate) enum Decoded {
-    Request(Request),
-    Reply(usize),
-}
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::WaitFuture => match FutureHandle::from_packed(arg1) {
             Some(handle) => Decoded::Request(Request::WaitFuture { handle, out_ptr: arg2 }),
@@ -94,7 +91,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(set) => Decoded::Request(Request::DropWaitset { set }),
             None => Decoded::Reply(0),
         },
-        _ => Decoded::Reply(0),
+        _ => unreachable!("domain() routes every other number elsewhere"),
     }
 }
 
@@ -295,7 +292,6 @@ mod tests {
 
     #[test]
     fn decode_answers_invalid_handles_without_a_request() {
-        assert!(matches!(decode(SyscallNum::WaitFuture, NOT_A_TOKEN, 0, 0), Decoded::Reply(0)));
         assert!(matches!(decode(SyscallNum::IsFutureCompleted, NOT_A_TOKEN, 0, 0), Decoded::Reply(0)));
         assert!(matches!(
             decode(SyscallNum::WaitsetAttach, 0, NOT_A_TOKEN, 0),

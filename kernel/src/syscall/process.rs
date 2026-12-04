@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
 
+use super::Decoded;
 pub(crate) trait ProcessHost {
     fn print(&self, text: &str);
 
@@ -51,12 +52,8 @@ pub(crate) enum Request {
     },
 }
 
-pub(crate) enum Decoded {
-    Request(Request),
-    Reply(usize),
-}
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::Print => Decoded::Request(Request::Print { text_ptr: arg1, len: arg2 }),
         SyscallNum::Sleep => Decoded::Request(Request::Sleep { millis: arg1 as u64 }),
@@ -78,7 +75,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(completion) => Decoded::Request(Request::Kill { completion }),
             None => Decoded::Reply(ErrorCode::TaskKillTargetTerminated.to_reg()),
         },
-        _ => Decoded::Reply(0),
+        _ => unreachable!("domain() routes every other number elsewhere"),
     }
 }
 

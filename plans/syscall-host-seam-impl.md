@@ -123,6 +123,12 @@ Quiet-host gate first: `pgrep -x 'qemu-system-x86'` → 0 processes; load 0.57 o
 - Per-arch integration: x86_64 stage 2101 ok / 0 failed; x86_32 stage 2101 ok / 0 failed (kernel lib 637 both arches). The edge's suites, x86_64 / x86_32: `shell_single_shots` 1/1 ok, `ipc_ping` 1/1, `ipc_bulk`+`ipc_random` 1/1, `boot_and_exit_status` 1/1, `ctrl_c` 1/1, `elf_launch_failure` 2/2, `disk_boot` 4/4, `ata_identify`/`ata_read`/`ata_write` 1/1 each (`ata_stress` opt-in, ignored on both), `ne2k_smoke`/`ne2k_watch` 1/1 (`ne2kd`'s and `atad`'s real `PortAcquire`/`PortIn`/`PortOut` traffic drives `KernelPortHost` in these boots), `ip_slirp`/`arp_slirp` 1/1, `rom_release` 1/1, `ted_edit` 6/6, `vfs_hdd_flow` 1/1. Bench/measure suites ignored as designed.
 - Release kernel size after the seam: x86_64 `target/rosx/release/rosx` **1,380,816 bytes**; x86_32 `target/rosx-i486/release/rosx-x86_32` **281,636 bytes**. No size floor is pinned in the repo, so nothing to ratchet; the numbers are recorded for the PR.
 
+## Review round (comments on `c2fad97`, 2026-12-04)
+
+One commit per comment per the design-review checklist. Decisions taken inside fixes:
+
+- Shared `Decoded<R>` lives in `syscall/mod.rs` (one enum, six users). For the foreign-number arm the review offered `unreachable!()` or per-domain tests; the choice is **`unreachable!()`**, because the routing commit that follows replaces the duplicated variant lists with one exhaustive `domain(num) -> Domain` the compiler checks — a `decode` can then never be reached with another domain's number, and tests would only pin behaviour that no caller can produce. (review 4803379097)
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
