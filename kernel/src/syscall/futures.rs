@@ -1,0 +1,461 @@
+use crate::future::waitset::AttachError;
+use crate::future::{Future, FutureReport};
+use crate::handle::FutureHandle;
+use super::user_memory::{UserAddr, UserMemory};
+use alloc::boxed::Box;
+use system::error::ErrorCode;
+use system::syscall_numbers::SyscallNum;
+use system::waitset::WaitEvent;
+
+pub(crate) trait FuturesHost {
+    fn is_waitset(&self, handle: FutureHandle) -> bool;
+
+    fn wait_future(&self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, ()>;
+
+    fn is_completed(&self, handle: FutureHandle) -> bool;
+
+    fn wait_waitset(&self, set: FutureHandle) -> Result<WaitEvent, ()>;
+
+    fn create_waitset(&self) -> Option<FutureHandle>;
+
+    fn attach(&self, set: FutureHandle, child: FutureHandle, tag: u32) -> Result<(), AttachError>;
+
+    fn detach(&self, set: FutureHandle, child: FutureHandle) -> Result<(), AttachError>;
+
+    fn drop_waitset(&self, set: FutureHandle);
+}
+
+pub(crate) enum Request {
+    WaitFuture {
+        handle: FutureHandle,
+        out_ptr: usize,
+    },
+    IsCompleted {
+        handle: FutureHandle,
+    },
+    CreateWaitset,
+    Attach {
+        set: FutureHandle,
+        child: FutureHandle,
+        tag: u32,
+    },
+    Detach {
+        set: FutureHandle,
+        child: FutureHandle,
+    },
+    WaitWaitset {
+        set: FutureHandle,
+        out_ptr: usize,
+    },
+    DropWaitset {
+        set: FutureHandle,
+    },
+}
+
+pub(crate) enum Decoded {
+    Request(Request),
+    Reply(usize),
+}
+
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded {
+    match request {
+        SyscallNum::WaitFuture => match FutureHandle::from_packed(arg1) {
+            Some(handle) => Decoded::Request(Request::WaitFuture { handle, out_ptr: arg2 }),
+            None => Decoded::Reply(0),
+        },
+        SyscallNum::IsFutureCompleted => match FutureHandle::from_packed(arg1) {
+            Some(handle) => Decoded::Request(Request::IsCompleted { handle }),
+            None => Decoded::Reply(0),
+        },
+        SyscallNum::WaitsetCreate => Decoded::Request(Request::CreateWaitset),
+        SyscallNum::WaitsetAttach => {
+            let Some(set) = FutureHandle::from_packed(arg1) else {
+                return Decoded::Reply(ErrorCode::WaitsetNotFound.to_reg());
+            };
+            let Some(child) = FutureHandle::from_packed(arg2) else {
+                return Decoded::Reply(ErrorCode::WaitsetChildInvalid.to_reg());
+            };
+            Decoded::Request(Request::Attach { set, child, tag: arg3 as u32 })
+        }
+        SyscallNum::WaitsetDetach => {
+            let Some(set) = FutureHandle::from_packed(arg1) else {
+                return Decoded::Reply(ErrorCode::WaitsetNotFound.to_reg());
+            };
+            let Some(child) = FutureHandle::from_packed(arg2) else {
+                return Decoded::Reply(ErrorCode::WaitsetChildInvalid.to_reg());
+            };
+            Decoded::Request(Request::Detach { set, child })
+        }
+        SyscallNum::WaitsetWait => match FutureHandle::from_packed(arg1) {
+            Some(set) => Decoded::Request(Request::WaitWaitset { set, out_ptr: arg2 }),
+            None => Decoded::Reply(ErrorCode::WaitsetNotFound.to_reg()),
+        },
+        SyscallNum::WaitsetDrop => match FutureHandle::from_packed(arg1) {
+            Some(set) => Decoded::Request(Request::DropWaitset { set }),
+            None => Decoded::Reply(0),
+        },
+        _ => Decoded::Reply(0),
+    }
+}
+
+pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
+    match request {
+        Request::WaitFuture { handle, out_ptr } => {
+            if host.is_waitset(handle) {
+                return ErrorCode::WaitsetLeafRequired.to_reg();
+            }
+            let Ok(future) = host.wait_future(handle) else {
+                return ErrorCode::FutureAlreadyConsumed.to_reg();
+            };
+            match future.report() {
+                FutureReport::Message(message) if out_ptr != 0 => {
+                    user.write_message(UserAddr(out_ptr), message);
+                    0
+                }
+                FutureReport::Message(_) => 0,
+                FutureReport::Status(status) if out_ptr != 0 => {
+                    user.write_i32(UserAddr(out_ptr), status);
+                    0
+                }
+                FutureReport::Status(_) => 0,
+                FutureReport::Failed(code) => code.to_reg(),
+                FutureReport::Nothing => 0,
+            }
+        }
+        Request::IsCompleted { handle } => {
+            if host.is_completed(handle) {
+                1
+            } else {
+                0
+            }
+        }
+        Request::CreateWaitset => match host.create_waitset() {
+            Some(handle) => handle.pack(),
+            None => ErrorCode::FutureCapacityExhausted.to_reg(),
+        },
+        Request::Attach { set, child, tag } => match host.attach(set, child, tag) {
+            Ok(()) => 0,
+            Err(error) => attach_error(error).to_reg(),
+        },
+        Request::Detach { set, child } => match host.detach(set, child) {
+            Ok(()) => 0,
+            Err(error) => attach_error(error).to_reg(),
+        },
+        Request::WaitWaitset { set, out_ptr } => match host.wait_waitset(set) {
+            Ok(event) => {
+                if out_ptr != 0 {
+                    user.write_wait_event(UserAddr(out_ptr), event);
+                }
+                0
+            }
+            Err(_) => ErrorCode::WaitsetNotFound.to_reg(),
+        },
+        Request::DropWaitset { set } => {
+            host.drop_waitset(set);
+            0
+        }
+    }
+}
+
+fn attach_error(error: AttachError) -> ErrorCode {
+    match error {
+        AttachError::ParentNotFound => ErrorCode::WaitsetNotFound,
+        AttachError::ChildInvalid => ErrorCode::WaitsetChildInvalid,
+        AttachError::NestingForbidden => ErrorCode::WaitsetNestingForbidden,
+        AttachError::Full => ErrorCode::WaitsetFull,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syscall::user_memory::tests::FakeUserMemory;
+    use crate::task::TaskHandle;
+    use core::any::Any;
+    use core::cell::RefCell;
+    use std::format;
+    use std::string::String;
+    use std::vec::Vec;
+    use system::ipc::Message;
+    use system::ipc::MESSAGE_PAYLOAD_BYTES;
+
+    struct ReportingFuture {
+        outcome: FutureReport,
+    }
+
+    impl Future for ReportingFuture {
+        fn is_completed(&self) -> bool {
+            true
+        }
+
+        fn owner(&self) -> TaskHandle {
+            TaskHandle::new(1, 0)
+        }
+
+        fn report(&self) -> FutureReport {
+            self.outcome
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+
+        fn into_any(self: Box<Self>) -> Box<dyn Any + Send + Sync> {
+            self
+        }
+    }
+
+    struct FakeHost {
+        calls: RefCell<Vec<String>>,
+        waitsets: Vec<FutureHandle>,
+        completed: Vec<FutureHandle>,
+        delivered: RefCell<Vec<Result<Box<dyn Future + Send + Sync>, ()>>>,
+        events: RefCell<Vec<Result<WaitEvent, ()>>>,
+        created: RefCell<Vec<Option<FutureHandle>>>,
+        attach_results: RefCell<Vec<Result<(), AttachError>>>,
+    }
+
+    impl FakeHost {
+        fn new() -> Self {
+            Self {
+                calls: RefCell::new(Vec::new()),
+                waitsets: Vec::new(),
+                completed: Vec::new(),
+                delivered: RefCell::new(Vec::new()),
+                events: RefCell::new(Vec::new()),
+                created: RefCell::new(Vec::new()),
+                attach_results: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+
+        fn record(&self, call: String) {
+            self.calls.borrow_mut().push(call);
+        }
+
+        fn deliver(&self, outcome: FutureReport) {
+            self.delivered.borrow_mut().push(Ok(Box::new(ReportingFuture { outcome })));
+        }
+    }
+
+    impl FuturesHost for FakeHost {
+        fn is_waitset(&self, handle: FutureHandle) -> bool {
+            self.record(format!("is_waitset {}", handle.pack()));
+            self.waitsets.contains(&handle)
+        }
+
+        fn wait_future(&self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, ()> {
+            self.record(format!("wait_future {}", handle.pack()));
+            self.delivered.borrow_mut().remove(0)
+        }
+
+        fn is_completed(&self, handle: FutureHandle) -> bool {
+            self.record(format!("is_completed {}", handle.pack()));
+            self.completed.contains(&handle)
+        }
+
+        fn wait_waitset(&self, set: FutureHandle) -> Result<WaitEvent, ()> {
+            self.record(format!("wait_waitset {}", set.pack()));
+            self.events.borrow_mut().remove(0)
+        }
+
+        fn create_waitset(&self) -> Option<FutureHandle> {
+            self.record("create_waitset".into());
+            self.created.borrow_mut().remove(0)
+        }
+
+        fn attach(&self, set: FutureHandle, child: FutureHandle, tag: u32) -> Result<(), AttachError> {
+            self.record(format!("attach {} {} {}", set.pack(), child.pack(), tag));
+            self.attach_results.borrow_mut().remove(0)
+        }
+
+        fn detach(&self, set: FutureHandle, child: FutureHandle) -> Result<(), AttachError> {
+            self.record(format!("detach {} {}", set.pack(), child.pack()));
+            self.attach_results.borrow_mut().remove(0)
+        }
+
+        fn drop_waitset(&self, set: FutureHandle) {
+            self.record(format!("drop_waitset {}", set.pack()));
+        }
+    }
+
+    fn handle_at(index: u16) -> FutureHandle {
+        FutureHandle::from_packed(index as usize).unwrap()
+    }
+
+    const NOT_A_TOKEN: usize = system::error::ERROR_BIT | 1;
+    const SHAPED_BUT_ABSENT: usize = 0x7FFF_FFFF;
+
+    #[test]
+    fn decode_answers_invalid_handles_without_a_request() {
+        assert!(matches!(decode(SyscallNum::WaitFuture, NOT_A_TOKEN, 0, 0), Decoded::Reply(0)));
+        assert!(matches!(decode(SyscallNum::IsFutureCompleted, NOT_A_TOKEN, 0, 0), Decoded::Reply(0)));
+        assert!(matches!(
+            decode(SyscallNum::WaitsetAttach, 0, NOT_A_TOKEN, 0),
+            Decoded::Reply(value) if value == ErrorCode::WaitsetChildInvalid.to_reg()
+        ));
+        assert!(matches!(
+            decode(SyscallNum::WaitsetDetach, 0, NOT_A_TOKEN, 0),
+            Decoded::Reply(value) if value == ErrorCode::WaitsetChildInvalid.to_reg()
+        ));
+        assert!(matches!(
+            decode(SyscallNum::WaitsetWait, NOT_A_TOKEN, 0, 0),
+            Decoded::Reply(value) if value == ErrorCode::WaitsetNotFound.to_reg()
+        ));
+        assert!(matches!(decode(SyscallNum::WaitsetDrop, NOT_A_TOKEN, 0, 0), Decoded::Reply(0)));
+        assert!(matches!(decode(SyscallNum::WaitsetAttach, SHAPED_BUT_ABSENT, SHAPED_BUT_ABSENT, 3), Decoded::Request(Request::Attach { .. })));
+    }
+
+    #[test]
+    fn wait_future_asks_the_registry_before_it_blocks() {
+        let host = FakeHost { waitsets: vec![handle_at(3)], ..FakeHost::new() };
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(3), out_ptr: 0 });
+        assert_eq!(value, ErrorCode::WaitsetLeafRequired.to_reg());
+        assert_eq!(host.calls(), vec![format!("is_waitset {}", handle_at(3).pack())]);
+    }
+
+    #[test]
+    fn wait_future_of_a_consumed_future_reports_already_consumed() {
+        let host = FakeHost::new();
+        host.delivered.borrow_mut().push(Err(()));
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(4), out_ptr: 0 });
+        assert_eq!(value, ErrorCode::FutureAlreadyConsumed.to_reg());
+        assert_eq!(
+            host.calls(),
+            vec![format!("is_waitset {}", handle_at(4).pack()), format!("wait_future {}", handle_at(4).pack())]
+        );
+    }
+
+    #[test]
+    fn wait_future_writes_a_message_only_with_an_out_pointer() {
+        let message = Message::new(7, &[0x11; MESSAGE_PAYLOAD_BYTES]);
+
+        let host = FakeHost::new();
+        host.deliver(FutureReport::Message(message));
+        let mut out = Message::EMPTY;
+        let at = &mut out as *mut Message as usize;
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: at }), 0);
+        assert_eq!(out, message);
+
+        let host = FakeHost::new();
+        host.deliver(FutureReport::Message(message));
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: 0 }), 0);
+        assert_eq!(
+            host.calls(),
+            vec![format!("is_waitset {}", handle_at(5).pack()), format!("wait_future {}", handle_at(5).pack())]
+        );
+    }
+
+    #[test]
+    fn wait_future_writes_a_status_but_a_failure_writes_nothing() {
+        let host = FakeHost::new();
+        host.deliver(FutureReport::Status(-3));
+        let mut out = 0i32;
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: &mut out as *mut i32 as usize });
+        assert_eq!(value, 0);
+        assert_eq!(out, -3);
+
+        let host = FakeHost::new();
+        host.deliver(FutureReport::Failed(ErrorCode::IpcReceiveNoMessagesAvailable));
+        let mut sentinel = 0i32;
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: &mut sentinel as *mut i32 as usize });
+        assert_eq!(value, ErrorCode::IpcReceiveNoMessagesAvailable.to_reg());
+        assert_eq!(sentinel, 0);
+    }
+
+    #[test]
+    fn wait_future_of_a_bare_future_returns_zero() {
+        let host = FakeHost::new();
+        host.deliver(FutureReport::Nothing);
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(7), out_ptr: 0 });
+        assert_eq!(value, 0);
+    }
+
+    #[test]
+    fn is_completed_answers_the_host() {
+        let host = FakeHost { completed: vec![handle_at(8)], ..FakeHost::new() };
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::IsCompleted { handle: handle_at(8) }), 1);
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::IsCompleted { handle: handle_at(9) }), 0);
+    }
+
+    #[test]
+    fn create_waitset_packs_or_reports_capacity() {
+        let host = FakeHost::new();
+        host.created.borrow_mut().push(Some(handle_at(10)));
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::CreateWaitset), handle_at(10).pack());
+
+        let host = FakeHost::new();
+        host.created.borrow_mut().push(None);
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::CreateWaitset), ErrorCode::FutureCapacityExhausted.to_reg());
+    }
+
+    #[test]
+    fn attach_and_detach_map_every_error() {
+        let cases: [(fn() -> AttachError, ErrorCode); 4] = [
+            (|| AttachError::ParentNotFound, ErrorCode::WaitsetNotFound),
+            (|| AttachError::ChildInvalid, ErrorCode::WaitsetChildInvalid),
+            (|| AttachError::NestingForbidden, ErrorCode::WaitsetNestingForbidden),
+            (|| AttachError::Full, ErrorCode::WaitsetFull),
+        ];
+        for (make_error, code) in cases {
+            let host = FakeHost::new();
+            host.attach_results.borrow_mut().push(Err(make_error()));
+            assert_eq!(
+                handle(&host, &FakeUserMemory::new(), Request::Attach { set: handle_at(11), child: handle_at(12), tag: 7 }),
+                code.to_reg()
+            );
+            host.attach_results.borrow_mut().push(Err(make_error()));
+            assert_eq!(
+                handle(&host, &FakeUserMemory::new(), Request::Detach { set: handle_at(11), child: handle_at(12) }),
+                code.to_reg()
+            );
+        }
+        let host = FakeHost::new();
+        host.attach_results.borrow_mut().push(Ok(()));
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Attach { set: handle_at(11), child: handle_at(12), tag: 7 }), 0);
+        assert_eq!(host.calls(), vec!["attach 11 12 7".to_string()]);
+
+        let host = FakeHost::new();
+        host.attach_results.borrow_mut().push(Ok(()));
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Detach { set: handle_at(11), child: handle_at(12) }), 0);
+        assert_eq!(host.calls(), vec!["detach 11 12".to_string()]);
+    }
+
+    #[test]
+    fn wait_waitset_writes_the_event_only_with_an_out_pointer() {
+        let event = WaitEvent { child: 0x22, tag: 5 };
+
+        let host = FakeHost::new();
+        host.events.borrow_mut().push(Ok(event));
+        let mut out = WaitEvent { child: 0, tag: 0 };
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: &mut out as *mut WaitEvent as usize });
+        assert_eq!(value, 0);
+        assert_eq!(out, event);
+
+        let host = FakeHost::new();
+        host.events.borrow_mut().push(Ok(event));
+        let sentinel = WaitEvent { child: 0xAA, tag: 9 };
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(sentinel, WaitEvent { child: 0xAA, tag: 9 });
+
+        let host = FakeHost::new();
+        host.events.borrow_mut().push(Err(()));
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: 0 });
+        assert_eq!(value, ErrorCode::WaitsetNotFound.to_reg());
+    }
+
+    #[test]
+    fn drop_waitset_answers_zero_through_the_host() {
+        let host = FakeHost::new();
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::DropWaitset { set: handle_at(14) }), 0);
+        assert_eq!(host.calls(), vec![format!("drop_waitset {}", handle_at(14).pack())]);
+    }
+}

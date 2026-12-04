@@ -1,24 +1,29 @@
+pub(crate) mod futures;
+pub(crate) mod hosts;
 pub(crate) mod user_memory;
 
 use core::alloc::Layout;
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::platform::output::print;
+use self::hosts::{current_group_owner, KernelFuturesHost};
 use self::user_memory::{KernelUserMemory, UserAddr, UserMemory};
 use system::syscall_numbers::SyscallNum;
 use system::error::ErrorCode;
 use crate::handle::{FutureHandle, IpcConnectionHandle, IpcBindingHandle, IpcDataHandle};
-use crate::future::FutureReport;
-use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::FutureOwner;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::task::{first_argument, new_entrypoint_task, validate_arguments_blob};
-
 pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let user = KernelUserMemory;
     match SyscallNum::try_from(num) {
+        Ok(request @ (SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop)) => {
+            match futures::decode(request, arg1, arg2, arg3) {
+                futures::Decoded::Reply(value) => value,
+                futures::Decoded::Request(request) => futures::handle(&KernelFuturesHost, &user, request),
+            }
+        }
         Ok(SyscallNum::Print) => {
             let s = user.read_str(UserAddr(arg1), arg2);
             print(format_args!("{}", s));
@@ -54,28 +59,6 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             Some(status) => kernel().terminate_with_status(status),
             None => ErrorCode::ExitCodeOutOfRange.to_reg(),
         },
-        Ok(SyscallNum::WaitFuture) => {
-            let Some(handle) = FutureHandle::from_packed(arg1 as usize) else { return 0 };
-            if services().future_registry.borrow_mut().is_waitset(handle) {
-                return ErrorCode::WaitsetLeafRequired.to_reg();
-            }
-            let out_ptr = arg2;
-            let Ok(future) = kernel().wait_future(handle) else {
-                return ErrorCode::FutureAlreadyConsumed.to_reg();
-            };
-            match future.report() {
-                FutureReport::Message(message) if out_ptr != 0 => { user.write_message(UserAddr(out_ptr), message); 0 }
-                FutureReport::Message(_) => 0,
-                FutureReport::Status(status) if out_ptr != 0 => { user.write_i32(UserAddr(out_ptr), status); 0 }
-                FutureReport::Status(_) => 0,
-                FutureReport::Failed(code) => code.to_reg(),
-                FutureReport::Nothing => 0,
-            }
-        }
-        Ok(SyscallNum::IsFutureCompleted) => {
-            let Some(handle) = FutureHandle::from_packed(arg1 as usize) else { return 0 };
-            if kernel().is_future_completed(handle) { 1 } else { 0 }
-        }
         Ok(SyscallNum::Alloc) => {
             let Ok(layout) = Layout::from_size_align(arg1, arg2) else { return 0 };
             let caller = kernel().execution_state.current_task();
@@ -212,52 +195,6 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             },
             _ => ErrorCode::RomNotOwner.to_reg(),
         },
-        Ok(SyscallNum::WaitsetCreate) => {
-            let caller = kernel().execution_state.current_task();
-            match services()
-                .future_registry
-                .borrow_mut()
-                .register(Box::new(WaitsetFuture::owned_by(caller)), current_group_owner())
-            {
-                Some(handle) => handle.pack(),
-                None => ErrorCode::FutureCapacityExhausted.to_reg(),
-            }
-        }
-        Ok(SyscallNum::WaitsetAttach) => {
-            let Some(set) = FutureHandle::from_packed(arg1) else { return ErrorCode::WaitsetNotFound.to_reg() };
-            let Some(child) = FutureHandle::from_packed(arg2) else { return ErrorCode::WaitsetChildInvalid.to_reg() };
-            match services().future_registry.borrow_mut().attach(set, child, arg3 as u32) {
-                Ok(()) => 0,
-                Err(e) => waitset_attach_error(e).to_reg(),
-            }
-        }
-        Ok(SyscallNum::WaitsetDetach) => {
-            let Some(set) = FutureHandle::from_packed(arg1) else { return ErrorCode::WaitsetNotFound.to_reg() };
-            let Some(child) = FutureHandle::from_packed(arg2) else { return ErrorCode::WaitsetChildInvalid.to_reg() };
-            match services().future_registry.borrow_mut().detach(set, child) {
-                Ok(()) => 0,
-                Err(e) => waitset_attach_error(e).to_reg(),
-            }
-        }
-        Ok(SyscallNum::WaitsetWait) => {
-            let Some(set) = FutureHandle::from_packed(arg1) else { return ErrorCode::WaitsetNotFound.to_reg() };
-            let out_ptr = arg2;
-            match kernel().wait_waitset(set) {
-                Ok(event) => {
-                    if out_ptr != 0 {
-                        user.write_wait_event(UserAddr(out_ptr), event);
-                    }
-                    0
-                }
-                Err(_) => ErrorCode::WaitsetNotFound.to_reg(),
-            }
-        }
-        Ok(SyscallNum::WaitsetDrop) => {
-            if let Some(set) = FutureHandle::from_packed(arg1) {
-                services().future_registry.borrow_mut().drop_waitset(set);
-            }
-            0usize
-        }
         #[cfg(not(test))]
         Ok(SyscallNum::PortIn) => {
             let task = kernel().execution_state.current_task();
@@ -357,25 +294,6 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
         #[cfg(test)]
         Ok(_) => 0,
         Err(_) => 0,
-    }
-}
-
-fn current_group_owner() -> FutureOwner {
-    let caller = kernel().execution_state.current_task();
-    services()
-        .task_manager
-        .borrow()
-        .get_group(caller)
-        .map(FutureOwner::Group)
-        .unwrap_or(FutureOwner::Kernel)
-}
-
-fn waitset_attach_error(error: AttachError) -> ErrorCode {
-    match error {
-        AttachError::ParentNotFound => ErrorCode::WaitsetNotFound,
-        AttachError::ChildInvalid => ErrorCode::WaitsetChildInvalid,
-        AttachError::NestingForbidden => ErrorCode::WaitsetNestingForbidden,
-        AttachError::Full => ErrorCode::WaitsetFull,
     }
 }
 

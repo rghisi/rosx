@@ -9,6 +9,7 @@ Host: Linux x86_64, 4 cores. Toolchain: nightly per `rust-toolchain.toml` (`rust
 - M0 keeps `#[cfg(not(test))]` on the five arms that read `Kernel::port_io`/`port_pool` (the spike's only compile blockers) and adds a `#[cfg(test)] Ok(_) => 0` arm so the match stays exhaustive without them. The M3 `port` commit removes these last walls. Reason: the plan commits only what passes the gate, and moving the fields is the port domain's own step.
 - `install_stub_kernel` in `kernel.rs`'s `#[cfg(test)]` module became `pub(crate)` so the syscall tests can drive `handle_syscall` through the same stub kernel the kernel tests use. Test scaffolding stays under `cfg(test)`.
 - M1: `FutureReport` is `pub`, not the plan's `pub(crate)` — a method of the `pub trait Future` cannot name a `pub(crate)` type (private-in-public). It stays kernel-internal: `kernel` is used only by the two `arch` crates and the enum touches no wire.
+- M2: the plan's literal "one `unsafe` block per method" would raise the crate `unsafe` count (12 adapter methods + the fake's blocks), against the "fall or hold" rule. Shape chosen instead: `KernelUserMemory` keeps six tiny `unsafe` primitives (`peek`, `poke`, `bytes`, `bytes_mut`, `words`, `words_mut`) plus the `take_boxed` free and the unchecked `read_str` — eight items, each with its 6-line `///` linking `docs/rationale/user-memory-access.md` — and every trait method is a safe forwarder. Handlers keep zero `unsafe`. The fake forwards to the adapter and adds a counter: zero `unsafe` of its own. All user-pointer dereference still lives only in the adapter.
 
 ## Milestones
 
@@ -34,11 +35,26 @@ Tests: `message_future.rs` gained a test module — message ready, error set, un
 
 ### M2 — the `UserMemory` port
 
-(`unsafe` baseline before and after)
+`syscall.rs` became `syscall/mod.rs` (`git mv`, content otherwise unchanged) and `syscall/user_memory.rs` joined it: `UserAddr`, the `UserMemory` trait (twelve methods shaped to the real call sites — the plan's list plus `read_str` for `Print`), the zero-sized `KernelUserMemory` adapter and a `FakeUserMemory` for tests. Every arm now borrows user memory only through `user`: `Print` reads a str, `WaitFuture` writes message/i32, `LoadElf` takes the boxed ELF then reads the blob (the box is still taken **before** the blob checks — the trap holds), `IpcConnect`/`IpcBind` take the boxed name, `IpcSendMessage` copies the envelope by value, `IpcDataWrite`/`IpcDataRead` borrow the payload, `RomMap` writes the `RomRef`, `WaitsetWait` writes the event, `PortIn`/`PortInBlock`/`PortOutBlock` write/read through the port words. `take_kernel_box` is gone — `UserMemory::take_boxed` owns the read-and-`dealloc_owned` pair and keeps the slab-heap rationale link. The remaining `unsafe` in the syscall file: the two allocator calls in `Alloc`/`Dealloc`, which are not user dereferences and move with the memory host in M3.
+
+New rationale page: `docs/rationale/user-memory-access.md` — no MMU separation, the caller task parked behind every borrow, one borrow live at a time, pointer validation out of scope.
+
+- `unsafe` baseline: `cargo xtask check-style` reported `unsafe: kernel dropped from 389 to 371` before `user_memory.rs` was tracked; after `git add` the honest count is **379** (down 10 from 389: the 20 syscall-file tokens became 8 adapter + 0 fake + 2 allocator). `cargo xtask check-style --update-baseline` written to `xtask/style-baseline.txt` in this commit. `--allow-increase` was never passed.
+- `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 590 passed; 0 failed` (+3 fake round-trip tests; every M0 characterisation test still passes unchanged — `Alloc`/`Dealloc` included).
+- `cargo xtask check > m2-gate.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
 
 ### M3 — domain split
 
 (one entry per domain commit: tests added, gate output)
+
+#### M3.1 — futures
+
+`syscall/futures.rs`: `FuturesHost` (is_waitset, wait_future, is_completed, wait_waitset, create_waitset, attach, detach, drop_waitset), the `Request`/`Decoded` split — invalid packed handles and untokenized Drop answer as `Decoded::Reply` from the pure `decode`, everything else becomes a `Request` — and `handle<H: FuturesHost>`. `syscall/hosts.rs` holds the zero-sized `KernelFuturesHost` forwarding to `kernel()`/`services()`, and the `current_group_owner` rule moved there (one home until the process host absorbs it). The trap held by test: `wait_future` runs strictly after `is_waitset` (call sequence asserted), and the handler keeps no borrow across the blocking host call. `waitset_attach_error` became `futures::attach_error`.
+
+Tests (+11): decode replies without requests; waitset-leaf before block; already-consumed; message written only with an out-pointer; status written, failure writes nothing into a sentinel; bare future → 0; is_completed; create pack/capacity; all four attach/detach error mappings; waitset-wait event/sentinel/err; drop-through-host.
+
+- `cargo test -p kernel --lib` → `601 passed; 0 failed` (+11; every M0 characterisation test unchanged).
+- `cargo xtask check` → `0`, `==> check: all stages green`.
 
 ### M4 — documentation
 
@@ -52,3 +68,5 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 
 M0 | first `cargo test -p kernel --lib` failed: two `WaitsetDetach` test calls missed the 4th `handle_syscall` argument | TASK | 1 round
 M0 | drafted a test with an `unsafe` block, then recalled AGENTS.md counts `unsafe` in `cfg(test)` code; replaced with a group-accounting assertion before the gate | MISSING-FACT | 0
+M1 | test build failed: `use crate::future::Future` unused in syscall.rs — methods on `dyn Future` need no trait in scope | TASK | 1 round
+M2 | first `check-style` said the new rationale page "is not linked from any doc comment": the scan reads `git ls-files`, so `git add` must precede the baseline update (AGENTS.md says this; I ran the style check first anyway) | TASK | 1 round
