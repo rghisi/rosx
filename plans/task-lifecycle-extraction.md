@@ -1,6 +1,6 @@
 # Task lifecycle extraction — one teardown body behind narrow ports
 
-> **Status:** proposed. Written 2026-12-03 against `main@ded79bd`.
+> **Status:** implemented on PR #207 (milestones M0–M3 and merge evidence in `plans/task-lifecycle-extraction-impl.md`); review round of 2026-12-04 applied. Written 2026-12-03 against `main@ded79bd`.
 > **Origin:** refactoring survey of the core kernel against `docs/architecture/design-review-checklist.md` (PR #205); this is item 1A, the first of several separate PRs.
 > **Evidence base:** a read of `kernel/src/kernel.rs`, `kernel_services.rs`, `state.rs`, `ports/driven.rs`, `task_manager.rs`, `scheduler/scheduler.rs` and `docs/architecture/exit-status-and-ownership.md`. Every line number below was read at `ded79bd`; re-verify before editing. Nothing here was built or run by the author of this plan.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md` and `docs/architecture/design-review-checklist.md` first.

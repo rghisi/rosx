@@ -6,9 +6,18 @@ Parent document: `plans/task-lifecycle-extraction.md`. Base: `main@ded79bd`. Run
 
 - **D6 — rename `reap` to `discard`** (PR review, naming comment after M3). In this code base "reap" already means "consume a completion future's exit report" (`docs/architecture/exit-status-and-ownership.md`: the parent must reap, unreaped reports are forfeited, the shell reaps jobs). The port does the opposite: it spares that future. The rename uses the verb the body itself calls (`discard_waiter`, `discard_owned`, `discard_futures`): `ForReapingTaskResources` → `ForDiscardingTaskResources`, method `reap` → `discard`, `TaskReaper` → `TaskResourceDiscarder`, `LifecyclePorts::reaper` → `discarder`, `Event::Reap` → `Event::Discard`, test `the_reap_clears_connections_futures_and_timer_entries_alike` → `the_discard_clears_connections_futures_and_timer_entries_alike`. Rename only: the body and its internal order did not change.
 
+Deviations from the plan's decisions D1-D5: **none**; each was kept as written.
+
+Plan items that differed from reality:
+
+1. M2 step 5 ("Move `kernel.rs:1020`'s test of the reap body next to the reaper adapter") did not anticipate that `kernel.rs`'s test helpers are module-private; sharing them needed a `pub(crate)` test module, four helper markings and a new `uninstall_stub_kernel`.
+2. The V step's `kill_resource_sweep` and `future_ownership` suites exist as no files; their coverage is carried by `ctrl_c`, `boot_and_exit_status` and `shell_single_shots` (the `leaky` witness).
+
+The plan text itself was updated in D6's rename commit so plan and code use the same names.
+
 ## Milestones
 
-### M0 — characterisation tests
+### M0 — characterisation tests (commit `c95f503`)
 
 Tests that already pinned each teardown step, before any change (all in `kernel/src/kernel.rs`'s test module):
 
@@ -30,7 +39,7 @@ Both must pass unchanged before and after M2 — the plan's proof of behavioural
 
 Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m0-check.log 2>&1; echo $?` → `exit=0`, tail: `==> check: all stages green`. `cargo test -p kernel -- --test-threads=1` → 553 passed, 0 failed.
 
-### M1 + M2 — lifecycle, adapters, switch-over
+### M1 + M2 — lifecycle, adapters, switch-over (commit `b774494`)
 
 One commit, "Extract the task lifecycle behind narrow ports", as the plan requires: `TaskLifecycle` has no production caller between M1 and M2, and a production item with no non-test caller is banned. (Names in this section predate D6: at this commit the discard step was still called `reap`.)
 
@@ -43,7 +52,7 @@ One commit, "Extract the task lifecycle behind narrow ports", as the plan requir
 
 Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m1m2-check.log 2>&1; echo $?` → `exit=0`, tail: `==> check: all stages green`. `cargo test -p kernel -- --test-threads=1` → 562 passed (the nine new lifecycle tests, the moved reap test, and every M0 characterisation test unchanged and green).
 
-### M3 — documentation
+### M3 — documentation (commit `20ae4a1`)
 
 - `docs/architecture/exit-status-and-ownership.md`: the five statements that named the old owners now name `TaskLifecycle` — the stamp-before-teardown invariant (`TaskLifecycle::terminate`), the sweep invariant (the lifecycle reaper, `ForReapingTaskResources::reap`), the `Exit` divergence (through `Kernel::terminate_with_status` *into* `TaskLifecycle::terminate`), the `Kill` paragraph (`Kernel::kill_task` delegates to `TaskLifecycle::kill`) and the last-live-member gate (`TaskLifecycle::teardown`). The ordering invariants themselves are word for word unchanged.
 - `docs/architecture/scheduling-and-interrupts.md`: grep found none of the three names; untouched, as the plan anticipated.
@@ -51,7 +60,7 @@ Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m1m2-check.log 2>&1; ech
 
 Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m3-check.log 2>&1; echo $?` → `exit=0`, tail: `==> check: all stages green`.
 
-### V — merge evidence
+### V — merge evidence (recorded in commit `71bce04`; `cargo xtask verify` run at head `20ae4a1`)
 
 Quiet-host gate per `AGENTS.md`: before launching, `cat /proc/loadavg` read `0.38 0.24 0.20` against `nproc`=4 and `pgrep -x 'qemu-system-x86'` matched 0 processes; no other suite was live during the run.
 
@@ -76,5 +85,10 @@ The plan's `kill_resource_sweep` and `future_ownership` suite names have no file
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
 
+- `M0` | no friction — both characterisation tests and the gate passed on first execution
 - `M1+M2` | first module under `lifecycle/`: `mod adapters;` declaration and the `no_std` `alloc::boxed::Box` import each cost one compile-fix cycle, plus one for an `Option<GroupId>` deref in the fakes | TASK | 3 host build cycles (~2 min)
 - `M1+M2` | "move the reap test next to the reaper adapter" did not anticipate that `kernel.rs`'s test helpers are private to the module; sharing them needed a `pub(crate)` test module, four helper markings and a new `uninstall_stub_kernel` | PLAN-DEFECT | one small design decision mid-milestone
+- `M3` | no friction — doc edits and the gate passed on first execution
+- `V` | no friction — `cargo xtask verify` green on the first run, on a host confirmed quiet beforehand
+- `Review` | the verb `reap` was chosen for the discard port without noticing it already means "consume the exit report" in the same docs; fixed by the D6 rename | MISSING-FACT | one review round (11 inline comments, fixed in `a8a85d2`, `5b4f1b7`, `evidence-log` commit)
+- `Review` | the PR description's Commits table went stale as the evidence commit landed after the body was written | TASK | one description rewrite
