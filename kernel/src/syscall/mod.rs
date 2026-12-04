@@ -1,19 +1,18 @@
 pub(crate) mod futures;
 pub(crate) mod hosts;
+pub(crate) mod memory;
 pub(crate) mod user_memory;
 
-use core::alloc::Layout;
 use alloc::vec::Vec;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::platform::output::print;
-use self::hosts::{current_group_owner, KernelFuturesHost};
+use self::hosts::{current_group_owner, KernelFuturesHost, KernelMemoryHost};
 use self::user_memory::{KernelUserMemory, UserAddr, UserMemory};
 use system::syscall_numbers::SyscallNum;
 use system::error::ErrorCode;
 use crate::handle::{FutureHandle, IpcConnectionHandle, IpcBindingHandle, IpcDataHandle};
 use crate::future::FutureOwner;
-use crate::memory::free_list_allocator::BlockOwner;
 use crate::task::{first_argument, new_entrypoint_task, validate_arguments_blob};
 pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let user = KernelUserMemory;
@@ -59,22 +58,11 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             Some(status) => kernel().terminate_with_status(status),
             None => ErrorCode::ExitCodeOutOfRange.to_reg(),
         },
-        Ok(SyscallNum::Alloc) => {
-            let Ok(layout) = Layout::from_size_align(arg1, arg2) else { return 0 };
-            let caller = kernel().execution_state.current_task();
-            let Some(group) = services().task_manager.borrow().get_group(caller) else {
-                return 0;
-            };
-            (unsafe {
-                services()
-                    .memory_manager
-                    .alloc_with_owner(layout, BlockOwner::Group(group.value()))
-            }) as usize
-        }
-        Ok(SyscallNum::Dealloc) => {
-            let Ok(layout) = Layout::from_size_align(arg2, arg3) else { return 0 };
-            unsafe { services().memory_manager.dealloc_owned(arg1 as *mut u8, layout) };
-            0
+        Ok(request @ (SyscallNum::Alloc | SyscallNum::Dealloc)) => {
+            match memory::decode(request, arg1, arg2, arg3) {
+                memory::Decoded::Reply(value) => value,
+                memory::Decoded::Request(request) => memory::handle(&KernelMemoryHost, request),
+            }
         }
         Ok(SyscallNum::LoadElf) => {
             if arg1 == 0 { return u64::MAX as usize; }

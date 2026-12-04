@@ -56,6 +56,15 @@ Tests (+11): decode replies without requests; waitset-leaf before block; already
 - `cargo test -p kernel --lib` → `601 passed; 0 failed` (+11; every M0 characterisation test unchanged).
 - `cargo xtask check` → `0`, `==> check: all stages green`.
 
+#### M3.2 — memory
+
+`syscall/memory.rs`: `MemoryHost` (`alloc_for_caller_group(layout)`, `dealloc_owned(ptr, layout)`), `decode` turning `Layout::from_size_align` failures into `Decoded::Reply(0)` and valid pairs into requests, `handle<H: MemoryHost>` with no `UserMemory` parameter — neither Alloc nor Dealloc touches user memory. `KernelMemoryHost` in `hosts.rs` keeps the caller-group lookup inside `alloc_for_caller_group` (the "no group → 0" rule) and the allocator calls behind two `unsafe` blocks, each with a `///` linking `docs/rationale/group-stamped-program-memory.md`. The plan's grep (`unsafe` in `syscall/*` only in `user_memory.rs` + host structs) holds: mod.rs is at 0 `unsafe` tokens; the crate count stays **379** (2 tokens moved files, none added), so no baseline change.
+
+Tests (+5): malformed layouts answer without a request (both syscalls, zero-align too); valid layouts become domain requests and a foreign request decodes to `Reply(0)`; alloc answers the host pointer; alloc answers zero when the host finds no group; dealloc hands pointer+layout back and answers zero. The three M0 alloc/dealloc characterisation tests (real allocator through `handle_syscall`) passed **unchanged**.
+
+- `cargo test -p kernel --lib -- --test-threads=1` → `test result: ok. 606 passed; 0 failed` (+5).
+- `cargo xtask check > /tmp/opencode/m32-check.log 2>&1; echo $?` → `0`, tail: `==> check: all stages green`.
+
 ### M4 — documentation
 
 ### V — merge evidence
@@ -70,3 +79,8 @@ M0 | first `cargo test -p kernel --lib` failed: two `WaitsetDetach` test calls m
 M0 | drafted a test with an `unsafe` block, then recalled AGENTS.md counts `unsafe` in `cfg(test)` code; replaced with a group-accounting assertion before the gate | MISSING-FACT | 0
 M1 | test build failed: `use crate::future::Future` unused in syscall.rs — methods on `dyn Future` need no trait in scope | TASK | 1 round
 M2 | first `check-style` said the new rationale page "is not linked from any doc comment": the scan reads `git ls-files`, so `git add` must precede the baseline update (AGENTS.md says this; I ran the style check first anyway) | TASK | 1 round
+M3.1 | decode test first asserted `SHAPED_BUT_ABSENT` would fail `from_packed`: it only fails at `raw >= ERROR_BIT`, so "absent" errors come from the registry/host, never decode | MISSING-FACT | 1 round
+M3.1 | error-table test needed `[(fn() -> AttachError, ErrorCode); 4]`: `AttachError` is not `Copy`, so closures (not values) must populate the array | TASK | 1 round
+M3.1 | one routing edit matched too little context and duplicated a match arm; second edit to remove the copy | TASK | 1 round
+M3.2 | compile failed on `unsafe { alloc_with_owner(..) } as usize` — a cast directly on an unsafe block needs parentheses, which the original arm had and transcription dropped | TASK | 1 round
+M3.2 | had to read `xtask/src/check_style.rs` to confirm the doc-comment rule (an `unsafe` item needs no comment; a comment on one must link a rationale page) before writing `KernelMemoryHost`, and re-read the plan's DoD sentence to confirm the host-struct exception covers those allocator `unsafe` blocks | MISSING-FACT | 1 read

@@ -3,8 +3,11 @@ use crate::future::{Future, FutureOwner};
 use crate::handle::FutureHandle;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
+use crate::memory::free_list_allocator::BlockOwner;
 use super::futures::FuturesHost;
+use super::memory::MemoryHost;
 use alloc::boxed::Box;
+use core::alloc::Layout;
 use system::waitset::WaitEvent;
 
 pub(crate) fn current_group_owner() -> FutureOwner {
@@ -54,5 +57,25 @@ impl FuturesHost for KernelFuturesHost {
 
     fn drop_waitset(&self, set: FutureHandle) {
         services().future_registry.borrow_mut().drop_waitset(set);
+    }
+}
+
+pub(crate) struct KernelMemoryHost;
+
+impl MemoryHost for KernelMemoryHost {
+    /// The block is stamped with the caller's loaded-image group so the group's
+    /// last-member sweep reclaims it. See docs/rationale/group-stamped-program-memory.md.
+    fn alloc_for_caller_group(&self, layout: Layout) -> usize {
+        let caller = kernel().execution_state.current_task();
+        let Some(group) = services().task_manager.borrow().get_group(caller) else {
+            return 0;
+        };
+        (unsafe { services().memory_manager.alloc_with_owner(layout, BlockOwner::Group(group.value())) }) as usize
+    }
+
+    /// The pointer and layout the allocator handed out; the allocator matches the
+    /// pointer against its ledger. See docs/rationale/group-stamped-program-memory.md.
+    fn dealloc_owned(&self, ptr: usize, layout: Layout) {
+        unsafe { services().memory_manager.dealloc_owned(ptr as *mut u8, layout) };
     }
 }
