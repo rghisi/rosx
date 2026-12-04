@@ -60,7 +60,7 @@ Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m1m2-check.log 2>&1; ech
 
 Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m3-check.log 2>&1; echo $?` → `exit=0`, tail: `==> check: all stages green`.
 
-### V — merge evidence (recorded in commit `71bce04`; `cargo xtask verify` run at head `20ae4a1`)
+### V — merge evidence (first recorded in commit `71bce04`; `cargo xtask verify` green at `20ae4a1`, re-run green at the final head `accff37`)
 
 Quiet-host gate per `AGENTS.md`: before launching, `cat /proc/loadavg` read `0.38 0.24 0.20` against `nproc`=4 and `pgrep -x 'qemu-system-x86'` matched 0 processes; no other suite was live during the run.
 
@@ -81,6 +81,10 @@ The plan's `kill_resource_sweep` and `future_ownership` suite names have no file
 
 `[IRQGUARD]`: the string appears 0 times in the verify log — the interrupt-discipline invariant held, so no stop condition fired. The boot-test line `PASS real-kernel-boot64 — timed out` is the designed pass form: `xtask/src/boot_test.rs` declares `expected: ExitVerdict::TimedOut` for `real-kernel-boot32/64` (the kernel boots to the prompt and stays), gated on the boot console lines and the absence of `!!! PANIC !!!`.
 
+**Review-round verify (final head `accff37`).** After the review commits (`a8a85d2` rename, `5b4f1b7` doc, `accff37` logs + `lib.rs` reorder) the code changed, so verify was re-run. The first rerun **failed** (`exit=101`, log `verify-accff37-flake.log`): `vfs_hdd_flow::register_format_and_carve_directories_on_the_hard_disk_volume` panicked at `tests-integration/src/qemu.rs:263` — "timed out after 60s waiting for output containing `rose>`" with an empty output tail. Diagnosis: the catalogued "zero echo" flake — the `plans/integration-flakiness-assessment-2026-11-20.md` erratum of 2026-11-21 names `register_format_and_carve` in the disk-vanish family that fires only under host load while the same commits go green on CI. The suite had passed both arches on `20ae4a1` 45 minutes earlier; the diff to `accff37` touches no boot/FS/PS/2 path; the same-suite green on the rerun below closes the diagnosis.
+
+Quiet-host gate before the clean rerun: load `0.06`, `pgrep -x 'qemu-system-x86'` empty, `ps aux --sort=-%cpu` showed no burners (the erratum's specific trap). Command: `cargo xtask verify > /tmp/opencode/task-lifecycle/verify-final2.log 2>&1; echo $?` → `verify-exit=0`; the 5,598-line log ends `==> verify: gate, build, integration on every arch, and boot-test all green`; `test result: FAILED` 0 times, `[IRQGUARD]` 0 times, `boot-test: 26 checkpoints, 0 failures, 0 skipped`, `check-isa x86_32: kernel and 43 user ELFs are 486-clean`. Death-path suites, once per arch, all ok: `boot_and_exit_status` 7.55s/7.08s, `ctrl_c` 5.80s/5.55s, `shell_single_shots` 3.55s/3.65s, `ps_listing` 2.54s/2.56s, and `vfs_hdd_flow` itself 12.82s/12.88s — the flaking suite passes on both arches in the clean run.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
@@ -92,3 +96,4 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 - `V` | no friction — `cargo xtask verify` green on the first run, on a host confirmed quiet beforehand
 - `Review` | the verb `reap` was chosen for the discard port without noticing it already means "consume the exit report" in the same docs; fixed by the D6 rename | MISSING-FACT | one review round (11 inline comments, fixed in `a8a85d2`, `5b4f1b7`, `evidence-log` commit)
 - `Review` | the PR description's Commits table went stale as the evidence commit landed after the body was written | TASK | one description rewrite
+- `V-rerun` | `vfs_hdd_flow::register_format_and_carve` hit the catalogued zero-echo flake on the first verify of the final head (`exit=101`), despite the box reading quiet beforehand; green on the clean rerun with the erratum's burner check performed | ENV-TRAP | one failed verify run (~25 min)
