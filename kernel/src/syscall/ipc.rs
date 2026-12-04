@@ -27,16 +27,16 @@ pub(crate) trait IpcHost {
 
 pub(crate) enum Request {
     Connect {
-        name_ptr: usize,
+        name_ptr: UserAddr,
     },
     Disconnect {
         connection: IpcConnectionHandle,
     },
     Bind {
-        name_ptr: usize,
+        name_ptr: UserAddr,
     },
     SendMessage {
-        envelope_ptr: usize,
+        envelope_ptr: UserAddr,
     },
     Receive {
         connection: IpcConnectionHandle,
@@ -46,12 +46,12 @@ pub(crate) enum Request {
     },
     WriteData {
         connection: IpcConnectionHandle,
-        src_ptr: usize,
+        src_ptr: UserAddr,
         len: usize,
     },
     ReadData {
         token: IpcDataHandle,
-        dst_ptr: usize,
+        dst_ptr: UserAddr,
         len: usize,
     },
     ReleaseData {
@@ -62,13 +62,13 @@ pub(crate) enum Request {
 
 pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
-        SyscallNum::IpcConnect => Decoded::Request(Request::Connect { name_ptr: arg1 }),
+        SyscallNum::IpcConnect => Decoded::Request(Request::Connect { name_ptr: UserAddr(arg1) }),
         SyscallNum::IpcDisconnect => match IpcConnectionHandle::from_packed(arg1) {
             Some(connection) => Decoded::Request(Request::Disconnect { connection }),
             None => Decoded::Reply(0),
         },
-        SyscallNum::IpcBind => Decoded::Request(Request::Bind { name_ptr: arg1 }),
-        SyscallNum::IpcSendMessage => Decoded::Request(Request::SendMessage { envelope_ptr: arg1 }),
+        SyscallNum::IpcBind => Decoded::Request(Request::Bind { name_ptr: UserAddr(arg1) }),
+        SyscallNum::IpcSendMessage => Decoded::Request(Request::SendMessage { envelope_ptr: UserAddr(arg1) }),
         SyscallNum::IpcReceiveMessage => match IpcConnectionHandle::from_packed(arg1) {
             Some(connection) => Decoded::Request(Request::Receive { connection }),
             None => Decoded::Reply(ErrorCode::Unknown.to_reg()),
@@ -78,11 +78,11 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             None => Decoded::Reply(ErrorCode::Unknown.to_reg()),
         },
         SyscallNum::IpcDataWrite => match IpcConnectionHandle::from_packed(arg1) {
-            Some(connection) => Decoded::Request(Request::WriteData { connection, src_ptr: arg2, len: arg3 }),
+            Some(connection) => Decoded::Request(Request::WriteData { connection, src_ptr: UserAddr(arg2), len: arg3 }),
             None => Decoded::Reply(ErrorCode::IpcSendConnectionNotFound.to_reg()),
         },
         SyscallNum::IpcDataRead => match IpcDataHandle::from_packed(arg1) {
-            Some(token) => Decoded::Request(Request::ReadData { token, dst_ptr: arg2, len: arg3 }),
+            Some(token) => Decoded::Request(Request::ReadData { token, dst_ptr: UserAddr(arg2), len: arg3 }),
             None => Decoded::Reply(ErrorCode::IpcDataNotFound.to_reg()),
         },
         SyscallNum::IpcDataRelease => match IpcDataHandle::from_packed(arg1) {
@@ -96,7 +96,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
 pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::Connect { name_ptr } => {
-            let service: &str = user.take_boxed(UserAddr(name_ptr));
+            let service: &str = user.take_boxed(name_ptr);
             match host.connect(service) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
@@ -107,14 +107,14 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             0
         }
         Request::Bind { name_ptr } => {
-            let service: &str = user.take_boxed(UserAddr(name_ptr));
+            let service: &str = user.take_boxed(name_ptr);
             match host.bind(service) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
             }
         }
         Request::SendMessage { envelope_ptr } => {
-            let envelope = user.read_message(UserAddr(envelope_ptr));
+            let envelope = user.read_message(envelope_ptr);
             match host.send_message(&envelope) {
                 Ok(()) => 0,
                 Err(error) => error.to_reg(),
@@ -129,14 +129,14 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             None => ErrorCode::FutureCapacityExhausted.to_reg(),
         },
         Request::WriteData { connection, src_ptr, len } => {
-            let payload = user.read_bytes(UserAddr(src_ptr), len);
+            let payload = user.read_bytes(src_ptr, len);
             match host.write_data(connection, payload) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
             }
         }
         Request::ReadData { token, dst_ptr, len } => {
-            let destination = user.write_bytes_mut(UserAddr(dst_ptr), len);
+            let destination = user.write_bytes_mut(dst_ptr, len);
             match host.read_data(token, destination) {
                 Ok(bytes_copied) => bytes_copied,
                 Err(error) => error.to_reg(),
@@ -278,15 +278,15 @@ mod tests {
 
     #[test]
     fn decode_turns_valid_handles_into_domain_requests() {
-        assert!(matches!(decode(SyscallNum::IpcConnect, 0x900, 0, 0), Decoded::Request(Request::Connect { name_ptr: 0x900 })));
+        assert!(matches!(decode(SyscallNum::IpcConnect, 0x900, 0, 0), Decoded::Request(Request::Connect { name_ptr: UserAddr(0x900) })));
         assert!(matches!(
             decode(SyscallNum::IpcDisconnect, SHAPED_BUT_ABSENT, 0, 0),
             Decoded::Request(Request::Disconnect { .. })
         ));
-        assert!(matches!(decode(SyscallNum::IpcBind, 0x900, 0, 0), Decoded::Request(Request::Bind { name_ptr: 0x900 })));
+        assert!(matches!(decode(SyscallNum::IpcBind, 0x900, 0, 0), Decoded::Request(Request::Bind { name_ptr: UserAddr(0x900) })));
         assert!(matches!(
             decode(SyscallNum::IpcDataWrite, SHAPED_BUT_ABSENT, 0x800, 32),
-            Decoded::Request(Request::WriteData { src_ptr: 0x800, len: 32, .. })
+            Decoded::Request(Request::WriteData { src_ptr: UserAddr(0x800), len: 32, .. })
         ));
     }
 
@@ -296,14 +296,14 @@ mod tests {
         let fake = FakeUserMemory::new();
         let host = FakeHost::new();
         host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(4, 1)));
-        let value = handle(&host, &fake, Request::Connect { name_ptr: &cell as *const &str as usize });
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(&cell as *const &str as usize) });
         assert_eq!(value, IpcConnectionHandle::new(4, 1).pack());
         assert_eq!(host.calls(), vec!["connect vfs".to_string()]);
         assert_eq!(fake.take_boxed_count(), 1);
 
         let host = FakeHost::new();
         host.bindings.borrow_mut().push(Err(ErrorCode::IpcServerNotFound));
-        let value = handle(&host, &FakeUserMemory::new(), Request::Bind { name_ptr: &cell as *const &str as usize });
+        let value = handle(&host, &FakeUserMemory::new(), Request::Bind { name_ptr: UserAddr(&cell as *const &str as usize) });
         assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
         assert_eq!(host.calls(), vec!["bind vfs".to_string()]);
     }
@@ -318,13 +318,13 @@ mod tests {
 
         let host = FakeHost::new();
         host.statuses.borrow_mut().push(Ok(()));
-        assert_eq!(handle(&host, &fake, Request::SendMessage { envelope_ptr: base }), 0);
+        assert_eq!(handle(&host, &fake, Request::SendMessage { envelope_ptr: UserAddr(base) }), 0);
         assert_eq!(host.envelopes.borrow().as_slice(), &[message]);
 
         let host = FakeHost::new();
         host.statuses.borrow_mut().push(Err(ErrorCode::IpcSendConnectionCongested));
         assert_eq!(
-            handle(&host, &fake, Request::SendMessage { envelope_ptr: base }),
+            handle(&host, &fake, Request::SendMessage { envelope_ptr: UserAddr(base) }),
             ErrorCode::IpcSendConnectionCongested.to_reg()
         );
     }
@@ -352,7 +352,7 @@ mod tests {
         let host = FakeHost::new();
         host.tokens.borrow_mut().push(Ok(IpcDataHandle::new(3, 1)));
         let connection = IpcConnectionHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
-        let value = handle(&host, &FakeUserMemory::new(), Request::WriteData { connection, src_ptr: source.as_ptr() as usize, len: 7 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WriteData { connection, src_ptr: UserAddr(source.as_ptr() as usize), len: 7 });
         assert_eq!(value, IpcDataHandle::new(3, 1).pack());
         assert_eq!(host.payloads.borrow().as_slice(), &[b"payload".to_vec()]);
     }
@@ -363,7 +363,7 @@ mod tests {
         host.read_fills.borrow_mut().push((b"abc".to_vec(), 3));
         let mut destination = [0u8; 4];
         let token = IpcDataHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
-        let value = handle(&host, &FakeUserMemory::new(), Request::ReadData { token, dst_ptr: destination.as_mut_ptr() as usize, len: 4 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::ReadData { token, dst_ptr: UserAddr(destination.as_mut_ptr() as usize), len: 4 });
         assert_eq!(value, 3);
         assert_eq!(&destination, b"abc\0");
     }

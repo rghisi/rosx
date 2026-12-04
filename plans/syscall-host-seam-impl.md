@@ -128,6 +128,7 @@ Quiet-host gate first: `pgrep -x 'qemu-system-x86'` → 0 processes; load 0.57 o
 One commit per comment per the design-review checklist. Decisions taken inside fixes:
 
 - Shared `Decoded<R>` lives in `syscall/mod.rs` (one enum, six users). For the foreign-number arm the review offered `unreachable!()` or per-domain tests; the choice is **`unreachable!()`**, because the routing commit that follows replaces the duplicated variant lists with one exhaustive `domain(num) -> Domain` the compiler checks — a `decode` can then never be reached with another domain's number, and tests would only pin behaviour that no caller can produce. (review 4803379097)
+- Typed `UserAddr` request fields: the review named `process.rs`, `ipc.rs`, `port.rs`, `rom.rs`; `futures.rs` carried the same raw-`usize` `out_ptr` pattern and got the same fix in the same commit, since the plan rule is "each `Request` carries typed fields". `memory::Request::Dealloc { ptr }` stays `usize` on purpose: it is a kernel-allocator block token handed back to `dealloc_owned`, never dereferenced through `UserMemory` — which is why the review excluded it too. (review 4803379084)
 
 ## Friction log
 

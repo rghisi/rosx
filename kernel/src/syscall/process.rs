@@ -28,7 +28,7 @@ pub(crate) trait ProcessHost {
 
 pub(crate) enum Request {
     Print {
-        text_ptr: usize,
+        text_ptr: UserAddr,
         len: usize,
     },
     Sleep {
@@ -43,8 +43,8 @@ pub(crate) enum Request {
         status: i32,
     },
     LoadElf {
-        elf_cell: usize,
-        blob_ptr: usize,
+        elf_cell: UserAddr,
+        blob_ptr: UserAddr,
         blob_len: usize,
     },
     Kill {
@@ -55,7 +55,7 @@ pub(crate) enum Request {
 
 pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
-        SyscallNum::Print => Decoded::Request(Request::Print { text_ptr: arg1, len: arg2 }),
+        SyscallNum::Print => Decoded::Request(Request::Print { text_ptr: UserAddr(arg1), len: arg2 }),
         SyscallNum::Sleep => Decoded::Request(Request::Sleep { millis: arg1 as u64 }),
         SyscallNum::Now => Decoded::Request(Request::Now),
         SyscallNum::Spawn => Decoded::Request(Request::Spawn { entry: arg1 }),
@@ -68,7 +68,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             if arg1 == 0 {
                 Decoded::Reply(u64::MAX as usize)
             } else {
-                Decoded::Request(Request::LoadElf { elf_cell: arg1, blob_ptr: arg2, blob_len: arg3 })
+                Decoded::Request(Request::LoadElf { elf_cell: UserAddr(arg1), blob_ptr: UserAddr(arg2), blob_len: arg3 })
             }
         }
         SyscallNum::Kill => match FutureHandle::from_packed(arg1) {
@@ -82,7 +82,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
 pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::Print { text_ptr, len } => {
-            host.print(user.read_str(UserAddr(text_ptr), len));
+            host.print(user.read_str(text_ptr, len));
             0
         }
         Request::Sleep { millis } => match host.sleep(millis) {
@@ -100,14 +100,14 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
         }
         Request::Exit { status } => host.terminate(status),
         Request::LoadElf { elf_cell, blob_ptr, blob_len } => {
-            let elf_bytes: &[u8] = user.take_boxed(UserAddr(elf_cell));
+            let elf_bytes: &[u8] = user.take_boxed(elf_cell);
             if blob_len > system::args::MAX_ARGUMENT_BYTES {
                 return ErrorCode::ElfArgumentLimitExceeded.to_reg();
             }
-            if blob_ptr == 0 || blob_len == 0 {
+            if blob_ptr.0 == 0 || blob_len == 0 {
                 return ErrorCode::ElfArgumentBlobMalformed.to_reg();
             }
-            let blob = user.read_bytes(UserAddr(blob_ptr), blob_len);
+            let blob = user.read_bytes(blob_ptr, blob_len);
             if let Err(code) = validate_arguments_blob(blob) {
                 return code.to_reg();
             }
@@ -213,7 +213,7 @@ mod tests {
     fn decode_answers_the_register_only_rejections() {
         assert!(matches!(decode(SyscallNum::Now, 0, 0, 0), Decoded::Request(Request::Now)));
         assert!(matches!(decode(SyscallNum::Yield, 0, 0, 0), Decoded::Request(Request::Yield)));
-        assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0), Decoded::Request(Request::Print { text_ptr: 0x900, len: 5 })));
+        assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0), Decoded::Request(Request::Print { text_ptr: UserAddr(0x900), len: 5 })));
         assert!(matches!(decode(SyscallNum::Sleep, 50, 0, 0), Decoded::Request(Request::Sleep { millis: 50 })));
         assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000 })));
     }
@@ -237,7 +237,7 @@ mod tests {
         let arena = b"hello";
         let fake = FakeUserMemory::new();
         let host = FakeHost::new();
-        let value = handle(&host, &fake, Request::Print { text_ptr: arena.as_ptr() as usize, len: 5 });
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(arena.as_ptr() as usize), len: 5 });
         assert_eq!(value, 0);
         assert_eq!(host.calls(), vec!["print hello".to_string()]);
 
@@ -279,7 +279,7 @@ mod tests {
         let value = handle(
             &host,
             &fake,
-            Request::LoadElf { elf_cell: &cell as *const &[u8] as usize, blob_ptr: 0, blob_len: 0 },
+            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(0), blob_len: 0 },
         );
         assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
         assert_eq!(fake.take_boxed_count(), 1);
@@ -289,8 +289,8 @@ mod tests {
             &host,
             &fake,
             Request::LoadElf {
-                elf_cell: &cell as *const &[u8] as usize,
-                blob_ptr: 0x900,
+                elf_cell: UserAddr(&cell as *const &[u8] as usize),
+                blob_ptr: UserAddr(0x900),
                 blob_len: system::args::MAX_ARGUMENT_BYTES + 1,
             },
         );
@@ -308,7 +308,7 @@ mod tests {
         let value = handle(
             &host,
             &FakeUserMemory::new(),
-            Request::LoadElf { elf_cell: &cell as *const &[u8] as usize, blob_ptr: blob.as_ptr() as usize, blob_len: blob.len() },
+            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(blob.as_ptr() as usize), blob_len: blob.len() },
         );
         assert_eq!(value, future.pack());
         assert_eq!(host.calls(), vec!["load_elf rxfs --doom elf=3 blob=12".to_string()]);
@@ -322,7 +322,7 @@ mod tests {
         let value = handle(
             &host,
             &FakeUserMemory::new(),
-            Request::LoadElf { elf_cell: &cell as *const &[u8] as usize, blob_ptr: blob.as_ptr() as usize, blob_len: blob.len() },
+            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(blob.as_ptr() as usize), blob_len: blob.len() },
         );
         assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
 
@@ -332,7 +332,7 @@ mod tests {
         let value = handle(
             &host,
             &FakeUserMemory::new(),
-            Request::LoadElf { elf_cell: &cell as *const &[u8] as usize, blob_ptr: blob.as_ptr() as usize, blob_len: blob.len() },
+            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(blob.as_ptr() as usize), blob_len: blob.len() },
         );
         assert_eq!(value, u64::MAX as usize);
     }

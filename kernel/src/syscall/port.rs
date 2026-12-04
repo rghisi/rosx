@@ -30,7 +30,7 @@ pub(crate) enum Request {
     In {
         raw_port: usize,
         raw_width: usize,
-        out_ptr: usize,
+        out_ptr: UserAddr,
     },
     Out {
         raw_port: usize,
@@ -39,12 +39,12 @@ pub(crate) enum Request {
     },
     InBlock {
         raw_port: usize,
-        dst_ptr: usize,
+        dst_ptr: UserAddr,
         raw_count: usize,
     },
     OutBlock {
         raw_port: usize,
-        src_ptr: usize,
+        src_ptr: UserAddr,
         raw_count: usize,
     },
     Acquire {
@@ -66,10 +66,10 @@ pub(crate) enum Request {
 
 pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
-        SyscallNum::PortIn => Decoded::Request(Request::In { raw_port: arg1, raw_width: arg2, out_ptr: arg3 }),
+        SyscallNum::PortIn => Decoded::Request(Request::In { raw_port: arg1, raw_width: arg2, out_ptr: UserAddr(arg3) }),
         SyscallNum::PortOut => Decoded::Request(Request::Out { raw_port: arg1, value: arg2, raw_width: arg3 }),
-        SyscallNum::PortInBlock => Decoded::Request(Request::InBlock { raw_port: arg1, dst_ptr: arg2, raw_count: arg3 }),
-        SyscallNum::PortOutBlock => Decoded::Request(Request::OutBlock { raw_port: arg1, src_ptr: arg2, raw_count: arg3 }),
+        SyscallNum::PortInBlock => Decoded::Request(Request::InBlock { raw_port: arg1, dst_ptr: UserAddr(arg2), raw_count: arg3 }),
+        SyscallNum::PortOutBlock => Decoded::Request(Request::OutBlock { raw_port: arg1, src_ptr: UserAddr(arg2), raw_count: arg3 }),
         SyscallNum::PortAcquire => Decoded::Request(Request::Acquire { raw_base: arg1, raw_end: arg2 }),
         SyscallNum::PortRelease => Decoded::Request(Request::Release { raw_base: arg1, raw_end: arg2 }),
         SyscallNum::IrqSubscribe => Decoded::Request(Request::Subscribe { raw_irq: arg1 }),
@@ -82,10 +82,10 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
     match request {
         Request::In { raw_port, raw_width, out_ptr } => match host.authorize_single(raw_port, raw_width) {
             Err(error) => error.to_reg(),
-            Ok(_) if out_ptr == 0 => ErrorCode::PortRequestInvalid.to_reg(),
+            Ok(_) if out_ptr.0 == 0 => ErrorCode::PortRequestInvalid.to_reg(),
             Ok((port, width)) => {
                 let value = host.read(port, width);
-                user.write_u32(UserAddr(out_ptr), value);
+                user.write_u32(out_ptr, value);
                 0
             }
         },
@@ -99,7 +99,7 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
         Request::InBlock { raw_port, dst_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let destination = user.write_words_mut(UserAddr(dst_ptr), count);
+                let destination = user.write_words_mut(dst_ptr, count);
                 host.read_words(port, destination);
                 0
             }
@@ -107,7 +107,7 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
         Request::OutBlock { raw_port, src_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let source = user.read_words(UserAddr(src_ptr), count);
+                let source = user.read_words(src_ptr, count);
                 host.write_words(port, source);
                 0
             }
@@ -226,7 +226,7 @@ mod tests {
     fn decode_turns_every_port_call_into_a_request() {
         assert!(matches!(
             decode(SyscallNum::PortIn, 0x3F8, 1, 0x900),
-            Decoded::Request(Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: 0x900 })
+            Decoded::Request(Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(0x900) })
         ));
         assert!(matches!(
             decode(SyscallNum::PortOut, 0x3F8, 0x55, 2),
@@ -234,11 +234,11 @@ mod tests {
         ));
         assert!(matches!(
             decode(SyscallNum::PortInBlock, 0x60, 0x900, 4),
-            Decoded::Request(Request::InBlock { raw_port: 0x60, dst_ptr: 0x900, raw_count: 4 })
+            Decoded::Request(Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(0x900), raw_count: 4 })
         ));
         assert!(matches!(
             decode(SyscallNum::PortOutBlock, 0x60, 0x900, 4),
-            Decoded::Request(Request::OutBlock { raw_port: 0x60, src_ptr: 0x900, raw_count: 4 })
+            Decoded::Request(Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(0x900), raw_count: 4 })
         ));
         assert!(matches!(decode(SyscallNum::PortAcquire, 0x10, 0x20, 0), Decoded::Request(Request::Acquire { raw_base: 0x10, raw_end: 0x20 })));
         assert!(matches!(decode(SyscallNum::PortRelease, 0x10, 0x20, 0), Decoded::Request(Request::Release { raw_base: 0x10, raw_end: 0x20 })));
@@ -248,7 +248,7 @@ mod tests {
     fn port_in_asks_authorization_before_the_out_pointer() {
         let host = FakeHost::new();
         host.single_grants.borrow_mut().push(Err(ErrorCode::PortAccessDenied));
-        let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: 0 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::PortAccessDenied.to_reg());
         assert_eq!(host.calls(), vec!["authorize_single 1016 1".to_string()]);
     }
@@ -257,7 +257,7 @@ mod tests {
     fn port_in_with_a_null_out_pointer_reads_nothing() {
         let host = FakeHost::new();
         host.single_grants.borrow_mut().push(Ok((0x3F8, PortWidth::Byte)));
-        let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: 0 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::PortRequestInvalid.to_reg());
         assert_eq!(host.calls(), vec!["authorize_single 1016 1".to_string()]);
     }
@@ -268,7 +268,7 @@ mod tests {
         host.single_grants.borrow_mut().push(Ok((0x3F8, PortWidth::Byte)));
         host.reads.borrow_mut().push(0x5A);
         let mut out: u32 = 0;
-        let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: &mut out as *mut u32 as usize });
+        let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(&mut out as *mut u32 as usize) });
         assert_eq!(value, 0);
         assert_eq!(out, 0x5A);
 
@@ -284,14 +284,14 @@ mod tests {
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 2)));
         let mut destination = [0u16; 2];
-        let value = handle(&host, &FakeUserMemory::new(), Request::InBlock { raw_port: 0x60, dst_ptr: destination.as_mut_ptr() as usize, raw_count: 2 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(destination.as_mut_ptr() as usize), raw_count: 2 });
         assert_eq!(value, 0);
         assert_eq!(destination, [0xBEEF, 0xBEEF]);
 
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 2)));
         let source = [0x11u16, 0x22];
-        let value = handle(&host, &FakeUserMemory::new(), Request::OutBlock { raw_port: 0x60, src_ptr: source.as_ptr() as usize, raw_count: 2 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(source.as_ptr() as usize), raw_count: 2 });
         assert_eq!(value, 0);
         assert_eq!(host.calls(), vec!["authorize_block 96 2".to_string(), "write_words 96 [17, 34]".to_string()]);
     }
@@ -301,7 +301,7 @@ mod tests {
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Err(ErrorCode::PortAccessDenied));
         let mut destination = [0u16; 2];
-        let value = handle(&host, &FakeUserMemory::new(), Request::InBlock { raw_port: 0x60, dst_ptr: destination.as_mut_ptr() as usize, raw_count: 2 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(destination.as_mut_ptr() as usize), raw_count: 2 });
         assert_eq!(value, ErrorCode::PortAccessDenied.to_reg());
         assert_eq!(host.calls(), vec!["authorize_block 96 2".to_string()]);
         assert_eq!(destination, [0, 0]);

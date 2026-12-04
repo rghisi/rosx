@@ -29,7 +29,7 @@ pub(crate) trait FuturesHost {
 pub(crate) enum Request {
     WaitFuture {
         handle: FutureHandle,
-        out_ptr: usize,
+        out_ptr: UserAddr,
     },
     IsCompleted {
         handle: FutureHandle,
@@ -46,7 +46,7 @@ pub(crate) enum Request {
     },
     WaitWaitset {
         set: FutureHandle,
-        out_ptr: usize,
+        out_ptr: UserAddr,
     },
     DropWaitset {
         set: FutureHandle,
@@ -57,7 +57,7 @@ pub(crate) enum Request {
 pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::WaitFuture => match FutureHandle::from_packed(arg1) {
-            Some(handle) => Decoded::Request(Request::WaitFuture { handle, out_ptr: arg2 }),
+            Some(handle) => Decoded::Request(Request::WaitFuture { handle, out_ptr: UserAddr(arg2) }),
             None => Decoded::Reply(0),
         },
         SyscallNum::IsFutureCompleted => match FutureHandle::from_packed(arg1) {
@@ -84,7 +84,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Decoded::Request(Request::Detach { set, child })
         }
         SyscallNum::WaitsetWait => match FutureHandle::from_packed(arg1) {
-            Some(set) => Decoded::Request(Request::WaitWaitset { set, out_ptr: arg2 }),
+            Some(set) => Decoded::Request(Request::WaitWaitset { set, out_ptr: UserAddr(arg2) }),
             None => Decoded::Reply(ErrorCode::WaitsetNotFound.to_reg()),
         },
         SyscallNum::WaitsetDrop => match FutureHandle::from_packed(arg1) {
@@ -105,13 +105,13 @@ pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: 
                 return ErrorCode::FutureAlreadyConsumed.to_reg();
             };
             match future.report() {
-                FutureReport::Message(message) if out_ptr != 0 => {
-                    user.write_message(UserAddr(out_ptr), message);
+                FutureReport::Message(message) if out_ptr.0 != 0 => {
+                    user.write_message(out_ptr, message);
                     0
                 }
                 FutureReport::Message(_) => 0,
-                FutureReport::Status(status) if out_ptr != 0 => {
-                    user.write_i32(UserAddr(out_ptr), status);
+                FutureReport::Status(status) if out_ptr.0 != 0 => {
+                    user.write_i32(out_ptr, status);
                     0
                 }
                 FutureReport::Status(_) => 0,
@@ -140,8 +140,8 @@ pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: 
         },
         Request::WaitWaitset { set, out_ptr } => match host.wait_waitset(set) {
             Ok(event) => {
-                if out_ptr != 0 {
-                    user.write_wait_event(UserAddr(out_ptr), event);
+                if out_ptr.0 != 0 {
+                    user.write_wait_event(out_ptr, event);
                 }
                 0
             }
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn wait_future_asks_the_registry_before_it_blocks() {
         let host = FakeHost { waitsets: vec![handle_at(3)], ..FakeHost::new() };
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(3), out_ptr: 0 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(3), out_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::WaitsetLeafRequired.to_reg());
         assert_eq!(host.calls(), vec![format!("is_waitset {}", handle_at(3).pack())]);
     }
@@ -321,7 +321,7 @@ mod tests {
     fn wait_future_of_a_consumed_future_reports_already_consumed() {
         let host = FakeHost::new();
         host.delivered.borrow_mut().push(Err(()));
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(4), out_ptr: 0 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(4), out_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::FutureAlreadyConsumed.to_reg());
         assert_eq!(
             host.calls(),
@@ -337,12 +337,12 @@ mod tests {
         host.deliver(FutureReport::Message(message));
         let mut out = Message::EMPTY;
         let at = &mut out as *mut Message as usize;
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: at }), 0);
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: UserAddr(at) }), 0);
         assert_eq!(out, message);
 
         let host = FakeHost::new();
         host.deliver(FutureReport::Message(message));
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: 0 }), 0);
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: UserAddr(0) }), 0);
         assert_eq!(
             host.calls(),
             vec![format!("is_waitset {}", handle_at(5).pack()), format!("wait_future {}", handle_at(5).pack())]
@@ -354,14 +354,14 @@ mod tests {
         let host = FakeHost::new();
         host.deliver(FutureReport::Status(-3));
         let mut out = 0i32;
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: &mut out as *mut i32 as usize });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: UserAddr(&mut out as *mut i32 as usize) });
         assert_eq!(value, 0);
         assert_eq!(out, -3);
 
         let host = FakeHost::new();
         host.deliver(FutureReport::Failed(ErrorCode::IpcReceiveNoMessagesAvailable));
         let mut sentinel = 0i32;
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: &mut sentinel as *mut i32 as usize });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: UserAddr(&mut sentinel as *mut i32 as usize) });
         assert_eq!(value, ErrorCode::IpcReceiveNoMessagesAvailable.to_reg());
         assert_eq!(sentinel, 0);
     }
@@ -370,7 +370,7 @@ mod tests {
     fn wait_future_of_a_bare_future_returns_zero() {
         let host = FakeHost::new();
         host.deliver(FutureReport::Nothing);
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(7), out_ptr: 0 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(7), out_ptr: UserAddr(0) });
         assert_eq!(value, 0);
     }
 
@@ -431,20 +431,20 @@ mod tests {
         let host = FakeHost::new();
         host.events.borrow_mut().push(Ok(event));
         let mut out = WaitEvent { child: 0, tag: 0 };
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: &mut out as *mut WaitEvent as usize });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: UserAddr(&mut out as *mut WaitEvent as usize) });
         assert_eq!(value, 0);
         assert_eq!(out, event);
 
         let host = FakeHost::new();
         host.events.borrow_mut().push(Ok(event));
         let sentinel = WaitEvent { child: 0xAA, tag: 9 };
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: 0 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: UserAddr(0) });
         assert_eq!(value, 0);
         assert_eq!(sentinel, WaitEvent { child: 0xAA, tag: 9 });
 
         let host = FakeHost::new();
         host.events.borrow_mut().push(Err(()));
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: 0 });
+        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::WaitsetNotFound.to_reg());
     }
 

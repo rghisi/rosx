@@ -12,7 +12,7 @@ pub(crate) trait RomHost {
 
 pub(crate) enum Request {
     Map {
-        out_ptr: usize,
+        out_ptr: UserAddr,
     },
     Release,
 }
@@ -20,7 +20,7 @@ pub(crate) enum Request {
 
 pub(crate) fn decode(request: SyscallNum, arg1: usize, _arg2: usize, _arg3: usize) -> Decoded<Request> {
     match request {
-        SyscallNum::RomMap => Decoded::Request(Request::Map { out_ptr: arg1 }),
+        SyscallNum::RomMap => Decoded::Request(Request::Map { out_ptr: UserAddr(arg1) }),
         SyscallNum::RomRelease => Decoded::Request(Request::Release),
         _ => unreachable!("domain() routes every other number elsewhere"),
     }
@@ -30,7 +30,7 @@ pub(crate) fn handle<H: RomHost>(host: &H, user: &impl UserMemory, request: Requ
     match request {
         Request::Map { out_ptr } => match host.map() {
             Ok(view) => {
-                user.write_rom_ref(UserAddr(out_ptr), view);
+                user.write_rom_ref(out_ptr, view);
                 0
             }
             Err(error) => error.to_reg(),
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn decode_turns_both_rom_calls_into_requests() {
-        assert!(matches!(decode(SyscallNum::RomMap, 0x900, 0, 0), Decoded::Request(Request::Map { out_ptr: 0x900 })));
+        assert!(matches!(decode(SyscallNum::RomMap, 0x900, 0, 0), Decoded::Request(Request::Map { out_ptr: UserAddr(0x900) })));
         assert!(matches!(decode(SyscallNum::RomRelease, 0, 0, 0), Decoded::Request(Request::Release)));
     }
 
@@ -97,7 +97,7 @@ mod tests {
         let host = FakeHost::new();
         host.maps.borrow_mut().push(Ok(RomRef { start: 0x1000, len: 64 }));
         let mut out = RomRef { start: 0, len: 0 };
-        let value = handle(&host, &FakeUserMemory::new(), Request::Map { out_ptr: &mut out as *mut RomRef as usize });
+        let value = handle(&host, &FakeUserMemory::new(), Request::Map { out_ptr: UserAddr(&mut out as *mut RomRef as usize) });
         assert_eq!(value, 0);
         assert_eq!(out, RomRef { start: 0x1000, len: 64 });
         assert_eq!(host.calls(), vec!["map".to_string()]);
@@ -108,7 +108,7 @@ mod tests {
         let host = FakeHost::new();
         host.maps.borrow_mut().push(Err(ErrorCode::RomNotOwner));
         let mut sentinel = RomRef { start: 0xAA, len: 0xBB };
-        let value = handle(&host, &FakeUserMemory::new(), Request::Map { out_ptr: &mut sentinel as *mut RomRef as usize });
+        let value = handle(&host, &FakeUserMemory::new(), Request::Map { out_ptr: UserAddr(&mut sentinel as *mut RomRef as usize) });
         assert_eq!(value, ErrorCode::RomNotOwner.to_reg());
         assert_eq!(sentinel, RomRef { start: 0xAA, len: 0xBB });
     }
