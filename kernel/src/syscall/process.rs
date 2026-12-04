@@ -234,10 +234,11 @@ mod tests {
 
     #[test]
     fn print_reads_then_prints_and_now_and_yield_pass_through() {
-        let arena = b"hello";
         let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, b"hello");
         let host = FakeHost::new();
-        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(arena.as_ptr() as usize), len: 5 });
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 5 });
         assert_eq!(value, 0);
         assert_eq!(host.calls(), vec!["print hello".to_string()]);
 
@@ -275,12 +276,10 @@ mod tests {
     fn load_elf_takes_the_box_before_the_blob_checks() {
         let cell: &[u8] = b"ELF";
         let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
         let host = FakeHost::new();
-        let value = handle(
-            &host,
-            &fake,
-            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(0), blob_len: 0 },
-        );
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(0), blob_len: 0 });
         assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
         assert_eq!(fake.take_boxed_count(), 1);
         assert!(host.calls().is_empty());
@@ -288,11 +287,7 @@ mod tests {
         let value = handle(
             &host,
             &fake,
-            Request::LoadElf {
-                elf_cell: UserAddr(&cell as *const &[u8] as usize),
-                blob_ptr: UserAddr(0x900),
-                blob_len: system::args::MAX_ARGUMENT_BYTES + 1,
-            },
+            Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(0x900), blob_len: system::args::MAX_ARGUMENT_BYTES + 1 },
         );
         assert_eq!(value, ErrorCode::ElfArgumentLimitExceeded.to_reg());
         assert_eq!(fake.take_boxed_count(), 2);
@@ -302,14 +297,15 @@ mod tests {
     fn load_elf_validates_the_blob_then_hands_name_and_bytes_to_the_host() {
         let cell: &[u8] = b"ELF";
         let blob = b"rxfs --doom\0";
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
         let host = FakeHost::new();
         let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
         host.loads.borrow_mut().push(Ok(future));
-        let value = handle(
-            &host,
-            &FakeUserMemory::new(),
-            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(blob.as_ptr() as usize), blob_len: blob.len() },
-        );
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
         assert_eq!(value, future.pack());
         assert_eq!(host.calls(), vec!["load_elf rxfs --doom elf=3 blob=12".to_string()]);
     }
@@ -317,23 +313,25 @@ mod tests {
     #[test]
     fn load_elf_answers_malformed_blobs_and_rejections() {
         let cell: &[u8] = b"ELF";
-        let host = FakeHost::new();
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
         let blob = b"\0";
-        let value = handle(
-            &host,
-            &FakeUserMemory::new(),
-            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(blob.as_ptr() as usize), blob_len: blob.len() },
-        );
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
         assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
 
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
         let host = FakeHost::new();
         host.loads.borrow_mut().push(Err(ElfError::CannotBeScheduled));
         let blob = b"game\0";
-        let value = handle(
-            &host,
-            &FakeUserMemory::new(),
-            Request::LoadElf { elf_cell: UserAddr(&cell as *const &[u8] as usize), blob_ptr: UserAddr(blob.as_ptr() as usize), blob_len: blob.len() },
-        );
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
         assert_eq!(value, u64::MAX as usize);
     }
 

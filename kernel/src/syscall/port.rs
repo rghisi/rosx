@@ -267,10 +267,11 @@ mod tests {
         let host = FakeHost::new();
         host.single_grants.borrow_mut().push(Ok((0x3F8, PortWidth::Byte)));
         host.reads.borrow_mut().push(0x5A);
-        let mut out: u32 = 0;
-        let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(&mut out as *mut u32 as usize) });
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(4);
+        let value = handle(&host, &fake, Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(at) });
         assert_eq!(value, 0);
-        assert_eq!(out, 0x5A);
+        assert_eq!(fake.writes(), vec![(at, 0x5Au32.to_le_bytes().to_vec())]);
 
         let host = FakeHost::new();
         host.single_grants.borrow_mut().push(Ok((0x3F8, PortWidth::Word)));
@@ -283,15 +284,18 @@ mod tests {
     fn port_blocks_move_words_between_user_memory_and_the_host() {
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 2)));
-        let mut destination = [0u16; 2];
-        let value = handle(&host, &FakeUserMemory::new(), Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(destination.as_mut_ptr() as usize), raw_count: 2 });
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 2 });
         assert_eq!(value, 0);
-        assert_eq!(destination, [0xBEEF, 0xBEEF]);
+        assert_eq!(fake.read_words(UserAddr(dst), 2), &[0xBEEF, 0xBEEF]);
 
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 2)));
-        let source = [0x11u16, 0x22];
-        let value = handle(&host, &FakeUserMemory::new(), Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(source.as_ptr() as usize), raw_count: 2 });
+        let fake = FakeUserMemory::new();
+        let src = fake.alloc(4);
+        fake.put_words(src, &[0x11, 0x22]);
+        let value = handle(&host, &fake, Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(src), raw_count: 2 });
         assert_eq!(value, 0);
         assert_eq!(host.calls(), vec!["authorize_block 96 2".to_string(), "write_words 96 [17, 34]".to_string()]);
     }
@@ -300,11 +304,12 @@ mod tests {
     fn port_blocks_answer_the_authorization_error_without_io() {
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Err(ErrorCode::PortAccessDenied));
-        let mut destination = [0u16; 2];
-        let value = handle(&host, &FakeUserMemory::new(), Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(destination.as_mut_ptr() as usize), raw_count: 2 });
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 2 });
         assert_eq!(value, ErrorCode::PortAccessDenied.to_reg());
         assert_eq!(host.calls(), vec!["authorize_block 96 2".to_string()]);
-        assert_eq!(destination, [0, 0]);
+        assert_eq!(fake.bytes_at(dst, 4), [0, 0, 0, 0]);
     }
 
     #[test]

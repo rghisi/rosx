@@ -145,111 +145,211 @@ impl UserMemory for KernelUserMemory {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use core::cell::Cell;
+    use core::cell::{Cell, RefCell};
 
+    const ARENA_BYTES: usize = 16 * 1024;
+
+    /// A `UserMemory` backed by its own leaked `Vec<u8>` arena: every read and
+    /// write touches only bytes the fake allocated, and every value write is
+    /// recorded as `(address, little-endian bytes)` for test assertions.
     pub(crate) struct FakeUserMemory {
+        base: usize,
+        next: Cell<usize>,
         take_boxed_count: Cell<usize>,
+        writes: RefCell<Vec<(usize, Vec<u8>)>>,
     }
 
     impl FakeUserMemory {
         pub(crate) fn new() -> Self {
-            Self { take_boxed_count: Cell::new(0) }
+            let arena = Box::leak(vec![0u8; ARENA_BYTES].into_boxed_slice());
+            Self { base: arena.as_ptr() as usize, next: Cell::new(0), take_boxed_count: Cell::new(0), writes: RefCell::new(Vec::new()) }
+        }
+
+        /// Hands out the next eight-aligned address in the arena.
+        pub(crate) fn alloc(&self, len: usize) -> usize {
+            let at = self.base + self.next.get();
+            assert!(len <= ARENA_BYTES - self.next.get(), "fake arena exhausted");
+            self.next.set(self.next.get() + (len + 7) & !7);
+            at
+        }
+
+        pub(crate) fn writes(&self) -> Vec<(usize, Vec<u8>)> {
+            self.writes.borrow().clone()
         }
 
         pub(crate) fn take_boxed_count(&self) -> usize {
             self.take_boxed_count.get()
         }
+
+        pub(crate) fn bytes_at(&self, at: usize, len: usize) -> Vec<u8> {
+            self.view::<u8>(at, len).to_vec()
+        }
+
+        pub(crate) fn put_bytes(&self, at: usize, bytes: &[u8]) {
+            self.view_mut::<u8>(at, bytes.len()).copy_from_slice(bytes);
+        }
+
+        pub(crate) fn put_words(&self, at: usize, words: &[u16]) {
+            self.view_mut::<u16>(at, words.len()).copy_from_slice(words);
+        }
+
+        /// Stores a value — a `kernel_box` cell's fat pointer — bitwise in the
+        /// arena, where `take_boxed` will read it back.
+        /// See docs/rationale/user-memory-access.md.
+        pub(crate) fn store<T>(&self, at: usize, value: T) {
+            self.in_arena(at, core::mem::size_of::<T>());
+            unsafe { core::ptr::write(at as *mut T, value) };
+        }
+
+        fn in_arena(&self, at: usize, len: usize) {
+            assert!(at >= self.base && at - self.base + len <= ARENA_BYTES, "fake user address {at:#x}+{len} is outside its arena");
+        }
+
+        /// Borrows `count` `T` from the fake's own arena; the production
+        /// adapter's raw views mirrored one level up, on owned bytes.
+        /// See docs/rationale/user-memory-access.md.
+        fn view<T>(&self, at: usize, count: usize) -> &[T] {
+            self.in_arena(at, count * core::mem::size_of::<T>());
+            unsafe { core::slice::from_raw_parts(at as *const T, count) }
+        }
+
+        /// Mutably borrows `count` `T` from the fake's own arena, one borrow at
+        /// a time exactly like the production adapter.
+        /// See docs/rationale/user-memory-access.md.
+        fn view_mut<T>(&self, at: usize, count: usize) -> &mut [T] {
+            self.in_arena(at, count * core::mem::size_of::<T>());
+            unsafe { core::slice::from_raw_parts_mut(at as *mut T, count) }
+        }
+
+        fn record(&self, at: UserAddr, bytes: &[u8]) {
+            self.writes.borrow_mut().push((at.0, bytes.to_vec()));
+        }
     }
 
     impl UserMemory for FakeUserMemory {
         fn read_str(&self, at: UserAddr, len: usize) -> &str {
-            KernelUserMemory.read_str(at, len)
+            core::str::from_utf8(self.view::<u8>(at.0, len)).expect("fake user bytes must be valid UTF-8")
         }
 
         fn read_bytes(&self, at: UserAddr, len: usize) -> &[u8] {
-            KernelUserMemory.read_bytes(at, len)
+            self.view::<u8>(at.0, len)
         }
 
         fn read_message(&self, at: UserAddr) -> &Message {
-            KernelUserMemory.read_message(at)
+            &self.view::<Message>(at.0, 1)[0]
         }
 
         fn write_message(&self, at: UserAddr, message: Message) {
-            KernelUserMemory.write_message(at, message);
+            let mut bytes = [0u8; core::mem::size_of::<Message>()];
+            bytes[0..4].copy_from_slice(&message.conn().to_le_bytes());
+            bytes[4..].copy_from_slice(message.data());
+            self.view_mut::<u8>(at.0, bytes.len()).copy_from_slice(&bytes);
+            self.record(at, &bytes);
         }
 
         fn write_u32(&self, at: UserAddr, value: u32) {
-            KernelUserMemory.write_u32(at, value);
+            self.view_mut::<u8>(at.0, 4).copy_from_slice(&value.to_le_bytes());
+            self.record(at, &value.to_le_bytes());
         }
 
         fn write_i32(&self, at: UserAddr, value: i32) {
-            KernelUserMemory.write_i32(at, value);
+            self.view_mut::<u8>(at.0, 4).copy_from_slice(&value.to_le_bytes());
+            self.record(at, &value.to_le_bytes());
         }
 
         fn write_bytes_mut(&self, at: UserAddr, len: usize) -> &mut [u8] {
-            KernelUserMemory.write_bytes_mut(at, len)
+            self.view_mut::<u8>(at.0, len)
         }
 
         fn read_words(&self, at: UserAddr, count: usize) -> &[u16] {
-            KernelUserMemory.read_words(at, count)
+            self.view::<u16>(at.0, count)
         }
 
         fn write_words_mut(&self, at: UserAddr, count: usize) -> &mut [u16] {
-            KernelUserMemory.write_words_mut(at, count)
+            self.view_mut::<u16>(at.0, count)
         }
 
+        /// Reads the value out of the arena without freeing it; the take count
+        /// stands in for the production `dealloc_owned` of the cell.
+        /// See docs/rationale/user-memory-access.md.
         fn take_boxed<T>(&self, at: UserAddr) -> T {
             self.take_boxed_count.set(self.take_boxed_count.get() + 1);
-            KernelUserMemory.peek::<T>(at)
+            self.in_arena(at.0, core::mem::size_of::<T>());
+            unsafe { core::ptr::read(at.0 as *const T) }
         }
 
         fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
-            KernelUserMemory.write_wait_event(at, event);
+            let mut bytes = [0u8; 8];
+            bytes[0..4].copy_from_slice(&event.child.to_le_bytes());
+            bytes[4..8].copy_from_slice(&event.tag.to_le_bytes());
+            self.view_mut::<u8>(at.0, 8).copy_from_slice(&bytes);
+            self.record(at, &bytes);
         }
 
-        fn write_rom_ref(&self, at: UserAddr, view: RomRef) {
-            KernelUserMemory.write_rom_ref(at, view);
+        fn write_rom_ref(&self, at: UserAddr, rom_view: RomRef) {
+            let mut bytes = [0u8; 16];
+            bytes[0..8].copy_from_slice(&rom_view.start.to_le_bytes());
+            bytes[8..16].copy_from_slice(&rom_view.len.to_le_bytes());
+            self.view_mut::<u8>(at.0, 16).copy_from_slice(&bytes);
+            self.record(at, &bytes);
         }
     }
 
     #[test]
     fn the_fake_writes_and_reads_values_through_its_arena() {
-        let arena = &mut [0u8; 64];
-        let base = arena.as_mut_ptr() as usize;
         let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, b"hello");
+        assert_eq!(fake.read_str(UserAddr(text), 5), "hello");
 
-        arena[0..5].copy_from_slice(b"hello");
-        assert_eq!(fake.read_str(UserAddr(base), 5), "hello");
+        let word = fake.alloc(8);
+        fake.write_u32(UserAddr(word), 0xABCD_EF01);
+        assert_eq!(fake.read_bytes(UserAddr(word), 4), &[0x01, 0xEF, 0xCD, 0xAB]);
+        let signed = fake.alloc(8);
+        fake.write_i32(UserAddr(signed), -7);
+        assert_eq!(i32::from_le_bytes(fake.bytes_at(signed, 4).try_into().unwrap()), -7);
 
-        fake.write_u32(UserAddr(base + 8), 0xABCD_EF01);
-        fake.write_i32(UserAddr(base + 16), -7);
-        assert_eq!(u32::from_le_bytes(arena[8..12].try_into().unwrap()), 0xABCD_EF01);
-        assert_eq!(i32::from_le_bytes(arena[16..20].try_into().unwrap()), -7);
-        assert_eq!(fake.read_bytes(UserAddr(base + 8), 4), &[0x01, 0xEF, 0xCD, 0xAB]);
-
+        let message_at = fake.alloc(64);
         let message = Message::new(3, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
-        fake.write_message(UserAddr(base), message);
-        assert_eq!(*fake.read_message(UserAddr(base)), message);
+        fake.write_message(UserAddr(message_at), message);
+        assert_eq!(*fake.read_message(UserAddr(message_at)), message);
+    }
+
+    #[test]
+    fn the_fake_records_value_writes_with_their_addresses() {
+        let fake = FakeUserMemory::new();
+        let word = fake.alloc(8);
+        let signed = fake.alloc(8);
+        fake.write_u32(UserAddr(word), 0xDEAD);
+        fake.write_i32(UserAddr(signed), -2);
+        assert_eq!(fake.writes(), vec![(word, 0xDEADu32.to_le_bytes().to_vec()), (signed, (-2i32).to_le_bytes().to_vec())]);
     }
 
     #[test]
     fn read_words_sees_words_written_through_the_fake() {
-        let arena = &mut [0u16; 8];
-        let base = arena.as_mut_ptr() as usize;
         let fake = FakeUserMemory::new();
-        let destination = fake.write_words_mut(UserAddr(base), 3);
-        destination[0] = 1;
-        destination[1] = 2;
-        destination[2] = 3;
-        assert_eq!(fake.read_words(UserAddr(base), 3), &[1, 2, 3]);
+        let at = fake.alloc(8);
+        let destination = fake.write_words_mut(UserAddr(at), 3);
+        destination.copy_from_slice(&[1, 2, 3]);
+        assert_eq!(fake.read_words(UserAddr(at), 3), &[1, 2, 3]);
     }
 
     #[test]
     fn the_fake_reads_a_boxed_value_out_without_freeing_it() {
         let cell: &[u8] = b"service";
         let fake = FakeUserMemory::new();
-        let taken: &[u8] = fake.take_boxed(UserAddr(&cell as *const &[u8] as usize));
+        let at = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(at, cell);
+        let taken: &[u8] = fake.take_boxed(UserAddr(at));
         assert_eq!(taken, b"service");
         assert_eq!(fake.take_boxed_count(), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "outside its arena")]
+    fn the_fake_refuses_addresses_outside_its_arena() {
+        let fake = FakeUserMemory::new();
+        let outside = fake.base + ARENA_BYTES;
+        fake.read_bytes(UserAddr(outside), 1);
     }
 }

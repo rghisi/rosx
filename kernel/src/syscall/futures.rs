@@ -335,14 +335,20 @@ mod tests {
 
         let host = FakeHost::new();
         host.deliver(FutureReport::Message(message));
-        let mut out = Message::EMPTY;
-        let at = &mut out as *mut Message as usize;
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: UserAddr(at) }), 0);
-        assert_eq!(out, message);
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(core::mem::size_of::<Message>());
+        assert_eq!(handle(&host, &fake, Request::WaitFuture { handle: handle_at(5), out_ptr: UserAddr(at) }), 0);
+        let mut written = vec![0u8; core::mem::size_of::<Message>()];
+        written[0..4].copy_from_slice(&7u32.to_le_bytes());
+        written[4..].copy_from_slice(&[0x11; MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(fake.writes(), vec![(at, written.clone())]);
+        assert_eq!(fake.bytes_at(at, written.len()), written);
 
         let host = FakeHost::new();
         host.deliver(FutureReport::Message(message));
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(5), out_ptr: UserAddr(0) }), 0);
+        let fake = FakeUserMemory::new();
+        assert_eq!(handle(&host, &fake, Request::WaitFuture { handle: handle_at(5), out_ptr: UserAddr(0) }), 0);
+        assert!(fake.writes().is_empty());
         assert_eq!(
             host.calls(),
             vec![format!("is_waitset {}", handle_at(5).pack()), format!("wait_future {}", handle_at(5).pack())]
@@ -353,17 +359,21 @@ mod tests {
     fn wait_future_writes_a_status_but_a_failure_writes_nothing() {
         let host = FakeHost::new();
         host.deliver(FutureReport::Status(-3));
-        let mut out = 0i32;
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: UserAddr(&mut out as *mut i32 as usize) });
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(4);
+        let value = handle(&host, &fake, Request::WaitFuture { handle: handle_at(6), out_ptr: UserAddr(at) });
         assert_eq!(value, 0);
-        assert_eq!(out, -3);
+        assert_eq!(fake.writes(), vec![(at, (-3i32).to_le_bytes().to_vec())]);
 
         let host = FakeHost::new();
         host.deliver(FutureReport::Failed(ErrorCode::IpcReceiveNoMessagesAvailable));
-        let mut sentinel = 0i32;
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitFuture { handle: handle_at(6), out_ptr: UserAddr(&mut sentinel as *mut i32 as usize) });
+        let fake = FakeUserMemory::new();
+        let sentinel = fake.alloc(4);
+        fake.put_bytes(sentinel, &(-9i32).to_le_bytes());
+        let value = handle(&host, &fake, Request::WaitFuture { handle: handle_at(6), out_ptr: UserAddr(sentinel) });
         assert_eq!(value, ErrorCode::IpcReceiveNoMessagesAvailable.to_reg());
-        assert_eq!(sentinel, 0);
+        assert!(fake.writes().is_empty());
+        assert_eq!(fake.bytes_at(sentinel, 4), (-9i32).to_le_bytes());
     }
 
     #[test]
@@ -430,17 +440,22 @@ mod tests {
 
         let host = FakeHost::new();
         host.events.borrow_mut().push(Ok(event));
-        let mut out = WaitEvent { child: 0, tag: 0 };
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: UserAddr(&mut out as *mut WaitEvent as usize) });
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(8);
+        let value = handle(&host, &fake, Request::WaitWaitset { set: handle_at(13), out_ptr: UserAddr(at) });
         assert_eq!(value, 0);
-        assert_eq!(out, event);
+        let mut written = vec![0u8; 8];
+        written[0..4].copy_from_slice(&0x22u32.to_le_bytes());
+        written[4..8].copy_from_slice(&5u32.to_le_bytes());
+        assert_eq!(fake.writes(), vec![(at, written.clone())]);
+        assert_eq!(fake.bytes_at(at, written.len()), written);
 
         let host = FakeHost::new();
         host.events.borrow_mut().push(Ok(event));
-        let sentinel = WaitEvent { child: 0xAA, tag: 9 };
-        let value = handle(&host, &FakeUserMemory::new(), Request::WaitWaitset { set: handle_at(13), out_ptr: UserAddr(0) });
+        let fake = FakeUserMemory::new();
+        let value = handle(&host, &fake, Request::WaitWaitset { set: handle_at(13), out_ptr: UserAddr(0) });
         assert_eq!(value, 0);
-        assert_eq!(sentinel, WaitEvent { child: 0xAA, tag: 9 });
+        assert!(fake.writes().is_empty());
 
         let host = FakeHost::new();
         host.events.borrow_mut().push(Err(()));

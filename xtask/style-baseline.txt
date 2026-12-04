@@ -21,6 +21,7 @@ comments kernel/src/scheduler/algorithm.rs 9
 comments kernel/src/scheduler/fifo_strategy.rs 1
 comments kernel/src/scheduler/mlfq_strategy.rs 27
 comments kernel/src/scheduler/scheduler.rs 7
+comments kernel/src/syscall/user_memory.rs 4
 comments protocol/net/src/arp.rs 8
 comments protocol/net/src/ipv4.rs 1
 comments tests-integration/tests/shell_background.rs 3
@@ -41,6 +42,6 @@ unsafe arch/x86-bootloader/stage2 34
 unsafe arch/x86-generic 22
 unsafe arch/x86_32 31
 unsafe arch/x86_64 38
-unsafe kernel 380
+unsafe kernel 384
 unsafe tests-integration 5
 unsafe usrlib 65

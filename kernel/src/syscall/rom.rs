@@ -96,10 +96,15 @@ mod tests {
     fn map_writes_the_view_through_user_memory_and_answers_zero() {
         let host = FakeHost::new();
         host.maps.borrow_mut().push(Ok(RomRef { start: 0x1000, len: 64 }));
-        let mut out = RomRef { start: 0, len: 0 };
-        let value = handle(&host, &FakeUserMemory::new(), Request::Map { out_ptr: UserAddr(&mut out as *mut RomRef as usize) });
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(16);
+        let value = handle(&host, &fake, Request::Map { out_ptr: UserAddr(at) });
         assert_eq!(value, 0);
-        assert_eq!(out, RomRef { start: 0x1000, len: 64 });
+        let mut written = vec![0u8; 16];
+        written[0..8].copy_from_slice(&0x1000u64.to_le_bytes());
+        written[8..16].copy_from_slice(&64u64.to_le_bytes());
+        assert_eq!(fake.writes(), vec![(at, written.clone())]);
+        assert_eq!(fake.bytes_at(at, written.len()), written);
         assert_eq!(host.calls(), vec!["map".to_string()]);
     }
 
@@ -107,10 +112,13 @@ mod tests {
     fn map_answers_the_host_error_without_writing() {
         let host = FakeHost::new();
         host.maps.borrow_mut().push(Err(ErrorCode::RomNotOwner));
-        let mut sentinel = RomRef { start: 0xAA, len: 0xBB };
-        let value = handle(&host, &FakeUserMemory::new(), Request::Map { out_ptr: UserAddr(&mut sentinel as *mut RomRef as usize) });
+        let fake = FakeUserMemory::new();
+        let sentinel = fake.alloc(16);
+        fake.put_bytes(sentinel, &[0xAA; 16]);
+        let value = handle(&host, &fake, Request::Map { out_ptr: UserAddr(sentinel) });
         assert_eq!(value, ErrorCode::RomNotOwner.to_reg());
-        assert_eq!(sentinel, RomRef { start: 0xAA, len: 0xBB });
+        assert!(fake.writes().is_empty());
+        assert_eq!(fake.bytes_at(sentinel, 16), [0xAA; 16]);
     }
 
     #[test]

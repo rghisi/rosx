@@ -291,16 +291,21 @@ mod tests {
     fn connect_and_bind_take_the_name_before_the_manager_answers() {
         let cell: &str = "vfs";
         let fake = FakeUserMemory::new();
+        let name = fake.alloc(core::mem::size_of::<&str>());
+        fake.store(name, cell);
         let host = FakeHost::new();
         host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(4, 1)));
-        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(&cell as *const &str as usize) });
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(name) });
         assert_eq!(value, IpcConnectionHandle::new(4, 1).pack());
         assert_eq!(host.calls(), vec!["connect vfs".to_string()]);
         assert_eq!(fake.take_boxed_count(), 1);
 
+        let fake = FakeUserMemory::new();
+        let name = fake.alloc(core::mem::size_of::<&str>());
+        fake.store(name, cell);
         let host = FakeHost::new();
         host.bindings.borrow_mut().push(Err(ErrorCode::IpcServerNotFound));
-        let value = handle(&host, &FakeUserMemory::new(), Request::Bind { name_ptr: UserAddr(&cell as *const &str as usize) });
+        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(name) });
         assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
         assert_eq!(host.calls(), vec!["bind vfs".to_string()]);
     }
@@ -308,9 +313,8 @@ mod tests {
     #[test]
     fn send_message_borrows_the_envelope_for_the_manager_call() {
         let message = Message::new(7, &[0x5A; MESSAGE_PAYLOAD_BYTES]);
-        let arena = &mut [0u8; 256];
-        let base = arena.as_mut_ptr() as usize;
         let fake = FakeUserMemory::new();
+        let base = fake.alloc(core::mem::size_of::<Message>());
         fake.write_message(UserAddr(base), message);
 
         let host = FakeHost::new();
@@ -345,11 +349,13 @@ mod tests {
 
     #[test]
     fn data_write_forwards_the_payload_and_packs_the_token() {
-        let source = *b"payload";
+        let fake = FakeUserMemory::new();
+        let src = fake.alloc(8);
+        fake.put_bytes(src, b"payload");
         let host = FakeHost::new();
         host.tokens.borrow_mut().push(Ok(IpcDataHandle::new(3, 1)));
         let connection = IpcConnectionHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
-        let value = handle(&host, &FakeUserMemory::new(), Request::WriteData { connection, src_ptr: UserAddr(source.as_ptr() as usize), len: 7 });
+        let value = handle(&host, &fake, Request::WriteData { connection, src_ptr: UserAddr(src), len: 7 });
         assert_eq!(value, IpcDataHandle::new(3, 1).pack());
         assert_eq!(host.payloads.borrow().as_slice(), &[b"payload".to_vec()]);
     }
@@ -358,11 +364,12 @@ mod tests {
     fn data_read_writes_through_the_host_and_answers_the_byte_count() {
         let host = FakeHost::new();
         host.read_fills.borrow_mut().push((b"abc".to_vec(), 3));
-        let mut destination = [0u8; 4];
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
         let token = IpcDataHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
-        let value = handle(&host, &FakeUserMemory::new(), Request::ReadData { token, dst_ptr: UserAddr(destination.as_mut_ptr() as usize), len: 4 });
+        let value = handle(&host, &fake, Request::ReadData { token, dst_ptr: UserAddr(dst), len: 4 });
         assert_eq!(value, 3);
-        assert_eq!(&destination, b"abc\0");
+        assert_eq!(fake.bytes_at(dst, 4), b"abc\0");
     }
 
     #[test]
