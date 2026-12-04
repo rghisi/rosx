@@ -220,6 +220,12 @@ pub(crate) mod tests {
         fn record(&self, at: UserAddr, bytes: &[u8]) {
             self.writes.borrow_mut().push((at.0, bytes.to_vec()));
         }
+
+        fn poke<T>(&self, at: UserAddr, value: T) {
+            self.store(at.0, value);
+            let bytes = self.view::<u8>(at.0, core::mem::size_of::<T>());
+            self.record(at, bytes);
+        }
     }
 
     impl UserMemory for FakeUserMemory {
@@ -236,11 +242,7 @@ pub(crate) mod tests {
         }
 
         fn write_message(&self, at: UserAddr, message: Message) {
-            let mut bytes = [0u8; core::mem::size_of::<Message>()];
-            bytes[0..4].copy_from_slice(&message.conn().to_le_bytes());
-            bytes[4..].copy_from_slice(message.data());
-            self.view_mut::<u8>(at.0, bytes.len()).copy_from_slice(&bytes);
-            self.record(at, &bytes);
+            self.poke(at, message);
         }
 
         fn write_u32(&self, at: UserAddr, value: u32) {
@@ -275,19 +277,11 @@ pub(crate) mod tests {
         }
 
         fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
-            let mut bytes = [0u8; 8];
-            bytes[0..4].copy_from_slice(&event.child.to_le_bytes());
-            bytes[4..8].copy_from_slice(&event.tag.to_le_bytes());
-            self.view_mut::<u8>(at.0, 8).copy_from_slice(&bytes);
-            self.record(at, &bytes);
+            self.poke(at, event);
         }
 
         fn write_rom_ref(&self, at: UserAddr, rom_view: RomRef) {
-            let mut bytes = [0u8; 16];
-            bytes[0..8].copy_from_slice(&rom_view.start.to_le_bytes());
-            bytes[8..16].copy_from_slice(&rom_view.len.to_le_bytes());
-            self.view_mut::<u8>(at.0, 16).copy_from_slice(&bytes);
-            self.record(at, &bytes);
+            self.poke(at, rom_view);
         }
     }
 
@@ -339,6 +333,33 @@ pub(crate) mod tests {
         let taken: &[u8] = fake.take_boxed(UserAddr(at));
         assert_eq!(taken, b"service");
         assert_eq!(fake.take_boxed_count(), 1);
+    }
+
+    #[test]
+    fn the_recorded_bytes_are_the_written_value_real_layout() {
+        let fake = FakeUserMemory::new();
+        let raw = |address: *const u8, len: usize| unsafe { core::slice::from_raw_parts(address, len).to_vec() };
+
+        let message = Message::new(7, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
+        let message_at = fake.alloc(core::mem::size_of::<Message>());
+        fake.write_message(UserAddr(message_at), message);
+
+        let event = WaitEvent { child: 0xABCD_1234, tag: 5 };
+        let event_at = fake.alloc(core::mem::size_of::<WaitEvent>());
+        fake.write_wait_event(UserAddr(event_at), event);
+
+        let rom = RomRef { start: 0x1_0000_0000, len: 64 };
+        let rom_at = fake.alloc(core::mem::size_of::<RomRef>());
+        fake.write_rom_ref(UserAddr(rom_at), rom);
+
+        assert_eq!(
+            fake.writes(),
+            vec![
+                (message_at, raw(&message as *const Message as *const u8, core::mem::size_of::<Message>())),
+                (event_at, raw(&event as *const WaitEvent as *const u8, core::mem::size_of::<WaitEvent>())),
+                (rom_at, raw(&rom as *const RomRef as *const u8, core::mem::size_of::<RomRef>())),
+            ]
+        );
     }
 
     #[test]
