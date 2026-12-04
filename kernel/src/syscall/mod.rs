@@ -16,45 +16,56 @@ pub(crate) enum Decoded<R> {
     Reply(usize),
 }
 
+#[derive(Debug, PartialEq)]
+enum Domain {
+    Futures,
+    Process,
+    Memory,
+    Ipc,
+    Rom,
+    Port,
+}
+
+fn domain(num: SyscallNum) -> Domain {
+    match num {
+        SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop => Domain::Futures,
+        SyscallNum::Print | SyscallNum::Sleep | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill => Domain::Process,
+        SyscallNum::Alloc | SyscallNum::Dealloc => Domain::Memory,
+        SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease => Domain::Ipc,
+        SyscallNum::RomMap | SyscallNum::RomRelease => Domain::Rom,
+        SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease | SyscallNum::IrqSubscribe | SyscallNum::IrqClear => Domain::Port,
+    }
+}
+
 pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let user = KernelUserMemory;
     match SyscallNum::try_from(num) {
-        Ok(request @ (SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop)) => {
-            match futures::decode(request, arg1, arg2, arg3) {
+        Ok(request) => match domain(request) {
+            Domain::Futures => match futures::decode(request, arg1, arg2, arg3) {
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => futures::handle(&KernelFuturesHost, &user, request),
-            }
-        }
-        Ok(request @ (SyscallNum::Print | SyscallNum::Sleep | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill)) => {
-            match process::decode(request, arg1, arg2, arg3) {
+            },
+            Domain::Process => match process::decode(request, arg1, arg2, arg3) {
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => process::handle(&KernelProcessHost, &user, request),
-            }
-        }
-        Ok(request @ (SyscallNum::Alloc | SyscallNum::Dealloc)) => {
-            match memory::decode(request, arg1, arg2, arg3) {
+            },
+            Domain::Memory => match memory::decode(request, arg1, arg2, arg3) {
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => memory::handle(&KernelMemoryHost, request),
-            }
-        }
-        Ok(request @ (SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease)) => {
-            match ipc::decode(request, arg1, arg2, arg3) {
+            },
+            Domain::Ipc => match ipc::decode(request, arg1, arg2, arg3) {
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => ipc::handle(&KernelIpcHost, &user, request),
-            }
-        }
-        Ok(request @ (SyscallNum::RomMap | SyscallNum::RomRelease)) => {
-            match rom::decode(request, arg1, arg2, arg3) {
+            },
+            Domain::Rom => match rom::decode(request, arg1, arg2, arg3) {
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => rom::handle(&KernelRomHost, &user, request),
-            }
-        }
-        Ok(request @ (SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease | SyscallNum::IrqSubscribe | SyscallNum::IrqClear)) => {
-            match port::decode(request, arg1, arg2, arg3) {
+            },
+            Domain::Port => match port::decode(request, arg1, arg2, arg3) {
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => port::handle(&KernelPortHost, &user, request),
-            }
-        }
+            },
+        },
         Err(_) => 0,
     }
 }
@@ -133,6 +144,64 @@ mod tests {
     #[test]
     fn unknown_syscall_number_returns_zero() {
         assert_eq!(handle_syscall(0xFFFF_FFFF, 0, 0, 0), 0);
+    }
+
+    #[test]
+    fn domain_maps_every_syscall_number_once() {
+        for num in [
+            SyscallNum::WaitFuture,
+            SyscallNum::IsFutureCompleted,
+            SyscallNum::WaitsetCreate,
+            SyscallNum::WaitsetAttach,
+            SyscallNum::WaitsetDetach,
+            SyscallNum::WaitsetWait,
+            SyscallNum::WaitsetDrop,
+        ] {
+            assert_eq!(domain(num), Domain::Futures, "{num:?}");
+        }
+        for num in [
+            SyscallNum::Print,
+            SyscallNum::Sleep,
+            SyscallNum::Now,
+            SyscallNum::Spawn,
+            SyscallNum::Yield,
+            SyscallNum::Exit,
+            SyscallNum::LoadElf,
+            SyscallNum::Kill,
+        ] {
+            assert_eq!(domain(num), Domain::Process, "{num:?}");
+        }
+        for num in [SyscallNum::Alloc, SyscallNum::Dealloc] {
+            assert_eq!(domain(num), Domain::Memory, "{num:?}");
+        }
+        for num in [
+            SyscallNum::IpcConnect,
+            SyscallNum::IpcDisconnect,
+            SyscallNum::IpcBind,
+            SyscallNum::IpcSendMessage,
+            SyscallNum::IpcReceiveMessage,
+            SyscallNum::IpcAcceptMessage,
+            SyscallNum::IpcDataWrite,
+            SyscallNum::IpcDataRead,
+            SyscallNum::IpcDataRelease,
+        ] {
+            assert_eq!(domain(num), Domain::Ipc, "{num:?}");
+        }
+        for num in [SyscallNum::RomMap, SyscallNum::RomRelease] {
+            assert_eq!(domain(num), Domain::Rom, "{num:?}");
+        }
+        for num in [
+            SyscallNum::PortIn,
+            SyscallNum::PortOut,
+            SyscallNum::PortInBlock,
+            SyscallNum::PortOutBlock,
+            SyscallNum::PortAcquire,
+            SyscallNum::PortRelease,
+            SyscallNum::IrqSubscribe,
+            SyscallNum::IrqClear,
+        ] {
+            assert_eq!(domain(num), Domain::Port, "{num:?}");
+        }
     }
 
     #[test]
