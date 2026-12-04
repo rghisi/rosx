@@ -374,10 +374,10 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
             };
             match kernel().kill_task(completion) {
                 Ok(()) => 0,
-                Err(crate::kernel::KillError::TargetTerminated) => {
+                Err(crate::lifecycle::KillError::TargetTerminated) => {
                     ErrorCode::TaskKillTargetTerminated.to_reg()
                 }
-                Err(crate::kernel::KillError::TargetRunning) => {
+                Err(crate::lifecycle::KillError::TargetRunning) => {
                     ErrorCode::TaskKillTargetRunning.to_reg()
                 }
             }

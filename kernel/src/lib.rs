@@ -8,6 +8,7 @@ pub mod elf;
 pub mod future;
 pub mod handle;
 pub mod ipc;
+pub(crate) mod lifecycle;
 pub mod kconfig;
 pub mod kernel;
 pub(crate) mod kernel_cell;

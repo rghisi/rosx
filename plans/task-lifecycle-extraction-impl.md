@@ -32,7 +32,16 @@ Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m0-check.log 2>&1; echo 
 
 ### M1 + M2 — lifecycle, adapters, switch-over
 
-(single commit or two, and why; gate output; `unsafe` baseline before and after)
+One commit, "Extract the task lifecycle behind narrow ports", as the plan requires: `TaskLifecycle` has no production caller between M1 and M2, and a production item with no non-test caller is banned.
+
+- Six `For...` ports added to `ports/driven.rs` exactly as the plan specifies; `lifecycle/mod.rs` holds `TaskLifecycle`, `LifecyclePorts`, `KillError` (moved from `kernel.rs`, no re-export kept — `syscall.rs` switched to `crate::lifecycle::KillError`) and the single `teardown`; nine unit tests drive it through one recording fake and touch no global (grep confirms no `services()`, `kernel()`, `kernel_services::init` or `MEMORY_MANAGER` in the file).
+- `lifecycle/adapters.rs` holds one struct per port over the leaked `KernelCell` managers (`Box::leak` like `kernel_services::init`) plus `TaskLifecycle::production()`. The reaper body moved verbatim (`discard_waiter` → `close_connections_of` → `discard_owned` → parked/timer prune), and the group-release adapter holds the only `unsafe` (`reclaim_group` then `release_group_allocations`, in that order) with its doc linking `docs/rationale/group-stamped-program-memory.md`, which still describes the group release — no new rationale file needed.
+- `Kernel` gained `lifecycle: TaskLifecycle` built with `TaskLifecycle::production()`; `terminate_with_status` keeps the preemption clear and the `current_task` take/restore around `lifecycle.terminate`; `kill_task` keeps the flag scope around the whole `lifecycle.kill` call (checks now run inside the cleared window, which the plan accepts since no check reads the flag) and restores the flag on every path. `Kernel::reap_task_resources` is deleted.
+- The reap-body test moved from `kernel.rs` to `lifecycle/adapters.rs`'s test module, driving `TaskReaper` directly with the global services. To share the kill-stage scaffolding, `kernel.rs`'s test module became `pub(crate)`, four helpers were marked `pub(crate)`, and `uninstall_stub_kernel` was added so the moved test can clear `KERNEL_PTR` from outside the module — the one structural detail the plan did not spell out.
+
+`unsafe` baseline: `cargo xtask check-style` reported "unsafe: kernel dropped from 390 to 389" (two blocks deleted in `kernel.rs`, one added in the adapter); `cargo xtask check-style --update-baseline` committed `xtask/style-baseline.txt` with `unsafe kernel 389` in this same commit. No `--allow-increase`.
+
+Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m1m2-check.log 2>&1; echo $?` → `exit=0`, tail: `==> check: all stages green`. `cargo test -p kernel -- --test-threads=1` → 562 passed (the nine new lifecycle tests, the moved reap test, and every M0 characterisation test unchanged and green).
 
 ### M3 — documentation
 
@@ -45,3 +54,6 @@ Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m0-check.log 2>&1; echo 
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+
+- `M1+M2` | first module under `lifecycle/`: `mod adapters;` declaration and the `no_std` `alloc::boxed::Box` import each cost one compile-fix cycle, plus one for an `Option<GroupId>` deref in the fakes | TASK | 3 host build cycles (~2 min)
+- `M1+M2` | "move the reap test next to the reaper adapter" did not anticipate that `kernel.rs`'s test helpers are private to the module; sharing them needed a `pub(crate)` test module, four helper markings and a new `uninstall_stub_kernel` | PLAN-DEFECT | one small design decision mid-milestone
