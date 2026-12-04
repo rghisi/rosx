@@ -45,7 +45,11 @@ Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m1m2-check.log 2>&1; ech
 
 ### M3 — documentation
 
-(files updated; grep result for the old names)
+- `docs/architecture/exit-status-and-ownership.md`: the five statements that named the old owners now name `TaskLifecycle` — the stamp-before-teardown invariant (`TaskLifecycle::terminate`), the sweep invariant (the lifecycle reaper, `ForReapingTaskResources::reap`), the `Exit` divergence (through `Kernel::terminate_with_status` *into* `TaskLifecycle::terminate`), the `Kill` paragraph (`Kernel::kill_task` delegates to `TaskLifecycle::kill`) and the last-live-member gate (`TaskLifecycle::teardown`). The ordering invariants themselves are word for word unchanged.
+- `docs/architecture/scheduling-and-interrupts.md`: grep found none of the three names; untouched, as the plan anticipated.
+- Final grep `rg 'reap_task_resources|Kernel::kill_task' docs plans AGENTS.md`: no hit outside the historical `plans/*.md` files (not edited) and the `kill_task` mention inside the updated Task-kill sentence, which states the delegation accurately. `reap_task_resources` no longer appears in any doc or in `kernel/`. `terminate_with_status` survives in the docs only as the `Kernel` entry point that delegates.
+
+Gate: `cargo xtask check > /tmp/opencode/task-lifecycle/m3-check.log 2>&1; echo $?` → `exit=0`, tail: `==> check: all stages green`.
 
 ### V — merge evidence
 
