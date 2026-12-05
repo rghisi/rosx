@@ -1,7 +1,6 @@
 use crate::platform::cpu::Cpu;
 #[cfg(not(test))]
 use crate::platform::output::{KernelOutput, setup_default_output};
-use crate::platform::elf::ElfArch;
 use crate::future::{FutureOwner, TaskCompletionFuture, TimeFuture};
 use crate::future::waitset::WaitsetTake;
 use system::waitset::WaitEvent;
@@ -14,9 +13,8 @@ use crate::platform::portio::{PortIo, PortRange};
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::state::{ExecutionContext, ExecutionState};
 use crate::task::TaskState;
-use crate::task::{SharedTask, Task, TaskHandle, YieldReason};
+use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use crate::ports::driven::ForExpiringTimers;
-use crate::ports::driven::ForGroupMemory;
 use crate::ports::driven::ForManagingTasks;
 use crate::ports::driven::ForReadingSystemTime;
 use crate::ports::driven::ForSwitchingTaskContext;
@@ -96,7 +94,7 @@ pub fn kernel() -> &'static mut Kernel {
 
 pub struct Kernel {
     cpu: &'static dyn Cpu,
-    pub(crate) elf_arch: &'static dyn ElfArch,
+    pub(crate) task_factory: TaskFactory,
     pub(crate) port_io: &'static dyn PortIo,
     pub(crate) port_pool: &'static [PortRange],
     lifecycle: TaskLifecycle,
@@ -111,7 +109,9 @@ impl Kernel {
         let port_pool = kconfig.port_pool;
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
-        let scheduler_task = Task::new("[K] Main Thread", main_thread_run as *const () as usize, 0);
+        let task_factory = TaskFactory::new(services().memory_manager, elf_arch);
+        let scheduler_task =
+            task_factory.task("[K] Main Thread", main_thread_run as *const () as usize, 0);
         let scheduler_task_handler = services()
             .task_manager
             .borrow_mut()
@@ -129,7 +129,7 @@ impl Kernel {
 
         Kernel {
             cpu,
-            elf_arch,
+            task_factory,
             port_io,
             port_pool,
             lifecycle: TaskLifecycle::production(),
@@ -149,7 +149,7 @@ impl Kernel {
         #[cfg(not(test))]
         services().memory_manager.setup(self.cpu);
         self.cpu.setup();
-        let idle_task = crate::task::idle_task_factory(self.cpu);
+        let idle_task = self.task_factory.idle(self.cpu);
         let task_handle = services()
             .task_manager
             .borrow_mut()
@@ -183,6 +183,16 @@ impl Kernel {
         owner: FutureOwner,
     ) -> Result<FutureHandle, ()> {
         self.schedule_with_task_handle(task, owner).map(|(_task_handle, future_handle)| future_handle)
+    }
+
+    pub fn schedule_function(
+        &mut self,
+        name: &'static str,
+        job: fn(),
+        owner: FutureOwner,
+    ) -> Result<FutureHandle, ()> {
+        let task = self.task_factory.function(name, job);
+        self.schedule(task, owner)
     }
 
     pub(crate) fn schedule_with_task_handle(
@@ -222,12 +232,12 @@ impl Kernel {
         arguments_blob: Vec<u8>,
         owner: FutureOwner,
     ) -> Result<FutureHandle, ElfError> {
-        let task = crate::task::new_elf_task_with_arguments(name, elf, arguments_blob, self.elf_arch)?;
+        let task = self.task_factory.elf(name, elf, arguments_blob)?;
         let group = task.group();
         match self.schedule_with_task_handle(task, owner) {
             Ok((_task_handle, future_handle)) => Ok(future_handle),
             Err(()) => {
-                unsafe { MEMORY_MANAGER.sweep_group(group) };
+                unsafe { self.task_factory.blocks().sweep_group(group) };
                 Err(ElfError::CannotBeScheduled)
             }
         }
@@ -365,6 +375,9 @@ impl Kernel {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::platform::elf::ElfArch;
+    use crate::ports::driven::ForGroupMemory;
+    use crate::task::Task;
 
     struct StubCpu;
 
@@ -410,7 +423,10 @@ pub(crate) mod tests {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
             cpu,
-            elf_arch: Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
+            task_factory: TaskFactory::new(
+                services().memory_manager,
+                Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
+            ),
             port_io: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
             port_pool: &[],
             lifecycle: TaskLifecycle::production(),

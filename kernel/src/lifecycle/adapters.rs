@@ -4,7 +4,6 @@ use crate::handle::FutureHandle;
 use crate::ipc::ipc_manager::IpcManager;
 use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
-use crate::memory::memory_manager::MemoryManager;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
     ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
@@ -80,7 +79,7 @@ impl ForRevokingPortGrants for PortGrantRevoker {
 
 struct GroupReleaser {
     future_registry: &'static KernelCell<FutureRegistry>,
-    memory_manager: &'static MemoryManager,
+    blocks: &'static dyn ForGroupMemory,
 }
 
 /// Last-member group sweep: the dying group forfeits its unreaped futures,
@@ -90,7 +89,7 @@ struct GroupReleaser {
 impl ForReleasingGroupResources for GroupReleaser {
     fn release(&self, group: GroupId) {
         self.future_registry.borrow_mut().reclaim_group(group);
-        unsafe { self.memory_manager.sweep_group(group) };
+        unsafe { self.blocks.sweep_group(group) };
     }
 }
 
@@ -122,7 +121,7 @@ impl TaskLifecycle {
             ports: Box::leak(Box::new(PortGrantRevoker)) as &'static dyn ForRevokingPortGrants,
             groups: Box::leak(Box::new(GroupReleaser {
                 future_registry: s.future_registry,
-                memory_manager: s.memory_manager,
+                blocks: s.memory_manager,
             })) as &'static dyn ForReleasingGroupResources,
             scheduler: Box::leak(Box::new(SchedulerRetirer {
                 scheduler: s.scheduler,
@@ -197,5 +196,32 @@ mod tests {
             .pop_expired(20_000)
             .is_some_and(|expired| expired.contains(&sleeper)));
         uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn the_group_release_sweeps_the_groups_blocks_through_the_port() {
+        crate::kernel_services::init();
+        let blocks = Box::leak(Box::new(crate::memory::test_blocks::CountingBlocks::new()));
+        let group = GroupId::allocate();
+        let layout = core::alloc::Layout::from_size_align(128, 8).unwrap();
+        let _program_like = blocks.allocate(layout, crate::memory::free_list_allocator::BlockOwner::Group(group.value()));
+        let _stack_like = blocks.allocate(layout, crate::memory::free_list_allocator::BlockOwner::Stack(group.value()));
+        let releaser = GroupReleaser {
+            future_registry: services().future_registry,
+            blocks,
+        };
+
+        releaser.release(group);
+
+        assert_eq!(
+            blocks.bytes_for(crate::memory::free_list_allocator::BlockOwner::Group(group.value())),
+            0,
+            "the sweep frees the group's heap blocks"
+        );
+        assert_eq!(
+            blocks.bytes_for(crate::memory::free_list_allocator::BlockOwner::Stack(group.value())),
+            128,
+            "the sweep spares the stack block, which its owner's Drop frees"
+        );
     }
 }

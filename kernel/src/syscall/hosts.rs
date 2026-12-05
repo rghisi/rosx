@@ -8,7 +8,7 @@ use crate::lifecycle::KillError;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::platform::portio::PortWidth;
 use crate::ports::driven::ForGroupMemory;
-use crate::task::{new_entrypoint_task, GroupId};
+use crate::task::GroupId;
 use alloc::vec::Vec;
 use super::futures::FuturesHost;
 use super::ipc::IpcHost;
@@ -253,7 +253,10 @@ impl ProcessHost for KernelProcessHost {
     fn spawn(&self, entry: usize) -> Option<FutureHandle> {
         let caller = kernel().execution_state.current_task();
         let caller_group = services().task_manager.borrow().get_group(caller);
-        caller_group.and_then(|group| kernel().schedule(new_entrypoint_task(entry, group), FutureOwner::Group(group)).ok())
+        caller_group.and_then(|group| {
+            let task = kernel().task_factory.entrypoint(entry, group);
+            kernel().schedule(task, FutureOwner::Group(group)).ok()
+        })
     }
 
     fn task_yield(&self) {

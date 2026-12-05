@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 use core::fmt::{Display, Formatter};
 use crate::elf::{inspect, load_into, ElfError};
 use crate::handle::FutureHandle;
-use crate::memory::memory_manager::MEMORY_MANAGER;
 use crate::memory::program_memory::ProgramMemory;
 use crate::platform::elf::ElfArch;
 use crate::ports::driven::ForGroupMemory;
@@ -14,6 +13,9 @@ use crate::task_stack::{StackObservation, TaskStack, STACK_GUARD_BYTES};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use system::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
 use system::error::ErrorCode;
+
+#[cfg(test)]
+use crate::memory::memory_manager::MemoryManager;
 
 pub use crate::handle::TaskHandle;
 pub type SharedTask = Box<Task>;
@@ -108,21 +110,23 @@ pub struct Task {
 }
 
 impl Task {
+    #[cfg(test)]
     pub fn new(
         name: &str,
         entry_point: usize,
         entry_param: usize,
     ) -> SharedTask {
-        Task::in_group(name, entry_point, entry_param, GroupId::allocate())
+        Task::build(name, entry_point, entry_param, GroupId::allocate(), test_blocks())
     }
 
-    fn in_group(
+    fn build(
         name: &str,
         entry_point: usize,
         entry_param: usize,
         group: GroupId,
+        blocks: &'static dyn ForGroupMemory,
     ) -> SharedTask {
-        let stack = TaskStack::new(group);
+        let stack = TaskStack::new(group, blocks);
         let stack_pointer = stack.top();
         Box::new(Task {
             name: TaskName::new(name),
@@ -223,18 +227,107 @@ impl Task {
     }
 }
 
-#[derive(Copy, Clone, Debug)]
-pub struct FunctionTask {}
+pub(crate) struct TaskFactory {
+    blocks: &'static dyn ForGroupMemory,
+    elf_arch: &'static dyn ElfArch,
+}
 
-impl FunctionTask {
-    pub fn new(name: &'static str, job: fn()) -> SharedTask {
-        Task::new(name, task_wrapper as *const () as usize, job as usize)
+impl TaskFactory {
+    pub(crate) fn new(
+        blocks: &'static dyn ForGroupMemory,
+        elf_arch: &'static dyn ElfArch,
+    ) -> TaskFactory {
+        TaskFactory { blocks, elf_arch }
+    }
+
+    pub(crate) fn blocks(&self) -> &'static dyn ForGroupMemory {
+        self.blocks
+    }
+
+    pub(crate) fn task(&self, name: &str, entry_point: usize, entry_param: usize) -> SharedTask {
+        Task::build(name, entry_point, entry_param, GroupId::allocate(), self.blocks)
+    }
+
+    pub(crate) fn entrypoint(&self, entry: usize, group: GroupId) -> SharedTask {
+        Task::build(
+            "EPT",
+            task_wrapper as *const () as usize,
+            entry,
+            group,
+            self.blocks,
+        )
+    }
+
+    pub(crate) fn function(&self, name: &'static str, job: fn()) -> SharedTask {
+        Task::build(
+            name,
+            task_wrapper as *const () as usize,
+            job as usize,
+            GroupId::allocate(),
+            self.blocks,
+        )
+    }
+
+    pub(crate) fn idle(&self, cpu: &'static dyn Cpu) -> SharedTask {
+        let cpu_ptr = Box::into_raw(Box::new(cpu)) as usize;
+        Task::build(
+            "[K] Idle",
+            idle_entry as *const () as usize,
+            cpu_ptr,
+            GroupId::allocate(),
+            self.blocks,
+        )
+    }
+
+    pub(crate) fn elf(
+        &self,
+        name: &str,
+        elf: &[u8],
+        arguments_blob: Vec<u8>,
+    ) -> Result<SharedTask, ElfError> {
+        let layout = inspect(elf)?;
+        let group = GroupId::allocate();
+        let plan = ProgramPlan::new(layout.span, &arguments_blob);
+        let mut block = ProgramMemory::allocate(self.blocks, group, plan.total_len, layout.align)
+            .ok_or(ElfError::OutOfMemory)?;
+        let image_len = layout.span;
+        let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, self.elf_arch) {
+            Ok(entry) => entry,
+            Err(error) => {
+                unsafe { self.blocks.sweep_group(group) };
+                return Err(error);
+            }
+        };
+
+        let base = block.base();
+        write_program(block.bytes_mut(), base, &plan, entry, &arguments_blob);
+
+        Ok(Task::build(
+            name,
+            elf_task_wrapper as *const () as usize,
+            base + plan.record_at,
+            group,
+            self.blocks,
+        ))
     }
 }
 
-pub fn idle_task_factory(cpu: &'static dyn Cpu) -> Box<Task> {
-    let cpu_ptr = Box::into_raw(Box::new(cpu)) as usize;
-    Task::new("[K] Idle", idle_entry as *const () as usize, cpu_ptr)
+#[cfg(test)]
+fn test_blocks() -> &'static dyn ForGroupMemory {
+    crate::kernel_services::init();
+    <MemoryManager>::ensure_test_memory();
+    crate::kernel_services::services().memory_manager
+}
+
+#[cfg(test)]
+pub fn new_entrypoint_task(entrypoint: usize, group: GroupId) -> SharedTask {
+    Task::build(
+        "EPT",
+        task_wrapper as *const () as usize,
+        entrypoint,
+        group,
+        test_blocks(),
+    )
 }
 
 extern "C" fn idle_entry(cpu_ptr: usize) {
@@ -244,10 +337,6 @@ extern "C" fn idle_entry(cpu_ptr: usize) {
         cpu.enable_interrupts();
         cpu.halt();
     }
-}
-
-pub fn new_entrypoint_task(entrypoint: usize, group: GroupId) -> SharedTask {
-    Task::in_group("EPT", task_wrapper as *const () as usize, entrypoint, group)
 }
 
 pub fn validate_arguments_blob(blob: &[u8]) -> Result<(), ErrorCode> {
@@ -334,43 +423,6 @@ pub(crate) fn write_program(
     let argc_at = plan.record_at + core::mem::offset_of!(ElfProgram, argc);
     bytes[argc_at..argc_at + core::mem::size_of::<i32>()]
         .copy_from_slice(&(plan.argc as i32).to_ne_bytes());
-}
-
-pub fn new_elf_task_with_arguments(
-    name: &str,
-    elf: &[u8],
-    arguments_blob: Vec<u8>,
-    elf_arch: &dyn ElfArch,
-) -> Result<SharedTask, ElfError> {
-    let layout = inspect(elf)?;
-    let group = GroupId::allocate();
-    let plan = ProgramPlan::new(layout.span, &arguments_blob);
-    let mut block = ProgramMemory::allocate(group, plan.total_len, layout.align)
-        .ok_or(ElfError::OutOfMemory)?;
-    let image_len = layout.span;
-    let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, elf_arch) {
-        Ok(entry) => entry,
-        Err(error) => {
-            unsafe { MEMORY_MANAGER.sweep_group(group) };
-            return Err(error);
-        }
-    };
-
-    let base = block.base();
-    write_program(
-        block.bytes_mut(),
-        base,
-        &plan,
-        entry,
-        &arguments_blob,
-    );
-
-    Ok(Task::in_group(
-        name,
-        elf_task_wrapper as *const () as usize,
-        base + plan.record_at,
-        group,
-    ))
 }
 
 pub(crate) extern "C" fn task_wrapper(entry_point: usize) {
@@ -485,16 +537,20 @@ mod tests {
         }
     }
 
-    fn heap_used() -> usize {
-        let stats = MEMORY_MANAGER.stats();
-        stats.total_bytes - stats.free_bytes
+    fn fake_blocks() -> &'static crate::memory::test_blocks::CountingBlocks {
+        Box::leak(Box::new(crate::memory::test_blocks::CountingBlocks::new()))
+    }
+
+    fn fake_factory() -> (TaskFactory, &'static crate::memory::test_blocks::CountingBlocks) {
+        let blocks = fake_blocks();
+        (TaskFactory::new(blocks, &StubElfArch), blocks)
     }
 
     #[test]
     fn new_elf_task_writes_argv_into_the_program_record() {
+        let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(42);
-        let task =
-            new_elf_task_with_arguments("pi", &elf, b"pi\0alpha\0".to_vec(), &StubElfArch).unwrap();
+        let task = factory.elf("pi", &elf, b"pi\0alpha\0".to_vec()).unwrap();
         assert_eq!(task.name(), "pi");
         let record = program_record(&task);
         assert_eq!(record.argc, 2);
@@ -503,19 +559,19 @@ mod tests {
 
     #[test]
     fn the_record_argv_addresses_the_groups_copy_not_the_callers_blob() {
+        let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
         let mut blob = b"pi\0".to_vec();
-        let task =
-            new_elf_task_with_arguments("pi", &elf, blob.clone(), &StubElfArch).unwrap();
+        let task = factory.elf("pi", &elf, blob.clone()).unwrap();
         blob[0] = b'x';
         assert_eq!(argv_strings(program_record(&task)), vec![b"pi".to_vec()]);
     }
 
     #[test]
     fn a_task_constructed_without_arguments_reports_an_empty_argv() {
+        let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
-        let task =
-            new_elf_task_with_arguments("pi", &elf, Vec::new(), &StubElfArch).unwrap();
+        let task = factory.elf("pi", &elf, Vec::new()).unwrap();
         let record = program_record(&task);
         assert_eq!(record.argc, 0);
         assert_eq!(peek_usize(record.argv as usize), 0);
@@ -523,14 +579,11 @@ mod tests {
 
     #[test]
     fn the_record_argv_addresses_arguments_including_an_empty_string() {
+        let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
-        let task = new_elf_task_with_arguments(
-            "app",
-            &elf,
-            b"hello\0\0x86_64\0".to_vec(),
-            &StubElfArch,
-        )
-        .unwrap();
+        let task = factory
+            .elf("app", &elf, b"hello\0\0x86_64\0".to_vec())
+            .unwrap();
         let record = program_record(&task);
         assert_eq!(record.argc, 3);
         assert_eq!(
@@ -541,9 +594,9 @@ mod tests {
 
     #[test]
     fn with_three_arguments_the_record_table_ends_with_null() {
+        let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
-        let task =
-            new_elf_task_with_arguments("a", &elf, b"a\0b\0c\0".to_vec(), &StubElfArch).unwrap();
+        let task = factory.elf("a", &elf, b"a\0b\0c\0".to_vec()).unwrap();
         let record = program_record(&task);
         assert_eq!(record.argc, 3);
         assert_eq!(
@@ -649,9 +702,10 @@ mod tests {
 
     #[test]
     fn the_program_block_bytes_are_pinned_from_the_record_to_the_last_string() {
+        let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(42);
         let blob = b"pi\0alpha\0".to_vec();
-        let task = new_elf_task_with_arguments("pi", &elf, blob.clone(), &StubElfArch).unwrap();
+        let task = factory.elf("pi", &elf, blob.clone()).unwrap();
         let layout = inspect(&elf).expect("the fixture inspects");
         let argc = blob.iter().filter(|byte| **byte == 0).count();
         let align = core::mem::align_of::<usize>();
@@ -688,16 +742,16 @@ mod tests {
         }
         assert_eq!(
             actual, expected,
-            "every byte of [record_at, total_len): record fields, table entries relative to base, and the copied strings. Only the trailing padding bytes of the record are masked: today's typed record write leaves them undefined (0x0101_0001 observed on 2026-12-05, x86_64) and nothing ever reads them."
+            "every byte of [record_at, total_len): record fields, table entries relative to base, and the copied strings. Only the trailing padding bytes of the record are masked: the typed record write this pin replaced left them undefined (0x0101_0001 observed on 2026-12-05, x86_64) and nothing ever reads them."
         );
     }
 
     #[test]
     fn a_loaded_image_is_owned_by_the_tasks_group() {
+        let (factory, blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
-        let task =
-            new_elf_task_with_arguments("app", &elf, b"app\0".to_vec(), &StubElfArch).unwrap();
-        let group_bytes = MEMORY_MANAGER.group_bytes(task.group());
+        let task = factory.elf("app", &elf, b"app\0".to_vec()).unwrap();
+        let group_bytes = blocks.group_bytes(task.group());
         assert!(
             group_bytes >= elf.len(),
             "the group's stamped bytes must include the loaded image span"
@@ -706,20 +760,20 @@ mod tests {
 
     #[test]
     fn a_load_failure_after_allocation_releases_the_group_block() {
+        let (factory, blocks) = fake_factory();
         let elf = elf64_with_unreachable_reloc_fixture();
-        let before = heap_used();
-        let result = new_elf_task_with_arguments("app", &elf, b"app\0".to_vec(), &StubElfArch);
+        let result = factory.elf("app", &elf, b"app\0".to_vec());
         assert!(matches!(result, Err(ElfError::MalformedSegment)));
-        assert_eq!(heap_used(), before, "a rejected program leaves no stamped block");
+        assert_eq!(blocks.live_blocks(), 0, "a rejected program leaves no stamped block");
     }
 
     #[test]
     fn the_group_holds_the_image_not_a_copy_of_the_elf_file() {
+        let (factory, blocks) = fake_factory();
         let elf = elf64_file_larger_than_span_fixture(0);
-        let task =
-            new_elf_task_with_arguments("app", &elf, b"app\0".to_vec(), &StubElfArch).unwrap();
+        let task = factory.elf("app", &elf, b"app\0".to_vec()).unwrap();
         let stack_bytes = crate::task_stack::STACK_WORDS * core::mem::size_of::<usize>();
-        let retained = MEMORY_MANAGER.group_bytes(task.group()) - stack_bytes;
+        let retained = blocks.group_bytes(task.group()) - stack_bytes;
         assert!(
             retained < elf.len(),
             "the retained program memory is the image plus argv, smaller than the ELF file"
@@ -816,10 +870,10 @@ mod tests {
 
     #[test]
     fn elf_task_takes_its_name_from_the_argument_blob() {
+        let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
         let name = first_argument(b"vfsd\0").unwrap();
-        let task =
-            new_elf_task_with_arguments(name, &elf, b"vfsd\0".to_vec(), &StubElfArch).unwrap();
+        let task = factory.elf(name, &elf, b"vfsd\0".to_vec()).unwrap();
         assert_eq!(task.name(), "vfsd");
         let record = program_record(&task);
         assert_eq!(record.argc, 1);
