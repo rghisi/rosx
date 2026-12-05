@@ -2,65 +2,51 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use alloc::boxed::Box;
 use crate::collections::arena::{ARENA_MAX_SLOTS, GenerationalArena};
-#[cfg(test)]
-use crate::future::Future;
 use crate::future::FutureOwner;
 use crate::handle::{FutureHandle, Handle};
 use crate::ipc::errors::{IpcReceiveError, IpcSendError};
 use crate::ipc::message_future::IpcMessageFuture;
 use crate::ipc::mailbox::Mailbox;
 use crate::irq_guard::IrqCell;
-use crate::ports::driven::ForNotifyingFutures;
+use crate::ports::driven::{ForRegisteringFutures, ForSettlingReceives};
 use crate::task::TaskHandle;
 use system::ipc::Message;
 
-#[cfg(test)]
-struct NoopNotifier;
-#[cfg(test)]
-impl ForNotifyingFutures for NoopNotifier {
-    fn register(
-        &self,
-        _future: Box<dyn Future + Send + Sync>,
-        _owner: FutureOwner,
-    ) -> Option<FutureHandle> {
-        None
-    }
-    fn notify(&self, _handle: FutureHandle) {}
-    fn complete_ipc_message(&self, _handle: FutureHandle, _message: Message) {}
-    fn abandon(&self, _handle: FutureHandle) {}
-    fn is_live(&self, _handle: FutureHandle) -> bool {
-        false
-    }
+pub(crate) type MailboxHandle = Handle;
+
+#[derive(Copy, Clone)]
+pub(crate) struct MailboxPorts {
+    registrar: &'static dyn ForRegisteringFutures,
+    receives: &'static dyn ForSettlingReceives,
 }
 
-#[cfg(test)]
-static NOOP_NOTIFIER: NoopNotifier = NoopNotifier;
+impl MailboxPorts {
+    pub(crate) fn new(
+        registrar: &'static dyn ForRegisteringFutures,
+        receives: &'static dyn ForSettlingReceives,
+    ) -> Self {
+        Self { registrar, receives }
+    }
 
-pub(crate) type MailboxHandle = Handle;
+    pub(crate) fn registrar(&self) -> &'static dyn ForRegisteringFutures {
+        self.registrar
+    }
+}
 
 static MAILBOX_SECTION: IrqCell = IrqCell::new("mailbox_manager");
 
 pub(crate) struct MailboxManager {
     mailboxes: GenerationalArena<Mailbox>,
     waiters: BTreeMap<MailboxHandle, Vec<FutureHandle>>,
-    notifier: &'static dyn ForNotifyingFutures,
+    ports: MailboxPorts,
 }
 
 impl MailboxManager {
-    #[cfg(test)]
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new_with_ports(ports: MailboxPorts) -> Self {
         Self {
             mailboxes: GenerationalArena::new(ARENA_MAX_SLOTS),
             waiters: BTreeMap::new(),
-            notifier: &NOOP_NOTIFIER,
-        }
-    }
-
-    pub(crate) fn new_with_notifier(notifier: &'static dyn ForNotifyingFutures) -> Self {
-        Self {
-            mailboxes: GenerationalArena::new(ARENA_MAX_SLOTS),
-            waiters: BTreeMap::new(),
-            notifier,
+            ports,
         }
     }
 
@@ -71,7 +57,7 @@ impl MailboxManager {
     pub(crate) fn remove(&mut self, handle: MailboxHandle) {
         let parked = self.waiters.remove(&handle).unwrap_or_default();
         for future in parked {
-            self.notifier.abandon(future);
+            self.ports.receives.abandon(future);
         }
         let _ = self.mailboxes.remove(handle);
     }
@@ -101,7 +87,8 @@ impl MailboxManager {
         if let Ok(mailbox) = self.mailboxes.borrow_mut(handle) {
             if let Some(msg) = mailbox.peek_front() {
                 let registered = self
-                    .notifier
+                    .ports
+                    .registrar
                     .register(Box::new(IpcMessageFuture::with_message(caller, msg)), owner);
                 if registered.is_some() {
                     mailbox.pop_front();
@@ -109,13 +96,14 @@ impl MailboxManager {
                 registered
             } else {
                 let fh = self
-                    .notifier
+                    .ports
+                    .registrar
                     .register(Box::new(IpcMessageFuture::owned_by(caller)), owner)?;
                 self.waiters.entry(handle).or_default().push(fh);
                 Some(fh)
             }
         } else {
-            self.notifier.register(
+            self.ports.registrar.register(
                 Box::new(IpcMessageFuture::with_error(caller, IpcReceiveError::MailboxNotAvailable)),
                 owner,
             )
@@ -131,15 +119,14 @@ impl MailboxManager {
     }
 
     fn notify_waiters(&mut self, handle: MailboxHandle) {
-        let notifier = self.notifier;
+        let receives = self.ports.receives;
         if let Some(waiters) = self.waiters.get_mut(&handle) {
-            waiters.retain(|future| notifier.is_live(*future));
+            waiters.retain(|future| receives.is_live(*future));
             while !waiters.is_empty() {
                 if let Ok(mailbox) = self.mailboxes.borrow_mut(handle) {
                     if let Some(msg) = mailbox.pop_front() {
                         let fh = waiters.remove(0);
-                        self.notifier.complete_ipc_message(fh, msg);
-                        self.notifier.notify(fh);
+                        receives.deliver(fh, msg);
                     } else {
                         break;
                     }
@@ -154,22 +141,80 @@ impl MailboxManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel_services::init as init_services;
-    use crate::kernel_services::services;
-    use crate::kernel_services::FutureRegistryNotifierUseCase;
-    use crate::ports::driven::ForNotifyingFutures;
+    use crate::future::Future;
+    use crate::kernel_cell::KernelCell;
+    use crate::kernel_services::{FutureRegistryReceiver, FutureRegistryRegistrar};
+    use crate::kernel_services::{init as init_services, services};
     use alloc::boxed::Box;
 
-    fn real_notifier() -> &'static dyn ForNotifyingFutures {
+    struct FakeFutures;
+
+    impl ForRegisteringFutures for FakeFutures {
+        fn register(&self, future: Box<dyn Future + Send + Sync>, _owner: FutureOwner) -> Option<FutureHandle> {
+            let handle = FutureHandle::new(*FAKE_NEXT_INDEX.borrow_mut(), 0);
+            *FAKE_NEXT_INDEX.borrow_mut() += 1;
+            FAKE_LIVE.borrow_mut().push(handle);
+            FAKE_REGISTERED.borrow_mut().push(future);
+            Some(handle)
+        }
+    }
+
+    impl ForSettlingReceives for FakeFutures {
+        fn deliver(&self, handle: FutureHandle, message: Message) {
+            FAKE_DELIVERED.borrow_mut().push((handle, message));
+        }
+
+        fn abandon(&self, handle: FutureHandle) {
+            FAKE_ABANDONED.borrow_mut().push(handle);
+            FAKE_LIVE.borrow_mut().retain(|live| *live != handle);
+        }
+
+        fn is_live(&self, handle: FutureHandle) -> bool {
+            FAKE_LIVE.borrow().contains(&handle)
+        }
+    }
+
+    static FAKE_FUTURES: FakeFutures = FakeFutures;
+    static FAKE_NEXT_INDEX: KernelCell<u16> = KernelCell::new(1);
+    static FAKE_LIVE: KernelCell<Vec<FutureHandle>> = KernelCell::new(Vec::new());
+    static FAKE_REGISTERED: KernelCell<Vec<Box<dyn Future + Send + Sync>>> = KernelCell::new(Vec::new());
+    static FAKE_DELIVERED: KernelCell<Vec<(FutureHandle, Message)>> = KernelCell::new(Vec::new());
+    static FAKE_ABANDONED: KernelCell<Vec<FutureHandle>> = KernelCell::new(Vec::new());
+
+    fn fake_manager() -> MailboxManager {
+        MailboxManager::new_with_ports(MailboxPorts::new(&FAKE_FUTURES, &FAKE_FUTURES))
+    }
+
+    fn real_ports() -> MailboxPorts {
         init_services();
-        Box::leak(Box::new(FutureRegistryNotifierUseCase {
+        let registrar: &'static dyn ForRegisteringFutures = Box::leak(Box::new(FutureRegistryRegistrar {
             future_registry: services().future_registry,
-        })) as &'static dyn ForNotifyingFutures
+        })) as &'static dyn ForRegisteringFutures;
+        let receives: &'static dyn ForSettlingReceives = Box::leak(Box::new(FutureRegistryReceiver {
+            future_registry: services().future_registry,
+        })) as &'static dyn ForSettlingReceives;
+        MailboxPorts::new(registrar, receives)
+    }
+
+    fn take_registered() -> Vec<Box<dyn Future + Send + Sync>> {
+        core::mem::take(FAKE_REGISTERED.borrow_mut())
+    }
+
+    fn take_delivered() -> Vec<(FutureHandle, Message)> {
+        core::mem::take(FAKE_DELIVERED.borrow_mut())
+    }
+
+    fn take_abandoned() -> Vec<FutureHandle> {
+        core::mem::take(FAKE_ABANDONED.borrow_mut())
+    }
+
+    fn fake_kill(handle: FutureHandle) {
+        FAKE_LIVE.borrow_mut().retain(|live| *live != handle);
     }
 
     #[test]
     fn test_create_remove() {
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         let handle = manager.create();
         
         // Check that we can borrow it (indirectly verifying it's valid)
@@ -199,65 +244,54 @@ mod tests {
     #[test]
     fn test_pop_front_async() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        init_services();
-        let notifier: &'static dyn ForNotifyingFutures =
-            Box::leak(Box::new(FutureRegistryNotifierUseCase {
-                future_registry: services().future_registry,
-            })) as &'static dyn ForNotifyingFutures;
-        let mut manager = MailboxManager::new_with_notifier(notifier);
+        let mut manager = fake_manager();
+        take_registered();
+        take_delivered();
         let handle = manager.create();
         
         // Case 1: Empty mailbox -> Pending
         let fh = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
+        assert_eq!(manager.waiters.get(&handle).unwrap(), &alloc::vec![fh]);
+        assert_eq!(take_registered().len(), 1);
         
-        // Case 2: Data pushed -> Waiter notified
+        // Case 2: Data pushed -> Waiter delivered the envelope
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = core::array::from_fn(|i| (i ^ 0x5A) as u8);
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &pattern);
         assert_eq!(manager.push_back(handle, msg), Ok(()));
 
-        // Verify that the future now has the message
-        let registry = services().future_registry.borrow_mut();
-        let future_box = registry.borrow_mut(fh).unwrap();
-        let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
-        let delivered = ipc_future.result().unwrap();
-        assert_eq!(delivered.conn(), Handle::new(1, 1).pack() as u32);
-        assert_eq!(delivered.data(), &pattern);
+        let delivered = take_delivered();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].0, fh);
+        assert_eq!(delivered[0].1.conn(), Handle::new(1, 1).pack() as u32);
+        assert_eq!(delivered[0].1.data(), &pattern);
     }
 
     #[test]
-    fn test_push_back_notifies_waiters() {
+    fn test_push_back_delivers_to_parked_waiters_in_park_order() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        init_services();
-        crate::scheduler::wire_scheduler_for_tests();
-        let notifier: &'static dyn ForNotifyingFutures =
-            Box::leak(Box::new(FutureRegistryNotifierUseCase {
-                future_registry: services().future_registry,
-            })) as &'static dyn ForNotifyingFutures;
-        let mut manager = MailboxManager::new_with_notifier(notifier);
+        let mut manager = fake_manager();
+        take_delivered();
         let handle = manager.create();
-        
-        // 1. Create a blocked task
-        let task = crate::task::Task::new("waiter", 0x1000, 0);
-        let task_handle = services().task_manager.borrow_mut().add_task(task).unwrap();
-        services().task_manager.borrow_mut().set_state(task_handle, crate::task::TaskState::Blocked);
-        
-        // 2. pop_front_async to get a future
-        let future_handle = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
-        
-        // 3. Register task as waiter for that future
-        services().future_registry.borrow_mut().register_waiter(future_handle, task_handle);
-        
-        // 4. push_back should notify and wake the task
+        let first = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
+        let second = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(8, 0)).unwrap();
+
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = [0xC3; MESSAGE_PAYLOAD_BYTES];
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &pattern);
         assert_eq!(manager.push_back(handle, msg), Ok(()));
 
-        assert_eq!(services().task_manager.borrow().get_state(task_handle), crate::task::TaskState::Ready);
+        let delivered = take_delivered();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].0, first);
+        assert_eq!(delivered[0].1.data(), &pattern);
+
+        assert_eq!(manager.push_back(handle, msg), Ok(()));
+        let delivered = take_delivered();
+        assert_eq!(delivered[0].0, second);
     }
 
     #[test]
     fn test_push_back_rejects_at_depth_32() {
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         let handle = manager.create();
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &[0xA5; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         for _ in 0..32 {
@@ -268,7 +302,7 @@ mod tests {
 
     #[test]
     fn test_congestion_recovers_after_pop() {
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         let handle = manager.create();
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         for _ in 0..32 {
@@ -281,20 +315,23 @@ mod tests {
 
     #[test]
     fn remove_consumes_the_futures_parked_on_the_mailbox() {
-        let mut manager = MailboxManager::new_with_notifier(real_notifier());
+        let mut manager = fake_manager();
+        take_abandoned();
         let handle = manager.create();
         let parked = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
-        assert_eq!(services().future_registry.borrow_mut().get(parked), Some(false));
+        assert!(FAKE_LIVE.borrow().contains(&parked));
 
         manager.remove(handle);
 
-        assert_eq!(services().future_registry.borrow_mut().get(parked), None);
+        assert!(!FAKE_LIVE.borrow().contains(&parked));
+        assert_eq!(take_abandoned(), alloc::vec![parked]);
     }
 
     #[test]
     fn discard_futures_prunes_parked_lists_by_identity() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        let mut manager = MailboxManager::new_with_notifier(real_notifier());
+        let mut manager = fake_manager();
+        take_delivered();
         let first = manager.create();
         let second = manager.create();
         let doomed = manager.pop_front_async(first, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
@@ -307,25 +344,58 @@ mod tests {
 
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &[0x2E; MESSAGE_PAYLOAD_BYTES]);
         assert_eq!(manager.push_back(second, msg), Ok(()));
-        assert_eq!(services().future_registry.borrow_mut().get(survivor), Some(true));
+        let delivered = take_delivered();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].0, survivor);
     }
 
     #[test]
     fn notify_waiters_prunes_dead_handles_without_swallowing_the_message() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        let mut manager = MailboxManager::new_with_notifier(real_notifier());
+        let mut manager = fake_manager();
+        take_delivered();
+        take_registered();
         let handle = manager.create();
         let parked = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
-        services().future_registry.borrow_mut().consume(parked).unwrap();
+        fake_kill(parked);
 
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &[0x4C; MESSAGE_PAYLOAD_BYTES]);
         assert_eq!(manager.push_back(handle, msg), Ok(()));
+        assert!(take_delivered().is_empty());
 
         let fresh = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(8, 0)).unwrap();
-        let registry = services().future_registry.borrow_mut();
-        let future_box = registry.borrow_mut(fresh).unwrap();
-        let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
-        let delivered = ipc_future.result().unwrap();
-        assert_eq!(delivered.data(), &[0x4C; MESSAGE_PAYLOAD_BYTES]);
+        assert!(FAKE_LIVE.borrow().contains(&fresh));
+        let registered = take_registered();
+        let carried = registered.last().unwrap().as_any().downcast_ref::<IpcMessageFuture>().unwrap();
+        assert_eq!(carried.result().unwrap().data(), &[0x4C; MESSAGE_PAYLOAD_BYTES]);
+    }
+
+    #[test]
+    fn delivery_makes_the_message_visible_and_wakes_the_waiter() {
+        use crate::future::Future;
+        use system::ipc::MESSAGE_PAYLOAD_BYTES;
+        init_services();
+        crate::scheduler::wire_scheduler_for_tests();
+        let mut manager = MailboxManager::new_with_ports(real_ports());
+        let handle = manager.create();
+
+        let task = crate::task::Task::new("waiter", 0x1000, 0);
+        let task_handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        services().task_manager.borrow_mut().set_state(task_handle, crate::task::TaskState::Blocked);
+
+        let fh = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
+        services().future_registry.borrow_mut().register_waiter(fh, task_handle);
+
+        let msg = Message::new(Handle::new(1, 1).pack() as u32, &[0x77; MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(manager.push_back(handle, msg), Ok(()));
+
+        {
+            let registry = services().future_registry.borrow_mut();
+            let future_box = registry.borrow_mut(fh).unwrap();
+            let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
+            assert!(ipc_future.is_completed());
+            assert_eq!(ipc_future.result().unwrap().data(), &[0x77; MESSAGE_PAYLOAD_BYTES]);
+        }
+        assert_eq!(services().task_manager.borrow().get_state(task_handle), crate::task::TaskState::Ready);
     }
 }

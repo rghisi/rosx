@@ -1,4 +1,5 @@
 pub(crate) mod waitset;
+pub(crate) mod waitset_graph;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -9,10 +10,10 @@ use crate::handle::FutureHandle;
 use crate::irq_guard::IrqCell;
 use crate::task::{GroupId, TaskHandle};
 use crate::ports::driven::ForWakingTasks;
-use self::waitset::{AttachError, ParentLink, WaitsetFuture, WaitsetTake, WAITSET_CHILD_CAPACITY};
+use self::waitset::{AttachError, WaitsetFuture, WaitsetTake};
+use self::waitset_graph::{FutureSlots, ParentRow, SlotKind, SlotState};
 use system::error::ErrorCode;
 use system::ipc::Message;
-use system::waitset::WaitEvent;
 
 pub(crate) const FUTURE_SLOTS: usize = 1024;
 
@@ -42,6 +43,8 @@ pub trait Future: Send + Sync {
     /// notification-driven futures (e.g. TimeFuture) where the
     /// TimerManager flips the flag.
     fn complete(&mut self) {}
+
+    fn accept_message(&mut self, _message: Message) {}
 
     fn report(&self) -> FutureReport {
         FutureReport::Nothing
@@ -144,21 +147,7 @@ impl Future for TaskCompletionFuture {
 struct FutureEntry {
     future: Box<dyn Future + Send + Sync>,
     owner: FutureOwner,
-    parents: Option<Vec<ParentLink>>,
-}
-
-impl FutureEntry {
-    fn add_parent(&mut self, link: ParentLink) {
-        self.parents.get_or_insert_with(Vec::new).push(link);
-    }
-
-    fn take_parents(&mut self) -> Option<Vec<ParentLink>> {
-        self.parents.take()
-    }
-
-    fn set_parents(&mut self, kept: Vec<ParentLink>) {
-        self.parents = if kept.is_empty() { None } else { Some(kept) };
-    }
+    parents: ParentRow,
 }
 
 pub struct FutureRegistry {
@@ -169,38 +158,27 @@ pub struct FutureRegistry {
     wake_controller: &'static dyn ForWakingTasks,
 }
 
-struct NoopWakeController;
-impl ForWakingTasks for NoopWakeController {
-    fn wake_tasks(&self, _handles: Vec<TaskHandle>) {}
-}
-
-static DEFAULT_WAKE_CONTROLLER: NoopWakeController = NoopWakeController;
-
-impl Default for FutureRegistry {
-    fn default() -> Self {
-        Self::new()
+impl FutureSlots for FutureRegistry {
+    fn is_live(&self, handle: FutureHandle) -> bool {
+        self.arena.borrow(handle.into()).is_ok()
     }
-}
 
-fn is_waitset(future: &Box<dyn Future + Send + Sync>) -> bool {
-    future.as_any().downcast_ref::<WaitsetFuture>().is_some()
-}
+    fn slot(&self, handle: FutureHandle) -> Option<SlotState> {
+        let entry = self.arena.borrow(handle.into()).ok()?;
+        let kind = if entry.future.as_any().is::<WaitsetFuture>() { SlotKind::Waitset } else { SlotKind::Leaf };
+        Some(SlotState { kind, completed: entry.future.is_completed() })
+    }
 
-fn as_waitset(future: &mut Box<dyn Future + Send + Sync>) -> Option<&mut WaitsetFuture> {
-    future.as_any_mut().downcast_mut::<WaitsetFuture>()
+    fn waitset_mut(&mut self, handle: FutureHandle) -> Option<&mut WaitsetFuture> {
+        self.arena.borrow_mut(handle.into()).ok()?.future.as_any_mut().downcast_mut::<WaitsetFuture>()
+    }
+
+    fn parents_mut(&mut self, handle: FutureHandle) -> Option<&mut ParentRow> {
+        Some(&mut self.arena.borrow_mut(handle.into()).ok()?.parents)
+    }
 }
 
 impl FutureRegistry {
-    pub fn new() -> Self {
-        Self {
-            arena: GenerationalArena::new(FUTURE_SLOTS),
-            waiters: BTreeMap::new(),
-            by_owner: BTreeMap::new(),
-            by_group: BTreeMap::new(),
-            wake_controller: &DEFAULT_WAKE_CONTROLLER,
-        }
-    }
-
     pub(crate) fn new_with_wake_controller(wake_controller: &'static dyn ForWakingTasks) -> Self {
         Self {
             arena: GenerationalArena::new(FUTURE_SLOTS),
@@ -244,7 +222,7 @@ impl FutureRegistry {
     }
 
     fn consume_inner(&mut self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, Error> {
-        let removed = self.arena.remove(handle.into())?;
+        let mut removed = self.arena.remove(handle.into())?;
         let owner = removed.future.owner();
         if let Some(handles) = self.by_owner.get_mut(&owner) {
             handles.retain(|live| *live != handle);
@@ -260,13 +238,7 @@ impl FutureRegistry {
                 }
             }
         }
-        for link in removed.parents.unwrap_or_default() {
-            if let Ok(parent) = self.arena.borrow_mut(link.parent.into()) {
-                if let Some(waitset) = as_waitset(&mut parent.future) {
-                    waitset.remove_child(handle);
-                }
-            }
-        }
+        waitset_graph::unlink_child(self, handle, removed.parents.take().unwrap_or_default());
         Ok(removed.future)
     }
 
@@ -286,6 +258,22 @@ impl FutureRegistry {
             if let Some(completion) = entry.future.as_any_mut().downcast_mut::<TaskCompletionFuture>() {
                 completion.stamp(status);
             }
+        }
+        self.notify_inner(handle);
+    }
+
+    pub(crate) fn deliver(&mut self, handle: FutureHandle, message: Message) {
+        let _section = FUTURE_SECTION.acquire();
+        if let Ok(entry) = self.arena.borrow_mut(handle.into()) {
+            entry.future.accept_message(message);
+        }
+        self.notify_inner(handle);
+    }
+
+    pub(crate) fn complete(&mut self, handle: FutureHandle) {
+        let _section = FUTURE_SECTION.acquire();
+        if let Ok(entry) = self.arena.borrow_mut(handle.into()) {
+            entry.future.complete();
         }
         self.notify_inner(handle);
     }
@@ -330,110 +318,36 @@ impl FutureRegistry {
     fn notify_inner(&mut self, handle: FutureHandle) {
         let waiters = self.waiters.remove(&handle).unwrap_or_default();
         self.wake_controller.wake_tasks(waiters);
-        self.cascade_to_waitsets(handle);
+        for parent in waitset_graph::cascade(self, handle) {
+            self.notify_inner(parent);
+        }
     }
 
     pub(crate) fn is_waitset(&mut self, handle: FutureHandle) -> bool {
-        match self.arena.borrow(handle.into()) {
-            Ok(entry) => is_waitset(&entry.future),
-            Err(_) => false,
-        }
+        waitset_graph::is_waitset(self, handle)
     }
 
     pub(crate) fn attach(&mut self, set: FutureHandle, child: FutureHandle, tag: u32) -> Result<(), AttachError> {
         let _section = FUTURE_SECTION.acquire();
-        let child_completed = match self.arena.borrow(child.into()) {
-            Ok(entry) => {
-                if is_waitset(&entry.future) {
-                    return Err(AttachError::NestingForbidden);
-                }
-                entry.future.is_completed()
-            }
-            Err(_) => return Err(AttachError::ChildInvalid),
-        };
-        {
-            let parent = match self.arena.borrow_mut(set.into()) {
-                Ok(entry) => match as_waitset(&mut entry.future) {
-                    Some(waitset) => waitset,
-                    None => return Err(AttachError::ParentNotFound),
-                },
-                Err(_) => return Err(AttachError::ParentNotFound),
-            };
-            if parent.has_child(child) {
-                return Err(AttachError::ChildInvalid);
-            }
-            if parent.child_count() == WAITSET_CHILD_CAPACITY {
-                return Err(AttachError::Full);
-            }
-            parent.add_child(child);
-            if child_completed {
-                parent.record(WaitEvent { child: child.pack() as u32, tag });
-            }
-        }
-        if let Ok(entry) = self.arena.borrow_mut(child.into()) {
-            entry.add_parent(ParentLink { parent: set, tag });
-        }
-        if child_completed {
+        let signalled = waitset_graph::attach(self, set, child, tag)?;
+        if signalled {
             self.notify_inner(set);
         }
         Ok(())
     }
 
     pub(crate) fn detach(&mut self, set: FutureHandle, child: FutureHandle) -> Result<(), AttachError> {
-        let edge_removed = match self.arena.borrow_mut(set.into()) {
-            Ok(entry) => match as_waitset(&mut entry.future) {
-                Some(waitset) => waitset.remove_child(child),
-                None => return Err(AttachError::ParentNotFound),
-            },
-            Err(_) => return Err(AttachError::ParentNotFound),
-        };
-        if !edge_removed {
-            return Err(AttachError::ChildInvalid);
-        }
-        if let Ok(entry) = self.arena.borrow_mut(child.into()) {
-            if let Some(parents) = &mut entry.parents {
-                parents.retain(|link| link.parent != set);
-                if parents.is_empty() {
-                    entry.parents = None;
-                }
-            }
-        }
-        Ok(())
+        waitset_graph::detach(self, set, child)
     }
 
     pub(crate) fn take_pending(&mut self, set: FutureHandle) -> WaitsetTake {
-        loop {
-            let event = match self.arena.borrow_mut(set.into()) {
-                Ok(entry) => match as_waitset(&mut entry.future) {
-                    Some(waitset) => match waitset.take_pending() {
-                        Some(event) => event,
-                        None => return WaitsetTake::Empty,
-                    },
-                    None => return WaitsetTake::Gone,
-                },
-                Err(_) => return WaitsetTake::Gone,
-            };
-            let live = match FutureHandle::from_packed(event.child as usize) {
-                Some(child) => self.is_live(child),
-                None => false,
-            };
-            if live {
-                return WaitsetTake::Event(event);
-            }
-        }
+        waitset_graph::take_pending(self, set)
     }
 
     pub(crate) fn drop_waitset(&mut self, set: FutureHandle) {
         let _section = FUTURE_SECTION.acquire();
-        let children = match self.arena.borrow_mut(set.into()) {
-            Ok(entry) => match as_waitset(&mut entry.future) {
-                Some(waitset) => waitset.child_handles(),
-                None => return,
-            },
-            Err(_) => return,
-        };
-        for child in children {
-            let _ = self.detach(set, child);
+        if !waitset_graph::detach_all(self, set) {
+            return;
         }
         self.notify_inner(set);
         let _ = self.consume_inner(set);
@@ -451,52 +365,15 @@ impl FutureRegistry {
     }
 
     pub(crate) fn is_live(&mut self, handle: FutureHandle) -> bool {
-        self.arena.borrow(handle.into()).is_ok()
+        FutureSlots::is_live(self, handle)
     }
-
-    fn cascade_to_waitsets(&mut self, handle: FutureHandle) {
-        let row = match self.arena.borrow_mut(handle.into()) {
-            Ok(entry) => match entry.take_parents() {
-                Some(row) => row,
-                None => return,
-            },
-            Err(_) => return,
-        };
-        let child_token = handle.pack() as u32;
-        let mut kept = Vec::with_capacity(row.len());
-        let mut awakened = Vec::new();
-        for link in row {
-            let recorded = match self.arena.borrow_mut(link.parent.into()) {
-                Ok(entry) => match as_waitset(&mut entry.future) {
-                    Some(waitset) => Some(waitset.record(WaitEvent { child: child_token, tag: link.tag })),
-                    None => None,
-                },
-                Err(_) => None,
-            };
-            match recorded {
-                None => continue,
-                Some(became_signalled) => {
-                    if became_signalled {
-                        awakened.push(link.parent);
-                    }
-                    kept.push(link);
-                }
-            }
-        }
-        if let Ok(entry) = self.arena.borrow_mut(handle.into()) {
-            entry.set_parents(kept);
-        }
-        for parent in awakened {
-            self.notify_inner(parent);
-        }
-    }
-
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::collections::arena::PAGE_SLOTS;
+    use crate::kernel_cell::KernelCell;
     use crate::kernel_services::{init as init_services, services};
     use crate::task::Task;
     use crate::task::TaskState;
@@ -530,6 +407,31 @@ mod tests {
         fn into_any(self: Box<Self>) -> Box<dyn Any + Send + Sync> {
             self
         }
+    }
+
+    struct RecordingWaker {
+        woken: KernelCell<Vec<Vec<TaskHandle>>>,
+    }
+
+    impl RecordingWaker {
+        fn new() -> Self {
+            Self { woken: KernelCell::new(Vec::new()) }
+        }
+
+        fn take(&self) -> Vec<Vec<TaskHandle>> {
+            core::mem::take(self.woken.borrow_mut())
+        }
+    }
+
+    impl ForWakingTasks for RecordingWaker {
+        fn wake_tasks(&self, handles: Vec<TaskHandle>) {
+            self.woken.borrow_mut().push(handles);
+        }
+    }
+
+    fn recorded_registry() -> (FutureRegistry, &'static RecordingWaker) {
+        let recorder = Box::leak(Box::new(RecordingWaker::new()));
+        (FutureRegistry::new_with_wake_controller(recorder), recorder)
     }
 
     #[test]
@@ -570,7 +472,6 @@ mod tests {
 
     #[test]
     fn task_completion_future_starts_incomplete_with_clean_zero() {
-        setup();
         let future = TaskCompletionFuture::owned_by(TaskHandle::new(1, 0));
 
         assert!(!future.is_completed());
@@ -655,15 +556,15 @@ mod tests {
 
     #[test]
     fn consumed_task_completion_future_carries_the_stamped_status() {
-        setup();
+        let mut registry = recorded_registry().0;
 
         let completion = Box::new(TaskCompletionFuture::owned_by(TaskHandle::new(1, 0)));
-        let future_handle = services().future_registry.borrow_mut().register(completion, FutureOwner::Kernel).unwrap();
+        let future_handle = registry.register(completion, FutureOwner::Kernel).unwrap();
 
         let status = system::exit::clean_status(3).unwrap();
-        services().future_registry.borrow_mut().notify_with_status(future_handle, status);
+        registry.notify_with_status(future_handle, status);
 
-        let taken = services().future_registry.borrow_mut().consume(future_handle).unwrap();
+        let taken = registry.consume(future_handle).unwrap();
         let completion = taken.into_any().downcast::<TaskCompletionFuture>().unwrap();
         assert!(completion.is_completed());
         assert_eq!(completion.status(), status);
@@ -671,13 +572,12 @@ mod tests {
 
     #[test]
     fn notify_with_status_on_unknown_handle_is_inert() {
-        setup();
-        let registry = &services().future_registry;
+        let mut registry = recorded_registry().0;
         let completion = Box::new(TaskCompletionFuture::owned_by(TaskHandle::new(1, 0)));
-        let live_handle = registry.borrow_mut().register(completion, FutureOwner::Kernel).unwrap();
-        let _ = registry.borrow_mut().consume(live_handle).unwrap();
+        let live_handle = registry.register(completion, FutureOwner::Kernel).unwrap();
+        let _ = registry.consume(live_handle).unwrap();
 
-        registry.borrow_mut().notify_with_status(live_handle, 5);
+        registry.notify_with_status(live_handle, 5);
     }
 
     // === Ownership stamping tests ===
@@ -701,7 +601,7 @@ mod tests {
 
     #[test]
     fn register_stamps_the_owner_and_consume_clears_it() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let group = GroupId::allocate();
         let handle = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Group(group))
@@ -714,7 +614,7 @@ mod tests {
 
     #[test]
     fn a_recycled_slot_carries_the_new_owner() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let kernel_slot = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel)
             .unwrap();
@@ -738,7 +638,7 @@ mod tests {
 
     #[test]
     fn reclaim_group_frees_only_the_owners_slots() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let neighbor = GroupId::allocate();
         let owned = registry
@@ -765,7 +665,7 @@ mod tests {
 
     #[test]
     fn the_group_index_shrinks_as_its_futures_are_consumed() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let first = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Group(doomed))
@@ -784,7 +684,7 @@ mod tests {
 
     #[test]
     fn reclaim_group_empties_only_its_own_index_entry() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let neighbor = GroupId::allocate();
         let set = registry
@@ -829,7 +729,7 @@ mod tests {
 
     #[test]
     fn reclaim_purges_the_childs_parent_links_and_leaves_the_waitset_alive() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let set_owner = GroupId::allocate();
         let set = registry
@@ -850,7 +750,7 @@ mod tests {
 
     #[test]
     fn a_reclaimed_slot_recycled_by_the_kernel_is_immune_to_the_dead_groups_handles() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let doomed_handle = registry
             .register(Box::new(TaskCompletionFuture::owned_by(TaskHandle::new(1, 0))), FutureOwner::Group(doomed))
@@ -877,7 +777,7 @@ mod tests {
 
     #[test]
     fn kernel_owned_slots_survive_every_sweep() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let kernel_slot = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel)
             .unwrap();
@@ -894,7 +794,7 @@ mod tests {
 
     #[test]
     fn a_child_group_sweep_spares_the_parents_completion_future() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let parent_group = GroupId::allocate();
         let child_group = GroupId::allocate();
         let completion = registry
@@ -941,9 +841,7 @@ mod tests {
 
     #[test]
     fn future_registry_can_complete_time_future_via_trait() {
-        setup();
-
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let time_future = Box::new(TimeFuture::owned_by(GHOST_OWNER));
         let handle = registry.register(time_future, FutureOwner::Kernel).unwrap();
 
@@ -959,9 +857,7 @@ mod tests {
 
     #[test]
     fn complete_default_noop_does_not_affect_other_futures() {
-        setup();
-
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let dummy = Box::new(DummyFuture(GHOST_OWNER));
         let handle = registry.register(dummy, FutureOwner::Kernel).unwrap();
 
@@ -975,26 +871,84 @@ mod tests {
         assert!(!registry.get(handle).unwrap());
     }
 
-    // === Waitset registry tests ===
+    #[test]
+    fn the_timer_port_completes_the_time_future_and_wakes_the_waiter() {
+        setup();
 
-    struct DummyCompletedFuture;
-    impl Future for DummyCompletedFuture {
-        fn is_completed(&self) -> bool {
-            true
-        }
-        fn owner(&self) -> TaskHandle {
-            GHOST_OWNER
-        }
-        fn as_any(&self) -> &dyn Any {
-            self
-        }
-        fn as_any_mut(&mut self) -> &mut dyn Any {
-            self
-        }
-        fn into_any(self: Box<Self>) -> Box<dyn Any + Send + Sync> {
-            self
-        }
+        let task = Task::new("T", 0x1000, 0);
+        let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
+
+        let future_handle = services()
+            .future_registry
+            .borrow_mut()
+            .register(Box::new(TimeFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
+            .unwrap();
+        services().future_registry.borrow_mut().register_waiter(future_handle, handle);
+
+        services().timer_handler.complete_timer_future(future_handle);
+
+        assert_eq!(services().future_registry.borrow_mut().get(future_handle), Some(true));
+        assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);
     }
+
+    #[test]
+    fn deliver_stamps_the_message_and_wakes_the_waiter_in_one_call() {
+        let (mut registry, recorder) = recorded_registry();
+        let waiter = TaskHandle::new(63, 0);
+        let handle = registry
+            .register(Box::new(crate::ipc::message_future::IpcMessageFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
+            .unwrap();
+        registry.register_waiter(handle, waiter);
+
+        let message = Message::new(9, &[0x5C; system::ipc::MESSAGE_PAYLOAD_BYTES]);
+        registry.deliver(handle, message);
+
+        assert_eq!(registry.get(handle), Some(true));
+        {
+            let future = registry.borrow_mut(handle).unwrap();
+            let ipc_future = future.as_any().downcast_ref::<crate::ipc::message_future::IpcMessageFuture>().unwrap();
+            assert_eq!(ipc_future.result().unwrap().data(), &[0x5C; system::ipc::MESSAGE_PAYLOAD_BYTES]);
+        }
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![waiter]]);
+    }
+
+    #[test]
+    fn deliver_to_a_dead_handle_wakes_nothing() {
+        let (mut registry, recorder) = recorded_registry();
+
+        registry.deliver(FutureHandle::new(980, 3), Message::new(1, &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]));
+
+        assert_eq!(recorder.take(), alloc::vec![Vec::new()]);
+    }
+
+    #[test]
+    fn deliver_to_a_non_ipc_future_leaves_it_incomplete_and_wakes_its_waiter() {
+        let (mut registry, recorder) = recorded_registry();
+        let waiter = TaskHandle::new(64, 0);
+        let handle = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        registry.register_waiter(handle, waiter);
+
+        registry.deliver(handle, Message::new(2, &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]));
+
+        assert_eq!(registry.get(handle), Some(false));
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![waiter]]);
+    }
+
+    #[test]
+    fn registry_complete_marks_the_future_and_wakes_the_waiter() {
+        let (mut registry, recorder) = recorded_registry();
+        let waiter = TaskHandle::new(65, 0);
+        let handle = registry.register(Box::new(TimeFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        registry.register_waiter(handle, waiter);
+
+        registry.complete(handle);
+
+        assert_eq!(registry.get(handle), Some(true));
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![waiter]]);
+    }
+
+    // === Waitset registry tests ===
 
     fn register_waitset(registry: &mut FutureRegistry) -> FutureHandle {
         registry.register(Box::new(WaitsetFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel).unwrap()
@@ -1022,94 +976,10 @@ mod tests {
 
     #[test]
     fn fresh_waitset_reports_not_completed_and_empty_take() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let set = register_waitset(&mut registry);
         assert_eq!(registry.get(set), Some(false));
         assert!(matches!(registry.take_pending(set), WaitsetTake::Empty));
-    }
-
-    #[test]
-    fn attach_rejects_absent_parent_and_leaves_child_row_untouched() {
-        let mut registry = FutureRegistry::new();
-        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        let absent = FutureHandle::new(700, 9);
-        assert_eq!(registry.attach(absent, child, 0), Err(AttachError::ParentNotFound));
-        assert_eq!(parent_links(&registry, child), 0);
-    }
-
-    #[test]
-    fn attach_rejects_parent_that_is_not_a_waitset() {
-        let mut registry = FutureRegistry::new();
-        let plain = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        assert_eq!(registry.attach(plain, child, 0), Err(AttachError::ParentNotFound));
-        assert_eq!(parent_links(&registry, child), 0);
-    }
-
-    #[test]
-    fn attach_rejects_absent_child() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        let absent = FutureHandle::new(701, 9);
-        assert_eq!(registry.attach(set, absent, 0), Err(AttachError::ChildInvalid));
-        assert_eq!(parent_links(&registry, absent), 0);
-        assert_eq!(waitset_of(&mut registry, set).child_count(), 0);
-    }
-
-    #[test]
-    fn attach_rejects_waitset_child_and_self_attach() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        let other_set = register_waitset(&mut registry);
-        assert_eq!(registry.attach(set, other_set, 0), Err(AttachError::NestingForbidden));
-        assert_eq!(registry.attach(set, set, 7), Err(AttachError::NestingForbidden));
-        assert_eq!(parent_links(&registry, other_set), 0);
-        assert_eq!(parent_links(&registry, set), 0);
-    }
-
-    #[test]
-    fn attach_rejects_duplicate_child() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        assert_eq!(registry.attach(set, child, 1), Ok(()));
-        assert_eq!(registry.attach(set, child, 2), Err(AttachError::ChildInvalid));
-        assert_eq!(parent_links(&registry, child), 1);
-        assert_eq!(waitset_of(&mut registry, set).child_count(), 1);
-    }
-
-    #[test]
-    fn attach_rejects_child_beyond_capacity() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        for _ in 0..WAITSET_CHILD_CAPACITY {
-            let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-            assert_eq!(registry.attach(set, child, 0), Ok(()));
-        }
-        let overflow = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        assert_eq!(registry.attach(set, overflow, 0), Err(AttachError::Full));
-        assert_eq!(parent_links(&registry, overflow), 0);
-    }
-
-    #[test]
-    fn attach_latches_already_completed_child() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        let done = registry.register(Box::new(DummyCompletedFuture), FutureOwner::Kernel).unwrap();
-        assert_eq!(registry.attach(set, done, 42), Ok(()));
-        assert_eq!(registry.get(set), Some(true));
-        expect_event(registry.take_pending(set), done, 42);
-        assert!(matches!(registry.take_pending(set), WaitsetTake::Empty));
-    }
-
-    #[test]
-    fn is_waitset_distinguishes_waitsets_plain_futures_and_absent_handles() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        let plain = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        assert!(registry.is_waitset(set));
-        assert!(!registry.is_waitset(plain));
-        assert!(!registry.is_waitset(FutureHandle::new(703, 9)));
     }
 
     #[test]
@@ -1133,37 +1003,45 @@ mod tests {
     }
 
     #[test]
-    fn fan_in_records_into_every_attached_set() {
-        let mut registry = FutureRegistry::new();
-        let first = register_waitset(&mut registry);
-        let second = register_waitset(&mut registry);
+    fn notify_wakes_the_handles_own_waiters_before_the_waitset_cascade() {
+        let (mut registry, recorder) = recorded_registry();
+        let own_waiter = TaskHandle::new(60, 0);
+        let set_waiter = TaskHandle::new(61, 0);
+        let set = register_waitset(&mut registry);
         let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        registry.attach(first, child, 1).unwrap();
-        registry.attach(second, child, 2).unwrap();
+        registry.attach(set, child, 1).unwrap();
+        registry.register_waiter(child, own_waiter);
+        registry.register_waiter(set, set_waiter);
 
         registry.notify(child);
 
-        expect_event(registry.take_pending(first), child, 1);
-        expect_event(registry.take_pending(second), child, 2);
-        assert!(matches!(registry.take_pending(first), WaitsetTake::Empty));
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![own_waiter], alloc::vec![set_waiter]]);
     }
 
     #[test]
-    fn notify_after_parent_consumed_prunes_link_without_recording() {
-        let mut registry = FutureRegistry::new();
+    fn a_second_completed_child_records_without_waking_the_parent_again() {
+        let (mut registry, recorder) = recorded_registry();
+        let set_waiter = TaskHandle::new(62, 0);
         let set = register_waitset(&mut registry);
-        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        registry.attach(set, child, 3).unwrap();
-        registry.consume(set).unwrap();
+        let first = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        let second = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        registry.attach(set, first, 1).unwrap();
+        registry.attach(set, second, 2).unwrap();
+        registry.register_waiter(set, set_waiter);
 
-        registry.notify(child);
+        registry.notify(first);
+        assert_eq!(recorder.take(), alloc::vec![Vec::new(), alloc::vec![set_waiter]]);
 
-        assert_eq!(parent_links(&registry, child), 0);
+        registry.notify(second);
+        assert!(recorder.take().iter().all(|woken| !woken.contains(&set_waiter)));
+
+        expect_event(registry.take_pending(set), first, 1);
+        expect_event(registry.take_pending(set), second, 2);
     }
 
     #[test]
     fn consume_prunes_edge_and_row_and_recycled_slot_starts_clean() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let set = register_waitset(&mut registry);
         let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.attach(set, child, 1).unwrap();
@@ -1190,7 +1068,7 @@ mod tests {
 
     #[test]
     fn notify_with_stale_generation_restores_occupant_row_without_recording() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let old_set = register_waitset(&mut registry);
         let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.attach(old_set, child, 1).unwrap();
@@ -1207,50 +1085,6 @@ mod tests {
         assert!(!waitset_of(&mut registry, fresh_set).is_completed());
         assert!(matches!(registry.take_pending(old_set), WaitsetTake::Empty));
         assert_eq!(parent_links(&registry, fresh), 1);
-    }
-
-    #[test]
-    fn take_pending_drops_events_whose_child_is_dead() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        registry.consume(child).unwrap();
-        {
-            let future = registry.borrow_mut(set).unwrap();
-            let waitset = future.as_any_mut().downcast_mut::<WaitsetFuture>().unwrap();
-            waitset.record(WaitEvent { child: child.pack() as u32, tag: 5 });
-        }
-        assert!(matches!(registry.take_pending(set), WaitsetTake::Empty));
-    }
-
-    #[test]
-    fn detach_purges_both_sides_and_allows_reattach() {
-        let mut registry = FutureRegistry::new();
-        let set = register_waitset(&mut registry);
-        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        registry.attach(set, child, 1).unwrap();
-
-        assert_eq!(registry.detach(set, child), Ok(()));
-        registry.notify(child);
-        assert!(matches!(registry.take_pending(set), WaitsetTake::Empty));
-        assert_eq!(registry.detach(set, child), Err(AttachError::ChildInvalid));
-
-        assert_eq!(registry.attach(set, child, 2), Ok(()));
-        assert_eq!(parent_links(&registry, child), 1);
-        registry.notify(child);
-        expect_event(registry.take_pending(set), child, 2);
-    }
-
-    #[test]
-    fn detach_rejects_absent_and_non_waitset_parents() {
-        let mut registry = FutureRegistry::new();
-        let plain = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        assert_eq!(registry.detach(plain, child), Err(AttachError::ParentNotFound));
-        assert_eq!(
-            registry.detach(FutureHandle::new(704, 9), child),
-            Err(AttachError::ParentNotFound)
-        );
     }
 
     #[test]
@@ -1276,19 +1110,8 @@ mod tests {
     }
 
     #[test]
-    fn take_pending_on_non_waitset_or_absent_handle_is_gone() {
-        let mut registry = FutureRegistry::new();
-        let plain = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
-        assert!(matches!(registry.take_pending(plain), WaitsetTake::Gone));
-        assert!(matches!(
-            registry.take_pending(FutureHandle::new(702, 9)),
-            WaitsetTake::Gone
-        ));
-    }
-
-    #[test]
     fn completion_owner_reads_the_stamped_task_and_refuses_other_futures() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let owner = TaskHandle::new(7, 2);
         let completion = registry.register(Box::new(TaskCompletionFuture::owned_by(owner)), FutureOwner::Kernel).unwrap();
         assert_eq!(registry.completion_owner(completion), Some(owner));
@@ -1300,7 +1123,7 @@ mod tests {
 
     #[test]
     fn discard_waiter_evicts_the_task_from_every_waiter_list() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let ghost = TaskHandle::new(40, 0);
         let first = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         let second = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
@@ -1317,7 +1140,7 @@ mod tests {
 
     #[test]
     fn discarded_waiter_is_not_woken_by_a_later_notify() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let ghost = TaskHandle::new(42, 0);
         let future = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.register_waiter(future, ghost);
@@ -1330,7 +1153,7 @@ mod tests {
 
     #[test]
     fn register_indexes_every_future_by_owner() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(50, 0);
         let first = registry
             .register(Box::new(TimeFuture::owned_by(victim)), FutureOwner::Kernel)
@@ -1344,7 +1167,7 @@ mod tests {
 
     #[test]
     fn consume_prunes_the_owner_index_and_empty_rows_disappear() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(51, 0);
         let first = registry
             .register(Box::new(DummyFuture(victim)), FutureOwner::Kernel)
@@ -1362,7 +1185,7 @@ mod tests {
 
     #[test]
     fn discard_owned_frees_every_future_of_the_task_and_spares_the_named_completion() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(52, 0);
         let bystander = TaskHandle::new(53, 0);
         let sleeper = registry
@@ -1393,7 +1216,7 @@ mod tests {
 
     #[test]
     fn discard_owned_detaches_the_victims_children_from_foreign_waitsets() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(54, 0);
         let foreign_set = registry
             .register(Box::new(WaitsetFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
@@ -1412,7 +1235,7 @@ mod tests {
 
     #[test]
     fn discard_owned_releases_the_parked_waiter_entry_of_each_freed_future() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(55, 0);
         let parked = registry
             .register(Box::new(DummyFuture(victim)), FutureOwner::Kernel)
@@ -1426,7 +1249,7 @@ mod tests {
 
     #[test]
     fn a_spared_completion_consumed_after_the_sweep_leaves_no_owner_row() {
-        let mut registry = FutureRegistry::new();
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(56, 0);
         let completion = registry
             .register(Box::new(TaskCompletionFuture::owned_by(victim)), FutureOwner::Kernel)

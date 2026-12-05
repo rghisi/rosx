@@ -9,10 +9,12 @@ pub(crate) trait ForWakingTasks: Send + Sync {
     fn wake_tasks(&self, handles: Vec<TaskHandle>);
 }
 
-pub(crate) trait ForNotifyingFutures: Send + Sync {
+pub(crate) trait ForRegisteringFutures: Send + Sync {
     fn register(&self, future: Box<dyn Future + Send + Sync>, owner: FutureOwner) -> Option<FutureHandle>;
-    fn notify(&self, handle: FutureHandle);
-    fn complete_ipc_message(&self, handle: FutureHandle, message: Message);
+}
+
+pub(crate) trait ForSettlingReceives: Send + Sync {
+    fn deliver(&self, handle: FutureHandle, message: Message);
     fn abandon(&self, handle: FutureHandle);
     fn is_live(&self, handle: FutureHandle) -> bool;
 }

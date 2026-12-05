@@ -1,5 +1,6 @@
 use crate::future::{FutureOwner, FutureRegistry};
 use crate::ipc::ipc_manager::IpcManager;
+use crate::ipc::mailbox_manager::MailboxPorts;
 use crate::kernel_cell::KernelCell;
 use crate::memory::memory_manager::{MEMORY_MANAGER, MemoryManager};
 use crate::once::Once;
@@ -8,10 +9,9 @@ use crate::scheduler::Scheduler;
 use crate::scheduler::SchedulerPorts;
 use crate::scheduler::TimerManager;
 use crate::task_manager::TaskManager;
-use crate::ports::driven::{ForNotifyingFutures, ForWakingTasks, ForCompletingExpiredTimers};
+use crate::ports::driven::{ForRegisteringFutures, ForSettlingReceives, ForWakingTasks, ForCompletingExpiredTimers};
 use crate::future::Future;
 use crate::handle::FutureHandle;
-use crate::ipc::message_future::IpcMessageFuture;
 use system::ipc::Message;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -29,11 +29,11 @@ impl ForWakingTasks for SchedulerWakerUseCase {
     }
 }
 
-pub(crate) struct FutureRegistryNotifierUseCase {
+pub(crate) struct FutureRegistryRegistrar {
     pub(crate) future_registry: &'static KernelCell<FutureRegistry>,
 }
 
-impl ForNotifyingFutures for FutureRegistryNotifierUseCase {
+impl ForRegisteringFutures for FutureRegistryRegistrar {
     fn register(
         &self,
         future: Box<dyn Future + Send + Sync>,
@@ -41,17 +41,15 @@ impl ForNotifyingFutures for FutureRegistryNotifierUseCase {
     ) -> Option<FutureHandle> {
         self.future_registry.borrow_mut().register(future, owner)
     }
+}
 
-    fn notify(&self, handle: FutureHandle) {
-        self.future_registry.borrow_mut().notify(handle);
-    }
+pub(crate) struct FutureRegistryReceiver {
+    pub(crate) future_registry: &'static KernelCell<FutureRegistry>,
+}
 
-    fn complete_ipc_message(&self, handle: FutureHandle, message: Message) {
-        if let Ok(future_box) = self.future_registry.borrow_mut().borrow_mut(handle) {
-            if let Some(ipc_future) = future_box.as_any_mut().downcast_mut::<IpcMessageFuture>() {
-                ipc_future.complete(message);
-            }
-        }
+impl ForSettlingReceives for FutureRegistryReceiver {
+    fn deliver(&self, handle: FutureHandle, message: Message) {
+        self.future_registry.borrow_mut().deliver(handle, message);
     }
 
     fn abandon(&self, handle: FutureHandle) {
@@ -69,10 +67,7 @@ struct FutureRegistryTimerUseCase {
 
 impl ForCompletingExpiredTimers for FutureRegistryTimerUseCase {
     fn complete_timer_future(&self, handle: FutureHandle) {
-        if let Ok(future) = self.future_registry.borrow_mut().borrow_mut(handle) {
-            future.complete();
-        }
-        self.future_registry.borrow_mut().notify(handle);
+        self.future_registry.borrow_mut().complete(handle);
     }
 }
 
@@ -104,14 +99,17 @@ pub(crate) fn init() {
         let future_registry = Box::leak(Box::new(KernelCell::new(
             FutureRegistry::new_with_wake_controller(wake_controller),
         )));
-        let notifier = Box::leak(Box::new(FutureRegistryNotifierUseCase {
+        let registrar = Box::leak(Box::new(FutureRegistryRegistrar {
             future_registry: future_registry,
-        })) as &'static dyn ForNotifyingFutures;
+        })) as &'static dyn ForRegisteringFutures;
+        let receives = Box::leak(Box::new(FutureRegistryReceiver {
+            future_registry: future_registry,
+        })) as &'static dyn ForSettlingReceives;
         let timer_handler = Box::leak(Box::new(FutureRegistryTimerUseCase {
             future_registry: future_registry,
         })) as &'static dyn ForCompletingExpiredTimers;
         let timer_manager = Box::leak(Box::new(KernelCell::new(TimerManager::new())));
-        let ipc_manager = Box::leak(Box::new(KernelCell::new(IpcManager::new_with_notifier(notifier))));
+        let ipc_manager = Box::leak(Box::new(KernelCell::new(IpcManager::new(MailboxPorts::new(registrar, receives)))));
 
         KernelServices {
             task_manager,

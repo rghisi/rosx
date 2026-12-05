@@ -12,7 +12,7 @@ comments fs/partition/src/lib.rs 21
 comments kernel/src/elf/mod.rs 3
 comments kernel/src/elf/structs.rs 11
 comments kernel/src/future/mod.rs 11
-comments kernel/src/ipc/mailbox_manager.rs 9
+comments kernel/src/ipc/mailbox_manager.rs 4
 comments kernel/src/kernel_services.rs 6
 comments kernel/src/memory/bitmap_chunk_allocator.rs 11
 comments kernel/src/platform/cpu.rs 9
