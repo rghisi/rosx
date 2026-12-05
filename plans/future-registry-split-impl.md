@@ -41,7 +41,32 @@ Gate:
 
 ### M1 — waitset graph
 
-(tests moved to the graph module; gate output)
+`kernel/src/future/waitset_graph.rs` added: `FutureSlots` (five methods: `is_live`, `is_completed`, `kind`, `waitset_mut`, `parents_mut`), `SlotKind`, `ParentRow` (= `Option<Vec<ParentLink>>`, row kept on `FutureEntry` per D2), and the pure rules `attach` (returns whether the set became signalled), `detach`, `take_pending`, `cascade` (returns the parents to wake), `unlink_child`, `detach_all`. No `unsafe`, no `KernelCell`, no `services()`, no `ForWakingTasks` in the module. `FutureRegistry` implements `FutureSlots` over its arena; `FutureEntry::add_parent/take_parents/set_parents` and the `as_waitset`/`is_waitset` downcast helpers and `cascade_to_waitsets` are gone; the registry's `attach`/`detach`/`take_pending`/`drop_waitset`/`is_waitset`/`consume_inner`/`notify_inner` delegate to the graph. Section discipline unchanged per D7; wake order (own waiters before cascade) preserved in `notify_inner`.
+
+Waitset tests moved from `future/mod.rs` to `waitset_graph.rs` (against `FakeSlots`; deleted from `mod.rs` in this commit):
+
+| Moved test | Graph-level name |
+|---|---|
+| attach_rejects_absent_parent_and_leaves_child_row_untouched | same |
+| attach_rejects_parent_that_is_not_a_waitset | same |
+| attach_rejects_absent_child | same |
+| attach_rejects_waitset_child_and_self_attach | same |
+| attach_rejects_duplicate_child | same |
+| attach_rejects_child_beyond_capacity | same |
+| attach_latches_already_completed_child | attach_latches_already_completed_child_and_reports_signalled |
+| is_waitset_distinguishes_waitsets_plain_futures_and_absent_handles | is_waitset_distinguishes_waitsets_plain_slots_and_absent_handles |
+| fan_in_records_into_every_attached_set | fan_in_records_into_every_attached_set_and_returns_both_parents |
+| notify_after_parent_consumed_prunes_link_without_recording | cascade_prunes_links_to_dead_parents_without_recording |
+| take_pending_drops_events_whose_child_is_dead | same |
+| detach_purges_both_sides_and_allows_reattach | same |
+| detach_rejects_absent_and_non_waitset_parents | same |
+| take_pending_on_non_waitset_or_absent_handle_is_gone | same |
+
+Graph tests added beyond the moved set: `attach_reports_not_signalled_for_a_pending_child`, `cascade_keeps_links_to_live_parents_across_repeat_completions`, `detach_all_prunes_every_edge_and_reports_a_live_waitset`, `unlink_child_removes_the_edge_from_live_parents_only`.
+
+Tests kept in `future/mod.rs`: the ones pinning storage mechanics (slot recycle and generations, owner indexes, reclaim, discard_owned) and wake observation through the real or recording waker — `consume_prunes_edge_and_row_and_recycled_slot_starts_clean`, `notify_with_stale_generation_restores_occupant_row_without_recording`, `drop_waitset_wakes_blocked_waiter_prunes_child_and_is_idempotent`, `fresh_waitset_reports_not_completed_and_empty_take`, `notify_child_records_event_and_wakes_parent_waiter`, plus the M0 additions.
+
+Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencode/frs/m1-check.log` before the final `is_live` delegation; re-run after). Kernel unit tests: 649 passed, 0 failed, `--test-threads=1`. The four M0 tests pass unchanged.
 
 ### M2 — narrow ports
 
@@ -60,3 +85,6 @@ Gate:
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+
+M0 | session worktree sat on a stale detached HEAD; `plans/future-registry-split.md` was absent until PR #209's branch was fetched and checked out | ENV-TRAP | 0
+M0 | first `cargo xtask check` on the worktree needed a full cold build before the gate verdict | ENV-TRAP | 0
