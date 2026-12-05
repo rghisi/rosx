@@ -46,6 +46,11 @@ impl Future for IpcMessageFuture {
         self.owner
     }
 
+    fn accept_message(&mut self, message: Message) -> bool {
+        self.complete(message);
+        true
+    }
+
     fn report(&self) -> FutureReport {
         match self.result() {
             Ok(message) => FutureReport::Message(message),

@@ -44,6 +44,10 @@ pub trait Future: Send + Sync {
     /// TimerManager flips the flag.
     fn complete(&mut self) {}
 
+    fn accept_message(&mut self, _message: Message) -> bool {
+        false
+    }
+
     fn report(&self) -> FutureReport {
         FutureReport::Nothing
     }
@@ -287,6 +291,22 @@ impl FutureRegistry {
             if let Some(completion) = entry.future.as_any_mut().downcast_mut::<TaskCompletionFuture>() {
                 completion.stamp(status);
             }
+        }
+        self.notify_inner(handle);
+    }
+
+    pub(crate) fn deliver(&mut self, handle: FutureHandle, message: Message) {
+        let _section = FUTURE_SECTION.acquire();
+        if let Ok(entry) = self.arena.borrow_mut(handle.into()) {
+            entry.future.accept_message(message);
+        }
+        self.notify_inner(handle);
+    }
+
+    pub(crate) fn complete(&mut self, handle: FutureHandle) {
+        let _section = FUTURE_SECTION.acquire();
+        if let Ok(entry) = self.arena.borrow_mut(handle.into()) {
+            entry.future.complete();
         }
         self.notify_inner(handle);
     }
@@ -898,6 +918,62 @@ mod tests {
 
         assert_eq!(services().future_registry.borrow_mut().get(future_handle), Some(true));
         assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);
+    }
+
+    #[test]
+    fn deliver_stamps_the_message_and_wakes_the_waiter_in_one_call() {
+        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let waiter = TaskHandle::new(63, 0);
+        let handle = registry
+            .register(Box::new(crate::ipc::message_future::IpcMessageFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
+            .unwrap();
+        registry.register_waiter(handle, waiter);
+
+        let message = Message::new(9, &[0x5C; system::ipc::MESSAGE_PAYLOAD_BYTES]);
+        registry.deliver(handle, message);
+
+        assert_eq!(registry.get(handle), Some(true));
+        {
+            let future = registry.borrow_mut(handle).unwrap();
+            let ipc_future = future.as_any().downcast_ref::<crate::ipc::message_future::IpcMessageFuture>().unwrap();
+            assert_eq!(ipc_future.result().unwrap().data(), &[0x5C; system::ipc::MESSAGE_PAYLOAD_BYTES]);
+        }
+        assert_eq!(take_wakes(), alloc::vec![alloc::vec![waiter]]);
+    }
+
+    #[test]
+    fn deliver_to_a_dead_handle_wakes_nothing() {
+        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+
+        registry.deliver(FutureHandle::new(980, 3), Message::new(1, &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]));
+
+        assert!(take_wakes().iter().all(|woken| woken.is_empty()));
+    }
+
+    #[test]
+    fn deliver_to_a_non_ipc_future_leaves_it_incomplete_and_wakes_its_waiter() {
+        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let waiter = TaskHandle::new(64, 0);
+        let handle = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        registry.register_waiter(handle, waiter);
+
+        registry.deliver(handle, Message::new(2, &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]));
+
+        assert_eq!(registry.get(handle), Some(false));
+        assert_eq!(take_wakes(), alloc::vec![alloc::vec![waiter]]);
+    }
+
+    #[test]
+    fn registry_complete_marks_the_future_and_wakes_the_waiter() {
+        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let waiter = TaskHandle::new(65, 0);
+        let handle = registry.register(Box::new(TimeFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        registry.register_waiter(handle, waiter);
+
+        registry.complete(handle);
+
+        assert_eq!(registry.get(handle), Some(true));
+        assert_eq!(take_wakes(), alloc::vec![alloc::vec![waiter]]);
     }
 
     // === Waitset registry tests ===

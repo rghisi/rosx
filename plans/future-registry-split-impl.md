@@ -70,7 +70,21 @@ Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencod
 
 ### M2 — narrow ports
 
-(call sites rewired; tests added; gate output)
+`ForNotifyingFutures` (five methods) deleted, replaced by `ForRegisteringFutures` (register) and `ForSettlingReceives` (deliver/abandon/is_live) in `ports/driven.rs`. `Future::accept_message(Message) -> bool` added with a `false` default; `IpcMessageFuture` overrides it (D5) — the downcast is gone from `kernel_services.rs` (the file no longer names `IpcMessageFuture`). `FutureRegistryNotifierUseCase` split into `FutureRegistryRegistrar` + `FutureRegistryReceiver`; `FutureRegistryTimerUseCase::complete_timer_future` is one call to the new `FutureRegistry::complete` (stamp + wake under one `FUTURE_SECTION` acquire). New registry methods `deliver(handle, message)` and `complete(handle)` — each: one `FUTURE_SECTION` acquire, one arena borrow to stamp, `notify_inner`. `MailboxPorts { registrar, receives }` bundles the pair like `SchedulerPorts`; `IpcManager::new(ports)` takes the bundle (plan-mandated rename), `MailboxManager::new_with_ports(ports)`. `NoopIpcNotifier` and `NoopNotifier` deleted.
+
+Tests:
+
+- Added to `future/mod.rs`: `deliver_stamps_the_message_and_wakes_the_waiter_in_one_call`, `deliver_to_a_dead_handle_wakes_nothing`, `deliver_to_a_non_ipc_future_leaves_it_incomplete_and_wakes_its_waiter`, `registry_complete_marks_the_future_and_wakes_the_waiter` — all with the M0 recording waker, no `services()`.
+- Mailbox tests converted to a recording fake (`FakeFutures` implements both new ports over `KernelCell` statics, test-only): `test_pop_front_async`, `remove_consumes_the_futures_parked_on_the_mailbox`, `discard_futures_prunes_parked_lists_by_identity`, `notify_waiters_prunes_dead_handles_without_swallowing_the_message`; `test_push_back_notifies_waiters` became `test_push_back_delivers_to_parked_waiters_in_park_order` (the real-registry wake path it covered is now pinned by the M0 delivery test).
+- One real-registry adapter test kept: `delivery_makes_the_message_visible_and_wakes_the_waiter`. Its constructor line changed with the API (`new_with_ports(real_ports())`); its assertions are byte-identical to M0.
+- `ipc_manager` tests: `manager_with_notifier` → `manager_with_ports` (real adapters over the shared registry); the four data tests' `IpcManager::new()` (test constructor, deleted with `NoopIpcNotifier`) now use `manager_with_ports()`.
+
+Deviations recorded:
+
+- `IpcManager::new_with_notifier` → `new` per plan; `MailboxManager::new_with_notifier` → `new_with_ports` (the argument is no longer a notifier). The `#[cfg(test)] IpcManager::new()` constructor went with `NoopIpcNotifier`.
+- Comment baseline: `mailbox_manager.rs` 9→4 (the converted tests' step comments deleted); ratcheted with `cargo xtask check-style --update-baseline`, no `--allow-increase`. `future/mod.rs` held at 11 (a new section header comment was caught by the gate and deleted).
+
+Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencode/frs/m2-check2.log`). Kernel unit tests: 653 passed, 0 failed (`--test-threads=1`); all four M0 tests pass (the mailbox delivery test with the constructor line adapted as above, assertions unchanged).
 
 ### M3 — test-only surface
 
