@@ -1,16 +1,37 @@
 # Group memory port — implementation evidence log
 
-Parent document: `plans/group-memory-port.md`. Base: `main@0b19db8`. Running log of every milestone gate: what was run, what it printed, what it proved. Fill in the host and toolchain line when the work starts.
+Parent document: `plans/group-memory-port.md`. Base: `main@0b19db8`. Running log of every milestone gate: what was run, what it printed, what it proved. Host: Linux x86_64, 4 cores; toolchain: `rustc 1.101.0-nightly (0abfedbc7 2026-10-02)`, `cargo 1.101.0-nightly (f3865b2a4 2026-09-29)`.
 
 ## Decisions taken
 
-(none yet; record each deviation from the plan's decisions D1-D8 here with its reason)
+- **D-P1 — the byte-pin masks the record's trailing padding, and M1 must write zero padding.** The plan's M1 claim "the block is zero-filled at allocation, so the padding stays zero either way" is false for today's writer: the 24-byte typed `core::ptr::write` of `ElfProgram` overwrites the zero-filled trailing 4 bytes (x86_64) with the struct literal's undefined padding — `0x0101_0001` observed in the first M0 run. The pin therefore asserts every byte of `[record_at, total_len)` except `offset_of!(ElfProgram, argc) + 4 .. size_of::<ElfProgram>()`, and states the reason in its failure message (the comment gate bans prose comments). Nothing reads the padding: `elf_task_wrapper` reads the three fields with `read_unaligned`, and user space reaches only `argc`/`argv`. M1's byte writer leaves the padding zero — an unobservable tightening of undefined bytes, not a behaviour change. Recorded under "Where reality differed from the plan" in the PR.
+- **D-P2 — `MemoryManager` needs an explicit `unsafe impl Send`.** The plan declares `ForGroupMemory: Send + Sync` and the risk section only asked to confirm the `&'static dyn` field compiles. `MemoryManager` is `!Send` today (`KernelCell` has `unsafe impl Sync` but no `Send`, and `FreeListAllocator` holds raw pointers), so the impl will not compile without a `Send` claim. M2 adds it next to the cell's `Sync` claim, linking a new short rationale (`docs/rationale/kernel-cell-sharing.md`): the kernel is one lockstep CPU and every routed path runs under the `with_tiers` interrupt guard, so moving the manager between borrow sites is sound for the same reason sharing it is.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-(tests that already pin each behaviour; byte-pin test; how `check-style` counts `unsafe`; `rg` results for `elf_arch` and `FunctionTask`)
+**Existing tests that already pin (verified on `main@0b19db8` + this commit, `cargo test -p kernel -- --test-threads=1`, 655 passed):**
+
+| Behaviour | Test |
+|---|---|
+| argv layout and addresses | `task::tests::new_elf_task_writes_argv_into_the_program_record`, `the_record_argv_addresses_the_groups_copy_not_the_callers_blob`, `a_task_constructed_without_arguments_reports_an_empty_argv`, `the_record_argv_addresses_arguments_including_an_empty_string`, `with_three_arguments_the_record_table_ends_with_null`, `elf_task_takes_its_name_from_the_argument_blob` |
+| group ownership of the image | `task::tests::a_loaded_image_is_owned_by_the_tasks_group` |
+| load-failure release (`load_into` path) | `task::tests::a_load_failure_after_allocation_releases_the_group_block` |
+| scheduling-failure release (`load_elf_program`) | `kernel::tests::a_schedule_failure_after_elf_construction_releases_the_group` — already exists; no new test needed |
+| the group holds the image, not the ELF file | `task::tests::the_group_holds_the_image_not_a_copy_of_the_elf_file` |
+| distinct groups per load | `task::tests::freshly_loaded_images_get_distinct_groups` |
+| stack watermark | `task_stack::tests::buffer_is_watermark_filled`, `task::tests::task_new_field_integrity` |
+| stack drop frees its block | was untested; added `task_stack::tests::dropping_the_stack_frees_its_block` (asserts `group_bytes` > 0 while alive and 0 after the `TaskStack` drops, on the real test heap) |
+| byte-pin of the program block | was untested; added `task::tests::the_program_block_bytes_are_pinned_from_the_record_to_the_last_string` |
+
+**Byte-pin result (settles the plan's claim 1).** With `minimal_elf64_fixture(42)` and blob `b"pi\0alpha\0"`, the region `[record_at, total_len)` equals, byte for byte: record `entry = base + 42` (the runtime address, not the raw vaddr), `argv = base + table_at` (the table, not the strings), `argc = 2` native-endian, table entries `base + strings_at + start` for each argument and a null terminator, then the blob copied verbatim. The only masked region is the record's 4 trailing padding bytes (D-P1). The plan's claim that allocation zero-fill keeps the padding zero is false for today's typed writer. On x86_32 the padding range is empty (`entry: usize`, `argv: *const`, `argc: i32` = 12 B, no padding), so the same test is exact there; it cannot run on this host, so x86_32 evidence is the QEMU suites at V (the boot loads run `elf_task_wrapper` with argv, which exercises fields and only fields).
+
+**How `check-style` counts `unsafe` (settles the plan's claim 2).** `xtask/src/check_style.rs:111`: `rust_scan::count_words(&scanned.code, "unsafe")` — every textual occurrence of the word `unsafe` in code outside strings and comments, per file, rolled up per crate, `#[cfg(test)]` included. So `unsafe fn` and `unsafe impl` declarations each count 1, `unsafe { }` blocks count 1, and `#[unsafe(no_mangle)]` counts. The two `unsafe fn` trait methods therefore raise the count by 2 (declaration) plus the impl bodies' share; M0 already lowered the kernel count from 384 to 379 (test raw reads folded into one `peek_u8` helper) and `--update-baseline` ratcheted it.
+
+**`rg` surveys (size M3).** `rg 'elf_arch' kernel arch`: `Kernel::elf_arch` is read only by `Kernel::load_elf_program` (kernel.rs); `KConfig.elf_arch` is set by both arch `main.rs` and read by `Kernel::new`; `kernel/src/elf/mod.rs` is the `ElfArch` mechanism (unchanged). So the field moves into `TaskFactory` and `Kernel` can drop it. `rg 'FunctionTask' .`: `kernel/src/task.rs` (definer), `arch/x86_64/src/main.rs` (import + one call), `arch/x86_32/src/main.rs` (one call) — exactly the plan's two one-line arch changes.
+
+**Gate.** `cargo xtask check > /tmp/opencode/m0-check.log 2>&1; echo $?` → `exit=0`, `==> check: all stages green` (2026-12-05T20:2x +00:00). Kernel `unsafe` baseline 384 → 379 in this commit.
 
 ### M1 — pure program plan and safe install
 
@@ -33,3 +54,6 @@ Parent document: `plans/group-memory-port.md`. Base: `main@0b19db8`. Running log
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+
+M0 | `cargo test -p kernel -- task::` fails `a_load_failure_after_allocation_releases_the_group_block` with "MemoryManager not bootstrapped": filtered runs skip the alphabetically-earlier tests that bootstrap the shared test heap | ENV-TRAP | 0 (ran the full suite, which is the gate path)
+M0 | the plan predicted zero padding in the program record; the byte-pin's first run showed today's typed write leaves `0x0101_0001` there, and `entry`/`argv` expectations needed correcting to the runtime base-relative values (argv = table address, entry = base + entry_offset) | PLAN-DEFECT | 1 round

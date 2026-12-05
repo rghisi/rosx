@@ -164,4 +164,22 @@ mod tests {
         assert_eq!(stack.observe_depth(), STACK_WORDS);
         assert!(stack.is_exhausted());
     }
+
+    #[test]
+    fn dropping_the_stack_frees_its_block() {
+        let group = GroupId::allocate();
+        assert_eq!(MEMORY_MANAGER.group_bytes(group.value()), 0);
+        {
+            let _stack = TaskStack::new(group);
+            assert!(
+                MEMORY_MANAGER.group_bytes(group.value()) >= STACK_WORDS * core::mem::size_of::<usize>(),
+                "a live stack is accounted to its group"
+            );
+        }
+        assert_eq!(
+            MEMORY_MANAGER.group_bytes(group.value()),
+            0,
+            "the stack block returns to the allocator when the TaskStack drops"
+        );
+    }
 }

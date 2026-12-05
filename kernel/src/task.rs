@@ -391,14 +391,27 @@ mod tests {
         assert_eq!(task.completion_future(), Some(fh));
     }
 
-    fn read_c_string(pointer: *const u8) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        let mut index = 0;
-        while unsafe { *pointer.add(index) } != 0 {
-            bytes.push(unsafe { *pointer.add(index) });
-            index += 1;
+    fn peek_u8(at: usize) -> u8 {
+        unsafe { core::ptr::read(at as *const u8) }
+    }
+
+    fn peek_usize(at: usize) -> usize {
+        let mut bytes = [0u8; core::mem::size_of::<usize>()];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = peek_u8(at + index);
         }
-        bytes
+        usize::from_ne_bytes(bytes)
+    }
+
+    fn read_c_string(at: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        loop {
+            let byte = peek_u8(at + bytes.len());
+            if byte == 0 {
+                return bytes;
+            }
+            bytes.push(byte);
+        }
     }
 
     struct StubElfArch;
@@ -407,18 +420,34 @@ mod tests {
         fn apply_relocation(&self, _base: usize, _offset: usize, _info: u64, _addend: i64) {}
     }
 
+    fn program_record_at(record_address: usize) -> ElfProgram {
+        let mut argc_bytes = [0u8; core::mem::size_of::<i32>()];
+        for (index, byte) in argc_bytes.iter_mut().enumerate() {
+            *byte = peek_u8(record_address + core::mem::offset_of!(ElfProgram, argc) + index);
+        }
+        ElfProgram {
+            entry: peek_usize(record_address + core::mem::offset_of!(ElfProgram, entry)),
+            argv: peek_usize(record_address + core::mem::offset_of!(ElfProgram, argv))
+                as *const *const u8,
+            argc: i32::from_ne_bytes(argc_bytes),
+        }
+    }
+
     fn program_record(task: &Task) -> ElfProgram {
-        unsafe { core::ptr::read_unaligned(task.entry_param() as *const ElfProgram) }
+        program_record_at(task.entry_param())
     }
 
     fn argv_strings(record: ElfProgram) -> Vec<Vec<u8>> {
         let mut arguments = Vec::new();
         let mut index = 0;
-        while !unsafe { record.argv.add(index).read() }.is_null() {
-            arguments.push(read_c_string(unsafe { record.argv.add(index).read() }));
+        loop {
+            let address = peek_usize(record.argv as usize + index * core::mem::size_of::<usize>());
+            if address == 0 {
+                return arguments;
+            }
+            arguments.push(read_c_string(address));
             index += 1;
         }
-        arguments
     }
 
     fn heap_used() -> usize {
@@ -454,7 +483,7 @@ mod tests {
             new_elf_task_with_arguments("pi", &elf, Vec::new(), &StubElfArch).unwrap();
         let record = program_record(&task);
         assert_eq!(record.argc, 0);
-        assert!(unsafe { record.argv.read() }.is_null());
+        assert_eq!(peek_usize(record.argv as usize), 0);
     }
 
     #[test]
@@ -485,6 +514,51 @@ mod tests {
         assert_eq!(
             argv_strings(record),
             vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]
+        );
+    }
+
+    #[test]
+    fn the_program_block_bytes_are_pinned_from_the_record_to_the_last_string() {
+        let elf = minimal_elf64_fixture(42);
+        let blob = b"pi\0alpha\0".to_vec();
+        let task = new_elf_task_with_arguments("pi", &elf, blob.clone(), &StubElfArch).unwrap();
+        let layout = inspect(&elf).expect("the fixture inspects");
+        let argc = blob.iter().filter(|byte| **byte == 0).count();
+        let align = core::mem::align_of::<usize>();
+        let record_at = (layout.span + align - 1) & !(align - 1);
+        let table_at = record_at + core::mem::size_of::<ElfProgram>();
+        let strings_at = table_at + (argc + 1) * core::mem::size_of::<usize>();
+        let total_len = strings_at + blob.len();
+        let base = task.entry_param() - record_at;
+
+        let mut expected: Vec<u8> = vec![0u8; core::mem::size_of::<ElfProgram>()];
+        let entry_at = core::mem::offset_of!(ElfProgram, entry);
+        expected[entry_at..entry_at + core::mem::size_of::<usize>()]
+            .copy_from_slice(&(base + 42usize).to_ne_bytes());
+        let argv_at = core::mem::offset_of!(ElfProgram, argv);
+        expected[argv_at..argv_at + core::mem::size_of::<usize>()]
+            .copy_from_slice(&(base + table_at).to_ne_bytes());
+        let argc_at = core::mem::offset_of!(ElfProgram, argc);
+        expected[argc_at..argc_at + core::mem::size_of::<i32>()].copy_from_slice(&(argc as i32).to_ne_bytes());
+        let mut start = 0;
+        while start < blob.len() {
+            expected.extend_from_slice(&(base + strings_at + start).to_ne_bytes());
+            let argument_len = blob[start..].iter().position(|byte| *byte == 0).unwrap();
+            start += argument_len + 1;
+        }
+        expected.extend_from_slice(&0usize.to_ne_bytes());
+        expected.extend_from_slice(&blob);
+
+        let mut actual: Vec<u8> = (record_at..total_len)
+            .map(|offset| peek_u8(base + offset))
+            .collect();
+        let padding_start = core::mem::offset_of!(ElfProgram, argc) + core::mem::size_of::<i32>();
+        for offset in padding_start..core::mem::size_of::<ElfProgram>() {
+            actual[offset] = 0;
+        }
+        assert_eq!(
+            actual, expected,
+            "every byte of [record_at, total_len): record fields, table entries relative to base, and the copied strings. Only the trailing padding bytes of the record are masked: today's typed record write leaves them undefined (0x0101_0001 observed on 2026-12-05, x86_64) and nothing ever reads them."
         );
     }
 
