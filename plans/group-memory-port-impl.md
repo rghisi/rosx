@@ -35,7 +35,13 @@ Parent document: `plans/group-memory-port.md`. Base: `main@0b19db8`. Running log
 
 ### M1 — pure program plan and safe install
 
-(`unsafe` before and after)
+`ProgramPlan::new` and `write_program` added in `task.rs`; `new_elf_task_with_arguments` now allocates from the plan and calls the byte writer — the raw-pointer install block is deleted. `write_program` never touches the image span or the record's trailing padding, so after this commit the padding is whatever the allocation left (zeroed) and no longer undefined: the byte-pin's masked region is now always zero in practice, the mask stays to keep the pin honest about what is contractual.
+
+New tests: `the_plan_places_record_table_and_strings_after_the_image`, `the_plan_of_an_already_aligned_image_shares_the_boundary`, `plan_argc_is_the_nul_count_of_the_blob`, `write_program_lays_out_the_record_table_and_strings`, `write_program_addresses_an_empty_string_argument`, `write_program_writes_only_the_argv_terminator_for_an_empty_blob`, `write_program_of_many_arguments_stays_inside_the_plan`. The writer tests build the expected region independently and compare the whole `[record_at, total_len)` plus assert the image span is untouched.
+
+**Unsafe before and after: 379 → 378** (`check-style` reported the drop, `--update-baseline` ratcheted it; the M1 install block was the one removed token; `ProgramPlan`/`write_program` are safe code). The M0 byte-pin test passed unchanged against the byte writer (gate run below).
+
+**Gate.** `cargo xtask check > /tmp/opencode/m1-check.log 2>&1; echo $?` → `exit=0`, `==> check: all stages green` (2026-12-05T20:4x +00:00). Kernel unit tests: 662 passed, 0 failed.
 
 ### M2 — the port and the fake
 
@@ -57,3 +63,4 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 
 M0 | `cargo test -p kernel -- task::` fails `a_load_failure_after_allocation_releases_the_group_block` with "MemoryManager not bootstrapped": filtered runs skip the alphabetically-earlier tests that bootstrap the shared test heap | ENV-TRAP | 0 (ran the full suite, which is the gate path)
 M0 | the plan predicted zero padding in the program record; the byte-pin's first run showed today's typed write leaves `0x0101_0001` there, and `entry`/`argv` expectations needed correcting to the runtime base-relative values (argv = table address, entry = base + entry_offset) | PLAN-DEFECT | 1 round
+M1 | first `cargo test -p kernel` run after the install rewrite failed one new test: my expected blob length was 6 where `b"a\0bb\0"` is 5 | TASK | 0 (the test caught its own bad expectation; fixed and green)

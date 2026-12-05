@@ -273,6 +273,64 @@ struct ElfProgram {
     argc: i32,
 }
 
+pub(crate) struct ProgramPlan {
+    pub(crate) record_at: usize,
+    pub(crate) table_at: usize,
+    pub(crate) strings_at: usize,
+    pub(crate) total_len: usize,
+    pub(crate) argc: usize,
+}
+
+impl ProgramPlan {
+    pub(crate) fn new(image_span: usize, arguments_blob: &[u8]) -> ProgramPlan {
+        let argc = arguments_blob.iter().filter(|byte| **byte == 0).count();
+        let align = core::mem::align_of::<usize>();
+        let record_at = (image_span + align - 1) & !(align - 1);
+        let table_at = record_at + core::mem::size_of::<ElfProgram>();
+        let strings_at = table_at + (argc + 1) * core::mem::size_of::<usize>();
+        let total_len = strings_at + arguments_blob.len();
+        ProgramPlan {
+            record_at,
+            table_at,
+            strings_at,
+            total_len,
+            argc,
+        }
+    }
+}
+
+pub(crate) fn write_program(
+    bytes: &mut [u8],
+    base: usize,
+    plan: &ProgramPlan,
+    entry: usize,
+    arguments_blob: &[u8],
+) {
+    let pointer_bytes = core::mem::size_of::<usize>();
+    bytes[plan.strings_at..plan.strings_at + arguments_blob.len()].copy_from_slice(arguments_blob);
+    let mut offset = plan.table_at;
+    let mut start = 0;
+    while start < arguments_blob.len() {
+        let argument_len = arguments_blob[start..]
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap();
+        let address = base + plan.strings_at + start;
+        bytes[offset..offset + pointer_bytes].copy_from_slice(&address.to_ne_bytes());
+        offset += pointer_bytes;
+        start += argument_len + 1;
+    }
+    bytes[offset..offset + pointer_bytes].copy_from_slice(&0usize.to_ne_bytes());
+    let entry_at = plan.record_at + core::mem::offset_of!(ElfProgram, entry);
+    bytes[entry_at..entry_at + pointer_bytes].copy_from_slice(&entry.to_ne_bytes());
+    let argv_at = plan.record_at + core::mem::offset_of!(ElfProgram, argv);
+    bytes[argv_at..argv_at + pointer_bytes]
+        .copy_from_slice(&(base + plan.table_at).to_ne_bytes());
+    let argc_at = plan.record_at + core::mem::offset_of!(ElfProgram, argc);
+    bytes[argc_at..argc_at + core::mem::size_of::<i32>()]
+        .copy_from_slice(&(plan.argc as i32).to_ne_bytes());
+}
+
 pub fn new_elf_task_with_arguments(
     name: &str,
     elf: &[u8],
@@ -281,14 +339,8 @@ pub fn new_elf_task_with_arguments(
 ) -> Result<SharedTask, ElfError> {
     let layout = inspect(elf)?;
     let group = GroupId::allocate();
-    let argc = arguments_blob.iter().filter(|byte| **byte == 0).count();
-    let record_at = (layout.span + core::mem::align_of::<usize>() - 1)
-        & !(core::mem::align_of::<usize>() - 1);
-    let table_at = record_at + core::mem::size_of::<ElfProgram>();
-    let strings_at = table_at + (argc + 1) * core::mem::size_of::<usize>();
-    let total_len = strings_at + arguments_blob.len();
-
-    let mut block = ProgramMemory::allocate(group, total_len, layout.align)
+    let plan = ProgramPlan::new(layout.span, &arguments_blob);
+    let mut block = ProgramMemory::allocate(group, plan.total_len, layout.align)
         .ok_or(ElfError::OutOfMemory)?;
     let image_len = layout.span;
     let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, elf_arch) {
@@ -300,40 +352,18 @@ pub fn new_elf_task_with_arguments(
     };
 
     let base = block.base();
-    unsafe {
-        let strings = base + strings_at;
-        core::ptr::copy_nonoverlapping(
-            arguments_blob.as_ptr(),
-            strings as *mut u8,
-            arguments_blob.len(),
-        );
-        let table = (base + table_at) as *mut usize;
-        let mut start = 0;
-        let mut index = 0;
-        while start < arguments_blob.len() {
-            table.add(index).write(strings + start);
-            let argument_len = arguments_blob[start..]
-                .iter()
-                .position(|byte| *byte == 0)
-                .unwrap();
-            start += argument_len + 1;
-            index += 1;
-        }
-        table.add(argc).write(0);
-        core::ptr::write(
-            (base + record_at) as *mut ElfProgram,
-            ElfProgram {
-                entry,
-                argv: table as *const *const u8,
-                argc: argc as i32,
-            },
-        );
-    }
+    write_program(
+        block.bytes_mut(),
+        base,
+        &plan,
+        entry,
+        &arguments_blob,
+    );
 
     Ok(Task::in_group(
         name,
         elf_task_wrapper as *const () as usize,
-        base + record_at,
+        base + plan.record_at,
         group,
     ))
 }
@@ -515,6 +545,101 @@ mod tests {
             argv_strings(record),
             vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]
         );
+    }
+
+    fn expected_program_region(
+        base: usize,
+        plan: &ProgramPlan,
+        entry: usize,
+        blob: &[u8],
+    ) -> Vec<u8> {
+        let pointer_bytes = core::mem::size_of::<usize>();
+        let mut region: Vec<u8> = vec![0u8; plan.strings_at - plan.record_at];
+        let entry_at = core::mem::offset_of!(ElfProgram, entry);
+        region[entry_at..entry_at + pointer_bytes].copy_from_slice(&entry.to_ne_bytes());
+        let argv_at = core::mem::offset_of!(ElfProgram, argv);
+        region[argv_at..argv_at + pointer_bytes]
+            .copy_from_slice(&(base + plan.table_at).to_ne_bytes());
+        let argc_at = core::mem::offset_of!(ElfProgram, argc);
+        region[argc_at..argc_at + core::mem::size_of::<i32>()]
+            .copy_from_slice(&(plan.argc as i32).to_ne_bytes());
+        let mut start = 0;
+        let mut table = plan.table_at - plan.record_at;
+        while start < blob.len() {
+            region[table..table + pointer_bytes]
+                .copy_from_slice(&(base + plan.strings_at + start).to_ne_bytes());
+            table += pointer_bytes;
+            let argument_len = blob[start..].iter().position(|byte| *byte == 0).unwrap();
+            start += argument_len + 1;
+        }
+        region[table..table + pointer_bytes].copy_from_slice(&0usize.to_ne_bytes());
+        region.extend_from_slice(blob);
+        region
+    }
+
+    fn write_program_reproduces_the_layout(base: usize, image_span: usize, blob: &[u8]) {
+        let plan = ProgramPlan::new(image_span, blob);
+        let entry = base + 42;
+        let mut bytes = vec![0u8; plan.total_len];
+        write_program(&mut bytes, base, &plan, entry, blob);
+        assert_eq!(
+            bytes[plan.record_at..],
+            expected_program_region(base, &plan, entry, blob),
+            "blob {blob:?} at image span {image_span}"
+        );
+        assert!(
+            bytes[..plan.record_at].iter().all(|byte| *byte == 0),
+            "the writer never touches the image span"
+        );
+    }
+
+    #[test]
+    fn the_plan_places_record_table_and_strings_after_the_image() {
+        let align = core::mem::align_of::<usize>();
+        let plan = ProgramPlan::new(align + 2, b"a\0bb\0");
+        assert_eq!(plan.argc, 2);
+        assert_eq!(plan.record_at, align * 2);
+        assert_eq!(plan.table_at, plan.record_at + core::mem::size_of::<ElfProgram>());
+        assert_eq!(
+            plan.strings_at,
+            plan.table_at + (plan.argc + 1) * core::mem::size_of::<usize>()
+        );
+        assert_eq!(plan.total_len, plan.strings_at + 5);
+    }
+
+    #[test]
+    fn the_plan_of_an_already_aligned_image_shares_the_boundary() {
+        let align = core::mem::align_of::<usize>();
+        let plan = ProgramPlan::new(align, b"x\0");
+        assert_eq!(plan.record_at, align);
+    }
+
+    #[test]
+    fn plan_argc_is_the_nul_count_of_the_blob() {
+        assert_eq!(ProgramPlan::new(16, b"").argc, 0);
+        assert_eq!(ProgramPlan::new(16, b"a\0").argc, 1);
+        assert_eq!(ProgramPlan::new(16, b"a\0b\0\0").argc, 3);
+    }
+
+    #[test]
+    fn write_program_lays_out_the_record_table_and_strings() {
+        write_program_reproduces_the_layout(0x1000_0000, 10, b"pi\0alpha\0");
+    }
+
+    #[test]
+    fn write_program_addresses_an_empty_string_argument() {
+        write_program_reproduces_the_layout(0x2000_0000, 16, b"a\0\0b\0");
+    }
+
+    #[test]
+    fn write_program_writes_only_the_argv_terminator_for_an_empty_blob() {
+        write_program_reproduces_the_layout(0x3000_0000, 24, b"");
+    }
+
+    #[test]
+    fn write_program_of_many_arguments_stays_inside_the_plan() {
+        let blob = b"one\0two\0three\0\0four\0".to_vec();
+        write_program_reproduces_the_layout(0x4000_0000, 1_000, &blob);
     }
 
     #[test]
