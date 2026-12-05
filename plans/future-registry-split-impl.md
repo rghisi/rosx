@@ -7,7 +7,7 @@ Parent document: `plans/future-registry-split.md`. Base: `main@ba1f46c`. Running
 - D1–D7 all held; no deviation from the plan's design decisions.
 - Constructor renames beyond the plan's minimum: `MailboxManager::new_with_notifier` → `new_with_ports` (its argument is now the `MailboxPorts` bundle, not a notifier), and the `#[cfg(test)] IpcManager::new()` went with `NoopIpcNotifier`; `ipc_manager` tests all build through `manager_with_ports()` over the real adapters. Reason: the word "notifier" names a concept this PR deletes.
 - The M0 mailbox delivery test keeps byte-identical assertions but its constructor line moved to `new_with_ports(real_ports())` — M2 deletes the API it was written against. The registry-side M0 tests pass with zero textual change.
-- Recorder-based registry tests drain the global wake log first (`take_wakes();` at the head of each asserting test), because every local-registry test now shares one recording waker and non-asserting tests leave empty wake records behind.
+- Recorder-based registry tests use a per-registry recorder (`recorded_registry()` returns the registry and its own leaked `RecordingWaker`), so no test sees another test's wakes and none needs a drain (PR #209 review item 2, fixing the global recorder that `3a3ed3e` had introduced). The two registry-side M0 tests differ from `ee0c283` only in the wiring lines that change forced: the constructor line (`let (mut registry, recorder) = recorded_registry();`) and the wake reads (`take_wakes()` → `recorder.take()`); the drain lines are gone and every expected value is byte-identical.
 
 ## Milestones
 
@@ -117,6 +117,12 @@ Stage list, all green: check-style · check-arch · check-isa (x86_32: kernel an
 - Boot-test: 26 checkpoints, 0 failures, 0 skipped.
 - `[IRQGUARD]` appears 0 times in the whole verify log (grep over the captured output of both arches and the boot-test); the tripwire stayed silent.
 - Release kernel size, base `ba1f46c` → head `68fd54e`: x86_64 1,383,464 → 1,383,864 bytes (+400); x86_32 282,844 → 283,024 bytes (+180). Build logs: `/tmp/opencode/frs/build-{base,head}-{x86_64,x86_32}.log`.
+
+## Review round (2026-12-05)
+
+Review of head `b24921f` (PR #209, 11 items). One commit per item; item numbers are the review table's.
+
+R2 — per-registry recorder (must fix, `mod.rs:422`). `RecordingWaker` gained its own `KernelCell<Vec<Vec<TaskHandle>>>` field and a `take(&self)`; helper `recorded_registry()` leaks one recorder per call and hands back `(FutureRegistry, &'static RecordingWaker)`. Deleted: `RECORDING_WAKER`, `WOKEN_TASKS`, `take_wakes` and the five `take_wakes();` drain lines `3a3ed3e` had added. The two registry-side M0 tests now differ from their `ee0c283` text only where steps 1-4 of the comment force it — the constructor line and the wake reads (`take_wakes()` → `recorder.take()`); logic, order and expected values are unchanged. Proof: kernel unit tests `--test-threads=1` 653 passed, and a shuffled run (`-Zunstable-options --shuffle`) 653 passed, so no test depends on another's wakes.
 
 ## Friction log
 

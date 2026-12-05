@@ -419,18 +419,29 @@ mod tests {
         }
     }
 
-    struct RecordingWaker;
-    impl ForWakingTasks for RecordingWaker {
-        fn wake_tasks(&self, handles: Vec<TaskHandle>) {
-            WOKEN_TASKS.borrow_mut().push(handles);
+    struct RecordingWaker {
+        woken: KernelCell<Vec<Vec<TaskHandle>>>,
+    }
+
+    impl RecordingWaker {
+        fn new() -> Self {
+            Self { woken: KernelCell::new(Vec::new()) }
+        }
+
+        fn take(&self) -> Vec<Vec<TaskHandle>> {
+            core::mem::take(self.woken.borrow_mut())
         }
     }
 
-    static RECORDING_WAKER: RecordingWaker = RecordingWaker;
-    static WOKEN_TASKS: KernelCell<Vec<Vec<TaskHandle>>> = KernelCell::new(Vec::new());
+    impl ForWakingTasks for RecordingWaker {
+        fn wake_tasks(&self, handles: Vec<TaskHandle>) {
+            self.woken.borrow_mut().push(handles);
+        }
+    }
 
-    fn take_wakes() -> Vec<Vec<TaskHandle>> {
-        core::mem::take(WOKEN_TASKS.borrow_mut())
+    fn recorded_registry() -> (FutureRegistry, &'static RecordingWaker) {
+        let recorder = Box::leak(Box::new(RecordingWaker::new()));
+        (FutureRegistry::new_with_wake_controller(recorder), recorder)
     }
 
     #[test]
@@ -555,7 +566,7 @@ mod tests {
 
     #[test]
     fn consumed_task_completion_future_carries_the_stamped_status() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
 
         let completion = Box::new(TaskCompletionFuture::owned_by(TaskHandle::new(1, 0)));
         let future_handle = registry.register(completion, FutureOwner::Kernel).unwrap();
@@ -571,7 +582,7 @@ mod tests {
 
     #[test]
     fn notify_with_status_on_unknown_handle_is_inert() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let completion = Box::new(TaskCompletionFuture::owned_by(TaskHandle::new(1, 0)));
         let live_handle = registry.register(completion, FutureOwner::Kernel).unwrap();
         let _ = registry.consume(live_handle).unwrap();
@@ -600,7 +611,7 @@ mod tests {
 
     #[test]
     fn register_stamps_the_owner_and_consume_clears_it() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let group = GroupId::allocate();
         let handle = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Group(group))
@@ -613,7 +624,7 @@ mod tests {
 
     #[test]
     fn a_recycled_slot_carries_the_new_owner() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let kernel_slot = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel)
             .unwrap();
@@ -637,7 +648,7 @@ mod tests {
 
     #[test]
     fn reclaim_group_frees_only_the_owners_slots() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let neighbor = GroupId::allocate();
         let owned = registry
@@ -664,7 +675,7 @@ mod tests {
 
     #[test]
     fn the_group_index_shrinks_as_its_futures_are_consumed() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let first = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Group(doomed))
@@ -683,7 +694,7 @@ mod tests {
 
     #[test]
     fn reclaim_group_empties_only_its_own_index_entry() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let neighbor = GroupId::allocate();
         let set = registry
@@ -728,7 +739,7 @@ mod tests {
 
     #[test]
     fn reclaim_purges_the_childs_parent_links_and_leaves_the_waitset_alive() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let set_owner = GroupId::allocate();
         let set = registry
@@ -749,7 +760,7 @@ mod tests {
 
     #[test]
     fn a_reclaimed_slot_recycled_by_the_kernel_is_immune_to_the_dead_groups_handles() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let doomed = GroupId::allocate();
         let doomed_handle = registry
             .register(Box::new(TaskCompletionFuture::owned_by(TaskHandle::new(1, 0))), FutureOwner::Group(doomed))
@@ -776,7 +787,7 @@ mod tests {
 
     #[test]
     fn kernel_owned_slots_survive_every_sweep() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let kernel_slot = registry
             .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel)
             .unwrap();
@@ -793,7 +804,7 @@ mod tests {
 
     #[test]
     fn a_child_group_sweep_spares_the_parents_completion_future() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let parent_group = GroupId::allocate();
         let child_group = GroupId::allocate();
         let completion = registry
@@ -840,7 +851,7 @@ mod tests {
 
     #[test]
     fn future_registry_can_complete_time_future_via_trait() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let time_future = Box::new(TimeFuture::owned_by(GHOST_OWNER));
         let handle = registry.register(time_future, FutureOwner::Kernel).unwrap();
 
@@ -856,7 +867,7 @@ mod tests {
 
     #[test]
     fn complete_default_noop_does_not_affect_other_futures() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let dummy = Box::new(DummyFuture(GHOST_OWNER));
         let handle = registry.register(dummy, FutureOwner::Kernel).unwrap();
 
@@ -893,8 +904,7 @@ mod tests {
 
     #[test]
     fn deliver_stamps_the_message_and_wakes_the_waiter_in_one_call() {
-        take_wakes();
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let (mut registry, recorder) = recorded_registry();
         let waiter = TaskHandle::new(63, 0);
         let handle = registry
             .register(Box::new(crate::ipc::message_future::IpcMessageFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
@@ -910,23 +920,21 @@ mod tests {
             let ipc_future = future.as_any().downcast_ref::<crate::ipc::message_future::IpcMessageFuture>().unwrap();
             assert_eq!(ipc_future.result().unwrap().data(), &[0x5C; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         }
-        assert_eq!(take_wakes(), alloc::vec![alloc::vec![waiter]]);
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![waiter]]);
     }
 
     #[test]
     fn deliver_to_a_dead_handle_wakes_nothing() {
-        take_wakes();
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let (mut registry, recorder) = recorded_registry();
 
         registry.deliver(FutureHandle::new(980, 3), Message::new(1, &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]));
 
-        assert!(take_wakes().iter().all(|woken| woken.is_empty()));
+        assert!(recorder.take().iter().all(|woken| woken.is_empty()));
     }
 
     #[test]
     fn deliver_to_a_non_ipc_future_leaves_it_incomplete_and_wakes_its_waiter() {
-        take_wakes();
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let (mut registry, recorder) = recorded_registry();
         let waiter = TaskHandle::new(64, 0);
         let handle = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.register_waiter(handle, waiter);
@@ -934,13 +942,12 @@ mod tests {
         registry.deliver(handle, Message::new(2, &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]));
 
         assert_eq!(registry.get(handle), Some(false));
-        assert_eq!(take_wakes(), alloc::vec![alloc::vec![waiter]]);
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![waiter]]);
     }
 
     #[test]
     fn registry_complete_marks_the_future_and_wakes_the_waiter() {
-        take_wakes();
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let (mut registry, recorder) = recorded_registry();
         let waiter = TaskHandle::new(65, 0);
         let handle = registry.register(Box::new(TimeFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.register_waiter(handle, waiter);
@@ -948,7 +955,7 @@ mod tests {
         registry.complete(handle);
 
         assert_eq!(registry.get(handle), Some(true));
-        assert_eq!(take_wakes(), alloc::vec![alloc::vec![waiter]]);
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![waiter]]);
     }
 
     // === Waitset registry tests ===
@@ -979,7 +986,7 @@ mod tests {
 
     #[test]
     fn fresh_waitset_reports_not_completed_and_empty_take() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let set = register_waitset(&mut registry);
         assert_eq!(registry.get(set), Some(false));
         assert!(matches!(registry.take_pending(set), WaitsetTake::Empty));
@@ -1007,8 +1014,7 @@ mod tests {
 
     #[test]
     fn notify_wakes_the_handles_own_waiters_before_the_waitset_cascade() {
-        take_wakes();
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let (mut registry, recorder) = recorded_registry();
         let own_waiter = TaskHandle::new(60, 0);
         let set_waiter = TaskHandle::new(61, 0);
         let set = register_waitset(&mut registry);
@@ -1019,13 +1025,12 @@ mod tests {
 
         registry.notify(child);
 
-        assert_eq!(take_wakes(), alloc::vec![alloc::vec![own_waiter], alloc::vec![set_waiter]]);
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![own_waiter], alloc::vec![set_waiter]]);
     }
 
     #[test]
     fn a_second_completed_child_records_without_waking_the_parent_again() {
-        take_wakes();
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let (mut registry, recorder) = recorded_registry();
         let set_waiter = TaskHandle::new(62, 0);
         let set = register_waitset(&mut registry);
         let first = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
@@ -1035,10 +1040,10 @@ mod tests {
         registry.register_waiter(set, set_waiter);
 
         registry.notify(first);
-        assert_eq!(take_wakes(), alloc::vec![Vec::new(), alloc::vec![set_waiter]]);
+        assert_eq!(recorder.take(), alloc::vec![Vec::new(), alloc::vec![set_waiter]]);
 
         registry.notify(second);
-        assert!(take_wakes().iter().all(|woken| !woken.contains(&set_waiter)));
+        assert!(recorder.take().iter().all(|woken| !woken.contains(&set_waiter)));
 
         expect_event(registry.take_pending(set), first, 1);
         expect_event(registry.take_pending(set), second, 2);
@@ -1046,7 +1051,7 @@ mod tests {
 
     #[test]
     fn consume_prunes_edge_and_row_and_recycled_slot_starts_clean() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let set = register_waitset(&mut registry);
         let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.attach(set, child, 1).unwrap();
@@ -1073,7 +1078,7 @@ mod tests {
 
     #[test]
     fn notify_with_stale_generation_restores_occupant_row_without_recording() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let old_set = register_waitset(&mut registry);
         let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.attach(old_set, child, 1).unwrap();
@@ -1116,7 +1121,7 @@ mod tests {
 
     #[test]
     fn completion_owner_reads_the_stamped_task_and_refuses_other_futures() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let owner = TaskHandle::new(7, 2);
         let completion = registry.register(Box::new(TaskCompletionFuture::owned_by(owner)), FutureOwner::Kernel).unwrap();
         assert_eq!(registry.completion_owner(completion), Some(owner));
@@ -1128,7 +1133,7 @@ mod tests {
 
     #[test]
     fn discard_waiter_evicts_the_task_from_every_waiter_list() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let ghost = TaskHandle::new(40, 0);
         let first = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         let second = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
@@ -1145,7 +1150,7 @@ mod tests {
 
     #[test]
     fn discarded_waiter_is_not_woken_by_a_later_notify() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let ghost = TaskHandle::new(42, 0);
         let future = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
         registry.register_waiter(future, ghost);
@@ -1158,7 +1163,7 @@ mod tests {
 
     #[test]
     fn register_indexes_every_future_by_owner() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(50, 0);
         let first = registry
             .register(Box::new(TimeFuture::owned_by(victim)), FutureOwner::Kernel)
@@ -1172,7 +1177,7 @@ mod tests {
 
     #[test]
     fn consume_prunes_the_owner_index_and_empty_rows_disappear() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(51, 0);
         let first = registry
             .register(Box::new(DummyFuture(victim)), FutureOwner::Kernel)
@@ -1190,7 +1195,7 @@ mod tests {
 
     #[test]
     fn discard_owned_frees_every_future_of_the_task_and_spares_the_named_completion() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(52, 0);
         let bystander = TaskHandle::new(53, 0);
         let sleeper = registry
@@ -1221,7 +1226,7 @@ mod tests {
 
     #[test]
     fn discard_owned_detaches_the_victims_children_from_foreign_waitsets() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(54, 0);
         let foreign_set = registry
             .register(Box::new(WaitsetFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
@@ -1240,7 +1245,7 @@ mod tests {
 
     #[test]
     fn discard_owned_releases_the_parked_waiter_entry_of_each_freed_future() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(55, 0);
         let parked = registry
             .register(Box::new(DummyFuture(victim)), FutureOwner::Kernel)
@@ -1254,7 +1259,7 @@ mod tests {
 
     #[test]
     fn a_spared_completion_consumed_after_the_sweep_leaves_no_owner_row() {
-        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let mut registry = recorded_registry().0;
         let victim = TaskHandle::new(56, 0);
         let completion = registry
             .register(Box::new(TaskCompletionFuture::owned_by(victim)), FutureOwner::Kernel)
