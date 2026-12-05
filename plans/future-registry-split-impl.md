@@ -110,7 +110,7 @@ Gate: `cargo xtask check` → final line "==> check: all stages green" (`/tmp/op
 
 ### V — merge evidence
 
-`cargo xtask verify` run alone on a quiet host (load average 0.19, `pgrep -x qemu-system-x86` empty at launch), captured to `/tmp/opencode/frs/verify.log` with the exit code appended: `VERIFY_EXIT=0`, final line "verify: gate, build, integration on every arch, and boot-test all green". **This verdict belongs to head `68fd54e`.** The commits after it through `b24921f` — `1d36c64` (`plans/`) and `b24921f` (`AGENTS.md`, `docs/rules-ledger.md`) — touch no code, so it stood for their trees; the review round below changes code and therefore carries its own fresh verify, recorded there.
+`cargo xtask verify` run alone on a quiet host (load average 0.19, `pgrep -x qemu-system-x86` empty at launch), captured to `/tmp/opencode/frs/verify.log` with the exit code appended: `VERIFY_EXIT=0`, final line "verify: gate, build, integration on every arch, and boot-test all green". **This verdict belongs to head `68fd54e`.** Later commits: `1d36c64` (plans only), `b24921f` (`AGENTS.md`, ledger; no gate input changed) — with the gate re-run green on every commit through them by the pre-commit hook, so the verdict stood for their trees. The review round below changes code and therefore carries its own fresh verify at `c32d1a5`, recorded there; the final docs-only head `25b2978` re-ran `cargo xtask check` explicitly: exit 0, "==> check: all stages green", stamped 15:41:54→15:42:08 (`/tmp/opencode/frs/r-final-check.log`).
 
 Stage list, all green: check-style · check-arch · check-isa (x86_32: kernel and 43 user ELFs 486-clean) · build x86_64 · integration x86_64 · build x86_32 · integration x86_32 · boot-test.
 
@@ -149,6 +149,14 @@ Review-round merge evidence — `cargo xtask verify` at **head `c32d1a5`** (last
 
 Commit map for the round: R1 `23fff08`, R2 `b24c235`, R3 `6273274`, R4 `52e1ede`, R5 `fa41571`, R6 `74f7579`, R7 `23e4206`, R8 `fd8a2e0`, R9 `5cf065d`, R10 `1bc1e10`, R11 `c32d1a5`.
 
+R12 — later-commit enumeration (comment `4811082574`, `impl.md:112`). The V line now lists the later commits exactly as the comment asked (`1d36c64` plans only; `b24921f` AGENTS.md + ledger) and records the gate re-run on the final head: `cargo xtask check` at `25b2978` → exit 0, "==> check: all stages green", stamped 15:41:54→15:42:08. `b24921f` changes no gate input (docs only). The PR description names the head for the 653-test count.
+
+R13 — plan status wording and DoD notes (comment `4811082580`, commit `25b2978`). Status line adopted from the review; two notes under `## Definition of done` record where the work settled differently: the M0 tests' recording wiring (R2) and the unit-returning `accept_message` (R7). No other plan text touched.
+
+R14 — AGENTS.md rule kept, sentences split (comment `4811082585`). The rule stays in this PR with the maintainer's in-session approval quoted in the PR description (option 1 of the comment); the 60-word sentence was split into three short ones in `5e12b02`. Both `1d36c64` and `b24921f` are in the PR commit table and the gate re-ran on the final head (R12).
+
+R15 — ledger row stays paired with the rule (comment `4811082588`). Row and `AGENTS.md` change landed together in `b24921f` and remain in the branch as one unit; the row's evidence (`future-registry-split-impl.md` friction V) is unaffected by the sentence split.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
@@ -163,4 +171,6 @@ M4 | commit 68fd54e shipped with the impl log's `### M4` section left empty; fil
 V | the background `cargo xtask verify` launch wrote no start stamp, so the run's wall time is not readable from stamps as AGENTS.md asks; the log itself was complete (exit line present) so the verdict stands | ENV-TRAP | 0
 R2 | `cargo test -- -Zunstable-options --shuffle --seed` — this toolchain's libtest rejects `--seed`; shuffled without it | ENV-TRAP | 0
 R10 | the negative-control `git checkout kernel/src/future/mod.rs` also reverted the uncommitted fix itself; reapplied from the same edit | TASK | 0
+R14 | two `git commit` commands launched in parallel collided on `index.lock`; second retried sequentially | TASK | 0
+R12 | a recorded stamp pair was written from estimate before reading the stamp files; corrected from the files | TASK | 0
 
