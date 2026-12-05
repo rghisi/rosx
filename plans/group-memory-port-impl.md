@@ -91,7 +91,15 @@ Tests: `task.rs` ELF tests build a `TaskFactory` over a leaked `CountingBlocks` 
 
 ### V — merge evidence
 
-(`cargo xtask verify` command, head SHA, exit code, log path, stage list, per-arch results; `bench_allocator` before and after; release kernel size before and after, both arches)
+Quiet host (idle: `pgrep -x 'qemu-system-x86'` empty, load 0.31/4 cores). Head `19111bc731abaaf70afb94eb67dde14de896477a` (`git rev-parse HEAD` recorded before the run; the run touches no gate file after the head commit, so the verdict belongs to this head). Command: `cargo xtask verify > /tmp/opencode/verify.log 2>&1; echo exit=$?` — stamps `2026-12-05T22:28:40+00:00` → `2026-12-05T22:34:21+00:00` (5 m 41 s warm), **exit=0**, `==> verify: gate, build, integration on every arch, and boot-test all green`.
+
+Stage list (all green, from the file): `check-style`; `check-arch`; `check-isa` (x86_32 kernel + 43 user ELFs 486-clean); build x86_64; **integration x86_64**; build x86_32; **integration x86_32**; boot-test.
+
+Per-arch integration: **2132 passed, 0 failed on each arch** (101 `test result: ok.` lines per arch; the only `FAILED`/`error[`/`panicked` grep hits are test names ending `... ok`). Unit tests inside the run: kernel 667 passed. The plan's watched suites, passed on both arches: `kstats_mem` (2), `rom_release` (1), `ps_listing` (1), `elf_launch_failure` (2), `ctrl_c` (1), `boot_and_exit_status` (1). `bench_allocator` is `#[ignore]`d, so the harness lists it with 0 passed; its real numbers are the before/after table in the M2 section (idle host, TCG, two runs per side), and it also passed once against the M2 head binary outside the harness (`/tmp/opencode/m2-bench-after.log`, exit 0).
+
+`[IRQGUARD]`: 0 occurrences in the whole verify log (silent).
+
+Release kernel size, base `0b19db8` → head `19111bc`: x86_64 1,383,616 → **1,384,544** B (+928); x86_32 283,040 → **283,084** B (+44). (The M2-head build was x86_64 1,384,416 / x86_32 283,276; M3's constructor consolidation moved both back — x86_32 now sits only 44 B above base.)
 
 ## Friction log
 
