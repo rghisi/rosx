@@ -11,16 +11,21 @@ pub(crate) enum SlotKind {
     Leaf,
 }
 
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct SlotState {
+    pub(crate) kind: SlotKind,
+    pub(crate) completed: bool,
+}
+
 pub(crate) trait FutureSlots {
     fn is_live(&self, handle: FutureHandle) -> bool;
-    fn is_completed(&self, handle: FutureHandle) -> Option<bool>;
-    fn kind(&self, handle: FutureHandle) -> Option<SlotKind>;
+    fn slot(&self, handle: FutureHandle) -> Option<SlotState>;
     fn waitset_mut(&mut self, handle: FutureHandle) -> Option<&mut WaitsetFuture>;
     fn parents_mut(&mut self, handle: FutureHandle) -> Option<&mut ParentRow>;
 }
 
 pub(crate) fn is_waitset(slots: &impl FutureSlots, handle: FutureHandle) -> bool {
-    matches!(slots.kind(handle), Some(SlotKind::Waitset))
+    matches!(slots.slot(handle), Some(state) if state.kind == SlotKind::Waitset)
 }
 
 pub(crate) fn attach(
@@ -29,10 +34,10 @@ pub(crate) fn attach(
     child: FutureHandle,
     tag: u32,
 ) -> Result<bool, AttachError> {
-    let child_completed = match slots.kind(child) {
+    let child_completed = match slots.slot(child) {
         None => return Err(AttachError::ChildInvalid),
-        Some(SlotKind::Waitset) => return Err(AttachError::NestingForbidden),
-        Some(SlotKind::Leaf) => matches!(slots.is_completed(child), Some(true)),
+        Some(state) if state.kind == SlotKind::Waitset => return Err(AttachError::NestingForbidden),
+        Some(state) => state.completed,
     };
     {
         let parent = match slots.waitset_mut(set) {
@@ -211,14 +216,12 @@ mod tests {
             self.slots.get(handle.index() as usize).is_some_and(|slot| slot.is_some())
         }
 
-        fn is_completed(&self, handle: FutureHandle) -> Option<bool> {
+        fn slot(&self, handle: FutureHandle) -> Option<SlotState> {
             let slot = self.slots.get(handle.index() as usize)?.as_ref()?;
-            Some(slot.waitset.as_ref().map_or(slot.completed, |waitset| waitset.is_completed()))
-        }
-
-        fn kind(&self, handle: FutureHandle) -> Option<SlotKind> {
-            let slot = self.slots.get(handle.index() as usize)?.as_ref()?;
-            Some(if slot.waitset.is_some() { SlotKind::Waitset } else { SlotKind::Leaf })
+            Some(SlotState {
+                kind: if slot.waitset.is_some() { SlotKind::Waitset } else { SlotKind::Leaf },
+                completed: slot.waitset.as_ref().map_or(slot.completed, |waitset| waitset.is_completed()),
+            })
         }
 
         fn waitset_mut(&mut self, handle: FutureHandle) -> Option<&mut WaitsetFuture> {

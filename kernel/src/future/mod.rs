@@ -11,7 +11,7 @@ use crate::irq_guard::IrqCell;
 use crate::task::{GroupId, TaskHandle};
 use crate::ports::driven::ForWakingTasks;
 use self::waitset::{AttachError, WaitsetFuture, WaitsetTake};
-use self::waitset_graph::{FutureSlots, ParentRow, SlotKind};
+use self::waitset_graph::{FutureSlots, ParentRow, SlotKind, SlotState};
 use system::error::ErrorCode;
 use system::ipc::Message;
 
@@ -163,18 +163,10 @@ impl FutureSlots for FutureRegistry {
         self.arena.borrow(handle.into()).is_ok()
     }
 
-    fn is_completed(&self, handle: FutureHandle) -> Option<bool> {
-        self.arena.borrow(handle.into()).ok().map(|entry| entry.future.is_completed())
-    }
-
-    fn kind(&self, handle: FutureHandle) -> Option<SlotKind> {
-        self.arena.borrow(handle.into()).ok().map(|entry| {
-            if entry.future.as_any().is::<WaitsetFuture>() {
-                SlotKind::Waitset
-            } else {
-                SlotKind::Leaf
-            }
-        })
+    fn slot(&self, handle: FutureHandle) -> Option<SlotState> {
+        let entry = self.arena.borrow(handle.into()).ok()?;
+        let kind = if entry.future.as_any().is::<WaitsetFuture>() { SlotKind::Waitset } else { SlotKind::Leaf };
+        Some(SlotState { kind, completed: entry.future.is_completed() })
     }
 
     fn waitset_mut(&mut self, handle: FutureHandle) -> Option<&mut WaitsetFuture> {

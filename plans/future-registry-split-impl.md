@@ -133,6 +133,10 @@ R5 — approval record (must fix, `AGENTS.md:105`, commit `fa41571`). The stamp-
 
 R6 — plan status (must fix, `plans/future-registry-split.md:3`). Status "proposed" → "implemented on PR #209", with the impl-log pointer and review-round note, in the style of `plans/task-lifecycle-extraction.md`.
 
+R7 — `accept_message` returns `()` (should fix, `mod.rs:47`). No production caller or test read the `bool`, so it is deleted per "production API with no caller is deleted"; recorded as a deviation under D5 in `## Decisions taken`.
+
+R8 — one lookup per handle in the graph (should fix, `waitset_graph.rs:20`). `FutureSlots::kind` and `is_completed` merged into `slot(handle) -> Option<SlotState>` (`SlotState { kind, completed }`), implemented with one `arena.borrow` in the registry and one index in `FakeSlots`; the trait is four methods. `attach` now costs 3 arena lookups — `slot(child)` + `waitset_mut(set)` + `parents_mut(child)` — the same count as the pre-split registry `attach` (`borrow(child)` + `borrow_mut(set)` + `borrow_mut(child)`); mid-PR it was 4. `cascade` costs `2 + P` (`parents_mut` twice around one `waitset_mut` per parent link, P = sets the child is attached to; nesting-forbidden keeps the cascade depth one); `deliver` and `complete` cost `3 + P` (own borrow plus `cascade`).
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
