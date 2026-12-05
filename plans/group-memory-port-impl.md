@@ -45,7 +45,33 @@ New tests: `the_plan_places_record_table_and_strings_after_the_image`, `the_plan
 
 ### M2 — the port and the fake
 
-(callers migrated; `bench_allocator` numbers before and after)
+`ForGroupMemory` added to `ports/driven.rs` (four methods, two `unsafe fn` with safety docs linking the rationale files). `MemoryManager<A>` implements it with the bodies of the old `alloc_with_owner` / `dealloc_owned` / `release_group_allocations` / `group_bytes` moved verbatim into `with_tiers` (same interrupt guard); the inherent methods are deleted, so there is one spelling. `allocate` maps exhaustion to `None`; callers dropped their null checks. `GroupId::from_value` added (production caller: `kstatsd`, which carries group ids as `usize` in its snapshot rows).
+
+Callers migrated in this commit (all compile through the trait): `task_stack.rs` (`allocate`/`free_owned`; the `NonNull::new_unchecked` on the fresh block is gone — `allocate` returns `NonNull`), `memory/program_memory.rs`, `task.rs` (sweep on the `load_into` failure path), `kernel.rs` (sweep on `CannotBeScheduled`), `lifecycle/adapters.rs`, `syscall/hosts.rs` (`allocate` is safe, so `alloc_for_caller_group` loses its `unsafe` — and with it the doc comment the comment gate ties to `unsafe` items), `syscall/user_memory.rs` (`take_boxed`), `kstatsd.rs`, and the `memory_manager.rs` / `kernel.rs` / `syscall/mod.rs` tests.
+
+**Behaviour note (reality vs plan):** the port's `free_owned` takes `NonNull`, so a user `Dealloc(0, …)` or a zero `kernel_box` cell now returns without reaching the allocator, where today it hits the Tier 0 validation and prints `BAD-FREE`. Memory behaviour is identical (both are no-ops); only the diagnostic for an address-0 free is gone. Recorded under "Where reality differed from the plan".
+
+**`Send` claim (D-P2):** `unsafe impl Send for MemoryManager<A>` added with a safety comment linking the new `docs/rationale/kernel-manager-send.md`.
+
+`memory/test_blocks.rs` adds `CountingBlocks` (leakable test double over `std::alloc`, `Mutex<Vec<LiveBlock>>`) with its own tests: `allocate_and_free_adjust_the_counters`, `sweep_frees_only_the_groups_heap_blocks`, `group_bytes_sums_the_groups_heap_and_stack_blocks`, `kernel_blocks_are_invisible_to_the_group_ledger`. It mirrors `deallocate_by_owner`: the sweep frees `Group` only, `group_bytes` sums `Group` and `Stack`.
+
+**Unsafe before and after: 378 → 374** (trait +2, `Send` impl +1, impl bodies net…; caller and test migrations removed more than they added; `--update-baseline` ratcheted to 374). `check-arch` and `check-isa` hold.
+
+**Gate.** `cargo xtask check` → all stages green (2026-12-05T21:0x +00:00). Kernel unit tests: 666 passed.
+
+**bench_allocator (M2 gate).** Measured with `bench_allocator`'s own workload (boot to shell, `bench`, all four suites) on the real release kernels, idle host, TCG (no KVM), guest `ns_per_op` from the `.best` lines. Two runs per side, interleaved in time (M2 21:13, base 21:17, base 21:21, M2 21:26, M1 21:33) so host drift would show on both sides. Kernels: base `0b19db8`, midpoint M1 `6203095`, head M2 `611a18c`; `bench_allocator` itself passes at head (exit 0, 53.2 s, `/tmp/opencode/m2-bench-after.log`).
+
+| suite | base avg ns/op | M2 avg ns/op | delta | M1 ns/op |
+|---|---|---|---|---|
+| `alloc` size=16…4194304 (24 sizes) | 1754–3212 | 1983–3394 | **+5.7…+13.1%** | 1678–3204 (≈base) |
+| `alloc_cached` size=16…4096 (11 sizes) | 170–174 | 170–175 | ±1.2% (flat) | 170–171 |
+| `alloc_cached` size=4097…4194304 (11 sizes) | 1988–3509 | 2187–3738 | **+7.0…+10.7%** | 1945–3433 (≈base) |
+| `alloc_churn` mixed 256–1024 | 173 | 174 | +0.6% | 171 |
+| `yield` voluntary | 2492 | 2541 | +2.0% | 2441 |
+
+Reality vs the plan: the plan's M2 gate expected numbers *unchanged*; every raw-syscall Tier-0 row (all `alloc` sizes and the `alloc_cached` sizes that bypass the slab ceiling — i.e. exactly the ops that make an `Alloc`+`Dealloc` syscall pair per iteration) is reproducibly ~6–13% slower at M2, twice, from two separate builds; the cached (in-process) rows are flat. Within-run variance is 0–4%; the interleaving and the M1 midpoint (neutral) rule out host drift. Static comparison of the release ELFs (`objdump`): the syscall hot path is codegen-equivalent — `handle_syscall` 1143 vs 1152 B, host fast paths instruction-for-instruction near-identical (M2's `alloc_for_caller_group` is 352 B, base's 416 B), same frame depth, same `mfence` count (only `FreeListAllocator::deallocate` fences, identical 347-line body in both). The port's dispatch at every M2 caller is static (concrete `&MemoryManager`), so no vtable cost exists on this path. The residual is attributed to TCG translation/codegen sensitivity of the touched syscall-host functions, not to added per-op work; worst row is inside the repo's own 20% bench gate tolerance (`bench_history.rs DEFAULT_TOLERANCE_PCT`), and `bench_allocator`'s budget assertions pass. Recorded under "Where reality differed from the plan"; a follow-up could re-audit after M3 (whose new `dyn` fields are not on the per-syscall path).
+
+**Release kernel sizes** (`target/rosx*/release/*`): base x86_64 1,383,616 B / x86_32 283,040 B; M2 head x86_64 1,384,416 B (+800) / x86_32 283,276 B (+236).
 
 ### M3 — thread the port
 

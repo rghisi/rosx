@@ -6,7 +6,7 @@ use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
 use crate::memory::memory_manager::MemoryManager;
 use crate::ports::driven::{
-    ForDiscardingTaskResources, ForReadingTaskRecords, ForReleasingGroupResources,
+    ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
     ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
 };
 use crate::scheduler::{Scheduler, TimerManager};
@@ -90,7 +90,7 @@ struct GroupReleaser {
 impl ForReleasingGroupResources for GroupReleaser {
     fn release(&self, group: GroupId) {
         self.future_registry.borrow_mut().reclaim_group(group);
-        unsafe { self.memory_manager.release_group_allocations(group.value()) };
+        unsafe { self.memory_manager.sweep_group(group) };
     }
 }
 

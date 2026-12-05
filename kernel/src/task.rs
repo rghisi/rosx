@@ -9,6 +9,7 @@ use crate::handle::FutureHandle;
 use crate::memory::memory_manager::MEMORY_MANAGER;
 use crate::memory::program_memory::ProgramMemory;
 use crate::platform::elf::ElfArch;
+use crate::ports::driven::ForGroupMemory;
 use crate::task_stack::{StackObservation, TaskStack, STACK_GUARD_BYTES};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use system::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
@@ -83,6 +84,10 @@ impl GroupId {
     pub(crate) fn allocate() -> GroupId {
         static NEXT_GROUP_ID: AtomicUsize = AtomicUsize::new(1);
         GroupId(NEXT_GROUP_ID.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub(crate) fn from_value(value: usize) -> GroupId {
+        GroupId(value)
     }
 
     pub(crate) fn value(&self) -> usize {
@@ -346,7 +351,7 @@ pub fn new_elf_task_with_arguments(
     let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, elf_arch) {
         Ok(entry) => entry,
         Err(error) => {
-            unsafe { MEMORY_MANAGER.release_group_allocations(group.value()) };
+            unsafe { MEMORY_MANAGER.sweep_group(group) };
             return Err(error);
         }
     };
@@ -692,7 +697,7 @@ mod tests {
         let elf = minimal_elf64_fixture(0);
         let task =
             new_elf_task_with_arguments("app", &elf, b"app\0".to_vec(), &StubElfArch).unwrap();
-        let group_bytes = MEMORY_MANAGER.group_bytes(task.group().value());
+        let group_bytes = MEMORY_MANAGER.group_bytes(task.group());
         assert!(
             group_bytes >= elf.len(),
             "the group's stamped bytes must include the loaded image span"
@@ -714,7 +719,7 @@ mod tests {
         let task =
             new_elf_task_with_arguments("app", &elf, b"app\0".to_vec(), &StubElfArch).unwrap();
         let stack_bytes = crate::task_stack::STACK_WORDS * core::mem::size_of::<usize>();
-        let retained = MEMORY_MANAGER.group_bytes(task.group().value()) - stack_bytes;
+        let retained = MEMORY_MANAGER.group_bytes(task.group()) - stack_bytes;
         assert!(
             retained < elf.len(),
             "the retained program memory is the image plus argv, smaller than the ELF file"

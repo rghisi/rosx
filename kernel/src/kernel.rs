@@ -16,6 +16,7 @@ use crate::state::{ExecutionContext, ExecutionState};
 use crate::task::TaskState;
 use crate::task::{SharedTask, Task, TaskHandle, YieldReason};
 use crate::ports::driven::ForExpiringTimers;
+use crate::ports::driven::ForGroupMemory;
 use crate::ports::driven::ForManagingTasks;
 use crate::ports::driven::ForReadingSystemTime;
 use crate::ports::driven::ForSwitchingTaskContext;
@@ -226,7 +227,7 @@ impl Kernel {
         match self.schedule_with_task_handle(task, owner) {
             Ok((_task_handle, future_handle)) => Ok(future_handle),
             Err(()) => {
-                unsafe { MEMORY_MANAGER.release_group_allocations(group.value()) };
+                unsafe { MEMORY_MANAGER.sweep_group(group) };
                 Err(ElfError::CannotBeScheduled)
             }
         }
@@ -679,19 +680,17 @@ pub(crate) mod tests {
             .schedule_with_task_handle(crate::task::new_entrypoint_task(0x1000, group), FutureOwner::Group(group))
             .expect("second group member");
         let layout = core::alloc::Layout::from_size_align(2048, 8).unwrap();
-        let owned = unsafe {
-            services()
-                .memory_manager
-                .alloc_with_owner(layout, crate::memory::free_list_allocator::BlockOwner::Group(group.value()))
-        };
-        assert!(!owned.is_null());
-        assert!(services().memory_manager.group_bytes(group.value()) > 0);
+        let owned = services()
+            .memory_manager
+            .allocate(layout, crate::memory::free_list_allocator::BlockOwner::Group(group.value()));
+        assert!(owned.is_some());
+        assert!(services().memory_manager.group_bytes(group) > 0);
 
         assert_eq!(kernel().kill_task(first_completion), Ok(()));
-        assert!(services().memory_manager.group_bytes(group.value()) > 0);
+        assert!(services().memory_manager.group_bytes(group) > 0);
 
         assert_eq!(kernel().kill_task(second_completion), Ok(()));
-        assert_eq!(services().memory_manager.group_bytes(group.value()), 0);
+        assert_eq!(services().memory_manager.group_bytes(group), 0);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
@@ -705,14 +704,14 @@ pub(crate) mod tests {
             .get_group(victim)
             .expect("the victim has a group");
         assert!(
-            services().memory_manager.group_bytes(group.value()) > 0,
+            services().memory_manager.group_bytes(group) > 0,
             "the victim's stack is accounted to its group"
         );
 
         assert_eq!(kernel().kill_task(completion), Ok(()));
 
         assert_eq!(
-            services().memory_manager.group_bytes(group.value()),
+            services().memory_manager.group_bytes(group),
             0,
             "deallocate_by_owner never matches Stack: only the dying Task's field drops free it"
         );
@@ -735,14 +734,14 @@ pub(crate) mod tests {
         }));
         assert!(terminated.is_err());
         assert!(
-            services().memory_manager.group_bytes(group.value()) > 0,
+            services().memory_manager.group_bytes(group) > 0,
             "the dying task's stack outlives the group sweep: its Task is still in the arena"
         );
 
         services().scheduler.borrow_mut().handle_termination(victim);
 
         assert_eq!(
-            services().memory_manager.group_bytes(group.value()),
+            services().memory_manager.group_bytes(group),
             0,
             "handle_termination removes the Task and its field drops free the stack block"
         );
@@ -787,7 +786,7 @@ pub(crate) mod tests {
             .borrow()
             .get_group(leader)
             .expect("the leader has a group");
-        assert!(services().memory_manager.group_bytes(group.value()) > 0);
+        assert!(services().memory_manager.group_bytes(group) > 0);
         (leader, leader_completion, group)
     }
 
@@ -804,12 +803,12 @@ pub(crate) mod tests {
 
         assert_eq!(kernel().kill_task(leader_completion), Ok(()));
         assert!(
-            services().memory_manager.group_bytes(group.value()) > 0,
+            services().memory_manager.group_bytes(group) > 0,
             "the image must outlive the first member while a sibling can still execute it"
         );
 
         assert_eq!(kernel().kill_task(sibling_completion), Ok(()));
-        assert_eq!(services().memory_manager.group_bytes(group.value()), 0);
+        assert_eq!(services().memory_manager.group_bytes(group), 0);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
@@ -831,7 +830,7 @@ pub(crate) mod tests {
         assert!(outcome.is_err());
         services().scheduler.borrow_mut().handle_termination(leader);
         assert!(
-            services().memory_manager.group_bytes(group.value()) > 0,
+            services().memory_manager.group_bytes(group) > 0,
             "the image must outlive the first member while a sibling can still execute it"
         );
 
@@ -841,11 +840,11 @@ pub(crate) mod tests {
         }));
         assert!(outcome.is_err());
         assert!(
-            services().memory_manager.group_bytes(group.value()) > 0,
+            services().memory_manager.group_bytes(group) > 0,
             "the dying member's stack outlives the sweep until the scheduler removes it"
         );
         services().scheduler.borrow_mut().handle_termination(sibling);
-        assert_eq!(services().memory_manager.group_bytes(group.value()), 0);
+        assert_eq!(services().memory_manager.group_bytes(group), 0);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 

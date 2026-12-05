@@ -7,6 +7,7 @@ use crate::kernel_services::services;
 use crate::lifecycle::KillError;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::platform::portio::PortWidth;
+use crate::ports::driven::ForGroupMemory;
 use crate::task::{new_entrypoint_task, GroupId};
 use alloc::vec::Vec;
 use super::futures::FuturesHost;
@@ -17,6 +18,7 @@ use super::process::ProcessHost;
 use super::rom::RomHost;
 use alloc::boxed::Box;
 use core::alloc::Layout;
+use core::ptr::NonNull;
 use system::error::ErrorCode;
 use system::ipc::Message;
 use system::rom::RomRef;
@@ -75,20 +77,24 @@ impl FuturesHost for KernelFuturesHost {
 pub(crate) struct KernelMemoryHost;
 
 impl MemoryHost for KernelMemoryHost {
-    /// The block is stamped with the caller's loaded-image group so the group's
-    /// last-member sweep reclaims it. See docs/rationale/group-stamped-program-memory.md.
     fn alloc_for_caller_group(&self, layout: Layout) -> usize {
         let caller = kernel().execution_state.current_task();
         let Some(group) = services().task_manager.borrow().get_group(caller) else {
             return 0;
         };
-        (unsafe { services().memory_manager.alloc_with_owner(layout, BlockOwner::Group(group.value())) }) as usize
+        services()
+            .memory_manager
+            .allocate(layout, BlockOwner::Group(group.value()))
+            .map_or(0, |block| block.as_ptr() as usize)
     }
 
     /// The pointer and layout the allocator handed out; the allocator matches the
     /// pointer against its ledger. See docs/rationale/group-stamped-program-memory.md.
     fn dealloc_owned(&self, ptr: usize, layout: Layout) {
-        unsafe { services().memory_manager.dealloc_owned(ptr as *mut u8, layout) };
+        let Some(block) = NonNull::new(ptr as *mut u8) else {
+            return;
+        };
+        unsafe { services().memory_manager.free_owned(block, layout) };
     }
 }
 

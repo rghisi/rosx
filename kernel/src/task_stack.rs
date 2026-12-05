@@ -5,6 +5,7 @@ use crate::memory::free_list_allocator::BlockOwner;
 use crate::memory::memory_manager::MEMORY_MANAGER;
 #[cfg(test)]
 use crate::memory::memory_manager::MemoryManager;
+use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
 
 #[cfg(target_pointer_width = "32")]
@@ -35,14 +36,11 @@ impl TaskStack {
     pub fn new(group: GroupId) -> TaskStack {
         #[cfg(test)]
         <MemoryManager>::ensure_test_memory();
-        let pointer = unsafe {
-            MEMORY_MANAGER.alloc_with_owner(Self::layout(), BlockOwner::Stack(group.value()))
-        };
-        if pointer.is_null() {
+        let Some(pointer) = MEMORY_MANAGER.allocate(Self::layout(), BlockOwner::Stack(group.value())) else {
             panic!("cannot allocate a {} KiB task stack", Self::size_bytes_static() / 1024);
-        }
+        };
         let stack = TaskStack {
-            pointer: unsafe { NonNull::new_unchecked(pointer as *mut usize) },
+            pointer: pointer.cast(),
             deep_watermark: 0,
         };
         unsafe {
@@ -96,7 +94,7 @@ impl TaskStack {
 
 impl Drop for TaskStack {
     fn drop(&mut self) {
-        unsafe { MEMORY_MANAGER.dealloc_owned(self.pointer.as_ptr() as *mut u8, Self::layout()) };
+        unsafe { MEMORY_MANAGER.free_owned(self.pointer.cast(), Self::layout()) };
     }
 }
 
@@ -168,16 +166,16 @@ mod tests {
     #[test]
     fn dropping_the_stack_frees_its_block() {
         let group = GroupId::allocate();
-        assert_eq!(MEMORY_MANAGER.group_bytes(group.value()), 0);
+        assert_eq!(MEMORY_MANAGER.group_bytes(group), 0);
         {
             let _stack = TaskStack::new(group);
             assert!(
-                MEMORY_MANAGER.group_bytes(group.value()) >= STACK_WORDS * core::mem::size_of::<usize>(),
+                MEMORY_MANAGER.group_bytes(group) >= STACK_WORDS * core::mem::size_of::<usize>(),
                 "a live stack is accounted to its group"
             );
         }
         assert_eq!(
-            MEMORY_MANAGER.group_bytes(group.value()),
+            MEMORY_MANAGER.group_bytes(group),
             0,
             "the stack block returns to the allocator when the TaskStack drops"
         );
