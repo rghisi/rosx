@@ -37,6 +37,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - `kernel/` is platform-agnostic and `no_std`, depends only on `system`; all hardware goes through HAL traits (`Cpu`, `ElfArch`, `PortIo`). — `docs/architecture/scheduling-and-interrupts.md`
 - Kernel code runs with IF=0; level-triggered IRQ lines stay masked until the driver calls `IrqClear`; `Kernel::maybe_resched()` is the only forced context-switch site; `[IRQGUARD]` must stay silent. — `docs/architecture/scheduling-and-interrupts.md`
 - Futures and IPC are notification-driven; the kernel never interprets IPC payloads. — `docs/architecture/ipc-and-futures.md`
+- `handle_syscall` only routes; `decode` is pure; the `UserMemory` adapter owns user-address dereferences and the `hosts.rs` structs own the `kernel()`/`services()` calls. — `docs/architecture/syscall-edge.md`
 - A task's exit status rides its completion future; future slots are owned by loaded-image groups and swept with the group, and a dying task's own futures and connections are reaped on both `Exit` and `Kill`. — `docs/architecture/exit-status-and-ownership.md`
 - User memory is owned by loaded-image groups; task stacks are not freed by group reclaim. — `docs/architecture/memory.md`
 - The ELF image and argv are group-owned, loaded eagerly at the load call; the kernel retains no ELF bytes after a load. — `docs/architecture/memory.md`
@@ -71,7 +72,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Rules enforced by `cargo xtask check`
 
-- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly (`*.S`, `asm!`/`global_asm!` bodies) keeps its mandatory register and calling-convention comments. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
+- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly (`*.S`, `asm!`/`global_asm!` bodies) keeps its mandatory register and calling-convention comments. The exception is a permission, not a duty: an item containing `unsafe` may carry no comment at all — the gate fails a doc comment that lacks a rationale link or runs past 6 lines, never an undocumented `unsafe` item. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
 - **`#[allow]`** is banned; use `#[expect(lint, reason = "...")]` and never without the maintainer's approval for that specific case. The existing `#[allow]` attributes are baselined.
 - **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`.
 - **Dependency arrows** and the 486 feature floor: `xtask/arch-rules.txt`.
@@ -92,7 +93,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 - A choice not needed now becomes a file in `docs/decisions/` (descriptive kebab-case name, `status: open`, a `revisit-when` trigger; see its README); work continues on the chosen default.
 - Work noticed but out of scope becomes a file in `docs/todo/`; delete it in the commit that completes the work.
-- Raising a gate baseline needs a decision record in the same commit (`check-style --update-baseline --allow-increase "<reason>"` writes it).
+- Raising a gate baseline needs a decision record in the same commit (`check-style --update-baseline --allow-increase "<reason>"` writes it); the `unsafe` ratchet is the only one that rises — `check-style` refuses a `comments` or `allow` raise even with `--allow-increase`.
 - Design rationale for one piece of low-level code goes in `docs/rationale/`.
 
 ## Toolchain notes
@@ -102,4 +103,5 @@ Each line links the file holding the detail; every file starts with its own inva
 - `gh pr edit` on `rghisi/rosx` fails with a Projects (classic) GraphQL error; update PRs through the REST API: `gh api -X PATCH repos/rghisi/rosx/pulls/<n> -f title="..." -F body=@<file>`.
 - Run `cargo xtask test` and `cargo xtask verify` one at a time: the QEMU suites share `target/` and contend with any suite already running.
 - **A suite verdict comes from its files, never from piped, truncated or notification output.** Run long suites captured to a file with the exit code recorded (`cmd > out.log 2>&1; echo $?`), and read their elapsed time from the start/end stamps the chain writes, one log per step. A truncated tail looks like a pass: a `cargo xtask verify` that died mid-run once made `rosx-x86_32` look like it passed (`plans/x86_64-carrier-swap.md` M1+V), and suite walls once came from a background notification whose tool call had timed out while the chain kept running (`plans/elf-load-at-syscall-impl.md` M4, `plans/integration-speedup-impl.md` step 6). If a suite's output was truncated, the suite never ran.
+- **A suite verdict belongs to the head it ran on.** `cargo xtask verify` runs the gate itself, so a commit touching `xtask/` (or the kernel) invalidates an earlier run's evidence — record the head SHA with every run's result and never cite a verdict across a gate change.
 - `cargo xtask verify` needs a quiet host: its integration boots are load-sensitive (the flake rows catalogued in `plans/integration-flakiness-assessment-2026-11-20.md` fail only under contention). Before trusting a verdict, confirm no other suite is live by process name — `pgrep -x 'qemu-system-x86'`, which both qemu binaries share once `comm` truncates them at 15 chars (the full binary names never match, and pgrep says so) — with load average against `nproc`; an inline `pgrep -f 'cargo test|qemu-system'` matches the checking command's own command line and so never reports idle, which is why any `-f` gate belongs in a script file. When the box is busy, chain verify behind a quiet-machine wait instead of rerunning into contention.

@@ -1,8 +1,9 @@
 use alloc::boxed::Box;
 use core::any::Any;
-use crate::future::Future;
+use crate::future::{Future, FutureReport};
 use crate::ipc::errors::IpcReceiveError;
 use crate::task::TaskHandle;
+use system::error::ErrorCode;
 use system::ipc::Message;
 
 pub(crate) struct IpcMessageFuture {
@@ -45,6 +46,13 @@ impl Future for IpcMessageFuture {
         self.owner
     }
 
+    fn report(&self) -> FutureReport {
+        match self.result() {
+            Ok(message) => FutureReport::Message(message),
+            Err(error) => FutureReport::Failed(ErrorCode::from(error)),
+        }
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -55,5 +63,35 @@ impl Future for IpcMessageFuture {
 
     fn into_any(self: Box<Self>) -> Box<dyn Any + Send + Sync> {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::future::FutureReport;
+    use system::ipc::MESSAGE_PAYLOAD_BYTES;
+
+    fn owner() -> TaskHandle {
+        TaskHandle::new(3, 0)
+    }
+
+    #[test]
+    fn a_message_future_with_a_message_reports_the_message() {
+        let message = Message::new(7, &[0xA5; MESSAGE_PAYLOAD_BYTES]);
+        let future = IpcMessageFuture::with_message(owner(), message);
+        assert_eq!(future.report(), FutureReport::Message(message));
+    }
+
+    #[test]
+    fn a_message_future_with_an_error_reports_the_mapped_code() {
+        let future = IpcMessageFuture::with_error(owner(), IpcReceiveError::ConnectionNotFound);
+        assert_eq!(future.report(), FutureReport::Failed(ErrorCode::IpcReceiveConnectionNotFound));
+    }
+
+    #[test]
+    fn an_unfilled_message_future_reports_no_messages() {
+        let future = IpcMessageFuture::owned_by(owner());
+        assert_eq!(future.report(), FutureReport::Failed(ErrorCode::IpcReceiveNoMessagesAvailable));
     }
 }

@@ -9,7 +9,6 @@ use crate::kconfig::KConfig;
 use crate::kernel_services::services;
 #[cfg(not(test))]
 use crate::kprintln;
-#[cfg(not(test))]
 use crate::platform::portio::{PortIo, PortRange};
 
 use crate::lifecycle::{KillError, TaskLifecycle};
@@ -97,9 +96,7 @@ pub fn kernel() -> &'static mut Kernel {
 pub struct Kernel {
     cpu: &'static dyn Cpu,
     pub(crate) elf_arch: &'static dyn ElfArch,
-    #[cfg(not(test))]
     pub(crate) port_io: &'static dyn PortIo,
-    #[cfg(not(test))]
     pub(crate) port_pool: &'static [PortRange],
     lifecycle: TaskLifecycle,
     pub(crate) execution_state: ExecutionState,
@@ -109,9 +106,7 @@ impl Kernel {
     pub fn new(kconfig: &'static KConfig) -> Self {
         let cpu = kconfig.cpu;
         let elf_arch = kconfig.elf_arch;
-        #[cfg(not(test))]
         let port_io = kconfig.port_io;
-        #[cfg(not(test))]
         let port_pool = kconfig.port_pool;
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
@@ -134,9 +129,7 @@ impl Kernel {
         Kernel {
             cpu,
             elf_arch,
-            #[cfg(not(test))]
             port_io,
-            #[cfg(not(test))]
             port_pool,
             lifecycle: TaskLifecycle::production(),
             execution_state: ExecutionState {
@@ -397,15 +390,28 @@ pub(crate) mod tests {
         fn apply_relocation(&self, _base: usize, _offset: usize, _info: u64, _addend: i64) {}
     }
 
+    struct StubPortIo;
+
+    impl PortIo for StubPortIo {
+        fn read(&self, _port: u16, _width: crate::platform::portio::PortWidth) -> u32 {
+            0
+        }
+        fn write(&self, _port: u16, _value: u32, _width: crate::platform::portio::PortWidth) {}
+        fn read_words(&self, _port: u16, _destination: &mut [u16]) {}
+        fn write_words(&self, _port: u16, _source: &[u16]) {}
+    }
+
     pub(crate) fn add_created_task(name: &'static str) -> TaskHandle {
         services().task_manager.borrow_mut().add_task(Task::new(name, 0x1000, 0)).unwrap()
     }
 
-    fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
+    pub(crate) fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
             cpu,
             elf_arch: Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
+            port_io: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
+            port_pool: &[],
             lifecycle: TaskLifecycle::production(),
             execution_state: ExecutionState {
                 scheduler,
