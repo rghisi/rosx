@@ -173,4 +173,5 @@ R2 | `cargo test -- -Zunstable-options --shuffle --seed` — this toolchain's li
 R10 | the negative-control `git checkout kernel/src/future/mod.rs` also reverted the uncommitted fix itself; reapplied from the same edit | TASK | 0
 R14 | two `git commit` commands launched in parallel collided on `index.lock`; second retried sequentially | TASK | 0
 R12 | a recorded stamp pair was written from estimate before reading the stamp files; corrected from the files | TASK | 0
+R12 | the review-comment fetch truncated at 120 lines; four inline threads went unanswered until the GraphQL thread enumeration showed 12 roots against 8 replies | ENV-TRAP | 1 round
 
