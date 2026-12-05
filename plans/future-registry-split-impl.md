@@ -40,7 +40,7 @@ Tests added in M0 (the gaps):
 - `the_timer_port_completes_the_time_future_and_wakes_the_waiter` — pins `ForCompletingExpiredTimers::complete_timer_future` (stamp + wake) before M2 routes it through `FutureRegistry::complete`.
 - `delivery_makes_the_message_visible_and_wakes_the_waiter` (mailbox_manager.rs) — pins the IPC delivery pair (message on the future, waiter woken) that M2 merges into `deliver`.
 
-Gate:
+Gate: `cargo xtask check` on the tree that became `ee0c283` → `exit=0`, final line "==> check: all stages green" (captured in `/tmp/opencode/frs/m0-check.log`; the pre-commit hook ran the same gate at `ee0c283`). Kernel unit tests: 645 passed, 0 failed. The gate's stage list is identical for every milestone through M4: check-style · check-arch · check-isa · tests → "==> check: all stages green".
 
 ### M1 — waitset graph
 
@@ -69,7 +69,7 @@ Graph tests added beyond the moved set: `attach_reports_not_signalled_for_a_pend
 
 Tests kept in `future/mod.rs`: the ones pinning storage mechanics (slot recycle and generations, owner indexes, reclaim, discard_owned) and wake observation through the real or recording waker — `consume_prunes_edge_and_row_and_recycled_slot_starts_clean`, `notify_with_stale_generation_restores_occupant_row_without_recording`, `drop_waitset_wakes_blocked_waiter_prunes_child_and_is_idempotent`, `fresh_waitset_reports_not_completed_and_empty_take`, `notify_child_records_event_and_wakes_parent_waiter`, plus the M0 additions.
 
-Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencode/frs/m1-check.log` before the final `is_live` delegation; re-run after). Kernel unit tests: 649 passed, 0 failed, `--test-threads=1`. The four M0 tests pass unchanged.
+Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencode/frs/m1-check.log` before the final `is_live` delegation; re-run after as `/tmp/opencode/frs/m1-check-final.log`, whose last line is "==> check: all stages green"), on the tree that became `e0d001d`; the pre-commit hook ran the same gate at `e0d001d`. Kernel unit tests: 649 passed, 0 failed, `--test-threads=1`. The four M0 tests pass unchanged.
 
 ### M2 — narrow ports
 
@@ -87,7 +87,7 @@ Deviations recorded:
 - `IpcManager::new_with_notifier` → `new` per plan; `MailboxManager::new_with_notifier` → `new_with_ports` (the argument is no longer a notifier). The `#[cfg(test)] IpcManager::new()` constructor went with `NoopIpcNotifier`.
 - Comment baseline: `mailbox_manager.rs` 9→4 (the converted tests' step comments deleted); ratcheted with `cargo xtask check-style --update-baseline`, no `--allow-increase`. `future/mod.rs` held at 11 (a new section header comment was caught by the gate and deleted).
 
-Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencode/frs/m2-check2.log`). Kernel unit tests: 653 passed, 0 failed (`--test-threads=1`); all four M0 tests pass (the mailbox delivery test with the constructor line adapted as above, assertions unchanged).
+Gate: `cargo xtask check` → `exit=0`, final line "==> check: all stages green" (`/tmp/opencode/frs/m2-check2.log`), on the tree that became `f230579`; the pre-commit hook ran the same gate at `f230579`. Kernel unit tests: 653 passed, 0 failed (`--test-threads=1`); all four M0 tests pass (the mailbox delivery test with the constructor line adapted as above, assertions unchanged).
 
 ### M3 — test-only surface
 
@@ -99,13 +99,13 @@ Deleted from production `future/mod.rs`: `FutureRegistry::new()`, `impl Default 
 - `task_completion_state_is_decoupled_from_task_state`, `stamped_completion_survives_task_removal_and_slot_recycling` — real `task_manager` state changes around the registry.
 - `the_timer_port_completes_the_time_future_and_wakes_the_waiter` — adapter-level test of `ForCompletingExpiredTimers` through `services().timer_handler`.
 
-Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencode/frs/m3-check.log`). No baseline moves reported. Kernel unit tests: 653 passed, 0 failed (`--test-threads=1`).
+Gate: `cargo xtask check` → `exit=0`, final line "==> check: all stages green" (`/tmp/opencode/frs/m3-check.log`), on the tree that became `3a3ed3e`; the pre-commit hook ran the same gate at `3a3ed3e`. No baseline moves reported. Kernel unit tests: 653 passed, 0 failed (`--test-threads=1`).
 
 ### M4 — documentation
 
 `docs/architecture/ipc-and-futures.md` now names the new owners: the waitset rules live in `future/waitset_graph.rs` as a pure layer over `FutureSlots` returning effects (D1); the wide `ForNotifyingFutures` port is replaced by `ForRegisteringFutures` and `ForSettlingReceives`, and the delivery pair by `FutureRegistry::deliver` (D4/D6). Ownership sentences updated in the same places; no other doc names the deleted port (`rg ForNotifyingFutures docs/` is empty).
 
-Gate: `cargo xtask check` → "check: all stages green" (`/tmp/opencode/frs/m4-check.log`).
+Gate: `cargo xtask check` → final line "==> check: all stages green" (`/tmp/opencode/frs/m4-check.log`), on the tree that became `68fd54e`; the pre-commit hook ran the same gate at `68fd54e`.
 
 ### V — merge evidence
 
