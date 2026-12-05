@@ -124,6 +124,14 @@ Review of head `b24921f` (PR #209, 11 items). One commit per item; item numbers 
 
 R2 — per-registry recorder (must fix, `mod.rs:422`). `RecordingWaker` gained its own `KernelCell<Vec<Vec<TaskHandle>>>` field and a `take(&self)`; helper `recorded_registry()` leaks one recorder per call and hands back `(FutureRegistry, &'static RecordingWaker)`. Deleted: `RECORDING_WAKER`, `WOKEN_TASKS`, `take_wakes` and the five `take_wakes();` drain lines `3a3ed3e` had added. The two registry-side M0 tests now differ from their `ee0c283` text only where steps 1-4 of the comment force it — the constructor line and the wake reads (`take_wakes()` → `recorder.take()`); logic, order and expected values are unchanged. Proof: kernel unit tests `--test-threads=1` 653 passed, and a shuffled run (`-Zunstable-options --shuffle`) 653 passed, so no test depends on another's wakes.
 
+R3 — verdict bound to its head (must fix, `impl.md:112`, commit `6273274`). The V claim "the only commit after it touches `plans/` only" was false (`b24921f` touched `AGENTS.md` and the ledger). The V section now bounds the verdict to `68fd54e`, names the docs-only commits that followed, and states the review round carries its own verify.
+
+R4 — gate lines (must fix, `impl.md:43`, commit `52e1ede`). M0's empty `Gate:` line filled from `/tmp/opencode/frs/m0-check.log` (exit=0, 645 kernel unit tests, tree of `ee0c283`); M1–M4 gate lines now name their SHAs (`e0d001d`, `f230579`, `3a3ed3e`, `68fd54e`), the captured log's final line, and the hook re-run at the commit. The identical stage list is recorded once at M0 so no evidence lives only in `/tmp`.
+
+R5 — approval record (must fix, `AGENTS.md:105`, commit `fa41571`). The stamp-bracket rule's ledger row now records the maintainer's in-session approval of 2026-12-05 under which it landed.
+
+R6 — plan status (must fix, `plans/future-registry-split.md:3`). Status "proposed" → "implemented on PR #209", with the impl-log pointer and review-round note, in the style of `plans/task-lifecycle-extraction.md`.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.

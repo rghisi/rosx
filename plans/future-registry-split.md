@@ -1,6 +1,6 @@
 # Future registry split — waitset graph out of the registry, narrow notification ports
 
-> **Status:** proposed. Written 2026-12-05 against `main@ba1f46c` (PRs #207 and #208 are merged).
+> **Status:** implemented on PR #209 (milestones M0–M4 and merge evidence in `plans/future-registry-split-impl.md`); review round of 2026-12-05 recorded there. Written 2026-12-05 against `main@ba1f46c` (PRs #207 and #208 are merged).
 > **Origin:** item 3 of the kernel coupling survey that followed PR #205 (`docs/architecture/design-review-checklist.md`). Items 1 and 2 are `plans/task-lifecycle-extraction.md` and `plans/syscall-host-seam.md`.
 > **Evidence base:** a read of `kernel/src/future/mod.rs`, `kernel/src/future/waitset.rs`, `kernel/src/ports/driven.rs`, `kernel/src/kernel_services.rs`, `kernel/src/ipc/mailbox_manager.rs` and `kernel/src/ipc/ipc_manager.rs`. Function names are cited instead of line numbers because these files change often; re-verify every claim before editing. Nothing here was built or run by the author of this plan. Claims the author could not prove are marked **unverified** and routed to the milestone that must prove them.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/ipc-and-futures.md` first.
