@@ -147,7 +147,7 @@ R11 — complete the futures doc (should fix, `ipc-and-futures.md:14`). Added th
 
 Review-round merge evidence — `cargo xtask verify` at **head `c32d1a5`** (last code commit `1bc1e10`; everything after it docs only), run alone on a quiet host (load 0.25, no `qemu-system-x86` at launch), bracketed per the stamp rule: start `2026-12-05T15:17:46+00:00`, end `2026-12-05T15:23:22+00:00` (5 m 36 s, warm target), `VERIFY_EXIT=0`, log `/tmp/opencode/frs/r-verify.log`. Stages, all green: check-style · check-arch · check-isa (43 user ELFs 486-clean) · build x86_64 · integration x86_64 · build x86_32 · integration x86_32 · boot-test. Kernel unit tests 653 passed, 0 failed; integration 2118 passed, 0 failed on each arch, including `shell_single_shots_share_one_session` (the waitset roundtrip) twice; boot-test 26 checkpoints, 0 failures, 0 skipped; `[IRQGUARD]` appears 0 times in the whole log. Release kernel sizes at `c32d1a5` (explicit `cargo xtask build` on both arches, `/tmp/opencode/frs/r-size{64,32}.log`): x86_64 1,383,616 (+152 over base `ba1f46c`; the review round is 248 bytes smaller than `68fd54e`), x86_32 283,040 (+196 over base, +16 over `68fd54e`).
 
-Commit map for the round: R1 `23fff08`, R2 `b24c235`, R3 `6273274`, R4 `52e1ede`, R5 `fa41571`, R6 `74f7579`, R7 `23e4206`, R8 `fd8a2e0`, R9 `5cf065d`, R10 `1bc1e10`, R11 `c32d1a5`.
+Commit map for the round: R1 `23fff08`, R2 `b24c235`, R3 `6273274`, R4 `52e1ede`, R5 `fa41571`, R6 `74f7579`, R7 `23e4206`, R8 `fd8a2e0`, R9 `5cf065d`, R10 `1bc1e10`, R11 `c32d1a5`; second wave R12 `9a38c88`, R13 `25b2978`, R14 `5e12b02` (+ PR text), R15 no change (already paired); third wave R16 `274b09c`, R17 `743ce3e`, R18 PR text only.
 
 R12 — later-commit enumeration (comment `4811082574`, `impl.md:112`). The V line now lists the later commits exactly as the comment asked (`1d36c64` plans only; `b24921f` AGENTS.md + ledger) and records the gate re-run on the final head: `cargo xtask check` at `25b2978` → exit 0, "==> check: all stages green", stamped 15:41:54→15:42:08. `b24921f` changes no gate input (docs only). The PR description names the head for the 653-test count.
 
@@ -156,6 +156,12 @@ R13 — plan status wording and DoD notes (comment `4811082580`, commit `25b2978
 R14 — AGENTS.md rule kept, sentences split (comment `4811082585`). The rule stays in this PR with the maintainer's in-session approval quoted in the PR description (option 1 of the comment); the 60-word sentence was split into three short ones in `5e12b02`. Both `1d36c64` and `b24921f` are in the PR commit table and the gate re-ran on the final head (R12).
 
 R15 — ledger row stays paired with the rule (comment `4811082588`). Row and `AGENTS.md` change landed together in `b24921f` and remain in the branch as one unit; the row's evidence (`future-registry-split-impl.md` friction V) is unaffected by the sentence split.
+
+R16 — cost claims corrected to match the code (comment `4811886078`, commit `274b09c`). The R8 cost paragraph and the PR description now read: `cascade` is `2 + P` for the call, each signalled parent re-enters `notify_inner` and costs 2 more, so `deliver`/`complete` are `3 + P + 2W` (W ≤ P, worst `3 + 3P`); the old path took `FUTURE_SECTION` once (only `notify` acquired it, the stamps ran outside) and the new path stamps and wakes inside that one acquire. Code untouched; `docs/todo/waitset-cascade-empty-row-early-return.md` holds the empty-row early-return idea.
+
+R17 — supersede pointers on the pre-R2 milestone texts (comment `4811886086`, commit `743ce3e`). M3 keeps its history and names `recorded_registry()` as the superseding construction; the M1 and M2 gate lines' "pass unchanged" claims get the same pointer for the two registry-side M0 tests.
+
+R18 — `new_with_notifier` caller count in the PR description (comment `4811886090`). Reworded per the comment to follow the impl log's grep evidence: one external production caller (`kernel_services.rs`) and one internal delegation (`IpcManager` to `MailboxManager`). PR text only, no commit.
 
 ## Friction log
 
