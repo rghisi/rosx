@@ -497,6 +497,7 @@ impl FutureRegistry {
 mod tests {
     use super::*;
     use crate::collections::arena::PAGE_SLOTS;
+    use crate::kernel_cell::KernelCell;
     use crate::kernel_services::{init as init_services, services};
     use crate::task::Task;
     use crate::task::TaskState;
@@ -530,6 +531,20 @@ mod tests {
         fn into_any(self: Box<Self>) -> Box<dyn Any + Send + Sync> {
             self
         }
+    }
+
+    struct RecordingWaker;
+    impl ForWakingTasks for RecordingWaker {
+        fn wake_tasks(&self, handles: Vec<TaskHandle>) {
+            WOKEN_TASKS.borrow_mut().push(handles);
+        }
+    }
+
+    static RECORDING_WAKER: RecordingWaker = RecordingWaker;
+    static WOKEN_TASKS: KernelCell<Vec<Vec<TaskHandle>>> = KernelCell::new(Vec::new());
+
+    fn take_wakes() -> Vec<Vec<TaskHandle>> {
+        core::mem::take(WOKEN_TASKS.borrow_mut())
     }
 
     #[test]
@@ -975,6 +990,27 @@ mod tests {
         assert!(!registry.get(handle).unwrap());
     }
 
+    #[test]
+    fn the_timer_port_completes_the_time_future_and_wakes_the_waiter() {
+        setup();
+
+        let task = Task::new("T", 0x1000, 0);
+        let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
+
+        let future_handle = services()
+            .future_registry
+            .borrow_mut()
+            .register(Box::new(TimeFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
+            .unwrap();
+        services().future_registry.borrow_mut().register_waiter(future_handle, handle);
+
+        services().timer_handler.complete_timer_future(future_handle);
+
+        assert_eq!(services().future_registry.borrow_mut().get(future_handle), Some(true));
+        assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);
+    }
+
     // === Waitset registry tests ===
 
     struct DummyCompletedFuture;
@@ -1146,6 +1182,43 @@ mod tests {
         expect_event(registry.take_pending(first), child, 1);
         expect_event(registry.take_pending(second), child, 2);
         assert!(matches!(registry.take_pending(first), WaitsetTake::Empty));
+    }
+
+    #[test]
+    fn notify_wakes_the_handles_own_waiters_before_the_waitset_cascade() {
+        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let own_waiter = TaskHandle::new(60, 0);
+        let set_waiter = TaskHandle::new(61, 0);
+        let set = register_waitset(&mut registry);
+        let child = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        registry.attach(set, child, 1).unwrap();
+        registry.register_waiter(child, own_waiter);
+        registry.register_waiter(set, set_waiter);
+
+        registry.notify(child);
+
+        assert_eq!(take_wakes(), alloc::vec![alloc::vec![own_waiter], alloc::vec![set_waiter]]);
+    }
+
+    #[test]
+    fn a_second_completed_child_records_without_waking_the_parent_again() {
+        let mut registry = FutureRegistry::new_with_wake_controller(&RECORDING_WAKER);
+        let set_waiter = TaskHandle::new(62, 0);
+        let set = register_waitset(&mut registry);
+        let first = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        let second = registry.register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel).unwrap();
+        registry.attach(set, first, 1).unwrap();
+        registry.attach(set, second, 2).unwrap();
+        registry.register_waiter(set, set_waiter);
+
+        registry.notify(first);
+        assert_eq!(take_wakes(), alloc::vec![Vec::new(), alloc::vec![set_waiter]]);
+
+        registry.notify(second);
+        assert!(take_wakes().iter().all(|woken| !woken.contains(&set_waiter)));
+
+        expect_event(registry.take_pending(set), first, 1);
+        expect_event(registry.take_pending(set), second, 2);
     }
 
     #[test]
