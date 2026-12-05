@@ -919,7 +919,7 @@ mod tests {
 
         registry.deliver(FutureHandle::new(980, 3), Message::new(1, &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]));
 
-        assert!(recorder.take().iter().all(|woken| woken.is_empty()));
+        assert_eq!(recorder.take(), alloc::vec![Vec::new()]);
     }
 
     #[test]

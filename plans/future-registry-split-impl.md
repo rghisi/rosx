@@ -139,6 +139,8 @@ R8 — one lookup per handle in the graph (should fix, `waitset_graph.rs:20`). `
 
 R9 — mailbox fake lives in `mod tests` (should fix, `mailbox_manager.rs:18`). `FakeFutures`, its two impls and the five `FAKE_*` statics moved from the top of the file into `mod tests` (module-scoped `#[cfg(test)]` suffices); the `#[cfg(test)] MailboxManager::new()` left the production impl and the tests build through `fake_manager()`. The optional single-`FakeState`-cell reset was not done here — out of scope with the review's own rule — and is routed to `docs/todo/mailbox-fake-state-single-cell.md`.
 
+R10 — the "wakes nothing" assertion can fail (should fix, `mod.rs:917`). `assert!(take_wakes().iter().all(|woken| woken.is_empty()))` passed on an empty recorder too; replaced with `assert_eq!(recorder.take(), alloc::vec![Vec::new()]);`. Pins both facts the comment asked for: a dead handle wakes no task, and `notify_inner` still makes its one empty wake call. Negative control: mutating the expected value to one non-empty wake makes the test fail.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
