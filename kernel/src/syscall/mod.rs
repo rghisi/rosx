@@ -79,6 +79,7 @@ mod tests {
     use crate::kernel::tests::{add_created_task, install_stub_kernel, uninstall_stub_kernel};
     use crate::kernel_services::services;
     use crate::memory::memory_manager::MemoryManager;
+    use crate::ports::driven::ForGroupMemory;
     use crate::task::TaskHandle;
     use core::any::Any;
     use system::error::ErrorCode;
@@ -216,12 +217,12 @@ mod tests {
         with_stub_kernel(|| {
             let caller = kernel().execution_state.current_task();
             let group = services().task_manager.borrow().get_group(caller).unwrap();
-            let before = services().memory_manager.group_bytes(group.value());
+            let before = services().memory_manager.group_bytes(group);
             let pointer = handle_syscall(SyscallNum::Alloc as usize, 64, 8, 0);
             assert_ne!(pointer, 0);
-            assert!(services().memory_manager.group_bytes(group.value()) > before);
+            assert!(services().memory_manager.group_bytes(group) > before);
             assert_eq!(handle_syscall(SyscallNum::Dealloc as usize, pointer, 64, 8), 0);
-            assert_eq!(services().memory_manager.group_bytes(group.value()), before);
+            assert_eq!(services().memory_manager.group_bytes(group), before);
         });
     }
 

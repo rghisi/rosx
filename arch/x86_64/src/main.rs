@@ -25,7 +25,6 @@ use kernel::scheduler;
 use kernel::kprintln;
 use kernel::panic::handle_panic;
 use system::boot_plan::BootPlan;
-use kernel::task::FunctionTask;
 use x86_generic::debug_console::QemuDebugConsole;
 use x86_generic::port::X86PortIo;
 
@@ -77,7 +76,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
         files
     );
     kernel::rom::init(initrd);
-    let _ = kernel.schedule(FunctionTask::new("[K] Kstatsd", kernel::kstatsd::main), FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     let boot_plan = BootPlan::new()
         .service("rom:atad", ata_protocol::wire::SERVICE_NAME)

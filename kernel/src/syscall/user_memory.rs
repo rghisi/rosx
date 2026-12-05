@@ -1,5 +1,7 @@
 use crate::kernel_services::services;
+use crate::ports::driven::ForGroupMemory;
 use core::alloc::Layout;
+use core::ptr::NonNull;
 use system::ipc::Message;
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
@@ -123,13 +125,15 @@ impl UserMemory for KernelUserMemory {
         self.words_mut(at, count)
     }
 
-    /// Reads a `kernel_box` cell and frees it through `dealloc_owned`: the cell
+    /// Reads a `kernel_box` cell and frees it through `free_owned`: the cell
     /// is an `Alloc` block, so dropping it as a `Box` would route a small
-    /// layout to Tier 1, which never handed it out.
+    /// layout to Tier 1, which never handed it out. A zero cell frees nothing.
     /// See docs/rationale/kernel-slab-heap.md and docs/rationale/user-memory-access.md.
     fn take_boxed<T>(&self, at: UserAddr) -> T {
         let value = self.peek::<T>(at);
-        unsafe { services().memory_manager.dealloc_owned(at.0 as *mut u8, Layout::new::<T>()) };
+        if let Some(block) = NonNull::new(at.0 as *mut u8) {
+            unsafe { services().memory_manager.free_owned(block, Layout::new::<T>()) };
+        }
         value
     }
 

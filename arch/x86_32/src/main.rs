@@ -61,7 +61,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
         files
     );
     kernel::rom::init(initrd);
-    let _ = kernel.schedule(kernel::task::FunctionTask::new("[K] Kstatsd", kernel::kstatsd::main), kernel::future::FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, kernel::future::FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     let boot_plan = system::boot_plan::BootPlan::new()
         .service("rom:atad", ata_protocol::wire::SERVICE_NAME)
