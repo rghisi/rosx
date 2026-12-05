@@ -4,7 +4,8 @@ Parent document: `plans/future-registry-split.md`. Base: `main@ba1f46c`. Running
 
 ## Decisions taken
 
-- D1–D7 all held; no deviation from the plan's design decisions.
+- D1–D4, D6 and D7 held; the only deviation touches D5's exact signature.
+- D5 held; `accept_message` returns `()` because no caller read the `bool` (PR #209 review item 7): the house rule "production API with no caller is deleted" applies to return values too, and neither `FutureRegistry::deliver` nor any test read it.
 - Constructor renames beyond the plan's minimum: `MailboxManager::new_with_notifier` → `new_with_ports` (its argument is now the `MailboxPorts` bundle, not a notifier), and the `#[cfg(test)] IpcManager::new()` went with `NoopIpcNotifier`; `ipc_manager` tests all build through `manager_with_ports()` over the real adapters. Reason: the word "notifier" names a concept this PR deletes.
 - The M0 mailbox delivery test keeps byte-identical assertions but its constructor line moved to `new_with_ports(real_ports())` — M2 deletes the API it was written against. The registry-side M0 tests pass with zero textual change.
 - Recorder-based registry tests use a per-registry recorder (`recorded_registry()` returns the registry and its own leaked `RecordingWaker`), so no test sees another test's wakes and none needs a drain (PR #209 review item 2, fixing the global recorder that `3a3ed3e` had introduced). The two registry-side M0 tests differ from `ee0c283` only in the wiring lines that change forced: the constructor line (`let (mut registry, recorder) = recorded_registry();`) and the wake reads (`take_wakes()` → `recorder.take()`); the drain lines are gone and every expected value is byte-identical.

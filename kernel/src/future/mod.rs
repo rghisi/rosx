@@ -44,9 +44,7 @@ pub trait Future: Send + Sync {
     /// TimerManager flips the flag.
     fn complete(&mut self) {}
 
-    fn accept_message(&mut self, _message: Message) -> bool {
-        false
-    }
+    fn accept_message(&mut self, _message: Message) {}
 
     fn report(&self) -> FutureReport {
         FutureReport::Nothing
