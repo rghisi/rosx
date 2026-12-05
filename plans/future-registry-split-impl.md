@@ -103,9 +103,20 @@ Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencod
 
 ### M4 — documentation
 
+`docs/architecture/ipc-and-futures.md` now names the new owners: the waitset rules live in `future/waitset_graph.rs` as a pure layer over `FutureSlots` returning effects (D1); the wide `ForNotifyingFutures` port is replaced by `ForRegisteringFutures` and `ForSettlingReceives`, and the delivery pair by `FutureRegistry::deliver` (D4/D6). Ownership sentences updated in the same places; no other doc names the deleted port (`rg ForNotifyingFutures docs/` is empty).
+
+Gate: `cargo xtask check` → "check: all stages green" (`/tmp/opencode/frs/m4-check.log`).
+
 ### V — merge evidence
 
-(`cargo xtask verify` command, exit code, log path, stage list, per-arch results; release kernel size before and after, both arches)
+`cargo xtask verify` run alone on a quiet host (load average 0.19, `pgrep -x qemu-system-x86` empty at launch), captured to `/tmp/opencode/frs/verify.log` with the exit code appended: `VERIFY_EXIT=0`, final line "verify: gate, build, integration on every arch, and boot-test all green". **Head: `68fd54e`** — the only commit after it in this branch touches `plans/` only, so the code verdict stands for the merged tree.
+
+Stage list, all green: check-style · check-arch · check-isa (x86_32: kernel and 43 user ELFs 486-clean) · build x86_64 · integration x86_64 · build x86_32 · integration x86_32 · boot-test.
+
+- Integration: **2118 passed, 0 failed on each arch** (4236 total). `shell_single_shots_share_one_session` — which runs `shell_waitset_or_composition_roundtrip` (3 OR-composition rounds plus the five negative rows: nesting rejected, child rejected, waitfuture guarded, detach purged, drop idempotent, and the `leaky` pool-exhaustion round) — passes on both arches; the IPC suites (`ipc_ping`, `ipc_bulk`, `ipc_random`, `ipc_vfs`, `ipc_wake_latency`) pass on both arches, as do `ctrl_c`, ATA, `ne2k`, `boot_and_exit_status`.
+- Boot-test: 26 checkpoints, 0 failures, 0 skipped.
+- `[IRQGUARD]` appears 0 times in the whole verify log (grep over the captured output of both arches and the boot-test); the tripwire stayed silent.
+- Release kernel size, base `ba1f46c` → head `68fd54e`: x86_64 1,383,464 → 1,383,864 bytes (+400); x86_32 282,844 → 283,024 bytes (+180). Build logs: `/tmp/opencode/frs/build-{base,head}-{x86_64,x86_32}.log`.
 
 ## Friction log
 
@@ -117,4 +128,6 @@ M1 | first build of `waitset_graph.rs` failed: `WaitsetFuture::is_completed` use
 M2 | the gate rejected a new `// ===` section header in `future/mod.rs` (12 > 11 frozen comments); deleted | TASK | 1 gate run
 M2 | an edit copied TimeFuture's `fn complete` into `IpcMessageFuture` and left one `self.notifier` call site un-renamed; two build errors | TASK | 1 round
 M3 | an edit meant to delete `NoopWakeController` inserted a duplicate copy; caught by reviewing the file before building | TASK | 0
+M4 | commit 68fd54e shipped with the impl log's `### M4` section left empty; filled at V close-out | TASK | 0
+V | the background `cargo xtask verify` launch wrote no start stamp, so the run's wall time is not readable from stamps as AGENTS.md asks; the log itself was complete (exit line present) so the verdict stands | ENV-TRAP | 0
 
