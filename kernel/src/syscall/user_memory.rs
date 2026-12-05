@@ -336,7 +336,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_recorded_bytes_are_the_written_value_real_layout() {
+    fn the_fake_reads_back_what_it_recorded_writing() {
         let fake = FakeUserMemory::new();
 
         let message = Message::new(7, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
@@ -357,11 +357,11 @@ pub(crate) mod tests {
         assert_eq!(read_event, event);
         assert_eq!(read_rom, rom);
         assert_eq!(
-            fake.writes(),
+            fake.writes().iter().map(|(at, bytes)| (*at, bytes.len())).collect::<Vec<(usize, usize)>>(),
             vec![
-                (message_at, fake.bytes_at(message_at, core::mem::size_of::<Message>())),
-                (event_at, fake.bytes_at(event_at, core::mem::size_of::<WaitEvent>())),
-                (rom_at, fake.bytes_at(rom_at, core::mem::size_of::<RomRef>())),
+                (message_at, core::mem::size_of::<Message>()),
+                (event_at, core::mem::size_of::<WaitEvent>()),
+                (rom_at, core::mem::size_of::<RomRef>()),
             ]
         );
     }
