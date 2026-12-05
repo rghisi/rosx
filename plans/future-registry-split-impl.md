@@ -123,6 +123,8 @@ Stage list, all green: check-style · check-arch · check-isa (x86_32: kernel an
 
 Review of head `b24921f` (PR #209, 11 items). One commit per item; item numbers are the review table's.
 
+R1 — the cascade owner claim (must fix, `ipc-and-futures.md:6`). The invariant named `FutureRegistry::notify`; the cascade runs in the private `notify_inner`, reached from `notify`, `notify_with_status`, `deliver`, `complete`, `attach` and `drop_waitset`. Both the invariant and the Design paragraph now name `notify_inner`; the invariant also states the "own waiters first, then cascade" order. `rg 'FutureRegistry::notify' docs AGENTS.md` returns only these two corrected lines.
+
 R2 — per-registry recorder (must fix, `mod.rs:422`). `RecordingWaker` gained its own `KernelCell<Vec<Vec<TaskHandle>>>` field and a `take(&self)`; helper `recorded_registry()` leaks one recorder per call and hands back `(FutureRegistry, &'static RecordingWaker)`. Deleted: `RECORDING_WAKER`, `WOKEN_TASKS`, `take_wakes` and the five `take_wakes();` drain lines `3a3ed3e` had added. The two registry-side M0 tests now differ from their `ee0c283` text only where steps 1-4 of the comment force it — the constructor line and the wake reads (`take_wakes()` → `recorder.take()`); logic, order and expected values are unchanged. Proof: kernel unit tests `--test-threads=1` 653 passed, and a shuffled run (`-Zunstable-options --shuffle`) 653 passed, so no test depends on another's wakes.
 
 R3 — verdict bound to its head (must fix, `impl.md:112`, commit `6273274`). The V claim "the only commit after it touches `plans/` only" was false (`b24921f` touched `AGENTS.md` and the ledger). The V section now bounds the verdict to `68fd54e`, names the docs-only commits that followed, and states the review round carries its own verify.
@@ -140,6 +142,8 @@ R8 — one lookup per handle in the graph (should fix, `waitset_graph.rs:20`). `
 R9 — mailbox fake lives in `mod tests` (should fix, `mailbox_manager.rs:18`). `FakeFutures`, its two impls and the five `FAKE_*` statics moved from the top of the file into `mod tests` (module-scoped `#[cfg(test)]` suffices); the `#[cfg(test)] MailboxManager::new()` left the production impl and the tests build through `fake_manager()`. The optional single-`FakeState`-cell reset was not done here — out of scope with the review's own rule — and is routed to `docs/todo/mailbox-fake-state-single-cell.md`.
 
 R10 — the "wakes nothing" assertion can fail (should fix, `mod.rs:917`). `assert!(take_wakes().iter().all(|woken| woken.is_empty()))` passed on an empty recorder too; replaced with `assert_eq!(recorder.take(), alloc::vec![Vec::new()]);`. Pins both facts the comment asked for: a dead handle wakes no task, and `notify_inner` still makes its one empty wake call. Negative control: mutating the expected value to one non-empty wake makes the test fail.
+
+R11 — complete the futures doc (should fix, `ipc-and-futures.md:14`). Added the stamp-and-wake invariant to `## Invariants` (deliver + complete under one `FUTURE_SECTION` acquire, own waiters before the cascade) and the paragraph sentence naming `FutureRegistry::complete` and `ForCompletingExpiredTimers`.
 
 ## Friction log
 
