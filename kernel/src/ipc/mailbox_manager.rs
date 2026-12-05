@@ -2,8 +2,6 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use alloc::boxed::Box;
 use crate::collections::arena::{ARENA_MAX_SLOTS, GenerationalArena};
-#[cfg(test)]
-use crate::future::Future;
 use crate::future::FutureOwner;
 use crate::handle::{FutureHandle, Handle};
 use crate::ipc::errors::{IpcReceiveError, IpcSendError};
@@ -13,49 +11,6 @@ use crate::irq_guard::IrqCell;
 use crate::ports::driven::{ForRegisteringFutures, ForSettlingReceives};
 use crate::task::TaskHandle;
 use system::ipc::Message;
-
-#[cfg(test)]
-struct FakeFutures;
-
-#[cfg(test)]
-impl ForRegisteringFutures for FakeFutures {
-    fn register(&self, future: Box<dyn Future + Send + Sync>, _owner: FutureOwner) -> Option<FutureHandle> {
-        let handle = FutureHandle::new(*FAKE_NEXT_INDEX.borrow_mut(), 0);
-        *FAKE_NEXT_INDEX.borrow_mut() += 1;
-        FAKE_LIVE.borrow_mut().push(handle);
-        FAKE_REGISTERED.borrow_mut().push(future);
-        Some(handle)
-    }
-}
-
-#[cfg(test)]
-impl ForSettlingReceives for FakeFutures {
-    fn deliver(&self, handle: FutureHandle, message: Message) {
-        FAKE_DELIVERED.borrow_mut().push((handle, message));
-    }
-
-    fn abandon(&self, handle: FutureHandle) {
-        FAKE_ABANDONED.borrow_mut().push(handle);
-        FAKE_LIVE.borrow_mut().retain(|live| *live != handle);
-    }
-
-    fn is_live(&self, handle: FutureHandle) -> bool {
-        FAKE_LIVE.borrow().contains(&handle)
-    }
-}
-
-#[cfg(test)]
-static FAKE_FUTURES: FakeFutures = FakeFutures;
-#[cfg(test)]
-static FAKE_NEXT_INDEX: crate::kernel_cell::KernelCell<u16> = crate::kernel_cell::KernelCell::new(1);
-#[cfg(test)]
-static FAKE_LIVE: crate::kernel_cell::KernelCell<Vec<FutureHandle>> = crate::kernel_cell::KernelCell::new(Vec::new());
-#[cfg(test)]
-static FAKE_REGISTERED: crate::kernel_cell::KernelCell<Vec<Box<dyn Future + Send + Sync>>> = crate::kernel_cell::KernelCell::new(Vec::new());
-#[cfg(test)]
-static FAKE_DELIVERED: crate::kernel_cell::KernelCell<Vec<(FutureHandle, Message)>> = crate::kernel_cell::KernelCell::new(Vec::new());
-#[cfg(test)]
-static FAKE_ABANDONED: crate::kernel_cell::KernelCell<Vec<FutureHandle>> = crate::kernel_cell::KernelCell::new(Vec::new());
 
 pub(crate) type MailboxHandle = Handle;
 
@@ -87,15 +42,6 @@ pub(crate) struct MailboxManager {
 }
 
 impl MailboxManager {
-    #[cfg(test)]
-    pub(crate) fn new() -> Self {
-        Self {
-            mailboxes: GenerationalArena::new(ARENA_MAX_SLOTS),
-            waiters: BTreeMap::new(),
-            ports: MailboxPorts::new(&FAKE_FUTURES, &FAKE_FUTURES),
-        }
-    }
-
     pub(crate) fn new_with_ports(ports: MailboxPorts) -> Self {
         Self {
             mailboxes: GenerationalArena::new(ARENA_MAX_SLOTS),
@@ -196,9 +142,48 @@ impl MailboxManager {
 mod tests {
     use super::*;
     use crate::future::Future;
+    use crate::kernel_cell::KernelCell;
     use crate::kernel_services::{FutureRegistryReceiver, FutureRegistryRegistrar};
     use crate::kernel_services::{init as init_services, services};
     use alloc::boxed::Box;
+
+    struct FakeFutures;
+
+    impl ForRegisteringFutures for FakeFutures {
+        fn register(&self, future: Box<dyn Future + Send + Sync>, _owner: FutureOwner) -> Option<FutureHandle> {
+            let handle = FutureHandle::new(*FAKE_NEXT_INDEX.borrow_mut(), 0);
+            *FAKE_NEXT_INDEX.borrow_mut() += 1;
+            FAKE_LIVE.borrow_mut().push(handle);
+            FAKE_REGISTERED.borrow_mut().push(future);
+            Some(handle)
+        }
+    }
+
+    impl ForSettlingReceives for FakeFutures {
+        fn deliver(&self, handle: FutureHandle, message: Message) {
+            FAKE_DELIVERED.borrow_mut().push((handle, message));
+        }
+
+        fn abandon(&self, handle: FutureHandle) {
+            FAKE_ABANDONED.borrow_mut().push(handle);
+            FAKE_LIVE.borrow_mut().retain(|live| *live != handle);
+        }
+
+        fn is_live(&self, handle: FutureHandle) -> bool {
+            FAKE_LIVE.borrow().contains(&handle)
+        }
+    }
+
+    static FAKE_FUTURES: FakeFutures = FakeFutures;
+    static FAKE_NEXT_INDEX: KernelCell<u16> = KernelCell::new(1);
+    static FAKE_LIVE: KernelCell<Vec<FutureHandle>> = KernelCell::new(Vec::new());
+    static FAKE_REGISTERED: KernelCell<Vec<Box<dyn Future + Send + Sync>>> = KernelCell::new(Vec::new());
+    static FAKE_DELIVERED: KernelCell<Vec<(FutureHandle, Message)>> = KernelCell::new(Vec::new());
+    static FAKE_ABANDONED: KernelCell<Vec<FutureHandle>> = KernelCell::new(Vec::new());
+
+    fn fake_manager() -> MailboxManager {
+        MailboxManager::new_with_ports(MailboxPorts::new(&FAKE_FUTURES, &FAKE_FUTURES))
+    }
 
     fn real_ports() -> MailboxPorts {
         init_services();
@@ -229,7 +214,7 @@ mod tests {
 
     #[test]
     fn test_create_remove() {
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         let handle = manager.create();
         
         // Check that we can borrow it (indirectly verifying it's valid)
@@ -259,7 +244,7 @@ mod tests {
     #[test]
     fn test_pop_front_async() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         take_registered();
         take_delivered();
         let handle = manager.create();
@@ -284,7 +269,7 @@ mod tests {
     #[test]
     fn test_push_back_delivers_to_parked_waiters_in_park_order() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         take_delivered();
         let handle = manager.create();
         let first = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
@@ -306,7 +291,7 @@ mod tests {
 
     #[test]
     fn test_push_back_rejects_at_depth_32() {
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         let handle = manager.create();
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &[0xA5; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         for _ in 0..32 {
@@ -317,7 +302,7 @@ mod tests {
 
     #[test]
     fn test_congestion_recovers_after_pop() {
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         let handle = manager.create();
         let msg = Message::new(Handle::new(1, 1).pack() as u32, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         for _ in 0..32 {
@@ -330,7 +315,7 @@ mod tests {
 
     #[test]
     fn remove_consumes_the_futures_parked_on_the_mailbox() {
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         take_abandoned();
         let handle = manager.create();
         let parked = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
@@ -345,7 +330,7 @@ mod tests {
     #[test]
     fn discard_futures_prunes_parked_lists_by_identity() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         take_delivered();
         let first = manager.create();
         let second = manager.create();
@@ -367,7 +352,7 @@ mod tests {
     #[test]
     fn notify_waiters_prunes_dead_handles_without_swallowing_the_message() {
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        let mut manager = MailboxManager::new();
+        let mut manager = fake_manager();
         take_delivered();
         take_registered();
         let handle = manager.create();

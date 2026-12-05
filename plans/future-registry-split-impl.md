@@ -137,6 +137,8 @@ R7 — `accept_message` returns `()` (should fix, `mod.rs:47`). No production ca
 
 R8 — one lookup per handle in the graph (should fix, `waitset_graph.rs:20`). `FutureSlots::kind` and `is_completed` merged into `slot(handle) -> Option<SlotState>` (`SlotState { kind, completed }`), implemented with one `arena.borrow` in the registry and one index in `FakeSlots`; the trait is four methods. `attach` now costs 3 arena lookups — `slot(child)` + `waitset_mut(set)` + `parents_mut(child)` — the same count as the pre-split registry `attach` (`borrow(child)` + `borrow_mut(set)` + `borrow_mut(child)`); mid-PR it was 4. `cascade` costs `2 + P` (`parents_mut` twice around one `waitset_mut` per parent link, P = sets the child is attached to; nesting-forbidden keeps the cascade depth one); `deliver` and `complete` cost `3 + P` (own borrow plus `cascade`).
 
+R9 — mailbox fake lives in `mod tests` (should fix, `mailbox_manager.rs:18`). `FakeFutures`, its two impls and the five `FAKE_*` statics moved from the top of the file into `mod tests` (module-scoped `#[cfg(test)]` suffices); the `#[cfg(test)] MailboxManager::new()` left the production impl and the tests build through `fake_manager()`. The optional single-`FakeState`-cell reset was not done here — out of scope with the review's own rule — and is routed to `docs/todo/mailbox-fake-state-single-cell.md`.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
