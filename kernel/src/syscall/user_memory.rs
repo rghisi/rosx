@@ -338,7 +338,6 @@ pub(crate) mod tests {
     #[test]
     fn the_recorded_bytes_are_the_written_value_real_layout() {
         let fake = FakeUserMemory::new();
-        let raw = |address: *const u8, len: usize| unsafe { core::slice::from_raw_parts(address, len).to_vec() };
 
         let message = Message::new(7, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         let message_at = fake.alloc(core::mem::size_of::<Message>());
@@ -352,12 +351,17 @@ pub(crate) mod tests {
         let rom_at = fake.alloc(core::mem::size_of::<RomRef>());
         fake.write_rom_ref(UserAddr(rom_at), rom);
 
+        assert_eq!(*fake.read_message(UserAddr(message_at)), message);
+        let read_event: WaitEvent = fake.take_boxed(UserAddr(event_at));
+        let read_rom: RomRef = fake.take_boxed(UserAddr(rom_at));
+        assert_eq!(read_event, event);
+        assert_eq!(read_rom, rom);
         assert_eq!(
             fake.writes(),
             vec![
-                (message_at, raw(&message as *const Message as *const u8, core::mem::size_of::<Message>())),
-                (event_at, raw(&event as *const WaitEvent as *const u8, core::mem::size_of::<WaitEvent>())),
-                (rom_at, raw(&rom as *const RomRef as *const u8, core::mem::size_of::<RomRef>())),
+                (message_at, fake.bytes_at(message_at, core::mem::size_of::<Message>())),
+                (event_at, fake.bytes_at(event_at, core::mem::size_of::<WaitEvent>())),
+                (rom_at, fake.bytes_at(rom_at, core::mem::size_of::<RomRef>())),
             ]
         );
     }

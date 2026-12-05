@@ -157,6 +157,10 @@ One commit per comment per the design-review checklist. Decisions taken inside f
 
 Quiet-host gate first (`pgrep -x 'qemu-system-x8'` → 0, load 0.10 on 4 cores), head `ecb2ea0`. The first full `cargo xtask verify` died at exit 101 on the documented slow-first-boot flake — `fat_partition_flow` timed out after 60 s waiting for `rose>` with an empty captured-output tail; the same binary passed that test standalone in 8.5 s. The clean re-run on the same head is the evidence: **exit 0**, 21:42:21 → 21:47:53 (5 min 32 s warm), 202 test-summary lines all ok with 0 failures, kernel lib 641 passed, integration x86_64 2,105 / x86_32 2,105 passed 0 failed, `check-isa` kernel and 43 user ELFs 486-clean, `==> boot-test: 26 checkpoints, 0 failures, 0 skipped`, `[IRQGUARD]` silent (0 occurrences), release kernels 1,383,464 B (x86_64) and 282,844 B (x86_32), matching the audit table. Log: `/tmp/opencode/review2-verify3.log`.
 
+## Third review round (comments on `4af9f12`, 2026-12-05)
+
+- Safe real-layout test (review 4807569992): the `from_raw_parts` in `the_recorded_bytes_are_the_written_value_real_layout` was an `unsafe` the test did not need — both sides of its comparison come from the same `poke`-written memory image, and with the hand-written encoders gone the layout-drift risk it guarded is gone. The `raw` closure is deleted; the test now reads each value back through the safe fake surface (`read_message`, `take_boxed`) and compares the recorded writes with `bytes_at` for the same address and length. It still fails if a `write_*` records bytes it did not put in the arena or stores a value the trait's reader cannot see. `unsafe kernel` ratchets 385 → 384 with a plain `--update-baseline`, and `docs/decisions/gate-baseline-unsafe-raised-2026-12-04-3.md` is deleted. Answer 6 in the PR description carries the corrected count.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
