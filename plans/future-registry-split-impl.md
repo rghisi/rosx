@@ -109,7 +109,7 @@ Gate: `cargo xtask check` → "check: all stages green" (`/tmp/opencode/frs/m4-c
 
 ### V — merge evidence
 
-`cargo xtask verify` run alone on a quiet host (load average 0.19, `pgrep -x qemu-system-x86` empty at launch), captured to `/tmp/opencode/frs/verify.log` with the exit code appended: `VERIFY_EXIT=0`, final line "verify: gate, build, integration on every arch, and boot-test all green". **Head: `68fd54e`** — the only commit after it in this branch touches `plans/` only, so the code verdict stands for the merged tree.
+`cargo xtask verify` run alone on a quiet host (load average 0.19, `pgrep -x qemu-system-x86` empty at launch), captured to `/tmp/opencode/frs/verify.log` with the exit code appended: `VERIFY_EXIT=0`, final line "verify: gate, build, integration on every arch, and boot-test all green". **This verdict belongs to head `68fd54e`.** The commits after it through `b24921f` — `1d36c64` (`plans/`) and `b24921f` (`AGENTS.md`, `docs/rules-ledger.md`) — touch no code, so it stood for their trees; the review round below changes code and therefore carries its own fresh verify, recorded there.
 
 Stage list, all green: check-style · check-arch · check-isa (x86_32: kernel and 43 user ELFs 486-clean) · build x86_64 · integration x86_64 · build x86_32 · integration x86_32 · boot-test.
 
