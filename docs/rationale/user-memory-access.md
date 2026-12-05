@@ -20,7 +20,7 @@ access into `kernel/src/syscall/user_memory.rs`.
   `read_message` hands out `&Message` for exactly one manager call — the same borrow
   discipline as a slice, and no copy of the envelope on the send path.
 - `take_boxed` reads the value out of usrlib's `kernel_box` cell and frees the cell with
-  `dealloc_owned`; the freed cell is the box, not the bytes it points at.
+  the `ForGroupMemory` port's `free_owned`; the freed cell is the box, not the bytes it points at.
 
 ## What breaks if changed
 Dereferencing a user address outside the adapter re-splits the trust and the syscall files

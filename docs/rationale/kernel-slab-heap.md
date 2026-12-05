@@ -34,7 +34,7 @@ narrows the window by not consulting any per-allocation table. Failures log
 `BAD-FREE slab <reason>` (first ten) and leak the slot. On the
 `outside-arenas` path a `debug_assert!` asks the supplier `owns_pointer`: a
 pointer that is a live Tier 0 alloc-list payload means the caller routed an
-owner block through `dealloc` instead of `dealloc_owned` (the handle option
+owner block through `dealloc` instead of the port's `free_owned` (the handle option
 and its gap for the group sweep:
 `docs/decisions/owner-block-routing-handle-deferred.md`). The membership
 walk matches the plain payload offset and the backref payload offset — the
@@ -47,10 +47,11 @@ header — and reads no memory outside a matched live block.
 - Routing is the pure function `small_class(&Layout)` applied by the
   `KernelSlabAllocator` policy injected into `MemoryManager`; `alloc` and
   `dealloc` of the same layout always land on the same tier. Owner-tagged
-  blocks (`Group`, `Stack`) are allocated by `alloc_with_owner` and freed by
-  `dealloc_owned`/`deallocate_by_owner` and never see Tier 1. The
+  blocks (`Group`, `Stack`) are allocated and freed through the
+  `ForGroupMemory` port (`allocate`, `free_owned`; the bulk sweep reaches Tier 0
+  `deallocate_by_owner`) and never see Tier 1. The
   `LoadElf`/`IpcConnect`/`IpcBind` handlers free their `kernel_box` argument
-  cells through `dealloc_owned` for the same reason: user space allocated
+  cells through the port's `free_owned` for the same reason: user space allocated
   them with the `Alloc` syscall, so a `Box::from_raw` drop would free a
   Tier 0 block through the Tier 1 route.
 - A slab page is on its class partial list from its first free slot
