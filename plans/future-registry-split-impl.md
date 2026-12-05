@@ -88,7 +88,15 @@ Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencod
 
 ### M3 — test-only surface
 
-(`services()` calls remaining in `future/mod.rs` tests, with reasons; baseline changes)
+Deleted from production `future/mod.rs`: `FutureRegistry::new()`, `impl Default for FutureRegistry`, `NoopWakeController`, `DEFAULT_WAKE_CONTROLLER` (M0 confirmed none had a non-test caller). Production builds the registry only through `new_with_wake_controller`. Every `#[cfg(test)]` registry construction now uses `new_with_wake_controller(&RECORDING_WAKER)`; the recorder (added M0, `KernelCell<Vec<Vec<TaskHandle>>>`) is the test waker. Tests asserting wake lists drain `take_wakes()` first so they are independent of residual empty wakes recorded by other tests. Two registry-only tests moved off `services()` to the local recorder registry (`consumed_task_completion_future_carries_the_stamped_status`, `notify_with_status_on_unknown_handle_is_inert`); vestigial `setup()` calls removed from four pure-data tests.
+
+`services()` in `future/mod.rs` tests: 63 calls in 10 tests (survey baseline: 79 in 54; M2 start: 67 in 12). Why each of the ten remains — all assert a real task-state change through the scheduler adapter (a wake that must flip `Blocked` to `Ready`, or a `task_manager` add/remove), which is the plan's rule for adapter-level tests:
+
+- `notify_moves_waiters_to_ready`, `notify_does_not_double_wake`, `notify_with_status_stamps_task_completion_future_and_wakes_waiters`, `notify_with_status_wakes_non_task_future_waiters_and_carries_no_status`, `reclaim_wakes_a_parked_cross_group_waiter_which_consumes_to_an_honest_error`, `notify_child_records_event_and_wakes_parent_waiter`, `drop_waitset_wakes_blocked_waiter_prunes_child_and_is_idempotent` — wake must flip `Blocked`→`Ready`.
+- `task_completion_state_is_decoupled_from_task_state`, `stamped_completion_survives_task_removal_and_slot_recycling` — real `task_manager` state changes around the registry.
+- `the_timer_port_completes_the_time_future_and_wakes_the_waiter` — adapter-level test of `ForCompletingExpiredTimers` through `services().timer_handler`.
+
+Gate: `cargo xtask check` → `exit=0`, "check: all stages green" (`/tmp/opencode/frs/m3-check.log`). No baseline moves reported. Kernel unit tests: 653 passed, 0 failed (`--test-threads=1`).
 
 ### M4 — documentation
 
