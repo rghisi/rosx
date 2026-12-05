@@ -145,6 +145,10 @@ R10 — the "wakes nothing" assertion can fail (should fix, `mod.rs:917`). `asse
 
 R11 — complete the futures doc (should fix, `ipc-and-futures.md:14`). Added the stamp-and-wake invariant to `## Invariants` (deliver + complete under one `FUTURE_SECTION` acquire, own waiters before the cascade) and the paragraph sentence naming `FutureRegistry::complete` and `ForCompletingExpiredTimers`.
 
+Review-round merge evidence — `cargo xtask verify` at **head `c32d1a5`** (last code commit `1bc1e10`; everything after it docs only), run alone on a quiet host (load 0.25, no `qemu-system-x86` at launch), bracketed per the stamp rule: start `2026-12-05T15:17:46+00:00`, end `2026-12-05T15:23:22+00:00` (5 m 36 s, warm target), `VERIFY_EXIT=0`, log `/tmp/opencode/frs/r-verify.log`. Stages, all green: check-style · check-arch · check-isa (43 user ELFs 486-clean) · build x86_64 · integration x86_64 · build x86_32 · integration x86_32 · boot-test. Kernel unit tests 653 passed, 0 failed; integration 2118 passed, 0 failed on each arch, including `shell_single_shots_share_one_session` (the waitset roundtrip) twice; boot-test 26 checkpoints, 0 failures, 0 skipped; `[IRQGUARD]` appears 0 times in the whole log. Release kernel sizes at `c32d1a5` (explicit `cargo xtask build` on both arches, `/tmp/opencode/frs/r-size{64,32}.log`): x86_64 1,383,616 (+152 over base `ba1f46c`; the review round is 248 bytes smaller than `68fd54e`), x86_32 283,040 (+196 over base, +16 over `68fd54e`).
+
+Commit map for the round: R1 `23fff08`, R2 `b24c235`, R3 `6273274`, R4 `52e1ede`, R5 `fa41571`, R6 `74f7579`, R7 `23e4206`, R8 `fd8a2e0`, R9 `5cf065d`, R10 `1bc1e10`, R11 `c32d1a5`.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
@@ -157,4 +161,6 @@ M2 | an edit copied TimeFuture's `fn complete` into `IpcMessageFuture` and left 
 M3 | an edit meant to delete `NoopWakeController` inserted a duplicate copy; caught by reviewing the file before building | TASK | 0
 M4 | commit 68fd54e shipped with the impl log's `### M4` section left empty; filled at V close-out | TASK | 0
 V | the background `cargo xtask verify` launch wrote no start stamp, so the run's wall time is not readable from stamps as AGENTS.md asks; the log itself was complete (exit line present) so the verdict stands | ENV-TRAP | 0
+R2 | `cargo test -- -Zunstable-options --shuffle --seed` — this toolchain's libtest rejects `--seed`; shuffled without it | ENV-TRAP | 0
+R10 | the negative-control `git checkout kernel/src/future/mod.rs` also reverted the uncommitted fix itself; reapplied from the same edit | TASK | 0
 
