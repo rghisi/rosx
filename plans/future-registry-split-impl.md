@@ -4,7 +4,10 @@ Parent document: `plans/future-registry-split.md`. Base: `main@ba1f46c`. Running
 
 ## Decisions taken
 
-(none yet; record each deviation from the plan's decisions D1-D7 here with its reason)
+- D1–D7 all held; no deviation from the plan's design decisions.
+- Constructor renames beyond the plan's minimum: `MailboxManager::new_with_notifier` → `new_with_ports` (its argument is now the `MailboxPorts` bundle, not a notifier), and the `#[cfg(test)] IpcManager::new()` went with `NoopIpcNotifier`; `ipc_manager` tests all build through `manager_with_ports()` over the real adapters. Reason: the word "notifier" names a concept this PR deletes.
+- The M0 mailbox delivery test keeps byte-identical assertions but its constructor line moved to `new_with_ports(real_ports())` — M2 deletes the API it was written against. The registry-side M0 tests pass with zero textual change.
+- Recorder-based registry tests drain the global wake log first (`take_wakes();` at the head of each asserting test), because every local-registry test now shares one recording waker and non-asserting tests leave empty wake records behind.
 
 ## Milestones
 
@@ -110,3 +113,8 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 
 M0 | session worktree sat on a stale detached HEAD; `plans/future-registry-split.md` was absent until PR #209's branch was fetched and checked out | ENV-TRAP | 0
 M0 | first `cargo xtask check` on the worktree needed a full cold build before the gate verdict | ENV-TRAP | 0
+M1 | first build of `waitset_graph.rs` failed: `WaitsetFuture::is_completed` used as a path in `map_or` without the `Future` trait in scope, and `removed.parents.take()` needed `let mut` | TASK | 1 round
+M2 | the gate rejected a new `// ===` section header in `future/mod.rs` (12 > 11 frozen comments); deleted | TASK | 1 gate run
+M2 | an edit copied TimeFuture's `fn complete` into `IpcMessageFuture` and left one `self.notifier` call site un-renamed; two build errors | TASK | 1 round
+M3 | an edit meant to delete `NoopWakeController` inserted a duplicate copy; caught by reviewing the file before building | TASK | 0
+
