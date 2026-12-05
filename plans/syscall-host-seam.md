@@ -237,7 +237,7 @@ Gate: `cargo xtask check`.
 - **Test-only surface.** A host trait with only a fake implementation is not allowed; every trait has a production host in the same commit as its handler.
 - **Behaviour drift in error mapping.** A wrong `ErrorCode` returns a different number to user space. Table tests assert each mapping. Also grep `usrlib` for every code `usrlib` decodes to confirm nothing depends on a value the table changes.
 - **User-memory validity.** Today the kernel trusts user pointers. The adapter keeps that trust and records it in the rationale page; adding validation is a behaviour change and out of scope.
-- **Binary size on x86_32.** Generic dispatch can duplicate code if a handler is instantiated twice. Each handler has one production host, so there is one instance. Compare the release kernel size before and after on both arches and record it; a rise over a few hundred bytes needs an explanation.
+- **Binary size on x86_32.** Generic dispatch can duplicate code if a handler is instantiated twice. Each handler has one production host, so there is one instance. Compare the release kernel size before and after on both arches and record it; a rise over a few hundred bytes needs an explanation. The manual comparison itself is retired after PR #208 (maintainer waiver, review reply 4807738170): see `docs/todo/replace-kernel-size-audit.md`.
 
 ## Out of scope
 
