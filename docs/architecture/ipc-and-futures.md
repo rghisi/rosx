@@ -3,13 +3,13 @@
 ## Invariants
 
 - Futures are notification-driven (time, task-completion, depth-one waitset aggregates); nothing polls on the preemption cycle.
-- A waitset completes when any attached leaf future does, woken by the child-to-waitset cascade in `future/waitset_graph.rs`, invoked from `FutureRegistry::notify`.
+- A waitset completes when any attached leaf future does, woken by the child-to-waitset cascade in `future/waitset_graph.rs`, which `FutureRegistry::notify_inner` runs after it wakes the waiters of the completed handle.
 - Every future's owner, parent links, and group membership live in the one arena entry keyed by its slot — there are no parallel tables to disagree — and `reclaim_group` reads only that group's index, not the arena.
 - The kernel never interprets message payloads; IPC messages signal and data rides the connection out-of-band through write/read/release tokens.
 
 ## Design
 
-`future/` + `ipc/` — **notification-driven** futures (time, task-completion, depth-one waitset aggregates) and a mailbox IPC manager (bind/connect/send/receive); kernel-originated event delivery (`deliver_to_service`) wakes accepts on bound services; a waitset completes when any attached leaf future does, woken by a child-to-waitset cascade that lives in `future/waitset_graph.rs` over a narrow `FutureSlots` view of the arena and returns its effects (which parents to wake) to the registry; no polling on the preemption cycle. The task-completion future carries the terminated task's exit status — see the exit-status channel.
+`future/` + `ipc/` — **notification-driven** futures (time, task-completion, depth-one waitset aggregates) and a mailbox IPC manager (bind/connect/send/receive); kernel-originated event delivery (`deliver_to_service`) wakes accepts on bound services; a waitset completes when any attached leaf future does, woken by a child-to-waitset cascade that lives in `future/waitset_graph.rs` over a narrow `FutureSlots` view of the arena and returns its effects (which parents to wake) to `FutureRegistry::notify_inner`; no polling on the preemption cycle. The task-completion future carries the terminated task's exit status — see the exit-status channel.
 
 IPC consumers name only the future ports they use: `ForRegisteringFutures` (park a future) and `ForSettlingReceives` (deliver a message, abandon a parked receive, check liveness), bundled as `MailboxPorts`. `FutureRegistry::deliver` hands the message to the future through `Future::accept_message` and wakes its waiters in one registry operation under one `FUTURE_SECTION` acquire; the adapter names no concrete future type.
 
