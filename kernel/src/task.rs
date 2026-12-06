@@ -733,16 +733,12 @@ mod tests {
         expected.extend_from_slice(&0usize.to_ne_bytes());
         expected.extend_from_slice(&blob);
 
-        let mut actual: Vec<u8> = (record_at..total_len)
+        let actual: Vec<u8> = (record_at..total_len)
             .map(|offset| peek_u8(base + offset))
             .collect();
-        let padding_start = core::mem::offset_of!(ElfProgram, argc) + core::mem::size_of::<i32>();
-        for offset in padding_start..core::mem::size_of::<ElfProgram>() {
-            actual[offset] = 0;
-        }
         assert_eq!(
             actual, expected,
-            "every byte of [record_at, total_len): record fields, table entries relative to base, and the copied strings. Only the trailing padding bytes of the record are masked: the typed record write this pin replaced left them undefined (0x0101_0001 observed on 2026-12-05, x86_64) and nothing ever reads them."
+            "every byte of [record_at, total_len): record fields, table entries relative to base, and the copied strings."
         );
     }
 

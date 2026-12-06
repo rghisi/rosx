@@ -101,6 +101,13 @@ Per-arch integration: **2132 passed, 0 failed on each arch** (101 `test result: 
 
 Release kernel size, base `0b19db8` → head `19111bc`: x86_64 1,383,616 → **1,384,544** B (+928); x86_32 283,040 → **283,084** B (+44). (The M2-head build was x86_64 1,384,416 / x86_32 283,276; M3's constructor consolidation moved both back — x86_32 now sits only 44 B above base.)
 
+## Review round 1 (2026-12-06, at head `4c86fc4`)
+
+Review against the plan found four issues plus three nits; the fixes and their evidence.
+
+**Finding 1 — the byte-pin must not mask the padding.** The mask was right at M0 (the typed writer left undefined bytes there) but the byte writer leaves the zero-fill untouched, so the mask hid contract bytes. `the_program_block_bytes_are_pinned_from_the_record_to_the_last_string` now asserts the whole region with no mask: `padding_start` and the zeroing loop deleted, `actual` immutable, `expected` keeps zero padding through its `vec![0u8; size_of::<ElfProgram>()]` seed, and the failure message dropped the masked-padding sentence. The test passes unmasked on this 64-bit host (`cargo test -p kernel the_program_block_bytes_are_pinned -- --test-threads=1`, 1 passed). Pointer-width note the plan (M0, step 2) asked for: the byte-pin ran on the 64-bit host only; on x86_32 the record has no padding, and the 32-bit layout is proved by the x86_32 QEMU suites, which boot real images with argv through `elf_task_wrapper`.
+
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
