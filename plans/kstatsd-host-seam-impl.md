@@ -24,6 +24,12 @@ Gate: `cargo xtask check > /tmp/opencode/m0-check.log 2>&1` → `exit=0`, `==> c
 
 ### M1 — `KstatsHost` and `serve_one`
 
+`kstatsd.rs` gained the `KstatsHost` trait (eleven methods, the plan's shape), the zero-sized `KernelKstatsHost` forwarding to `kernel()` and `services()`, the `Served { Replied, NoMessage, Ignored }` enum and the host-taking generic `reply_process_table`; `main` is bind + `serve_one` + `pause` on `NoMessage` and contains no `services()` or `kernel()` call. `await_request` collapses `wait::<IpcMessageFuture>` plus `result()` into `Option<Message>`; `PROCESS_TABLE_SECTION` still wraps exactly the row snapshot and the per-row `group_bytes` reads (D6 held). Fake-host tests (8): snapshot turn answers once with the encoded snapshot and the request's conn in event order; unknown op sends nothing; `accept` none yields `NoMessage` without a send; a dropped request is `Ignored`; the process-table turn reads rows once, then `group_bytes` once per row with the row's own `GroupId`, then writes the encoded blob, then sends the `encode_data_token` payload in that event order; a failed `write_table` sends nothing; a connection word carrying `ERROR_BIT` walks no section and sends nothing; an empty table is encoded (header only) and sent. The M0 adapter test passes unchanged — only the `#[cfg(test)]` shim took the host argument.
+
+The file stayed a single module: the plan's ~350-line trigger is read against the production body (≈200 lines); the tests follow the `ipc_manager.rs` (679 lines) precedent rather than splitting `kstatsd/` for a trait, a host and one fake.
+
+Gate: `cargo xtask check > /tmp/opencode/m1-check.log 2>&1` → `exit=0`, `==> check: all stages green`. Start 2026-12-06T23:42:40+00:00, end 23:42:58+00:00 (18 s — incremental on the M0-warmed target; the log shows all stages ran: check-style, check-arch, the x86_32 kernel + 43-app 486-clean audit, the x86_64 kernel + ROM pack, unit tests). Kernel unit tests 682 passed (674 + 8 fake-host tests); the four prior `kstatsd` tests and the M0 adapter test pass unchanged. No baseline moved: `check-style` reports comments, `#[allow]` and unsafe hold.
+
 ### M2 — IPC manager tests on fakes
 
 (`services()` calls remaining in `ipc/*.rs` tests, with reasons)
@@ -39,3 +45,6 @@ Gate: `cargo xtask check > /tmp/opencode/m0-check.log 2>&1` → `exit=0`, `==> c
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+
+M0 | `gh pr view 211` fails with the same Projects-classic GraphQL error AGENTS.md documents for `gh pr edit`; viewing needs the REST API too (`gh api repos/rghisi/rosx/pulls/211`) | ENV-TRAP | 0
+M1 | first `cargo test -p kernel kstatsd` emitted two `drop_ref` warnings on `drop(cell.borrow())` — `KernelCell::borrow` returns a plain `&T`, so the drops are inert and the warnings-as-errors gate would have failed the check | MISSING-FACT | 1 round (caught by reading the test-build warnings before running the gate)
