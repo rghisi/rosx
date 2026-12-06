@@ -85,7 +85,7 @@ fn plan_carve(start: usize, block_size: usize, align: usize, usable: usize) -> O
     })
 }
 
-static BAD_FREE_COUNT: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static BAD_FREE_COUNT: AtomicUsize = AtomicUsize::new(0);
 #[cfg(not(test))]
 const BAD_FREE_PRINT_LIMIT: usize = 10;
 
@@ -97,6 +97,10 @@ fn bad_free(reason: &'static str, p: usize, size: usize) {
     }
     #[cfg(test)]
     let _ = (reason, count, p, size);
+}
+
+pub(crate) fn report_null_free(size: usize) {
+    bad_free("null-pointer", 0, size);
 }
 
 impl FreeListAllocator {

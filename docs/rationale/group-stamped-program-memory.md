@@ -4,7 +4,7 @@
 ELF image plus its argv area. Its ownership rules:
 
 - **Stamped `BlockOwner::Group`.** The block is freed by the loaded-image group's last-member
-  sweep (`release_group_allocations`), the same reclaim that already frees user `Alloc` blocks.
+  sweep (the `ForGroupMemory` port's `sweep_group`), the same reclaim that already frees user `Alloc` blocks.
   This is why the type owns the image's lifetime: `Spawn` siblings execute code inside it, so only
   the death of the group's last live member may free it (see `docs/architecture/memory.md`).
 - **No `Drop` on purpose.** A `Drop` would free the block while siblings can still be executing

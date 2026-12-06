@@ -20,7 +20,12 @@ access into `kernel/src/syscall/user_memory.rs`.
   `read_message` hands out `&Message` for exactly one manager call — the same borrow
   discipline as a slice, and no copy of the envelope on the send path.
 - `take_boxed` reads the value out of usrlib's `kernel_box` cell and frees the cell with
-  `dealloc_owned`; the freed cell is the box, not the bytes it points at.
+  the `ForGroupMemory` port's `free_owned`; the freed cell is the box, not the bytes it points at.
+  A cell at address zero is reported through `report_null_free`, never read, and returns
+  `None` — one zero-cell rule and one report in the adapter; each caller answers the `None`
+  itself: `Connect` and `Bind` return `IpcServerNotFound` before touching the manager (a real
+  `bind_service("")` would register the empty name as a service), `LoadElf` proceeds with an
+  empty image and `inspect` answers `TooSmall`.
 
 ## What breaks if changed
 Dereferencing a user address outside the adapter re-splits the trust and the syscall files

@@ -5,6 +5,8 @@ pub mod slab_heap;
 pub mod kernel_allocator;
 pub mod block_supplier;
 pub mod program_memory;
+#[cfg(test)]
+pub(crate) mod test_blocks;
 
 pub const MAX_MEMORY_BLOCKS: usize = 32;
 

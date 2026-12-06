@@ -1,5 +1,8 @@
 use crate::kernel_services::services;
+use crate::memory::free_list_allocator::report_null_free;
+use crate::ports::driven::ForGroupMemory;
 use core::alloc::Layout;
+use core::ptr::NonNull;
 use system::ipc::Message;
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
@@ -26,7 +29,7 @@ pub(crate) trait UserMemory {
 
     fn write_words_mut(&self, at: UserAddr, count: usize) -> &mut [u16];
 
-    fn take_boxed<T>(&self, at: UserAddr) -> T;
+    fn take_boxed<T>(&self, at: UserAddr) -> Option<T>;
 
     fn write_wait_event(&self, at: UserAddr, event: WaitEvent);
 
@@ -123,14 +126,20 @@ impl UserMemory for KernelUserMemory {
         self.words_mut(at, count)
     }
 
-    /// Reads a `kernel_box` cell and frees it through `dealloc_owned`: the cell
+    /// Reads a `kernel_box` cell and frees it through `free_owned`: the cell
     /// is an `Alloc` block, so dropping it as a `Box` would route a small
-    /// layout to Tier 1, which never handed it out.
-    /// See docs/rationale/kernel-slab-heap.md and docs/rationale/user-memory-access.md.
-    fn take_boxed<T>(&self, at: UserAddr) -> T {
+    /// layout to Tier 1, which never handed it out. A cell at address zero is
+    /// reported through `report_null_free` and returns `None`: no read of
+    /// address zero, no free; each caller picks the answer. See
+    /// docs/rationale/kernel-slab-heap.md and docs/rationale/user-memory-access.md.
+    fn take_boxed<T>(&self, at: UserAddr) -> Option<T> {
+        let Some(block) = NonNull::new(at.0 as *mut u8) else {
+            report_null_free(core::mem::size_of::<T>());
+            return None;
+        };
         let value = self.peek::<T>(at);
-        unsafe { services().memory_manager.dealloc_owned(at.0 as *mut u8, Layout::new::<T>()) };
-        value
+        unsafe { services().memory_manager.free_owned(block, Layout::new::<T>()) };
+        Some(value)
     }
 
     fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
@@ -270,10 +279,13 @@ pub(crate) mod tests {
         /// Reads the value out of the arena without freeing it; the take count
         /// stands in for the production `dealloc_owned` of the cell.
         /// See docs/rationale/user-memory-access.md.
-        fn take_boxed<T>(&self, at: UserAddr) -> T {
+        fn take_boxed<T>(&self, at: UserAddr) -> Option<T> {
             self.take_boxed_count.set(self.take_boxed_count.get() + 1);
+            if at.0 == 0 {
+                return None;
+            }
             self.in_arena(at.0, core::mem::size_of::<T>());
-            unsafe { core::ptr::read(at.0 as *const T) }
+            Some(unsafe { core::ptr::read(at.0 as *const T) })
         }
 
         fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
@@ -330,9 +342,33 @@ pub(crate) mod tests {
         let fake = FakeUserMemory::new();
         let at = fake.alloc(core::mem::size_of::<&[u8]>());
         fake.store(at, cell);
-        let taken: &[u8] = fake.take_boxed(UserAddr(at));
+        let taken = fake.take_boxed::<&[u8]>(UserAddr(at)).unwrap();
         assert_eq!(taken, b"service");
         assert_eq!(fake.take_boxed_count(), 1);
+    }
+
+    #[test]
+    fn take_boxed_on_a_zero_cell_is_reported_and_frees_nothing() {
+        crate::kernel_services::init();
+        <crate::memory::memory_manager::MemoryManager>::ensure_test_memory();
+        let group = crate::task::GroupId::allocate();
+        let bytes_before = services().memory_manager.group_bytes(group);
+        let reports_before = crate::memory::free_list_allocator::BAD_FREE_COUNT.load(core::sync::atomic::Ordering::Relaxed);
+        let taken: Option<&str> = KernelUserMemory.take_boxed(UserAddr(0));
+        assert_eq!(
+            taken, None,
+            "a zero cell returns None for the caller to answer, without reading address zero"
+        );
+        assert_eq!(
+            services().memory_manager.group_bytes(group),
+            bytes_before,
+            "a cell at address zero frees nothing"
+        );
+        assert_eq!(
+            crate::memory::free_list_allocator::BAD_FREE_COUNT.load(core::sync::atomic::Ordering::Relaxed),
+            reports_before + 1,
+            "the zero cell reaches the BAD-FREE counter"
+        );
     }
 
     #[test]
@@ -352,8 +388,8 @@ pub(crate) mod tests {
         fake.write_rom_ref(UserAddr(rom_at), rom);
 
         assert_eq!(*fake.read_message(UserAddr(message_at)), message);
-        let read_event: WaitEvent = fake.take_boxed(UserAddr(event_at));
-        let read_rom: RomRef = fake.take_boxed(UserAddr(rom_at));
+        let read_event: WaitEvent = fake.take_boxed(UserAddr(event_at)).unwrap();
+        let read_rom: RomRef = fake.take_boxed(UserAddr(rom_at)).unwrap();
         assert_eq!(read_event, event);
         assert_eq!(read_rom, rom);
         assert_eq!(

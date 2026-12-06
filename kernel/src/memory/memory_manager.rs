@@ -1,5 +1,6 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr;
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::platform::cpu::Cpu;
@@ -7,6 +8,8 @@ use crate::kernel_cell::KernelCell;
 use crate::memory::MemoryBlocks;
 use crate::memory::free_list_allocator::{BlockOwner, FreeListAllocator};
 use crate::memory::kernel_allocator::{KernelMemoryAllocator, KernelSlabAllocator};
+use crate::ports::driven::ForGroupMemory;
+use crate::task::GroupId;
 
 #[cfg_attr(not(test), global_allocator)]
 pub(crate) static MEMORY_MANAGER: MemoryManager = MemoryManager::new(KernelSlabAllocator::new());
@@ -120,23 +123,6 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
         }
     }
 
-    pub(crate) unsafe fn alloc_with_owner(&self, layout: Layout, owner: BlockOwner) -> *mut u8 {
-        self.with_tiers(|tier0, _| unsafe { tier0.allocate(layout, owner) })
-            .unwrap_or(ptr::null_mut())
-    }
-
-    pub(crate) unsafe fn dealloc_owned(&self, ptr: *mut u8, layout: Layout) {
-        self.with_tiers(|tier0, _| unsafe { tier0.deallocate(ptr, layout.align()) });
-    }
-
-    pub(crate) fn group_bytes(&self, group_id: usize) -> usize {
-        self.with_tiers(|tier0, _| tier0.group_bytes(group_id))
-    }
-
-    pub(crate) unsafe fn release_group_allocations(&self, group_id: usize) {
-        self.with_tiers(|tier0, _| unsafe { tier0.deallocate_by_owner(group_id) });
-    }
-
     pub(crate) fn release_held(&self) -> usize {
         self.with_tiers(|tier0, _| {
             let returned = tier0.release_held();
@@ -168,6 +154,37 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
             total_size += block.size;
         }
         crate::kprintln!("[MEMORY] Total: {} MB", total_size / (1024 * 1024));
+    }
+}
+
+/// Safety: the kernel runs one CPU in lockstep and every routed path borrows
+/// the tiers under the `with_tiers` interrupt guard, the same discipline that
+/// lets `KernelCell` claim `Sync`; moving the manager between borrow sites
+/// cannot race with a borrow of it.
+/// See docs/rationale/kernel-manager-send.md.
+unsafe impl<A: KernelMemoryAllocator> Send for MemoryManager<A> {}
+
+impl<A: KernelMemoryAllocator> ForGroupMemory for MemoryManager<A> {
+    fn allocate(&self, layout: Layout, owner: BlockOwner) -> Option<NonNull<u8>> {
+        let pointer = self.with_tiers(|tier0, _| unsafe { tier0.allocate(layout, owner) });
+        NonNull::new(pointer.unwrap_or(ptr::null_mut()))
+    }
+
+    /// Safety: the block came from `allocate` with exactly this layout; the
+    /// Tier 0 ledger still rejects a pointer it does not own.
+    /// See docs/rationale/kernel-slab-heap.md.
+    unsafe fn free_owned(&self, block: NonNull<u8>, layout: Layout) {
+        self.with_tiers(|tier0, _| unsafe { tier0.deallocate(block.as_ptr(), layout.align()) });
+    }
+
+    /// Safety: the group has no live member and no borrow into its blocks
+    /// survives the sweep. See docs/rationale/group-stamped-program-memory.md.
+    unsafe fn sweep_group(&self, group: GroupId) {
+        self.with_tiers(|tier0, _| unsafe { tier0.deallocate_by_owner(group.value()) });
+    }
+
+    fn group_bytes(&self, group: GroupId) -> usize {
+        self.with_tiers(|tier0, _| tier0.group_bytes(group.value()))
     }
 }
 
@@ -318,9 +335,10 @@ mod tests {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
         let layout = Layout::from_size_align(64, 8).unwrap();
-        let ptr = unsafe { manager.alloc_with_owner(layout, BlockOwner::Group(9)) };
-        assert!(!ptr.is_null());
-        unsafe { manager.dealloc_owned(ptr, layout) };
+        let block = manager
+            .allocate(layout, BlockOwner::Group(9))
+            .expect("allocate an owner block");
+        unsafe { manager.free_owned(block, layout) };
     }
 
     #[test]
@@ -328,9 +346,11 @@ mod tests {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
         let layout = Layout::from_size_align(128, 8).unwrap();
-        let ptr = unsafe { manager.alloc_with_owner(layout, BlockOwner::Group(4)) };
+        let block = manager
+            .allocate(layout, BlockOwner::Group(4))
+            .expect("allocate an owner block");
         assert_eq!(used(&manager), 128 + ALLOC_HDR);
-        unsafe { manager.dealloc_owned(ptr, layout) };
+        unsafe { manager.free_owned(block, layout) };
         assert_eq!(used(&manager), 0);
     }
 
@@ -340,9 +360,10 @@ mod tests {
         let manager = make_manager(&mut memory);
         manager.setup(&MOCK_CPU);
         let layout = Layout::from_size_align(64, 8).unwrap();
-        let ptr = unsafe { manager.alloc_with_owner(layout, BlockOwner::Group(1)) };
-        assert!(!ptr.is_null());
-        unsafe { manager.dealloc_owned(ptr, layout) };
+        let block = manager
+            .allocate(layout, BlockOwner::Group(1))
+            .expect("allocate an owner block");
+        unsafe { manager.free_owned(block, layout) };
     }
 
     #[test]
@@ -351,26 +372,25 @@ mod tests {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
         let layout = Layout::from_size_align(64, 8).unwrap();
-        unsafe {
-            let ptr = manager.alloc_with_owner(layout, BlockOwner::Group(7));
-            assert!(!ptr.is_null());
-            manager.dealloc(ptr, layout);
-        }
+        let block = manager
+            .allocate(layout, BlockOwner::Group(7))
+            .expect("allocate an owner block");
+        unsafe { manager.dealloc(block.as_ptr(), layout) };
     }
 
     #[test]
-    fn alloc_with_owner_exhausted_returns_null() {
+    fn allocate_reports_none_when_the_region_is_exhausted() {
         let mut memory = vec![0u8; 128];
         let manager = make_manager(&mut memory);
         let layout = Layout::from_size_align(256, 8).unwrap();
-        let ptr = unsafe { manager.alloc_with_owner(layout, BlockOwner::Group(2)) };
-        assert!(ptr.is_null());
+        assert_eq!(manager.allocate(layout, BlockOwner::Group(2)), None);
         assert_eq!(used(&manager), 0);
         let fits = Layout::from_size_align(64, 8).unwrap();
-        let ptr = unsafe { manager.alloc_with_owner(fits, BlockOwner::Group(2)) };
-        assert!(!ptr.is_null());
+        let block = manager
+            .allocate(fits, BlockOwner::Group(2))
+            .expect("a block that fits is served");
         assert_eq!(used(&manager), 64 + ALLOC_HDR);
-        unsafe { manager.dealloc_owned(ptr, fits) };
+        unsafe { manager.free_owned(block, fits) };
         assert_eq!(used(&manager), 0);
     }
 
@@ -403,27 +423,29 @@ mod tests {
     }
 
     #[test]
-    fn release_group_allocations_returns_blocks_to_the_free_list() {
+    fn sweep_group_returns_blocks_to_the_free_list() {
         let mut memory = vec![0u8; 4096];
         let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
         let small = Layout::from_size_align(64, 8).unwrap();
         let large = Layout::from_size_align(4000, 8).unwrap();
-        unsafe { manager.alloc_with_owner(small, BlockOwner::Group(7)) };
+        let _ = manager.allocate(small, BlockOwner::Group(group.value()));
         assert!(unsafe { manager.alloc(large) }.is_null());
-        unsafe { manager.release_group_allocations(7) };
+        unsafe { manager.sweep_group(group) };
         assert!(!unsafe { manager.alloc(large) }.is_null());
     }
 
     #[test]
-    fn release_group_allocations_tracks_used() {
+    fn sweep_group_tracks_used() {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
         let task_layout = Layout::from_size_align(128, 8).unwrap();
         let kernel_layout = Layout::from_size_align(1024, 8).unwrap();
-        unsafe { manager.alloc_with_owner(task_layout, BlockOwner::Group(3)) };
+        let _ = manager.allocate(task_layout, BlockOwner::Group(group.value()));
         let kernel_ptr = unsafe { manager.alloc(kernel_layout) };
         assert_eq!(used(&manager), 128 + 1024 + 2 * ALLOC_HDR);
-        unsafe { manager.release_group_allocations(3) };
+        unsafe { manager.sweep_group(group) };
         assert_eq!(used(&manager), 1024 + ALLOC_HDR);
         unsafe { manager.dealloc(kernel_ptr, kernel_layout) };
         assert_eq!(used(&manager), 0);
@@ -433,13 +455,14 @@ mod tests {
     fn kernel_small_blocks_are_invisible_to_group_accounting_and_sweep() {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
         let layout = Layout::from_size_align(64, 8).unwrap();
         let kernel_ptr = unsafe { manager.alloc(layout) };
-        unsafe { manager.alloc_with_owner(layout, BlockOwner::Group(3)) };
+        let _ = manager.allocate(layout, BlockOwner::Group(group.value()));
         let with_both = used(&manager);
         assert!(with_both >= slab_heap::ARENA_PAGES * slab_heap::PAGE + 64 + ALLOC_HDR);
-        assert_eq!(manager.group_bytes(3), 64 + ALLOC_HDR);
-        unsafe { manager.release_group_allocations(3) };
+        assert_eq!(manager.group_bytes(group), 64 + ALLOC_HDR);
+        unsafe { manager.sweep_group(group) };
         let arena_only = used(&manager);
         assert!(arena_only >= slab_heap::ARENA_PAGES * slab_heap::PAGE);
         assert!(arena_only < slab_heap::ARENA_PAGES * slab_heap::PAGE + slab_heap::PAGE);
@@ -451,16 +474,17 @@ mod tests {
     fn group_release_of_slab_allocation_restores_used_exactly() {
         let mut memory = vec![0u8; 4 * 1024 * 1024];
         let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
         let kernel_layout = Layout::from_size_align(2 * 1024 * 1024, 8).unwrap();
         let kernel_ptr = unsafe { manager.alloc(kernel_layout) };
         assert_eq!(used(&manager), 2 * 1024 * 1024 + ALLOC_HDR);
         let slab_layout = Layout::from_size_align(65_536, 4_096).unwrap();
-        unsafe { manager.alloc_with_owner(slab_layout, BlockOwner::Group(8)) };
+        let _ = manager.allocate(slab_layout, BlockOwner::Group(group.value()));
         let slab_charge = 65_536 + ALLOC_HDR + BACKREF_BYTES;
         let with_slab = used(&manager);
         assert!(with_slab >= 2 * 1024 * 1024 + ALLOC_HDR + slab_charge);
         assert!(with_slab < 2 * 1024 * 1024 + ALLOC_HDR + slab_charge + BLOCK_HDR);
-        unsafe { manager.release_group_allocations(8) };
+        unsafe { manager.sweep_group(group) };
         assert_eq!(used(&manager), 2 * 1024 * 1024 + ALLOC_HDR);
         unsafe { manager.dealloc(kernel_ptr, kernel_layout) };
         assert_eq!(used(&manager), 0);
@@ -470,10 +494,11 @@ mod tests {
     fn group_release_of_unaligned_allocation_restores_used_to_zero() {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
         let odd = Layout::from_size_align(100, 8).unwrap();
-        unsafe { manager.alloc_with_owner(odd, BlockOwner::Group(6)) };
+        let _ = manager.allocate(odd, BlockOwner::Group(group.value()));
         assert_eq!(used(&manager), 104 + ALLOC_HDR);
-        unsafe { manager.release_group_allocations(6) };
+        unsafe { manager.sweep_group(group) };
         assert_eq!(used(&manager), 0);
     }
 
@@ -481,11 +506,14 @@ mod tests {
     fn release_unknown_task_allocations_changes_nothing() {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
         let layout = Layout::from_size_align(64, 8).unwrap();
-        let ptr = unsafe { manager.alloc_with_owner(layout, BlockOwner::Group(5)) };
-        unsafe { manager.release_group_allocations(99) };
+        let block = manager
+            .allocate(layout, BlockOwner::Group(group.value()))
+            .expect("allocate an owner block");
+        unsafe { manager.sweep_group(GroupId::allocate()) };
         assert_eq!(used(&manager), 64 + ALLOC_HDR);
-        unsafe { manager.dealloc_owned(ptr, layout) };
+        unsafe { manager.free_owned(block, layout) };
         assert_eq!(used(&manager), 0);
     }
 
@@ -525,6 +553,7 @@ mod tests {
     fn global_allocator_blocks_are_invisible_to_group_accounting_and_sweep() {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
         let image_like = Layout::from_size_align(196 * 1024, 1).unwrap();
         unsafe {
             let image = manager.alloc(image_like);
@@ -532,9 +561,9 @@ mod tests {
             let held = used(&manager);
             assert_eq!(held, 196 * 1024 + ALLOC_HDR);
 
-            assert_eq!(manager.group_bytes(0), 0);
-            assert_eq!(manager.group_bytes(1), 0);
-            manager.release_group_allocations(1);
+            assert_eq!(manager.group_bytes(GroupId::allocate()), 0);
+            assert_eq!(manager.group_bytes(group), 0);
+            manager.sweep_group(group);
             assert_eq!(used(&manager), held, "the group sweep must not touch a Kernel-stamped block");
 
             manager.dealloc(image, image_like);

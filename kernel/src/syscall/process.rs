@@ -100,7 +100,7 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
         }
         Request::Exit { status } => host.terminate(status),
         Request::LoadElf { elf_cell, blob_ptr, blob_len } => {
-            let elf_bytes: &[u8] = user.take_boxed(elf_cell);
+            let elf_bytes: &[u8] = user.take_boxed(elf_cell).unwrap_or(&[]);
             if blob_len > system::args::MAX_ARGUMENT_BYTES {
                 return ErrorCode::ElfArgumentLimitExceeded.to_reg();
             }
@@ -291,6 +291,20 @@ mod tests {
         );
         assert_eq!(value, ErrorCode::ElfArgumentLimitExceeded.to_reg());
         assert_eq!(fake.take_boxed_count(), 2);
+    }
+
+    #[test]
+    fn load_elf_of_a_zero_cell_hands_the_host_an_empty_image_and_fails() {
+        let blob = b"app\0";
+        let fake = FakeUserMemory::new();
+        let blob_ptr = fake.alloc(blob.len());
+        fake.put_bytes(blob_ptr, blob);
+        let host = FakeHost::new();
+        host.loads.borrow_mut().push(Err(ElfError::TooSmall));
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(0), blob_ptr: UserAddr(blob_ptr), blob_len: blob.len() });
+        assert_eq!(value, u64::MAX as usize);
+        assert_eq!(host.calls(), vec!["load_elf app elf=0 blob=4".to_string()], "the zero cell is answered with the empty image");
+        assert_eq!(fake.take_boxed_count(), 1);
     }
 
     #[test]

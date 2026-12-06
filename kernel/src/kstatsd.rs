@@ -5,7 +5,8 @@ use crate::irq_guard::IrqCell;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::memory_manager::MemoryStats;
-use crate::task::{TaskHandle, TaskState};
+use crate::ports::driven::ForGroupMemory;
+use crate::task::{GroupId, TaskHandle, TaskState};
 use alloc::vec;
 use alloc::vec::Vec;
 use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message, encode_data_token};
@@ -75,7 +76,7 @@ fn reply_process_table(conn: u32, writer: TaskHandle) {
         let rows = services().task_manager.borrow().snapshot_processes();
         let mem_bytes: Vec<usize> = rows
             .iter()
-            .map(|row| services().memory_manager.group_bytes(row.group))
+            .map(|row| services().memory_manager.group_bytes(GroupId::from_value(row.group)))
             .collect();
         (rows, mem_bytes)
     };

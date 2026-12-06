@@ -36,7 +36,7 @@ This file follows ASD-STE100 (Simplified Technical English):
 - **Use one predicate to route both directions.** The predicate that routes a create must route the matching release. Do not route a release by an address range alone. Do not route a resize in a different way.
   - Example: `small_class(&Layout)` routes `alloc`, `dealloc` and `realloc`.
 - **An owned resource must not reach the code that does not own it.** An owned resource uses the release call of its owner.
-  - Example: `Group` and `Stack` blocks use `dealloc_owned` or `deallocate_by_owner`. The plain `GlobalAlloc::dealloc` is for policy blocks only.
+  - Example: `Group` and `Stack` blocks use the `ForGroupMemory` port's `free_owned` or a bulk `sweep_group`. The plain `GlobalAlloc::dealloc` is for policy blocks only.
 - **Add a guard for a convention that types cannot enforce.** The guard has three parts: a `debug_assert!` on the failure path, a report in the release build, and a unit test that breaks the convention on purpose. If you do not add a typed handle, write a decision record with the reason.
   - Example: the group sweep frees blocks that no handle can describe. The decision record names this reason.
 - **When you add a path that creates a resource, list each path that releases it.** Then check each path in the code.

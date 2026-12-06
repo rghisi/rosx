@@ -78,9 +78,12 @@ mod tests {
     use crate::kernel::kernel;
     use crate::kernel::tests::{add_created_task, install_stub_kernel, uninstall_stub_kernel};
     use crate::kernel_services::services;
+    use crate::memory::free_list_allocator::BAD_FREE_COUNT;
     use crate::memory::memory_manager::MemoryManager;
+    use crate::ports::driven::ForGroupMemory;
     use crate::task::TaskHandle;
     use core::any::Any;
+    use core::sync::atomic::Ordering;
     use system::error::ErrorCode;
 
     struct CompletedFuture {
@@ -216,12 +219,12 @@ mod tests {
         with_stub_kernel(|| {
             let caller = kernel().execution_state.current_task();
             let group = services().task_manager.borrow().get_group(caller).unwrap();
-            let before = services().memory_manager.group_bytes(group.value());
+            let before = services().memory_manager.group_bytes(group);
             let pointer = handle_syscall(SyscallNum::Alloc as usize, 64, 8, 0);
             assert_ne!(pointer, 0);
-            assert!(services().memory_manager.group_bytes(group.value()) > before);
+            assert!(services().memory_manager.group_bytes(group) > before);
             assert_eq!(handle_syscall(SyscallNum::Dealloc as usize, pointer, 64, 8), 0);
-            assert_eq!(services().memory_manager.group_bytes(group.value()), before);
+            assert_eq!(services().memory_manager.group_bytes(group), before);
         });
     }
 
@@ -237,6 +240,27 @@ mod tests {
     fn dealloc_with_malformed_layout_returns_zero_without_freeing() {
         with_stub_kernel(|| {
             assert_eq!(handle_syscall(SyscallNum::Dealloc as usize, 0x8000, 64, 3), 0);
+        });
+    }
+
+    #[test]
+    fn dealloc_of_address_zero_is_reported_and_frees_nothing() {
+        with_stub_kernel(|| {
+            let caller = kernel().execution_state.current_task();
+            let group = services().task_manager.borrow().get_group(caller).unwrap();
+            let bytes_before = services().memory_manager.group_bytes(group);
+            let reports_before = BAD_FREE_COUNT.load(Ordering::Relaxed);
+            assert_eq!(handle_syscall(SyscallNum::Dealloc as usize, 0, 64, 8), 0);
+            assert_eq!(
+                services().memory_manager.group_bytes(group),
+                bytes_before,
+                "the null free releases no block"
+            );
+            assert_eq!(
+                BAD_FREE_COUNT.load(Ordering::Relaxed),
+                reports_before + 1,
+                "the null free reaches the BAD-FREE counter"
+            );
         });
     }
 
