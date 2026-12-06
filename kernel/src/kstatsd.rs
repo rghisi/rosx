@@ -135,10 +135,15 @@ fn snapshot(stats: MemoryStats, uptime_ms: u64) -> MemorySnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handle::IpcConnectionHandle;
+    use crate::handle::{IpcConnectionHandle, IpcDataHandle};
     use crate::kernel_services::init as init_services;
     use crate::task::TaskHandle;
-    use system::kstats::{SNAPSHOT_SCHEMA_VERSION, decode_memory_snapshot, encode_memory_request};
+    use system::ipc::decode_data_token;
+    use system::kstats::{
+        MAX_PROCESS_TABLE_BYTES, PROCESS_STATE_CREATED, SNAPSHOT_SCHEMA_VERSION,
+        decode_memory_snapshot, decode_process_entry, decode_process_table_count,
+        encode_memory_request, process_table_bytes_for,
+    };
 
     fn stats_fixture() -> MemoryStats {
         MemoryStats {
@@ -251,5 +256,91 @@ mod tests {
             .borrow_mut()
             .send_message(server, &Message::new(stale.pack() as u32, &encode_memory_request()));
         assert!(result.is_err());
+    }
+
+    fn production_reply_process_table(conn: u32, writer: TaskHandle) {
+        reply_process_table(conn, writer);
+    }
+
+    #[test]
+    fn process_table_reply_encodes_rows_and_carries_a_data_token() {
+        init_services();
+        let client = TaskHandle::new(11, 1);
+        let writer = TaskHandle::new(12, 1);
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("KSTATSD-PROCTABLE")
+            .unwrap();
+        let connection = services()
+            .ipc_manager
+            .borrow_mut()
+            .connect("KSTATSD-PROCTABLE", client)
+            .unwrap();
+        let first = services()
+            .task_manager
+            .borrow_mut()
+            .add_task(crate::task::Task::new("proc-a", 0x1000, 0))
+            .unwrap();
+        let second = services()
+            .task_manager
+            .borrow_mut()
+            .add_task(crate::task::Task::new("proc-b", 0x2000, 0))
+            .unwrap();
+        let first_group = services().task_manager.borrow().get_group(first).unwrap();
+        let second_group = services().task_manager.borrow().get_group(second).unwrap();
+
+        production_reply_process_table(connection.pack() as u32, writer);
+
+        let pending = services()
+            .ipc_manager
+            .borrow_mut()
+            .receive_message_async(connection, FutureOwner::Kernel, client)
+            .unwrap();
+        let future = services()
+            .future_registry
+            .borrow_mut()
+            .consume(pending)
+            .unwrap();
+        let received = future
+            .into_any()
+            .downcast::<IpcMessageFuture>()
+            .ok()
+            .unwrap();
+        let reply = received.result().unwrap();
+        assert_eq!(reply.conn(), connection.pack() as u32);
+
+        let token = IpcDataHandle::from_packed(decode_data_token(reply.data()) as usize).unwrap();
+        let mut blob = vec![0u8; MAX_PROCESS_TABLE_BYTES];
+        let copied = services()
+            .ipc_manager
+            .borrow_mut()
+            .read_data(client, token, &mut blob)
+            .unwrap();
+        blob.truncate(copied);
+        assert_eq!(copied, process_table_bytes_for(decode_process_table_count(&blob).unwrap()));
+
+        let count = decode_process_table_count(&blob).unwrap();
+        let row_of = |wanted: &[u8]| {
+            (0..count)
+                .map(|index| decode_process_entry(&blob, index).unwrap())
+                .find(|row| row.name == wanted)
+        };
+        let row_a = row_of(b"proc-a").expect("the first task has a row");
+        assert_eq!(row_a.pid, first_group.value() as u32);
+        assert_eq!(row_a.state, PROCESS_STATE_CREATED);
+        assert_eq!(row_a.thread_count, 1);
+        assert_eq!(
+            row_a.mem_bytes,
+            services().memory_manager.group_bytes(first_group) as u64
+        );
+        let row_b = row_of(b"proc-b").expect("the second task has a row");
+        assert_eq!(row_b.pid, second_group.value() as u32);
+        assert_eq!(row_b.state, PROCESS_STATE_CREATED);
+        assert_eq!(row_b.thread_count, 1);
+        assert_eq!(
+            row_b.mem_bytes,
+            services().memory_manager.group_bytes(second_group) as u64
+        );
     }
 }
