@@ -96,7 +96,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
 pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::Connect { name_ptr } => {
-            let service: &str = user.take_boxed(name_ptr);
+            let service: &str = user.take_boxed(name_ptr, "");
             match host.connect(service) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
@@ -107,7 +107,7 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             0
         }
         Request::Bind { name_ptr } => {
-            let service: &str = user.take_boxed(name_ptr);
+            let service: &str = user.take_boxed(name_ptr, "");
             match host.bind(service) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),

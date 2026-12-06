@@ -6,6 +6,7 @@ use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::lifecycle::KillError;
 use crate::memory::free_list_allocator::BlockOwner;
+use crate::memory::free_list_allocator::report_null_free;
 use crate::platform::portio::PortWidth;
 use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
@@ -88,10 +89,12 @@ impl MemoryHost for KernelMemoryHost {
             .map_or(0, |block| block.as_ptr() as usize)
     }
 
-    /// The pointer and layout the allocator handed out; the allocator matches the
-    /// pointer against its ledger. See docs/rationale/group-stamped-program-memory.md.
+    /// A non-null pointer and layout the allocator handed out; the allocator
+    /// matches the pointer against its ledger. A null pointer is reported here
+    /// and frees nothing. See docs/rationale/group-stamped-program-memory.md.
     fn dealloc_owned(&self, ptr: usize, layout: Layout) {
         let Some(block) = NonNull::new(ptr as *mut u8) else {
+            report_null_free(layout.size());
             return;
         };
         unsafe { services().memory_manager.free_owned(block, layout) };
