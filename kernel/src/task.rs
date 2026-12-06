@@ -368,11 +368,11 @@ struct ElfProgram {
 }
 
 pub(crate) struct ProgramPlan {
-    pub(crate) record_at: usize,
-    pub(crate) table_at: usize,
-    pub(crate) strings_at: usize,
-    pub(crate) total_len: usize,
-    pub(crate) argc: usize,
+    record_at: usize,
+    table_at: usize,
+    strings_at: usize,
+    total_len: usize,
+    argc: usize,
 }
 
 impl ProgramPlan {
