@@ -764,6 +764,14 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_image_is_rejected_before_any_allocation() {
+        let (factory, blocks) = fake_factory();
+        let result = factory.elf("app", &[], b"app\0".to_vec());
+        assert!(matches!(result, Err(ElfError::TooSmall)));
+        assert_eq!(blocks.live_blocks(), 0, "the empty image the zero cell answers with loads nothing");
+    }
+
+    #[test]
     fn the_group_holds_the_image_not_a_copy_of_the_elf_file() {
         let (factory, blocks) = fake_factory();
         let elf = elf64_file_larger_than_span_fixture(0);

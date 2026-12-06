@@ -21,6 +21,8 @@ access into `kernel/src/syscall/user_memory.rs`.
   discipline as a slice, and no copy of the envelope on the send path.
 - `take_boxed` reads the value out of usrlib's `kernel_box` cell and frees the cell with
   the `ForGroupMemory` port's `free_owned`; the freed cell is the box, not the bytes it points at.
+  A cell at address zero is reported through `report_null_free`, never read, and answered
+  with the caller's `if_zero` fallback.
 
 ## What breaks if changed
 Dereferencing a user address outside the adapter re-splits the trust and the syscall files

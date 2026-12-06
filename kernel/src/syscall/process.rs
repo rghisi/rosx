@@ -294,6 +294,20 @@ mod tests {
     }
 
     #[test]
+    fn load_elf_of_a_zero_cell_hands_the_host_an_empty_image_and_fails() {
+        let blob = b"app\0";
+        let fake = FakeUserMemory::new();
+        let blob_ptr = fake.alloc(blob.len());
+        fake.put_bytes(blob_ptr, blob);
+        let host = FakeHost::new();
+        host.loads.borrow_mut().push(Err(ElfError::TooSmall));
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(0), blob_ptr: UserAddr(blob_ptr), blob_len: blob.len() });
+        assert_eq!(value, u64::MAX as usize);
+        assert_eq!(host.calls(), vec!["load_elf app elf=0 blob=4".to_string()], "the zero cell is answered with the empty image");
+        assert_eq!(fake.take_boxed_count(), 1);
+    }
+
+    #[test]
     fn load_elf_validates_the_blob_then_hands_name_and_bytes_to_the_host() {
         let cell: &[u8] = b"ELF";
         let blob = b"rxfs --doom\0";

@@ -311,6 +311,25 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_cell_name_reaches_the_host_empty_and_answers_with_its_error() {
+        let fake = FakeUserMemory::new();
+        let host = FakeHost::new();
+        host.connections.borrow_mut().push(Err(ErrorCode::IpcServerNotFound));
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(0) });
+        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
+        assert_eq!(host.calls(), vec!["connect ".to_string()], "the zero cell is answered with the empty name");
+        assert_eq!(fake.take_boxed_count(), 1);
+
+        let fake = FakeUserMemory::new();
+        let host = FakeHost::new();
+        host.bindings.borrow_mut().push(Err(ErrorCode::IpcServerNotFound));
+        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(0) });
+        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
+        assert_eq!(host.calls(), vec!["bind ".to_string()], "the zero cell is answered with the empty name");
+        assert_eq!(fake.take_boxed_count(), 1);
+    }
+
+    #[test]
     fn send_message_borrows_the_envelope_for_the_manager_call() {
         let message = Message::new(7, &[0x5A; MESSAGE_PAYLOAD_BYTES]);
         let fake = FakeUserMemory::new();
