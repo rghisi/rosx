@@ -657,4 +657,23 @@ mod tests {
         let copied = manager.read_data(SERVER_TASK, token, &mut dst).unwrap();
         assert_eq!(&dst[..copied], b"client written");
     }
+
+    #[test]
+    fn a_zero_cell_bind_answers_before_the_real_manager_and_registers_nothing() {
+        use crate::syscall::hosts::KernelIpcHost;
+        use crate::syscall::ipc::{Request, handle};
+        use crate::syscall::user_memory::UserAddr;
+        use crate::syscall::user_memory::tests::FakeUserMemory;
+        use system::error::ErrorCode;
+
+        init_services();
+        let fake = FakeUserMemory::new();
+        let value = handle(&KernelIpcHost, &fake, Request::Bind { name_ptr: UserAddr(0) });
+        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
+        {
+            let manager = services().ipc_manager.borrow();
+            assert!(!manager.registry.contains_key(""), "a zero-cell Bind registers no service");
+        }
+        assert!(services().ipc_manager.borrow_mut().bind_service("ZERO-CELL-AFTER").is_ok(), "the real manager stays usable");
+    }
 }
