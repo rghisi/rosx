@@ -29,7 +29,7 @@ pub(crate) trait UserMemory {
 
     fn write_words_mut(&self, at: UserAddr, count: usize) -> &mut [u16];
 
-    fn take_boxed<T>(&self, at: UserAddr, if_zero: T) -> T;
+    fn take_boxed<T>(&self, at: UserAddr) -> Option<T>;
 
     fn write_wait_event(&self, at: UserAddr, event: WaitEvent);
 
@@ -129,17 +129,17 @@ impl UserMemory for KernelUserMemory {
     /// Reads a `kernel_box` cell and frees it through `free_owned`: the cell
     /// is an `Alloc` block, so dropping it as a `Box` would route a small
     /// layout to Tier 1, which never handed it out. A cell at address zero is
-    /// reported through `report_null_free` and answered with `if_zero`: no read
-    /// of address zero, no free. See docs/rationale/kernel-slab-heap.md and
-    /// docs/rationale/user-memory-access.md.
-    fn take_boxed<T>(&self, at: UserAddr, if_zero: T) -> T {
+    /// reported through `report_null_free` and returns `None`: no read of
+    /// address zero, no free; each caller picks the answer. See
+    /// docs/rationale/kernel-slab-heap.md and docs/rationale/user-memory-access.md.
+    fn take_boxed<T>(&self, at: UserAddr) -> Option<T> {
         let Some(block) = NonNull::new(at.0 as *mut u8) else {
             report_null_free(core::mem::size_of::<T>());
-            return if_zero;
+            return None;
         };
         let value = self.peek::<T>(at);
         unsafe { services().memory_manager.free_owned(block, Layout::new::<T>()) };
-        value
+        Some(value)
     }
 
     fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
@@ -279,13 +279,13 @@ pub(crate) mod tests {
         /// Reads the value out of the arena without freeing it; the take count
         /// stands in for the production `dealloc_owned` of the cell.
         /// See docs/rationale/user-memory-access.md.
-        fn take_boxed<T>(&self, at: UserAddr, if_zero: T) -> T {
+        fn take_boxed<T>(&self, at: UserAddr) -> Option<T> {
             self.take_boxed_count.set(self.take_boxed_count.get() + 1);
             if at.0 == 0 {
-                return if_zero;
+                return None;
             }
             self.in_arena(at.0, core::mem::size_of::<T>());
-            unsafe { core::ptr::read(at.0 as *const T) }
+            Some(unsafe { core::ptr::read(at.0 as *const T) })
         }
 
         fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
@@ -342,7 +342,7 @@ pub(crate) mod tests {
         let fake = FakeUserMemory::new();
         let at = fake.alloc(core::mem::size_of::<&[u8]>());
         fake.store(at, cell);
-        let taken: &[u8] = fake.take_boxed(UserAddr(at), &[]);
+        let taken = fake.take_boxed::<&[u8]>(UserAddr(at)).unwrap();
         assert_eq!(taken, b"service");
         assert_eq!(fake.take_boxed_count(), 1);
     }
@@ -354,10 +354,10 @@ pub(crate) mod tests {
         let group = crate::task::GroupId::allocate();
         let bytes_before = services().memory_manager.group_bytes(group);
         let reports_before = crate::memory::free_list_allocator::BAD_FREE_COUNT.load(core::sync::atomic::Ordering::Relaxed);
-        let taken: u64 = KernelUserMemory.take_boxed(UserAddr(0), 0x5A5A_5A5A);
+        let taken: Option<&str> = KernelUserMemory.take_boxed(UserAddr(0));
         assert_eq!(
-            taken, 0x5A5A_5A5A,
-            "a zero cell is answered with the caller's fallback, not a read of address zero"
+            taken, None,
+            "a zero cell returns None for the caller to answer, without reading address zero"
         );
         assert_eq!(
             services().memory_manager.group_bytes(group),
@@ -388,8 +388,8 @@ pub(crate) mod tests {
         fake.write_rom_ref(UserAddr(rom_at), rom);
 
         assert_eq!(*fake.read_message(UserAddr(message_at)), message);
-        let read_event: WaitEvent = fake.take_boxed(UserAddr(event_at), WaitEvent { child: 0, tag: 0 });
-        let read_rom: RomRef = fake.take_boxed(UserAddr(rom_at), RomRef { start: 0, len: 0 });
+        let read_event: WaitEvent = fake.take_boxed(UserAddr(event_at)).unwrap();
+        let read_rom: RomRef = fake.take_boxed(UserAddr(rom_at)).unwrap();
         assert_eq!(read_event, event);
         assert_eq!(read_rom, rom);
         assert_eq!(

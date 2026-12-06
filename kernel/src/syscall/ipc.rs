@@ -96,10 +96,9 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
 pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::Connect { name_ptr } => {
-            if name_ptr.0 == 0 {
+            let Some(service): Option<&str> = user.take_boxed(name_ptr) else {
                 return ErrorCode::IpcServerNotFound.to_reg();
-            }
-            let service: &str = user.take_boxed(name_ptr, "");
+            };
             match host.connect(service) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
@@ -110,10 +109,9 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             0
         }
         Request::Bind { name_ptr } => {
-            if name_ptr.0 == 0 {
+            let Some(service): Option<&str> = user.take_boxed(name_ptr) else {
                 return ErrorCode::IpcServerNotFound.to_reg();
-            }
-            let service: &str = user.take_boxed(name_ptr, "");
+            };
             match host.bind(service) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
@@ -317,20 +315,20 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_cell_is_answered_before_the_host_and_the_cell_is_read() {
+    fn a_zero_cell_is_reported_by_the_adapter_and_never_reaches_the_host() {
         let fake = FakeUserMemory::new();
         let host = FakeHost::new();
         let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
         assert!(host.calls().is_empty(), "a zero cell never reaches host.connect");
-        assert_eq!(fake.take_boxed_count(), 0, "a zero cell is not read and not freed");
+        assert_eq!(fake.take_boxed_count(), 1, "the zero cell reaches the reporting adapter");
 
         let fake = FakeUserMemory::new();
         let host = FakeHost::new();
         let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg(), "Bind must not register the empty name");
         assert!(host.calls().is_empty(), "a zero cell never reaches host.bind");
-        assert_eq!(fake.take_boxed_count(), 0, "a zero cell is not read and not freed");
+        assert_eq!(fake.take_boxed_count(), 1, "the zero cell reaches the reporting adapter");
     }
 
     #[test]

@@ -100,7 +100,7 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
         }
         Request::Exit { status } => host.terminate(status),
         Request::LoadElf { elf_cell, blob_ptr, blob_len } => {
-            let elf_bytes: &[u8] = user.take_boxed(elf_cell, &[]);
+            let elf_bytes: &[u8] = user.take_boxed(elf_cell).unwrap_or(&[]);
             if blob_len > system::args::MAX_ARGUMENT_BYTES {
                 return ErrorCode::ElfArgumentLimitExceeded.to_reg();
             }
