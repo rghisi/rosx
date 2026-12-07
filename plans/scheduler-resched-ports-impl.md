@@ -97,7 +97,9 @@ Grep of `docs/` and `AGENTS.md` for `mark_resched`, `need_resched`, `KERNEL_TIME
 
 Gate: `cargo xtask check` exit 0, 2026-12-07T22:43:00Z to 22:43:14Z (`/tmp/opencode/pr213/m5-check-gate.log`).
 
-### V — merge evidence
+### V — merge evidence (pre-rebase, head `37fb003`)
+
+> Superseded for attribution by "Rebase onto main (#212)" below: §V's size rows compare against the pre-#212 baseline and mix the two PRs; the verify/latency/stress rows remain valid evidence for head `37fb003` only.
 
 - Host quiet at launch: `pgrep -x qemu-system-x86` empty, load 0.59 on 4 cores (2026-12-07T22:43Z).
 - `cargo xtask verify` on head `37fb003f027d55427f37a65449980780e62f8960` (recorded in `/tmp/opencode/pr213/verify-head.txt`): exit 0, 2026-12-07T22:43:56Z → 22:50:03Z (367 s), log `/tmp/opencode/pr213/verify-head.log` (5871 lines, `exit=0` at line 5871), stamps `/tmp/opencode/verify.start` / `.end`. Final line: "verify: gate, build, integration on every arch, and boot-test all green". The commits after `37fb003` are plans-only (friction log, this section); they change no code, no gate input and no kernel byte.
@@ -125,3 +127,19 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 M0 | the plan claimed the arch crates do not change, but both arch timer handlers called `Kernel::mark_resched()`, which M3 deletes; resolved by D9's `kernel::request_resched()` facade (one line + import per arch) | MISSING-FACT | 1 round (found in M0, landed in M3)
 M2 | first wiring of `SchedulerPorts::test_ports` had the wrong call shape; compiler-caught, fixed inside the M2 commit, no fixup commit | TASK | 0
 M3 | `request_resched` first drafted inside `impl Kernel`, then moved to a free function so the arch callers need no `Kernel` instance (goal A: no `KERNEL_PTR` reach); the plan never said where the facade lives | PLAN-DEFECT | 0
+
+## Rebase onto main (#212) — 2026-12-07
+
+`#212` (`5c52bfa`, the port-grant table) landed on `main` while this branch was open — the merge risk the plan recorded ("land them in either order; the second rebases. Re-run the gate after the rebase"). This branch rebased onto `origin/main`; §V above is the pre-rebase evidence (head `37fb003`, old SHAs) and stays as the record of that head. This section is the post-rebase evidence (head `7e4aaad` plus this commit).
+
+- Overlap: `kernel/src/kernel.rs` and `kernel/src/lib.rs` (#212 rewrote `Kernel`'s port fields into `PortAccess { authority, bus }`, added `PortAuthority::new(kconfig.port_pool)` and `TaskLifecycle::production(port_authority)`; this branch changed the same `Kernel::new` literal's `need_resched` field and the test stubs). `lib.rs` auto-merged; `kernel.rs` conflicted once, at M3: the `PortAccess` struct and the `request_resched()` facade landed at the same spot — both kept. The `Kernel::new` literal and `install_stub_kernel` auto-merged with both structures intact (read and checked: `ports: PortAccess {...}` + `resched: services().resched` coexist).
+- New history on `origin/main` (`5c52bfa`): `1cc9819` plan, `978cc59` M0, `fb8ef12` M1, `be55f47` M2, `e25bccf` M3, `cfedccc` M4, `f66520d` M5, `004b16a` friction, `7e4aaad` pre-rebase evidence, plus this rebase evidence commit.
+- Gate re-run on the rebased head: `cargo xtask check` exit 0 (`/tmp/opencode/pr213/rebase-check.log`). Kernel unit tests: 699 passed, 0 failed (686 + #212's additions; `/tmp/opencode/pr213/rebase-kernel-tests.log`).
+- `cargo xtask verify` on head `7e4aaad1a36c194801c626cc8648a276d87dd582` (`/tmp/opencode/pr213/verify-rebase-head.txt`): exit 0, 2026-12-07T23:09:40Z → 23:15:13Z (333 s), log `/tmp/opencode/pr213/verify-rebase.log` (5875 lines, `exit=0` at line 5875), stamps `/tmp/opencode/verify.start` / `.end`. All stages green; boot-test 26/0/0; kernel units 699 on both arches (log lines 1049, 3853); zero `[IRQGUARD]` hits.
+- Named suites at the rebased head (per-binary wall), vs the base `9bd82b0` runs of §V: `ipc_wake_latency` x86_64 2.85 s (base 2.83 s, +0.7 %), x86_32 2.82 s (base 2.81 s, +0.4 %); `ctrl_c` 5.54 s (5.61 s) / 5.52 s (5.58 s); `shell_background` 5.41 s (5.39 s) / 5.87 s (5.83 s). All pass; no unexplained shift.
+- `stress_mixed_preemption -- --ignored` at the rebased head: x86_64 pass 1.89 s (23:15:44Z→23:15:46Z), x86_32 pass 1.84 s (23:15:46Z→23:15:48Z), exit 0 both, zero `[IRQGUARD]` (`/tmp/opencode/pr213/rebase-stress-*.log` with stamps).
+- Release kernel sizes, attributed against `origin/main` itself (built at `5c52bfa` in this directory, `cargo xtask build` + `build x86_32`, both exit 0; `stat` + `size` in `/tmp/opencode/pr213/main-sizes.txt`), so the delta is this plan's alone and #212's share is already in the "before":
+  - x86_64: `origin/main` file 1385616 / text 232534 / data 9712 / bss 70336 → rebased head file 1385440 (−176) / text 232190 (−344) / data 9744 (+32) / bss 70344 (+8).
+  - x86_32: `origin/main` file 287668 / text 185200 / data 4776 / bss 67960 → rebased head file 288076 (+408) / text 185108 (−92) / data 4792 (+16) / bss 67964 (+4).
+  - The text sections shrink on both arches: the plan deletes `mark_resched`'s `KERNEL_PTR` guard path and the adapter indirections, and adds less than it removes. The x86_32 file grows while its text shrinks — section alignment, not code. The branch rebuild reproduced the same sizes byte-for-byte (`/tmp/opencode/pr213/branch-rebuild-*.log`).
+  - The §V size rows (vs the pre-#212 baseline 1385600/287760) mix #212 with this plan and are superseded by these rows for attribution.
