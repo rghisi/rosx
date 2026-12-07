@@ -434,7 +434,6 @@ mod tests {
     static FAKE_ACCEPT: KernelCell<Option<FutureHandle>> = KernelCell::new(None);
     static FAKE_REQUEST: KernelCell<Option<Message>> = KernelCell::new(None);
     static FAKE_ROWS: KernelCell<Vec<ProcessSnapshot>> = KernelCell::new(Vec::new());
-    static FAKE_GROUP_BYTES: KernelCell<usize> = KernelCell::new(0);
     static FAKE_WRITE_OK: KernelCell<bool> = KernelCell::new(true);
     static FAKE_EVENTS: KernelCell<Vec<&'static str>> = KernelCell::new(Vec::new());
     static FAKE_SENDS: KernelCell<Vec<Message>> = KernelCell::new(Vec::new());
@@ -497,7 +496,7 @@ mod tests {
         fn group_bytes(&self, group: GroupId) -> usize {
             FAKE_EVENTS.borrow_mut().push("group-bytes");
             FAKE_GROUPS.borrow_mut().push(group.value());
-            *FAKE_GROUP_BYTES.borrow()
+            group.value() * 1000
         }
 
         fn write_table(
@@ -526,7 +525,6 @@ mod tests {
         *FAKE_ACCEPT.borrow_mut() = Some(FutureHandle::new(7, 0));
         *FAKE_REQUEST.borrow_mut() = request;
         *FAKE_ROWS.borrow_mut() = Vec::new();
-        *FAKE_GROUP_BYTES.borrow_mut() = 0;
         *FAKE_WRITE_OK.borrow_mut() = true;
         FAKE_EVENTS.borrow_mut().clear();
         FAKE_SENDS.borrow_mut().clear();
@@ -614,7 +612,6 @@ mod tests {
             fake_row(4, TaskState::Running, b"alpha"),
             fake_row(5, TaskState::Blocked, b"beta"),
         ];
-        *FAKE_GROUP_BYTES.borrow_mut() = 4096;
         assert_eq!(serve_one(&FakeKstatsHost, BINDING), Served::Replied);
         assert_eq!(*FAKE_GROUPS.borrow(), vec![4, 5]);
         assert_eq!(
@@ -637,14 +634,14 @@ mod tests {
                     pid: 4,
                     state: PROCESS_STATE_RUNNING,
                     thread_count: 1,
-                    mem_bytes: 4096,
+                    mem_bytes: 4000,
                     name: b"alpha",
                 },
                 ProcessRecord {
                     pid: 5,
                     state: PROCESS_STATE_BLOCKED,
                     thread_count: 1,
-                    mem_bytes: 4096,
+                    mem_bytes: 5000,
                     name: b"beta",
                 },
             ],
