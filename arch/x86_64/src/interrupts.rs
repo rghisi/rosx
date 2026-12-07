@@ -5,7 +5,7 @@ use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering::Relaxed;
 use kernel::once::Once;
 use kernel::platform::interrupt::{self, InterruptController};
-use kernel::kernel::{kernel, Kernel};
+use kernel::kernel::{kernel, request_resched};
 use usrlib::println;
 use x86_64::instructions::port::Port;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
@@ -138,7 +138,7 @@ const KEYBOARD_PORT: u16 = 0x60;
 
 fn timer_handler(_irq: u32) {
     SYSTEM_TIME_MS.fetch_add(MS_PER_TICK, Relaxed);
-    Kernel::mark_resched();
+    request_resched();
 }
 
 fn keyboard_handler(_irq: u32) {

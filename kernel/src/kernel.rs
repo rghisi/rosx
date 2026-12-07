@@ -12,6 +12,7 @@ use crate::port_authority::PortAuthority;
 use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
+use crate::ports::driven::ForRequestingResched;
 use crate::state::{ExecutionContext, ExecutionState};
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use alloc::boxed::Box;
@@ -35,6 +36,10 @@ pub fn kernel() -> &'static mut Kernel {
 pub(crate) struct PortAccess {
     pub(crate) authority: &'static PortAuthority,
     pub(crate) bus: &'static dyn PortIo,
+}
+
+pub fn request_resched() {
+    services().resched.request_resched();
 }
 
 pub struct Kernel {
@@ -90,7 +95,7 @@ impl Kernel {
                 scheduler: scheduler_task_handler,
                 current_task: None,
                 preemption_enabled: false,
-                need_resched: false,
+                resched: services().resched,
                 execution_context: ExecutionContext::Kernel,
                 cpu,
             },
@@ -99,6 +104,7 @@ impl Kernel {
 
     pub fn setup(&mut self) {
         *KERNEL_PTR.borrow_mut() = self;
+        self.execution_state.resched.reset();
         #[cfg(not(test))]
         services().memory_manager.setup(self.cpu);
         self.cpu.setup();
@@ -251,20 +257,14 @@ impl Kernel {
         self.execution_state.switch_to_scheduler();
     }
 
-    pub fn mark_resched() {
-        if !KERNEL_PTR.borrow().is_null() {
-            kernel().execution_state.need_resched = true;
-        }
-    }
-
     pub fn maybe_resched(&mut self) {
-        if !self.execution_state.need_resched {
+        if !self.execution_state.resched.peek() {
             return;
         }
         if !self.execution_state.preemption_enabled {
             return;
         }
-        self.execution_state.need_resched = false;
+        self.execution_state.resched.take();
         if services().scheduler.borrow_mut().should_preempt() {
             if let Some(task_handle) = self.execution_state.current_task {
                 services().task_manager.borrow_mut().set_yield_reason(task_handle, YieldReason::Preempted);
@@ -375,7 +375,7 @@ pub(crate) mod tests {
         services().task_manager.borrow_mut().add_task(Task::new(name, 0x1000, 0)).unwrap()
     }
 
-    pub(crate) fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
+    pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
@@ -393,11 +393,20 @@ pub(crate) mod tests {
                 scheduler,
                 current_task,
                 preemption_enabled,
-                need_resched,
+                resched: services().resched,
                 execution_context: ExecutionContext::UserTask,
                 cpu,
             },
         }));
+        kernel
+    }
+
+    pub(crate) fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
+        services().resched.reset();
+        if need_resched {
+            services().resched.request_resched();
+        }
+        let kernel = stub_kernel(scheduler, current_task, preemption_enabled);
         *KERNEL_PTR.borrow_mut() = kernel as *mut Kernel;
     }
 
@@ -433,7 +442,7 @@ pub(crate) mod tests {
         let current = add_created_task("[T] consult-current");
         install_stub_kernel(scheduler, Some(current), true, false);
         kernel().maybe_resched();
-        assert!(!kernel().execution_state.need_resched);
+        assert!(!kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), None);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
@@ -445,7 +454,7 @@ pub(crate) mod tests {
         let current = add_created_task("[T] fire-current");
         install_stub_kernel(scheduler, Some(current), true, true);
         kernel().maybe_resched();
-        assert!(!kernel().execution_state.need_resched);
+        assert!(!kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), Some(YieldReason::Preempted));
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
@@ -457,11 +466,11 @@ pub(crate) mod tests {
         let current = add_created_task("[T] defer-current");
         install_stub_kernel(scheduler, Some(current), false, true);
         kernel().maybe_resched();
-        assert!(kernel().execution_state.need_resched);
+        assert!(kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), None);
         kernel().execution_state.preemption_enabled = true;
         kernel().maybe_resched();
-        assert!(!kernel().execution_state.need_resched);
+        assert!(!kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), Some(YieldReason::Preempted));
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
@@ -474,7 +483,7 @@ pub(crate) mod tests {
         install_stub_kernel(scheduler, Some(current), true, true);
         install_never_preempting_scheduler();
         kernel().maybe_resched();
-        assert!(!kernel().execution_state.need_resched);
+        assert!(!kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), None);
         crate::scheduler::wire_scheduler_for_tests();
         *KERNEL_PTR.borrow_mut() = null_mut();
@@ -544,20 +553,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn mark_resched_sets_the_intent_flag() {
+    fn request_resched_sets_the_intent_flag() {
         crate::kernel_services::init();
         let scheduler = add_created_task("[T] mark-scheduler");
         install_stub_kernel(scheduler, None, false, false);
-        Kernel::mark_resched();
-        assert!(kernel().execution_state.need_resched);
+        request_resched();
+        assert!(kernel().execution_state.resched.peek());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     #[test]
-    fn mark_resched_is_inert_before_the_kernel_exists() {
+    fn setup_clears_an_early_resched_request() {
         crate::kernel_services::init();
+        crate::scheduler::wire_scheduler_for_tests();
+        services().resched.request_resched();
+        let scheduler = add_created_task("[T] setup-scheduler");
+        let kernel = stub_kernel(scheduler, None, false);
+        assert!(kernel.execution_state.resched.peek());
+
+        kernel.setup();
+
+        assert!(!kernel.execution_state.resched.peek());
         *KERNEL_PTR.borrow_mut() = null_mut();
-        Kernel::mark_resched();
     }
 
     #[test]
@@ -570,7 +587,7 @@ pub(crate) mod tests {
         let future_handle = services().future_registry.borrow_mut().register(future, FutureOwner::Kernel).expect("register");
         services().future_registry.borrow_mut().register_waiter(future_handle, sleeper);
         services().future_registry.borrow_mut().notify(future_handle);
-        assert!(kernel().execution_state.need_resched);
+        assert!(kernel().execution_state.resched.peek());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 

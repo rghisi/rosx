@@ -64,6 +64,17 @@ Gate: `cargo xtask check` exit 0, 2026-12-07T22:36:15Z to 22:36:32Z (`/tmp/openc
 
 ### M3 — the resched port
 
+- `ForRequestingResched` added to `ports/driven.rs` (`pub(crate)`, `Send + Sync`).
+- `ReschedFlag` added to `state.rs`: `KernelCell<bool>` (D1), `const fn new`, `peek`, `take`, `reset`, and the `ForRequestingResched` impl. Two unit tests: request/take semantics; peek does not clear, reset drops.
+- `kernel_services::init` leaks one `ReschedFlag`; `SchedulerWakerUseCase` holds it as `&'static dyn ForRequestingResched` and `wake_tasks` requests through the port; `KernelServices` grows the leaf field `resched: &'static ReschedFlag` (D2 — accepted composition-root growth, removed by the locator item).
+- `ExecutionState.need_resched: bool` becomes `resched: &'static ReschedFlag`. `maybe_resched` keeps the read order (D4): `peek()` first, preemption check second, `take()` only after both pass — a pending request survives a disabled window.
+- `Kernel::mark_resched` and the `KERNEL_PTR.is_null()` guard are deleted. Per D9 the free function `kernel::request_resched()` forwards to the flag, and the two arch timer handlers (`arch/x86_64/src/interrupts.rs`, `arch/x86_32/src/interrupts.rs`) call it instead — one line each, no `KERNEL_PTR` reach.
+- `Kernel::setup` resets the flag (D3), so a wake before the kernel exists cannot leak into the first `maybe_resched`.
+
+Tests: `the_waker_requests_a_resched_through_the_port` (recording fake), `request_resched_sets_the_intent_flag` (replaces `mark_resched_sets_the_intent_flag`), `setup_clears_an_early_resched_request` (replaces `mark_resched_is_inert_before_the_kernel_exists`; it runs the real `Kernel::setup` on a stub kernel — the stub CPU and the test-build memory manager make that viable), the two `ReschedFlag` tests. Every M0 test passes; only the assertion shape changed (`execution_state.need_resched` → `execution_state.resched.peek()`), plus `install_stub_kernel` now drives the shared flag from its `need_resched` argument.
+
+Gate: `cargo xtask check` exit 0, 2026-12-07T22:40:21Z to 22:40:38Z (`/tmp/opencode/pr213/m3-check-gate.log`; the gate builds the x86_32 kernel). x86_64 release kernel built separately: exit 0 (`/tmp/opencode/pr213/m3-x86_64-build.log`). Kernel unit tests: 683 passed, 0 failed (`/tmp/opencode/pr213/m3-kernel-tests.log`).
+
 ### M4 — the no-preempt helper
 
 (remaining `preemption_enabled = ` sites with reasons)
