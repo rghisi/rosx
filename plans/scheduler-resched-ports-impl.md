@@ -77,7 +77,17 @@ Gate: `cargo xtask check` exit 0, 2026-12-07T22:40:21Z to 22:40:38Z (`/tmp/openc
 
 ### M4 — the no-preempt helper
 
-(remaining `preemption_enabled = ` sites with reasons)
+`Kernel::without_preemption` added (D6, closure-shaped): saves `preemption_enabled`, clears it, runs the closure with `&mut Kernel`, restores, returns the value. `schedule_with_task_handle` and `kill_task` now use it; their early returns are the closure's return value, so the restore cannot be skipped.
+
+Tests: `without_preemption_runs_the_closure_disabled_and_restores_an_enabled_flag` (closure sees `false`, return value passes through, flag restored to `true`), `without_preemption_restores_a_disabled_flag`, `nested_without_preemption_restores_each_level`. The M0 kill/schedule restore tests now exercise the helper through the public methods.
+
+Remaining `preemption_enabled = ` sites in `kernel/src/kernel.rs` (production code):
+
+- `start`: one `= false` before the first switch — the main thread starts with preemption off until the first task switch turns it on (D7, the plan does not force the helper here).
+- `terminate_with_status`: `= false` then diverges into the scheduler; the next task start sets the flag (D7).
+- `without_preemption` itself: the save and the restore.
+
+Gate: `cargo xtask check` exit 0, 2026-12-07T22:41:50Z to 22:42:07Z (`/tmp/opencode/pr213/m4-check-gate.log`). Kernel unit tests: 686 passed, 0 failed (`/tmp/opencode/pr213/m4-kernel-tests.log`).
 
 ### M5 — documentation
 

@@ -159,29 +159,27 @@ impl Kernel {
         task: SharedTask,
         owner: FutureOwner,
     ) -> Result<(TaskHandle, FutureHandle), ()> {
-        let prev = self.execution_state.preemption_enabled;
-        self.execution_state.preemption_enabled = false;
-        let result = services().task_manager.borrow_mut().add_task(task);
-        let paired = match result {
-            Ok(task_handle) => {
-                let future = Box::new(TaskCompletionFuture::owned_by(task_handle));
-                let future_handle = services().future_registry.borrow_mut().register(future, owner);
-                match future_handle {
-                    Some(future_handle) => {
-                        services().task_manager.borrow_mut().set_completion_future(task_handle, future_handle);
-                        self.schedule_task(task_handle);
-                        Ok((task_handle, future_handle))
-                    }
-                    None => {
-                        services().task_manager.borrow_mut().remove_task(task_handle);
-                        Err(())
+        self.without_preemption(|kernel| {
+            let result = services().task_manager.borrow_mut().add_task(task);
+            match result {
+                Ok(task_handle) => {
+                    let future = Box::new(TaskCompletionFuture::owned_by(task_handle));
+                    let future_handle = services().future_registry.borrow_mut().register(future, owner);
+                    match future_handle {
+                        Some(future_handle) => {
+                            services().task_manager.borrow_mut().set_completion_future(task_handle, future_handle);
+                            kernel.schedule_task(task_handle);
+                            Ok((task_handle, future_handle))
+                        }
+                        None => {
+                            services().task_manager.borrow_mut().remove_task(task_handle);
+                            Err(())
+                        }
                     }
                 }
+                Err(_) => Err(()),
             }
-            Err(_) => Err(()),
-        };
-        self.execution_state.preemption_enabled = prev;
-        paired
+        })
     }
 
     pub fn load_elf_program(
@@ -292,11 +290,17 @@ impl Kernel {
     }
 
     pub(crate) fn kill_task(&mut self, completion: FutureHandle) -> Result<(), KillError> {
-        let prev = self.execution_state.preemption_enabled;
+        self.without_preemption(|kernel| {
+            kernel.lifecycle.kill(completion, kernel.execution_state.current_task)
+        })
+    }
+
+    fn without_preemption<R>(&mut self, run: impl FnOnce(&mut Kernel) -> R) -> R {
+        let previous = self.execution_state.preemption_enabled;
         self.execution_state.preemption_enabled = false;
-        let killed = self.lifecycle.kill(completion, self.execution_state.current_task);
-        self.execution_state.preemption_enabled = prev;
-        killed
+        let result = run(self);
+        self.execution_state.preemption_enabled = previous;
+        result
     }
 
     #[inline(always)]
@@ -486,6 +490,52 @@ pub(crate) mod tests {
         assert!(!kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), None);
         crate::scheduler::wire_scheduler_for_tests();
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn without_preemption_runs_the_closure_disabled_and_restores_an_enabled_flag() {
+        install_kill_stage();
+        kernel().execution_state.preemption_enabled = true;
+
+        let (inside, result) = kernel().without_preemption(|kernel| {
+            (kernel.execution_state.preemption_enabled, "done")
+        });
+
+        assert!(!inside);
+        assert_eq!(result, "done");
+        assert!(kernel().execution_state.preemption_enabled);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn without_preemption_restores_a_disabled_flag() {
+        install_kill_stage();
+        assert!(!kernel().execution_state.preemption_enabled);
+
+        kernel().without_preemption(|kernel| {
+            assert!(!kernel.execution_state.preemption_enabled);
+        });
+
+        assert!(!kernel().execution_state.preemption_enabled);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn nested_without_preemption_restores_each_level() {
+        install_kill_stage();
+        kernel().execution_state.preemption_enabled = true;
+
+        kernel().without_preemption(|outer| {
+            assert!(!outer.execution_state.preemption_enabled);
+            outer.execution_state.preemption_enabled = true;
+            outer.without_preemption(|inner| {
+                assert!(!inner.execution_state.preemption_enabled);
+            });
+            assert!(outer.execution_state.preemption_enabled);
+        });
+
+        assert!(kernel().execution_state.preemption_enabled);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
