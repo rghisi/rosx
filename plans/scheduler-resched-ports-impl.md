@@ -48,6 +48,10 @@ Gate: `cargo xtask check` — see below. Kernel unit tests: `cargo test -p kerne
 
 ### M1 — the adapters move
 
+`KernelContextSwitcher`, `KernelTimeSource`, `KernelTimerExpiry` and `KernelTaskManager` with their statics moved verbatim from `kernel.rs` to `kernel_ports.rs` (declared `pub(crate)`, bodies unchanged — D8). `Kernel::new` and `scheduler/mod.rs`'s temporary `kernel_ports()` reference the new home. `kernel.rs` keeps `kernel()`, `KERNEL_PTR`, `Kernel` and its methods. The five now-unused `ports::driven` imports and the `TaskState` import left `kernel.rs`.
+
+Gate: `cargo xtask check` exit 0, 2026-12-07T22:32:58Z to 22:33:17Z (`/tmp/opencode/pr213/m1-check-gate.log`); new file staged before the run so check-style surveys it — unsafe and comment counts unchanged.
+
 ### M2 — the factory takes ports
 
 ### M3 — the resched port

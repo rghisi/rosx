@@ -13,13 +13,7 @@ use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::state::{ExecutionContext, ExecutionState};
-use crate::task::TaskState;
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
-use crate::ports::driven::ForExpiringTimers;
-use crate::ports::driven::ForManagingTasks;
-use crate::ports::driven::ForReadingSystemTime;
-use crate::ports::driven::ForSwitchingTaskContext;
-use crate::ports::driven::SwitchOutcome;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ptr::null_mut;
@@ -33,61 +27,6 @@ use crate::memory::MemoryBlocks;
 use crate::kernel_cell::KernelCell;
 
 static KERNEL_PTR: KernelCell<*mut Kernel> = KernelCell::new(null_mut());
-
-struct KernelContextSwitcher;
-static KERNEL_CONTEXT_SWITCHER: KernelContextSwitcher = KernelContextSwitcher;
-
-impl ForSwitchingTaskContext for KernelContextSwitcher {
-    fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome {
-        let returned = kernel().execution_state.switch_to_task(handle);
-        services()
-            .task_manager
-            .borrow_mut()
-            .observe_task_stack(returned);
-        match services().task_manager.borrow().get_state(returned) {
-            TaskState::Running => {
-                let reason = services().task_manager.borrow().get_yield_reason(returned).unwrap_or(YieldReason::Voluntary);
-                SwitchOutcome::Yielded(returned, reason)
-            }
-            TaskState::Blocked => SwitchOutcome::Blocked(returned),
-            TaskState::Terminated => SwitchOutcome::Terminated(returned),
-            _ => SwitchOutcome::Unchanged(returned),
-        }
-    }
-}
-
-pub(crate) struct KernelTimeSource;
-pub(crate) static KERNEL_TIME_SOURCE: KernelTimeSource = KernelTimeSource;
-
-impl ForReadingSystemTime for KernelTimeSource {
-    fn now(&self) -> u64 {
-        kernel().get_system_time()
-    }
-}
-
-pub(crate) struct KernelTimerExpiry;
-pub(crate) static KERNEL_TIMER_EXPIRY: KernelTimerExpiry = KernelTimerExpiry;
-
-impl ForExpiringTimers for KernelTimerExpiry {
-    fn pop_expired(&self, now: u64) -> Option<alloc::vec::Vec<FutureHandle>> {
-        services().timer_manager.borrow_mut().pop_expired(now)
-    }
-}
-
-pub(crate) struct KernelTaskManager;
-pub(crate) static KERNEL_TASK_MANAGER: KernelTaskManager = KernelTaskManager;
-
-impl ForManagingTasks for KernelTaskManager {
-    fn get_state(&self, handle: TaskHandle) -> TaskState {
-        services().task_manager.borrow().get_state(handle)
-    }
-    fn set_state(&self, handle: TaskHandle, state: TaskState) {
-        services().task_manager.borrow_mut().set_state(handle, state)
-    }
-    fn remove_task(&self, handle: TaskHandle) {
-        services().task_manager.borrow_mut().remove_task(handle)
-    }
-}
 
 pub fn kernel() -> &'static mut Kernel {
     unsafe { &mut **KERNEL_PTR.borrow() }
@@ -129,7 +68,7 @@ impl Kernel {
             .unwrap()
             .prepare_entry(cpu);
 
-        let scheduler = (kconfig.scheduler_factory)(&KERNEL_CONTEXT_SWITCHER, services().timer_handler);
+        let scheduler = (kconfig.scheduler_factory)(&crate::kernel_ports::KERNEL_CONTEXT_SWITCHER, services().timer_handler);
         services().scheduler.replace(*scheduler);
 
         Kernel {

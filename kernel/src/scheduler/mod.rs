@@ -23,9 +23,9 @@ fn kernel_ports(
     SchedulerPorts::new(
         context_switcher,
         timer_handler,
-        &crate::kernel::KERNEL_TIME_SOURCE,
-        &crate::kernel::KERNEL_TIMER_EXPIRY,
-        &crate::kernel::KERNEL_TASK_MANAGER,
+        &crate::kernel_ports::KERNEL_TIME_SOURCE,
+        &crate::kernel_ports::KERNEL_TIMER_EXPIRY,
+        &crate::kernel_ports::KERNEL_TASK_MANAGER,
     )
 }
 
