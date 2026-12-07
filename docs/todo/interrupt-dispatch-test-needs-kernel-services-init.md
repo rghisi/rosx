@@ -20,3 +20,13 @@ Fix: call `crate::kernel_services::init()` at the head of the test (it is idempo
 through the `OnceLock`), or make the mock subscribe path stop reaching `services()`.
 The same file's other `dispatch_irq` tests already avoid the reachable handler, so this
 test is the one row.
+
+Related observation from the same probe (PR #211 review round 1): the review also noted
+`memory::free_list_allocator::tests::is_live_payload_finds_plain_and_backed_blocks_only_while_live`
+failing under `--shuffle --shuffle-seed 1`. That test passes alone and passes a full
+single-threaded shuffled run on `15732c4` and on the review-fix heads; it failed only in
+a run without `--test-threads=1`, where the kernel unit suite is unsound in parallel at
+all — the same multi-threaded probe instead SIGSEGVed mid-run on yet another test. The
+whole suite mutates shared statics; `--test-threads=1` is a precondition, not an
+optimization, which is why every `AGENTS.md` test command pins it. If shuffled runs are
+wanted as a habit, the suite needs parallel isolation first.
