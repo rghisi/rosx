@@ -91,6 +91,12 @@ Gate: `cargo xtask check` exit 0, 2026-12-07T22:41:50Z to 22:42:07Z (`/tmp/openc
 
 ### M5 — documentation
 
+`docs/architecture/scheduling-and-interrupts.md`: the invariant keeps its wording except the dead field name — "wakers only raise the resched request through the `ForRequestingResched` port" (the `need_resched` bool no longer exists; the checklist requires the claim to match the code). The design section gains two paragraphs: the `ReschedFlag` (created in `init`, held by `KernelServices` and the waker, reset by `setup`, peek-then-take order) with the `kernel::request_resched()` facade the arch timer handlers use, and the factory's `SchedulerPorts` argument with the `kernel_ports.rs` adapters and `without_preemption`.
+
+Grep of `docs/` and `AGENTS.md` for `mark_resched`, `need_resched`, `KERNEL_TIME_SOURCE`, `kernel_ports`: the only hits were the two lines of this doc, both updated. The one remaining `need_resched` in the tree is the `install_stub_kernel` test-helper parameter name. The seven review questions go into the PR description with the PR update.
+
+Gate: `cargo xtask check` exit 0, 2026-12-07T22:43:00Z to 22:43:14Z (`/tmp/opencode/pr213/m5-check-gate.log`).
+
 ### V — merge evidence
 
 (`cargo xtask verify` command, head SHA, exit code, log path, start/end stamps, stage list, per-arch results; `ipc_wake_latency` before and after; `rg switch_to_scheduler kernel` before and after; release kernel size before and after, both arches)
