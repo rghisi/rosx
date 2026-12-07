@@ -8,7 +8,7 @@ use crate::kconfig::KConfig;
 use crate::kernel_services::services;
 #[cfg(not(test))]
 use crate::kprintln;
-use crate::platform::portio::{PortIo, PortRange};
+use crate::port_authority::{PortAccess, PortAuthority};
 
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::state::{ExecutionContext, ExecutionState};
@@ -95,8 +95,7 @@ pub fn kernel() -> &'static mut Kernel {
 pub struct Kernel {
     cpu: &'static dyn Cpu,
     pub(crate) task_factory: TaskFactory,
-    pub(crate) port_io: &'static dyn PortIo,
-    pub(crate) port_pool: &'static [PortRange],
+    pub(crate) ports: PortAccess,
     lifecycle: TaskLifecycle,
     pub(crate) execution_state: ExecutionState,
 }
@@ -105,8 +104,8 @@ impl Kernel {
     pub fn new(kconfig: &'static KConfig) -> Self {
         let cpu = kconfig.cpu;
         let elf_arch = kconfig.elf_arch;
+        let port_authority = Box::leak(Box::new(PortAuthority::new(kconfig.port_pool)));
         let port_io = kconfig.port_io;
-        let port_pool = kconfig.port_pool;
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
         let task_factory = TaskFactory::new(services().memory_manager, elf_arch);
@@ -130,9 +129,11 @@ impl Kernel {
         Kernel {
             cpu,
             task_factory,
-            port_io,
-            port_pool,
-            lifecycle: TaskLifecycle::production(),
+            ports: PortAccess {
+                authority: port_authority,
+                bus: port_io,
+            },
+            lifecycle: TaskLifecycle::production(port_authority),
             execution_state: ExecutionState {
                 scheduler: scheduler_task_handler,
                 current_task: None,
@@ -376,8 +377,11 @@ impl Kernel {
 pub(crate) mod tests {
     use super::*;
     use crate::platform::elf::ElfArch;
+    use crate::platform::portio::{PortIo, PortRange};
     use crate::ports::driven::ForGroupMemory;
     use crate::task::Task;
+
+    const STUB_PORT_POOL: &[PortRange] = &[PortRange::new(0x620, 0x62F), PortRange::new(0x630, 0x63F)];
 
     struct StubCpu;
 
@@ -421,15 +425,18 @@ pub(crate) mod tests {
 
     pub(crate) fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
+        let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
             cpu,
             task_factory: TaskFactory::new(
                 services().memory_manager,
                 Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
             ),
-            port_io: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
-            port_pool: &[],
-            lifecycle: TaskLifecycle::production(),
+            ports: PortAccess {
+                authority: port_authority,
+                bus: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
+            },
+            lifecycle: TaskLifecycle::production(port_authority),
             execution_state: ExecutionState {
                 scheduler,
                 current_task,
@@ -668,20 +675,16 @@ pub(crate) mod tests {
     #[test]
     fn kill_surrenders_the_targets_port_grants() {
         install_kill_stage();
-        let pool: &'static [crate::platform::portio::PortRange] =
-            Box::leak(Box::new([crate::platform::portio::PortRange::new(0x620, 0x62F)]));
+        let authority = kernel().ports.authority;
         let (victim, completion) = spawn_paired("[T] kill-ports");
-        crate::platform::portio::authorize_acquire(victim, 0x620, 0x62F, pool)
+        authority
+            .acquire(victim, 0x620, 0x62F)
             .expect("victim acquires the range");
 
         assert_eq!(kernel().kill_task(completion), Ok(()));
 
         let heir = add_created_task("[T] kill-port-heir");
-        assert_eq!(
-            crate::platform::portio::authorize_acquire(heir, 0x620, 0x62F, pool),
-            Ok(())
-        );
-        crate::platform::portio::authorize_release(heir, 0x620, 0x62F).ok();
+        assert_eq!(authority.acquire(heir, 0x620, 0x62F), Ok(()));
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
@@ -1056,10 +1059,10 @@ pub(crate) mod tests {
     #[test]
     fn terminate_surrenders_the_dying_tasks_port_grants() {
         install_kill_stage();
-        let pool: &'static [crate::platform::portio::PortRange] =
-            Box::leak(Box::new([crate::platform::portio::PortRange::new(0x630, 0x63F)]));
+        let authority = kernel().ports.authority;
         let (victim, _completion) = spawn_paired("[T] exit-ports");
-        crate::platform::portio::authorize_acquire(victim, 0x630, 0x63F, pool)
+        authority
+            .acquire(victim, 0x630, 0x63F)
             .expect("victim acquires the range");
         kernel().execution_state.current_task = Some(victim);
 
@@ -1069,11 +1072,7 @@ pub(crate) mod tests {
         assert!(outcome.is_err());
 
         let heir = add_created_task("[T] exit-port-heir");
-        assert_eq!(
-            crate::platform::portio::authorize_acquire(heir, 0x630, 0x63F, pool),
-            Ok(())
-        );
-        crate::platform::portio::authorize_release(heir, 0x630, 0x63F).ok();
+        assert_eq!(authority.acquire(heir, 0x630, 0x63F), Ok(()));
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 }

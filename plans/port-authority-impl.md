@@ -36,6 +36,16 @@ Gate: `cargo xtask check` on the M0 head, captured to `pa-m0-check.log` with the
 
 ### M1 — move the grant policy and switch every user
 
+Moved into `kernel/src/port_authority.rs`: `GrantTable`, `Grant`, `GRANT_CAPACITY`, `PORT_SPACE`, `BLOCK_WORDS_MAX`, `validate_pair`/`validate_single`/`validate_block`/`validate_span` and all 22 tests (rewritten to build `PortAuthority::new(POOL)` per test; `reset_grants()` deleted). Deleted from `platform/portio.rs`: `static GRANTS`, `revoke`, the four free `authorize_*` functions and the whole test module — `portio.rs` now holds only `PortIo`, `PortWidth`, `PortRange` (D3). `PortRange::contains` became `pub(crate)` (judged by the authority's pool check). `PortAccess { authority: &'static PortAuthority, bus: &'static dyn PortIo }` lives with the authority.
+
+Switches: `Kernel::new` leaks one `PortAuthority::new(kconfig.port_pool)` and hands it to `TaskLifecycle::production(port_authority)` and to `Kernel.ports` (replacing `port_io` + `port_pool`); `KernelPortHost` reads `kernel().ports.authority`/`.bus`; `PortGrantRevoker` deleted, `production()` takes the `&'static dyn ForRevokingPortGrants`; `install_stub_kernel` builds a fresh authority over a stub pool (0x620–0x62F, 0x630–0x63F) and the two death-path tests acquire through `kernel().ports.authority` — the same value the lifecycle revokes through. `KConfig` and the arch crates untouched (D6).
+
+Plan deviation recorded: §A said the moved function bodies do not change, and §B said `acquire` no longer takes `pool`. To honour both, the pool-membership check moved out of `GrantTable::acquire` (which now takes no `pool` and stays pool-agnostic) into `PortAuthority::acquire`. The check order is byte-for-byte the observable order of the old function: malformed pair → not-in-pool → holder-idempotent → overlap-busy → insert/capacity. The tests pin the order.
+
+Evidence: `cargo test -p kernel -- --test-threads=1` (after the switch) — exit 0, `test result: ok. 683 passed; 0 failed` (`m1-test.log`, start `2026-12-07T17:55:57+00:00`, end `2026-12-07T17:56:02+00:00`). The suite count is unchanged across the move: the 22 grant tests left `portio` and entered `port_authority`.
+
+Gate: `cargo xtask check` — `exit=0`, `==> check: all stages green`, stages check-style / check-arch / check-isa (43 x86_32 user ELFs 486-clean) / tests (64 `test result` lines, all ok); log 2471 lines, read whole (`pa-m1-check.log`). Start `2026-12-07T17:56:12+00:00`, end `2026-12-07T17:56:29+00:00` — fast because the target was warm from the test run and the unchanged apps. No baseline updates: `check-style` reported no decrease, the `unsafe` count is unchanged, the new file carries no comment.
+
 ### M2 — new tests and parallel safety
 
 (`--test-threads=4` result)
@@ -52,3 +62,4 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 
 M0 | session opened detached on an older main; reading `plans/port-authority.md` failed until the PR branch was checked out and rebased | ENV-TRAP | 0
 M0 | scratch Send/Sync probe: `rustc --edition 2020` rejected (not a valid edition), retried with 2021 | ENV-TRAP | 0
+M1 | ran the edit tool and a `sed -i` on `port_authority.rs` in one parallel tool block; the two writes raced — a deleted helper reappeared and one assert line was truncated to `orCode::PortRangeNotInPool)` — caught by the compiler, fixed with sequential edits | ENV-TRAP | 1 round
