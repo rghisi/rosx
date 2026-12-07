@@ -99,7 +99,24 @@ Gate: `cargo xtask check` exit 0, 2026-12-07T22:43:00Z to 22:43:14Z (`/tmp/openc
 
 ### V — merge evidence
 
-(`cargo xtask verify` command, head SHA, exit code, log path, start/end stamps, stage list, per-arch results; `ipc_wake_latency` before and after; `rg switch_to_scheduler kernel` before and after; release kernel size before and after, both arches)
+- Host quiet at launch: `pgrep -x qemu-system-x86` empty, load 0.59 on 4 cores (2026-12-07T22:43Z).
+- `cargo xtask verify` on head `37fb003f027d55427f37a65449980780e62f8960` (recorded in `/tmp/opencode/pr213/verify-head.txt`): exit 0, 2026-12-07T22:43:56Z → 22:50:03Z (367 s), log `/tmp/opencode/pr213/verify-head.log` (5871 lines, `exit=0` at line 5871), stamps `/tmp/opencode/verify.start` / `.end`. Final line: "verify: gate, build, integration on every arch, and boot-test all green". The commits after `37fb003` are plans-only (friction log, this section); they change no code, no gate input and no kernel byte.
+- Stages, in order: check-style; check-arch; check-isa (x86_32 kernel and 43 user ELFs 486-clean); build x86_64 + unified boot disk; integration x86_64; build x86_32 + unified boot disk; integration x86_32; boot-test (26 checkpoints, 0 failures, 0 skipped).
+- Kernel unit tests inside verify: 686 passed, 0 failed on both arches (log lines 1053, 3845).
+- `[IRQGUARD]`: zero hits in the whole verify log, and zero in all eight base/head integration and stress logs below.
+- `rg 'switch_to_scheduler' kernel`: the same five functions before and after, each attribution checked against the enclosing `fn` on both sides (`/tmp/opencode/pr213/switch-sites.txt`): `wait_future`, `wait_waitset`, `task_yield`, `maybe_resched`, `terminate_with_status`, plus the `ExecutionState::switch_to_scheduler` definition itself. `maybe_resched` remains the only forced context-switch site.
+- Base `9bd82b0` measured in this same directory with the same protocol (`cargo xtask test`, both arches: x86_64 exit 0, 22:50:51Z→22:53:56Z, 185 s; x86_32 exit 0, 22:54:13Z→22:57:15Z, 182 s; kernel units 673 on both, boot-test 26/0/0 on both; logs `/tmp/opencode/pr213/base-x86_64.log`, `/tmp/opencode/pr213/base-x86_32.log`). The base release kernels came out at exactly the recorded baseline sizes (1385600 / 287760 file bytes), confirming the baseline was measured the same way. The harness builds a fresh boot master from `ROSX_KERNEL_ELF` per session (`fat_disk::create_boot_master`), so these runs booted the base kernels, not stale disk images.
+- Named suites, head verify (per-binary wall times; verify runs the suite without `--report-time`), with the base run in parentheses:
+  - `ipc_wake_latency::parked_services_run_before_the_waking_burst_completes`: x86_64 2.96 s (2.83 s), x86_32 2.84 s (2.81 s) — pass.
+  - `ctrl_c::ctrl_c_cases_share_one_session`: x86_64 5.67 s (5.61 s), x86_32 5.56 s (5.58 s) — pass.
+  - `shell_background::shell_background_cases_share_one_session`: x86_64 5.38 s (5.39 s), x86_32 5.46 s (5.83 s) — pass.
+- `ipc_wake_latency` before/after (per-binary wall, same directory): x86_64 +0.13 s (+4.6 %), x86_32 +0.03 s (+1.1 %) — inside TCG boot-to-boot noise for a number that includes a full QEMU boot; no unexplained shift. The 2026-11-22 baseline table (15.57/12.34 s) predates the integration speed-up (suite wall 907 s → 155 s) and is not comparable; the base-run numbers are the comparison.
+- `stress_mixed_preemption::busy_mem_worker_is_preempted_for_ctx_worker` (ignored by default as a stress workload; run explicitly with `-- --ignored`, `ROSX_KERNEL_ELF` per arch): base x86_64 pass 1.90 s (22:57:32Z→22:57:34Z), base x86_32 pass 1.86 s (22:57:34Z→22:57:36Z); head x86_64 pass 1.88 s (22:58:44Z→22:58:46Z), head x86_32 pass 1.83 s (22:58:46Z→22:58:48Z). Logs `/tmp/opencode/pr213/{base,head}-stress-{x86_64,x86_32}.log` with start/end stamps and exit codes.
+- `bench_baseline::bench_history_gate`: not runnable on this host as a gate — it needs a recorded baseline in `.bench-history/` (none tracked in the repo, none on this host), the no-record panic fires only after the full bench sweep, and there is no per-arch record protocol for the shared history directory. Its resched-relevant signal (preemption between bench workers) is carried by the explicit `stress_mixed_preemption` runs above.
+- Release kernel sizes at head (rebuilt via `cargo xtask build` + `cargo xtask build x86_32`, both exit 0, logs `/tmp/opencode/pr213/head-build-*.log`; `stat` + `size` in `/tmp/opencode/pr213/head-sizes.txt`):
+  - x86_64 `target/rosx/release/rosx`: file 1386032 (baseline 1385600, +432); text 232598 (232334, +264); data 9744 (9712, +32); bss 70424 (70416, +8).
+  - x86_32 `target/rosx-i486/release/rosx-x86_32`: file 287848 (baseline 287760, +88); text 185568 (185408, +160); data 4792 (4776, +16); bss 68044 (68040, +4).
+  - The rises are the port bundle, the flag and the helper; the `unsafe` ratchet and the comment freeze held at every gate (check-style green on every commit, including the hook runs).
 
 ## Friction log
 
