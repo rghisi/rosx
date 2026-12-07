@@ -439,6 +439,7 @@ mod tests {
     static FAKE_SENDS: KernelCell<Vec<Message>> = KernelCell::new(Vec::new());
     static FAKE_WRITES: KernelCell<Vec<Vec<u8>>> = KernelCell::new(Vec::new());
     static FAKE_GROUPS: KernelCell<Vec<usize>> = KernelCell::new(Vec::new());
+    static FAKE_HELD: KernelCell<Vec<bool>> = KernelCell::new(Vec::new());
 
     const BINDING: IpcBindingHandle = IpcBindingHandle::new(1, 0);
     const CONNECTION: IpcConnectionHandle = IpcConnectionHandle::new(4, 1);
@@ -480,6 +481,7 @@ mod tests {
 
         fn process_rows(&self) -> Vec<ProcessSnapshot> {
             FAKE_EVENTS.borrow_mut().push("rows");
+            FAKE_HELD.borrow_mut().push(PROCESS_TABLE_SECTION.is_held());
             FAKE_ROWS
                 .borrow()
                 .iter()
@@ -495,6 +497,7 @@ mod tests {
 
         fn group_bytes(&self, group: GroupId) -> usize {
             FAKE_EVENTS.borrow_mut().push("group-bytes");
+            FAKE_HELD.borrow_mut().push(PROCESS_TABLE_SECTION.is_held());
             FAKE_GROUPS.borrow_mut().push(group.value());
             group.value() * 1000
         }
@@ -506,6 +509,7 @@ mod tests {
             blob: &[u8],
         ) -> Result<IpcDataHandle, DataError> {
             FAKE_EVENTS.borrow_mut().push("write-table");
+            FAKE_HELD.borrow_mut().push(PROCESS_TABLE_SECTION.is_held());
             FAKE_WRITES.borrow_mut().push(blob.to_vec());
             if *FAKE_WRITE_OK.borrow() {
                 Ok(TABLE_TOKEN)
@@ -516,6 +520,7 @@ mod tests {
 
         fn send(&self, _writer: TaskHandle, message: &Message) -> Result<(), IpcSendError> {
             FAKE_EVENTS.borrow_mut().push("send");
+            FAKE_HELD.borrow_mut().push(PROCESS_TABLE_SECTION.is_held());
             FAKE_SENDS.borrow_mut().push(*message);
             Ok(())
         }
@@ -530,6 +535,7 @@ mod tests {
         FAKE_SENDS.borrow_mut().clear();
         FAKE_WRITES.borrow_mut().clear();
         FAKE_GROUPS.borrow_mut().clear();
+        FAKE_HELD.borrow_mut().clear();
     }
 
     fn fake_row(group: usize, state: TaskState, name: &[u8]) -> ProcessSnapshot {
@@ -614,6 +620,11 @@ mod tests {
         ];
         assert_eq!(serve_one(&FakeKstatsHost, BINDING), Served::Replied);
         assert_eq!(*FAKE_GROUPS.borrow(), vec![4, 5]);
+        assert_eq!(
+            *FAKE_HELD.borrow(),
+            vec![true, true, true, false, false],
+            "rows and both group_bytes read under the section; write and send after it"
+        );
         assert_eq!(
             *FAKE_EVENTS.borrow(),
             vec![

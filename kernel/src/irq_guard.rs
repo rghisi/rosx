@@ -53,6 +53,11 @@ impl IrqCell {
             print_trip(self.name);
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_held(&self) -> bool {
+        self.depth.load(Relaxed) > 0
+    }
 }
 
 #[cfg(not(test))]
