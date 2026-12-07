@@ -90,6 +90,129 @@ Port-path suites, per arch (quoted from the verify log):
 
 Boot-log comparison before/after (the plan's "if a boot log changes, stop"): `main@61ce2f9` checked out into a scratch worktree, `cargo xtask build` both arches, and head + main booted by-hand through the same scripted QEMU wiring (`boot-capture.sh`, `-debugcon stdio -display none -monitor none -serial none -parallel none`, timeout-killed at 75 s). The full boot transcripts are byte-identical per arch except the pid in QEMU's own `terminating on signal 15 from pid … (timeout)` line (that pid is the capture's own `timeout` process, not guest output): `[INIT] starting rom:atad` → `[ATAD] ATA disk driver` → `[ATAD] ata0 drive0 ready: QEMU HARDDISK sectors=131072` → `[INIT] ATA ready` and every `INIT`/`ATAD`/`BLOCKD`/`KERNEL`/`STAGE` line match exactly on x86_64 and x86_32. No `refused`, no `[IRQGUARD]` in any of the four transcripts, and `IRQGUARD` appears zero times in the verify log.
 
+## Evidence excerpts
+
+PR #212 review item 5: the cited logs live in `/tmp/opencode/` and die with the session, so for each one its start stamp, end stamp, exit line and stage list are copied here (no full logs enter the repository).
+
+`pa-m0-check` — `cargo xtask check` on the M0 head:
+
+```
+start: 2026-12-07T17:43:52+00:00
+==> check stage: check-style
+==> check-style: comments, #[allow], unsafe, 32-bit hazards and records hold
+==> check stage: check-arch
+==> check-arch: dependency arrows and 486 feature floor hold
+==> check stage: check-isa
+==> build user-space ELF apps for x86_32
+==> build x86_32 kernel
+==> check-isa x86_32: kernel and 43 user ELFs are 486-clean
+==> check stage: tests
+==> build user-space ELF apps for x86_64
+==> packed ROM image target/rosx-user/rom.img
+==> run unit tests (integration excluded)
+==> check: all stages green
+exit=0
+end: 2026-12-07T17:45:44+00:00
+```
+
+`pa-m1-check` — `cargo xtask check` on the M1 head, same stage list, same green:
+
+```
+start: 2026-12-07T17:56:12+00:00
+==> check: all stages green
+exit=0
+end: 2026-12-07T17:56:29+00:00
+```
+
+`pa-m2-check` — `cargo xtask check` on the M2 head, same stage list, same green:
+
+```
+start: 2026-12-07T18:01:35+00:00
+==> check: all stages green
+exit=0
+end: 2026-12-07T18:01:52+00:00
+```
+
+`pa-m3-check` — `cargo xtask check` on the M3 head, same stage list, same green:
+
+```
+start: 2026-12-07T18:05:14+00:00
+==> check: all stages green
+exit=0
+end: 2026-12-07T18:05:28+00:00
+```
+
+`m1-test` — `cargo test -p kernel -- --test-threads=1` after the switch:
+
+```
+start: 2026-12-07T17:55:57+00:00
+test result: ok. 683 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+exit=0
+end: 2026-12-07T17:56:02+00:00
+```
+
+`m2-t4` — `cargo test -p kernel port_authority -- --test-threads=4`:
+
+```
+start: 2026-12-07T18:01:14+00:00
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 661 filtered out; finished in 0.00s
+end: 2026-12-07T18:01:16+00:00
+```
+
+`m2-shuffle-5` / `m2-shuffle-7` — full kernel suite, `--test-threads=1 -Z unstable-options --shuffle-seed N`:
+
+```
+seed 5: start: 2026-12-07T18:01:21+00:00
+running 686 tests (shuffle seed: 5)
+test result: ok. 686 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+seed 5 exit=0
+end: 2026-12-07T18:01:22+00:00
+
+seed 7: start: 2026-12-07T18:01:22+00:00
+running 686 tests (shuffle seed: 7)
+test result: ok. 686 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+seed 7 exit=0
+end: 2026-12-07T18:01:23+00:00
+```
+
+`verify` — `cargo xtask verify` on head `753af87a512eb831385e5ed6849333679b88909c` (the gate stages ran inside and repeat the `pa-m3-check` stage list above):
+
+```
+start: 2026-12-07T18:07:06+00:00
+==> verify stage: build x86_64
+==> verify stage: integration x86_64
+==> verify stage: build x86_32
+==> verify stage: integration x86_32
+==> verify stage: boot-test
+==> boot-test: 26 checkpoints, 0 failures, 0 skipped
+==> verify: gate, build, integration on every arch, and boot-test all green
+exit=0
+end: 2026-12-07T18:13:36+00:00
+```
+
+`m2-stress64` / `m2-stress32` — `ata_stress --ignored` per arch:
+
+```
+x86_64: start: 2026-12-07T18:23:18+00:00
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s
+exit=0
+end: 2026-12-07T18:23:20+00:00
+
+x86_32: start: 2026-12-07T18:23:32+00:00
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s
+exit=0
+end: 2026-12-07T18:23:34+00:00
+```
+
+`boot-{before,after}-{x86_64,x86_32}` — headless capture runs, all intentionally timeout-killed at 75 s; the transcripts' content verdict is in the V section above:
+
+```
+after-x86_64:  start: 2026-12-07T18:14:23+00:00  end: 2026-12-07T18:15:38+00:00  exit=124 (124=timeout kill, expected)
+after-x86_32:  start: 2026-12-07T18:15:41+00:00  end: 2026-12-07T18:16:56+00:00  exit=124 (124=timeout kill, expected)
+before-x86_64: start: 2026-12-07T18:20:28+00:00  end: 2026-12-07T18:21:43+00:00  exit=124 (124=timeout kill, expected)
+before-x86_32: start: 2026-12-07T18:21:47+00:00  end: 2026-12-07T18:23:02+00:00  exit=124 (124=timeout kill, expected)
+```
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
