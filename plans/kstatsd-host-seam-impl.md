@@ -46,6 +46,10 @@ Did not land. D5 decided it in M0: one production implementation, no test needed
 
 ### M4 — documentation
 
+`docs/architecture/kstatsd-and-rom.md`: the Design section now names `serve_one`, the `KstatsHost` seam, `KernelKstatsHost` and the `Replied`/`NoMessage`/`Ignored` turn contract, in three sentences inserted before the wire description. The Invariants section is untouched word for word; `calling IpcManager directly` still matches — `KernelKstatsHost` is in-crate pass-through, not a detour. Part B did not land, so `docs/architecture/ipc-and-futures.md` (which names `deliver_to_service`) needed no change: the free function is unchanged. The design checklist's seven review questions are answered in the PR description.
+
+Gate: `cargo xtask check > /tmp/opencode/m4-check.log 2>&1` → `exit=0`, `==> check: all stages green`. Start 2026-12-07T00:07:16+00:00, end 00:07:30+00:00.
+
 ### V — merge evidence
 
 (`cargo xtask verify` command, head SHA, exit code, log path, start/end stamps, stage list, per-arch results)
