@@ -142,12 +142,14 @@ impl MailboxManager {
 mod tests {
     use super::*;
     use crate::ipc::fake_futures::{
-        FAKE_LIVE, fake_kill, fake_ports, take_abandoned, take_delivered, take_registered,
+        FAKE_LIVE, fake_kill, fake_ports, reset_fakes, take_abandoned, take_delivered,
+        take_registered,
     };
     use crate::kernel_services::{FutureRegistryReceiver, FutureRegistryRegistrar};
     use crate::kernel_services::{init as init_services, services};
 
     fn fake_manager() -> MailboxManager {
+        reset_fakes();
         MailboxManager::new_with_ports(fake_ports())
     }
 

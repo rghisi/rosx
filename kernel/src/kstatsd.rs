@@ -224,7 +224,7 @@ mod tests {
     use system::error::ERROR_BIT;
     use system::ipc::decode_data_token;
     use system::kstats::{
-        MAX_PROCESS_TABLE_BYTES, PROCESS_STATE_BLOCKED, PROCESS_STATE_CREATED,
+        MAX_PROCESS_ENTRIES, MAX_PROCESS_TABLE_BYTES, PROCESS_STATE_BLOCKED, PROCESS_STATE_CREATED,
         PROCESS_STATE_RUNNING, PROCESS_TABLE_HEADER_BYTES, SNAPSHOT_SCHEMA_VERSION,
         decode_memory_snapshot, decode_process_entry, decode_process_table_count,
         encode_memory_request, encode_process_table_request, process_table_bytes_for,
@@ -708,5 +708,31 @@ mod tests {
         assert_eq!(writes[0].len(), PROCESS_TABLE_HEADER_BYTES);
         assert_eq!(decode_process_table_count(&writes[0]), Some(0));
         assert_eq!(FAKE_SENDS.borrow().len(), 1);
+    }
+
+    #[test]
+    fn oversized_process_table_is_ignored_without_write_or_send() {
+        fake_turn(Some(Message::new(
+            CONNECTION.pack() as u32,
+            &encode_process_table_request(),
+        )));
+        *FAKE_ROWS.borrow_mut() = (0..=MAX_PROCESS_ENTRIES)
+            .map(|index| fake_row(index + 1, TaskState::Ready, b"row"))
+            .collect();
+        assert_eq!(serve_one(&FakeKstatsHost, BINDING), Served::Ignored);
+        assert!(FAKE_WRITES.borrow().is_empty());
+        assert!(FAKE_SENDS.borrow().is_empty());
+
+        fake_turn(Some(Message::new(
+            CONNECTION.pack() as u32,
+            &encode_process_table_request(),
+        )));
+        *FAKE_ROWS.borrow_mut() = (0..MAX_PROCESS_ENTRIES)
+            .map(|index| fake_row(index + 1, TaskState::Ready, b"row"))
+            .collect();
+        assert_eq!(serve_one(&FakeKstatsHost, BINDING), Served::Replied);
+        let writes = FAKE_WRITES.borrow();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].len(), process_table_bytes_for(MAX_PROCESS_ENTRIES));
     }
 }

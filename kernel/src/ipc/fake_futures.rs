@@ -52,6 +52,13 @@ pub(crate) fn fake_ports() -> MailboxPorts {
     MailboxPorts::new(&FAKE_FUTURES, &FAKE_FUTURES)
 }
 
+pub(crate) fn reset_fakes() {
+    FAKE_LIVE.borrow_mut().clear();
+    FAKE_REGISTERED.borrow_mut().clear();
+    FAKE_DELIVERED.borrow_mut().clear();
+    FAKE_ABANDONED.borrow_mut().clear();
+}
+
 pub(crate) fn take_registered() -> Vec<(FutureHandle, Box<dyn Future + Send + Sync>)> {
     core::mem::take(FAKE_REGISTERED.borrow_mut())
 }

@@ -241,7 +241,7 @@ mod tests {
     use crate::future::Future;
     use crate::ipc::fake_futures::{
         FAKE_DELIVERED, FAKE_LIVE, FAKE_REGISTERED, fake_ports, registered_future,
-        take_abandoned, take_registered,
+        reset_fakes, take_abandoned, take_registered,
     };
     use crate::kernel_services::init as init_services;
     use crate::kernel_services::services;
@@ -255,6 +255,7 @@ mod tests {
     const INTRUDER: TaskHandle = TaskHandle::new(3, 1);
 
     fn manager() -> IpcManager {
+        reset_fakes();
         IpcManager::new(fake_ports())
     }
 
