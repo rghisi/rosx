@@ -1,6 +1,6 @@
 use crate::handle::TaskHandle;
 use crate::kernel_cell::KernelCell;
-use crate::platform::portio::{PortIo, PortRange, PortWidth};
+use crate::platform::portio::{PortRange, PortWidth};
 use crate::ports::driven::ForRevokingPortGrants;
 use system::error::ErrorCode;
 
@@ -159,11 +159,6 @@ impl ForRevokingPortGrants for PortAuthority {
     fn revoke(&self, task: TaskHandle) {
         self.grants.borrow_mut().revoke(task);
     }
-}
-
-pub(crate) struct PortAccess {
-    pub(crate) authority: &'static PortAuthority,
-    pub(crate) bus: &'static dyn PortIo,
 }
 
 fn validate_pair(raw_base: usize, raw_end: usize) -> Result<(u16, u16), ErrorCode> {

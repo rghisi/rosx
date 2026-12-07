@@ -8,7 +8,8 @@ use crate::kconfig::KConfig;
 use crate::kernel_services::services;
 #[cfg(not(test))]
 use crate::kprintln;
-use crate::port_authority::{PortAccess, PortAuthority};
+use crate::port_authority::PortAuthority;
+use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::state::{ExecutionContext, ExecutionState};
@@ -90,6 +91,11 @@ impl ForManagingTasks for KernelTaskManager {
 
 pub fn kernel() -> &'static mut Kernel {
     unsafe { &mut **KERNEL_PTR.borrow() }
+}
+
+pub(crate) struct PortAccess {
+    pub(crate) authority: &'static PortAuthority,
+    pub(crate) bus: &'static dyn PortIo,
 }
 
 pub struct Kernel {
