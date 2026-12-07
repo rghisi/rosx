@@ -1,16 +1,38 @@
 # Port authority — implementation evidence log
 
-Parent document: `plans/port-authority.md`. Base: `main@bd0a67a`. Running log of every milestone gate: what was run, what it printed, what it proved. Fill in the host and toolchain line when the work starts.
+Parent document: `plans/port-authority.md`. Base: `main@61ce2f9` (branch `plan-port-authority` rebased onto main after PR #211 merged; the plan commit is a clean rebase, no content change). Running log of every milestone gate: what was run, what it printed, what it proved.
+
+Host: Linux 7.0.0-38-generic, 4 cores, idle at the start of the work (load 0.08). Toolchain: `rustc 1.101.0-nightly (0abfedbc7 2026-10-02)` per `rust-toolchain.toml`.
 
 ## Decisions taken
 
-(none yet; record each deviation from the plan's decisions D1-D6 here with its reason)
+- **D-fallback (M0) — the host stays zero-sized; `Kernel` carries `ports: PortAccess`.** The plan (§B) left the choice open and routed it to M0. Reality: `handle_syscall` (`syscall/mod.rs`) builds every host as a zero-sized value inline at dispatch (`port::handle(&KernelPortHost, &user, request)`), and the merged syscall-edge invariants (`docs/architecture/syscall-edge.md`, PR #208) say `handle_syscall` only routes and that the `hosts.rs` structs hold every call to the `kernel()` global. A host with fields would force `kernel()` into `handle_syscall`. So M1 stores `pub(crate) ports: PortAccess { authority, bus }` on `Kernel` and `KernelPortHost` reads the two references through `kernel()` once per call — the plan's own named fallback.
+- **No Send deviation needed (M0).** §A doubted whether `KernelCell<GrantTable>` as a *field* satisfies `Send + Sync` for `ForRevokingPortGrants`. It does: `UnsafeCell<T>` is `Send` (only the auto-`Sync` is blocked) and `KernelCell` carries `unsafe impl<T> Sync for KernelCell<T>` (`kernel/src/kernel_cell.rs`), so the struct is both. Settled by a scratch compile of both shapes (`KernelCell<T>` field and `&'static KernelCell<T>` field) against the same trait bounds: both pass, no error. The plan's struct shape stands; the `kernel_services.rs` leak-the-cell wrapping is not needed inside the authority.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-(`rg` results; how `handle_syscall` builds hosts; tests that pin each behaviour)
+**1. Every reader of the moving parts** (`rg 'port_io|port_pool|GRANTS|portio::' kernel arch`):
+
+- `arch/x86_32/src/main.rs` + `arch/x86_64/src/main.rs` — set `KConfig.port_io`/`port_pool` only. Unchanged by D6.
+- `arch/x86-generic/src/port.rs` — imports `PortIo`, `PortRange`, `PortWidth` (HAL types). Unchanged by D3.
+- `kernel/src/kconfig.rs` — the two fields. Unchanged by D6.
+- `kernel/src/syscall/hosts.rs` — `KernelPortHost`: the four `authorize_*` free calls, `kernel().port_pool`, and `kernel().port_io` (×4 bus methods). Switches in M1.
+- `kernel/src/syscall/port.rs` — imports `PortWidth` only. Unchanged (HAL type stays per D3).
+- `kernel/src/lifecycle/adapters.rs` — `PortGrantRevoker` → `portio::revoke`. Deleted in M1 (D5).
+- `kernel/src/kernel.rs` — `Kernel.port_io`/`port_pool` fields; test stub (`StubPortIo`, `port_pool: &[]`); the two death-path tests call `authorize_acquire`/`authorize_release` on the global. Switches in M1.
+- No other readers: `validate_single`/`validate_block`/`validate_pair`/`validate_span`/`GrantTable`/`Grant`/`covers` have no consumer outside `portio.rs` (`rg 'validate_single|validate_block|validate_pair|validate_span|GrantTable|covers\(' kernel` hits only `portio.rs` and an unrelated test name in `bootinfo.rs`).
+
+**2. How `handle_syscall` builds its hosts** — decision above (D-fallback).
+
+**3. What the 22 `portio.rs` tests pin** (plan §M0.3 list → test): acquire out of pool → `acquire_of_a_range_outside_the_pool_is_rejected` (+ `acquire_straddling_two_pool_entries_is_rejected`); overlap busy → `acquire_overlapping_another_tasks_grant_is_busy` (full span and one contained port); idempotent re-acquire → `acquire_by_the_holder_already_covering_the_range_is_idempotent`; table full → `acquire_beyond_capacity_fails`; release of an unheld range → `release_of_a_partial_or_foreign_span_is_denied` (+ positive hand-back in `release_hands_the_range_to_the_next_holder`); revoke of every entry → `revoke_removes_every_entry_of_the_task`; revoke then reacquire by another task → `revoke_frees_the_range_for_the_next_task`; single and block authorization at range edges → `single_access_straddling_grant_edge_is_denied`, `four_byte_access_fits_exactly_at_grant_end`, `block_access_requires_grant_covering_the_word`, `block_at_grant_end_reaches_beyond_the_grant`; width validation → `width_outside_one_two_four_is_invalid`, `port_plus_width_wrap_or_beyond_is_invalid`, `block_count_bounds_reject_zero_and_overflow`. Extra pins beyond the list: pool admission both ends (`acquire_admits_pool_span_and_authorizes_both_ends`), subrange admission boundary (`acquire_subrange_of_a_pool_entry_is_admitted`), malformed pair (`acquire_pair_malformed_is_invalid`), outsider denial (`ungranted_task_is_denied_every_access`), generation discipline (`recycled_slot_with_new_generation_misses_the_grant`), validation-before-grant order (`malformed_request_is_rejected_before_grant_consultation`). Nothing in the plan's list is missing; M0 adds no test.
+
+**4. The two `kernel.rs` death-path tests** (`kill_surrenders_the_targets_port_grants`, `terminate_surrenders_the_dying_tasks_port_grants`) assert both sides: the victim's acquire succeeds before death, and an heir's identical acquire succeeds after `kill_task`/`terminate_with_status` (which would report `PortRangeBusy` if the revoke never ran).
+
+**Related known hazard, in scope for M2's proof:** `docs/todo/interrupt-dispatch-test-needs-kernel-services-init.md` records that `kill_surrenders_the_targets_port_grants` fails under `--shuffle-seed 5/7` on `main` because the global `GRANTS` leaks state from portio's capacity test. This plan's per-authority state removes that hazard; M2 pins it with the shuffle seeds.
+
+Gate: `cargo xtask check` on the M0 head, captured to `pa-m0-check.log` with the exit code recorded: `exit=0`, `==> check: all stages green`; stages listed: check-style, check-arch, check-isa (43 x86_32 user ELFs 486-clean), tests (64 `test result` lines). Start `2026-12-07T17:43:52+00:00`, end `2026-12-07T17:45:44+00:00`. No code changed in M0 (evidence only), so the existing tests stand as the characterisation set.
 
 ### M1 — move the grant policy and switch every user
 
@@ -27,3 +49,6 @@ Parent document: `plans/port-authority.md`. Base: `main@bd0a67a`. Running log of
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+
+M0 | session opened detached on an older main; reading `plans/port-authority.md` failed until the PR branch was checked out and rebased | ENV-TRAP | 0
+M0 | scratch Send/Sync probe: `rustc --edition 2020` rejected (not a valid edition), retried with 2021 | ENV-TRAP | 0
