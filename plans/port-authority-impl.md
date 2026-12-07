@@ -48,6 +48,14 @@ Gate: `cargo xtask check` — `exit=0`, `==> check: all stages green`, stages ch
 
 ### M2 — new tests and parallel safety
 
+Added to `port_authority.rs` (section C): `revoke_through_the_revoking_face_frees_the_range_for_another_task` (the `&dyn ForRevokingPortGrants` face, not the inherent path); `two_authorities_with_different_pools_are_independent` (each table answers only its own holders; revoke on one leaves the other's grant live); `a_full_table_still_answers_busy_before_capacity` (the overlap check precedes the capacity check, pinning the moved check order at the table level). Table-full and not-in-pool on a fresh authority are pinned by the moved `acquire_beyond_capacity_fails` and `acquire_of_a_range_outside_the_pool_is_rejected`, which now build their own `PortAuthority::new`. 22 moved + 3 new = 25 module tests.
+
+Parallel order: `cargo test -p kernel port_authority -- --test-threads=4` — exit 0, `test result: ok. 25 passed; 0 failed` (`m2-t4.log`, `2026-12-07T18:01:14+00:00` → `18:01:16+00:00`). No reset helper exists, so order cannot leak.
+
+Shuffled order (the hazard `docs/todo/interrupt-dispatch-test-needs-kernel-services-init.md` recorded against the global `GRANTS`): `cargo test -p kernel -- --test-threads=1 -Z unstable-options --shuffle-seed 5` and `--shuffle-seed 7` — both exit 0, `running 686 tests (shuffle seed: N)`, `test result: ok. 686 passed; 0 failed` (`m2-shuffle-5.log`, `m2-shuffle-7.log`, `18:01:21` → `18:01:23`). The second victim of shared test state in that todo is gone with the global: each authority is per-test or per-stub-kernel. The todo's first victim (the `platform::interrupt` dispatch test needing `kernel_services::init()`) is unrelated to grants and stays open. The whole kernel suite stays `--test-threads=1` (other modules share statics, AGENTS.md).
+
+Gate: `cargo xtask check` — `exit=0`, `==> check: all stages green` (`pa-m2-check.log`, 2474 lines; stage list verified, 64 `test result: ok` lines, no FAILED or error lines). Start `2026-12-07T18:01:35+00:00`, end `2026-12-07T18:01:52+00:00` (warm target).
+
 (`--test-threads=4` result)
 
 ### M3 — documentation

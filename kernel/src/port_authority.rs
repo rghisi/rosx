@@ -481,6 +481,61 @@ mod tests {
     }
 
     #[test]
+    fn revoke_through_the_revoking_face_frees_the_range_for_another_task() {
+        let authority = PortAuthority::new(ATA_POOL);
+        let face: &dyn ForRevokingPortGrants = &authority;
+        let holder = task(16, 0);
+        let successor = task(17, 0);
+        acquire_both(&authority, holder);
+        face.revoke(holder);
+        assert_eq!(
+            authority.authorize_single(holder, 0x1F0, 1).unwrap_err(),
+            ErrorCode::PortAccessDenied
+        );
+        assert!(authority
+            .acquire(successor, PRIMARY_DATA_BASE as usize, PRIMARY_DATA_END as usize)
+            .is_ok());
+    }
+
+    #[test]
+    fn two_authorities_with_different_pools_are_independent() {
+        let ata = PortAuthority::new(ATA_POOL);
+        let partial = PortAuthority::new(PARTIAL_POOL);
+        let handle = task(18, 0);
+        assert!(ata
+            .acquire(handle, PRIMARY_DATA_BASE as usize, PRIMARY_DATA_END as usize)
+            .is_ok());
+        assert_eq!(
+            partial.acquire(handle, PRIMARY_DATA_BASE as usize, PRIMARY_DATA_END as usize),
+            Err(ErrorCode::PortRangeNotInPool)
+        );
+        assert!(partial.acquire(handle, PRIMARY_DATA_BASE as usize, 0x1F6).is_ok());
+        ata.revoke(handle);
+        assert_eq!(
+            ata.authorize_single(handle, 0x1F0, 1).unwrap_err(),
+            ErrorCode::PortAccessDenied
+        );
+        assert!(partial.authorize_single(handle, 0x1F0, 1).is_ok());
+    }
+
+    #[test]
+    fn a_full_table_still_answers_busy_before_capacity() {
+        let authority = PortAuthority::new(WIDE_POOL);
+        for index in 0..GRANT_CAPACITY {
+            let port = 0x300 + index;
+            assert!(authority.acquire(task(20 + index as u16, 0), port, port).is_ok());
+        }
+        assert_eq!(
+            authority.acquire(task(99, 0), 0x304, 0x304),
+            Err(ErrorCode::PortRangeBusy)
+        );
+        assert_eq!(
+            authority.acquire(task(99, 0), 0x308, 0x308),
+            Err(ErrorCode::PortGrantTableFull)
+        );
+    }
+
+    #[test]
     fn width_outside_one_two_four_is_invalid() {
         for raw_width in [0usize, WIDE_WIDTH, 8] {
             assert_eq!(
