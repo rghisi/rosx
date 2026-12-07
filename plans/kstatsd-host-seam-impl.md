@@ -52,7 +52,18 @@ Gate: `cargo xtask check > /tmp/opencode/m4-check.log 2>&1` → `exit=0`, `==> c
 
 ### V — merge evidence
 
-(`cargo xtask verify` command, head SHA, exit code, log path, start/end stamps, stage list, per-arch results)
+Quiet host confirmed before launch: `pgrep -x 'qemu-system-x86'` → 0, load 0.26 on 4 cores. Head under verify: `25bff5bf37b6483f7c1ee3f0c7bddd8727b7c256`.
+
+Command: `date -Is > /tmp/opencode/verify.start; cargo xtask verify > /tmp/opencode/verify.log 2>&1; echo "exit=$?" >> /tmp/opencode/verify.log; date -Is > /tmp/opencode/verify.end` → `exit=0`. Start 2026-12-07T00:10:56+00:00, end 00:17:24+00:00 (6 min 28 s). Verdict from the file, not the tail: 5884 lines, all stages listed in order (gate incl. the 486-clean audit, x86_64 build + boot disk, integration x86_64, x86_32 build + boot disk, integration x86_32, boot-test) closing with `==> verify: gate, build, integration on every arch, and boot-test all green` and `boot-test: 26 checkpoints, 0 failures, 0 skipped`.
+
+Suites that exercise this code, per arch:
+- `kstats_mem` — `test result: ok. 2 passed` (x86_64 6.07 s, x86_32 6.23 s): `repeated_mem_runs_report_stable_used_bytes`, `load_run_kill_cycles_do_not_erode_used_memory`.
+- `ps_listing` — `test result: ok. 1 passed` (x86_64 2.54 s, x86_32 2.58 s): `ps_listing_cases_share_one_session` — the process-table reply path end to end.
+- `rom_release` — `test result: ok. 1 passed` (1.66 s / 1.63 s): parses `mem` output, so the snapshot reply stays pinned.
+- `ipc_wake_latency` — `test result: ok. 1 passed` (2.85 s / 2.78 s): the IRQ/PS/2 delivery path with the untouched free function.
+- `[IRQGUARD]`: `grep -c 'IRQGUARD' verify.log` → 0. Silent.
+
+The only commit after the verified head is this evidence-log append (plan docs only; no source, no gate surface).
 
 ## Friction log
 
@@ -60,3 +71,4 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 
 M0 | `gh pr view 211` fails with the same Projects-classic GraphQL error AGENTS.md documents for `gh pr edit`; viewing needs the REST API too (`gh api repos/rghisi/rosx/pulls/211`) | ENV-TRAP | 0
 M1 | first `cargo test -p kernel kstatsd` emitted two `drop_ref` warnings on `drop(cell.borrow())` — `KernelCell::borrow` returns a plain `&T`, so the drops are inert and the warnings-as-errors gate would have failed the check | MISSING-FACT | 1 round (caught by reading the test-build warnings before running the gate)
+M2 | first `cargo test -p kernel ipc::` failed: the module-level `use crate::future::Future` in `mailbox_manager` tests went unused once the local fake moved out | TASK | 1 round
