@@ -141,48 +141,16 @@ impl MailboxManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::future::Future;
-    use crate::kernel_cell::KernelCell;
+    use crate::ipc::fake_futures::{
+        FAKE_LIVE, fake_kill, fake_ports, reset_fakes, take_abandoned, take_delivered,
+        take_registered,
+    };
     use crate::kernel_services::{FutureRegistryReceiver, FutureRegistryRegistrar};
     use crate::kernel_services::{init as init_services, services};
-    use alloc::boxed::Box;
-
-    struct FakeFutures;
-
-    impl ForRegisteringFutures for FakeFutures {
-        fn register(&self, future: Box<dyn Future + Send + Sync>, _owner: FutureOwner) -> Option<FutureHandle> {
-            let handle = FutureHandle::new(*FAKE_NEXT_INDEX.borrow_mut(), 0);
-            *FAKE_NEXT_INDEX.borrow_mut() += 1;
-            FAKE_LIVE.borrow_mut().push(handle);
-            FAKE_REGISTERED.borrow_mut().push(future);
-            Some(handle)
-        }
-    }
-
-    impl ForSettlingReceives for FakeFutures {
-        fn deliver(&self, handle: FutureHandle, message: Message) {
-            FAKE_DELIVERED.borrow_mut().push((handle, message));
-        }
-
-        fn abandon(&self, handle: FutureHandle) {
-            FAKE_ABANDONED.borrow_mut().push(handle);
-            FAKE_LIVE.borrow_mut().retain(|live| *live != handle);
-        }
-
-        fn is_live(&self, handle: FutureHandle) -> bool {
-            FAKE_LIVE.borrow().contains(&handle)
-        }
-    }
-
-    static FAKE_FUTURES: FakeFutures = FakeFutures;
-    static FAKE_NEXT_INDEX: KernelCell<u16> = KernelCell::new(1);
-    static FAKE_LIVE: KernelCell<Vec<FutureHandle>> = KernelCell::new(Vec::new());
-    static FAKE_REGISTERED: KernelCell<Vec<Box<dyn Future + Send + Sync>>> = KernelCell::new(Vec::new());
-    static FAKE_DELIVERED: KernelCell<Vec<(FutureHandle, Message)>> = KernelCell::new(Vec::new());
-    static FAKE_ABANDONED: KernelCell<Vec<FutureHandle>> = KernelCell::new(Vec::new());
 
     fn fake_manager() -> MailboxManager {
-        MailboxManager::new_with_ports(MailboxPorts::new(&FAKE_FUTURES, &FAKE_FUTURES))
+        reset_fakes();
+        MailboxManager::new_with_ports(fake_ports())
     }
 
     fn real_ports() -> MailboxPorts {
@@ -194,22 +162,6 @@ mod tests {
             future_registry: services().future_registry,
         })) as &'static dyn ForSettlingReceives;
         MailboxPorts::new(registrar, receives)
-    }
-
-    fn take_registered() -> Vec<Box<dyn Future + Send + Sync>> {
-        core::mem::take(FAKE_REGISTERED.borrow_mut())
-    }
-
-    fn take_delivered() -> Vec<(FutureHandle, Message)> {
-        core::mem::take(FAKE_DELIVERED.borrow_mut())
-    }
-
-    fn take_abandoned() -> Vec<FutureHandle> {
-        core::mem::take(FAKE_ABANDONED.borrow_mut())
-    }
-
-    fn fake_kill(handle: FutureHandle) {
-        FAKE_LIVE.borrow_mut().retain(|live| *live != handle);
     }
 
     #[test]
@@ -366,7 +318,7 @@ mod tests {
         let fresh = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(8, 0)).unwrap();
         assert!(FAKE_LIVE.borrow().contains(&fresh));
         let registered = take_registered();
-        let carried = registered.last().unwrap().as_any().downcast_ref::<IpcMessageFuture>().unwrap();
+        let carried = registered.last().unwrap().1.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
         assert_eq!(carried.result().unwrap().data(), &[0x4C; MESSAGE_PAYLOAD_BYTES]);
     }
 

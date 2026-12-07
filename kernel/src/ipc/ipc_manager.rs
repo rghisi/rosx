@@ -238,6 +238,11 @@ impl IpcManager {
 mod tests {
     use super::*;
     use crate::collections::arena::PAGE_SLOTS;
+    use crate::future::Future;
+    use crate::ipc::fake_futures::{
+        FAKE_DELIVERED, FAKE_LIVE, FAKE_REGISTERED, fake_ports, registered_future,
+        reset_fakes, take_abandoned, take_registered,
+    };
     use crate::kernel_services::init as init_services;
     use crate::kernel_services::services;
     use crate::kernel_services::{FutureRegistryReceiver, FutureRegistryRegistrar};
@@ -249,7 +254,12 @@ mod tests {
     const SERVER_TASK: TaskHandle = TaskHandle::new(2, 1);
     const INTRUDER: TaskHandle = TaskHandle::new(3, 1);
 
-    fn manager_with_ports() -> IpcManager {
+    fn manager() -> IpcManager {
+        reset_fakes();
+        IpcManager::new(fake_ports())
+    }
+
+    fn real_ports() -> MailboxPorts {
         init_services();
         let registrar: &'static dyn ForRegisteringFutures = Box::leak(Box::new(FutureRegistryRegistrar {
             future_registry: services().future_registry,
@@ -257,7 +267,7 @@ mod tests {
         let receives: &'static dyn ForSettlingReceives = Box::leak(Box::new(FutureRegistryReceiver {
             future_registry: services().future_registry,
         })) as &'static dyn ForSettlingReceives;
-        IpcManager::new(MailboxPorts::new(registrar, receives))
+        MailboxPorts::new(registrar, receives)
     }
 
     fn bind_and_connect(manager: &mut IpcManager, service: &str) -> (IpcBindingHandle, IpcConnectionHandle) {
@@ -267,6 +277,22 @@ mod tests {
     }
 
     fn delivered_message(fh: FutureHandle) -> Message {
+        if let Some((_, message)) = FAKE_DELIVERED.borrow().iter().find(|(handle, _)| *handle == fh) {
+            return *message;
+        }
+        let registered = FAKE_REGISTERED.borrow();
+        let future = registered
+            .iter()
+            .find(|(handle, _)| *handle == fh)
+            .expect("no recorded future for this handle")
+            .1
+            .as_any()
+            .downcast_ref::<IpcMessageFuture>()
+            .unwrap();
+        future.result().unwrap()
+    }
+
+    fn real_delivered_message(fh: FutureHandle) -> Message {
         let registry = services().future_registry.borrow_mut();
         let future_box = registry.borrow_mut(fh).unwrap();
         let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
@@ -275,7 +301,7 @@ mod tests {
 
     #[test]
     fn client_send_accept_delivers_envelope() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (binding, connection) = bind_and_connect(&mut manager, "MSG-E2E");
 
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = core::array::from_fn(|i| (i * 7 + 3) as u8);
@@ -289,7 +315,7 @@ mod tests {
 
     #[test]
     fn server_reply_reaches_client_mailbox() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (binding, connection) = bind_and_connect(&mut manager, "MSG-REPLY");
 
         let request_pattern = [0x11u8; MESSAGE_PAYLOAD_BYTES];
@@ -309,7 +335,7 @@ mod tests {
 
     #[test]
     fn send_on_stale_connection_rejected() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "MSG-STALE");
         manager.disconnect(connection);
 
@@ -321,7 +347,7 @@ mod tests {
 
     #[test]
     fn send_on_recycled_connection_slot_rejected() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, c1) = bind_and_connect(&mut manager, "MSG-ABA");
         manager.disconnect(c1);
 
@@ -346,7 +372,7 @@ mod tests {
 
     #[test]
     fn send_congested_at_32_and_recovers_after_receive() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (binding, connection) = bind_and_connect(&mut manager, "MSG-FLOOD");
 
         let envelope = Message::new(connection.pack() as u32, &[0u8; MESSAGE_PAYLOAD_BYTES]);
@@ -365,16 +391,15 @@ mod tests {
 
     #[test]
     fn accept_before_connect_delivers_message() {
-        use crate::future::Future;
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let binding = manager.bind_service("MSG-EARLY").unwrap();
 
         let fh = manager.accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK).unwrap();
         {
-            let registry = services().future_registry.borrow_mut();
-            let future_box = registry.borrow_mut(fh).unwrap();
-            let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
-            assert!(!ipc_future.is_completed());
+            let registered = take_registered();
+            let parked = registered_future(&registered, fh)
+                .expect("the parked accept registered a future");
+            assert!(!parked.is_completed());
         }
 
         let connection = manager.connect("MSG-EARLY", CLIENT_TASK).unwrap();
@@ -388,41 +413,39 @@ mod tests {
 
     #[test]
     fn receive_on_dead_connection_yields_error_future() {
-        use crate::future::Future;
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "MSG-DEADRECV");
         manager.disconnect(connection);
 
         let fh = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
-        let registry = services().future_registry.borrow_mut();
-        let future_box = registry.borrow_mut(fh).unwrap();
-        let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
-        assert!(ipc_future.is_completed());
+        let registered = take_registered();
+        let future = registered_future(&registered, fh)
+            .expect("the failed receive registered an error future");
+        assert!(future.is_completed());
         assert!(matches!(
-            ipc_future.result(),
+            future.result(),
             Err(IpcReceiveError::ConnectionNotFound)
         ));
     }
 
     #[test]
     fn accept_on_unknown_binding_yields_error_future() {
-        use crate::future::Future;
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
 
         let fh = manager.accept_message_async(IpcBindingHandle::new(99, 1), FutureOwner::Kernel, SERVER_TASK).unwrap();
-        let registry = services().future_registry.borrow_mut();
-        let future_box = registry.borrow_mut(fh).unwrap();
-        let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
-        assert!(ipc_future.is_completed());
+        let registered = take_registered();
+        let future = registered_future(&registered, fh)
+            .expect("the failed accept registered an error future");
+        assert!(future.is_completed());
         assert!(matches!(
-            ipc_future.result(),
+            future.result(),
             Err(IpcReceiveError::ConnectionNotFound)
         ));
     }
 
     #[test]
     fn send_on_error_bit_conn_word_rejected() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "MSG-GARBAGE");
         let malformed_conn = (system::error::ERROR_BIT | connection.pack()) as u32;
         assert_eq!(
@@ -433,7 +456,7 @@ mod tests {
 
     #[test]
     fn deliver_to_service_wakes_parked_accept() {
-        let mut manager = manager_with_ports();
+        let mut manager = IpcManager::new(real_ports());
         crate::scheduler::wire_scheduler_for_tests();
         let binding = manager.bind_service("EVT-WAKE").unwrap();
 
@@ -460,14 +483,14 @@ mod tests {
             services().task_manager.borrow().get_state(task_handle),
             crate::task::TaskState::Ready
         );
-        let delivered = delivered_message(fh);
+        let delivered = real_delivered_message(fh);
         assert_eq!(delivered.conn(), system::ipc::KERNEL_EVENT_CONN);
         assert_eq!(delivered.data(), &pattern);
     }
 
     #[test]
     fn deliver_to_unbound_service_is_service_not_found() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         assert_eq!(
             manager.deliver_to_service("EVT-ABSENT", Message::new(system::ipc::KERNEL_EVENT_CONN, &[0u8; MESSAGE_PAYLOAD_BYTES])),
             Err(DeliverError::ServiceNotFound)
@@ -476,7 +499,7 @@ mod tests {
 
     #[test]
     fn deliver_before_park_queues_message() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let binding = manager.bind_service("EVT-EARLY").unwrap();
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = [0x1C; MESSAGE_PAYLOAD_BYTES];
         assert_eq!(
@@ -492,7 +515,7 @@ mod tests {
 
     #[test]
     fn deliver_congested_at_32_and_recovers_after_accept() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let binding = manager.bind_service("EVT-FLOOD").unwrap();
         let envelope = Message::new(system::ipc::KERNEL_EVENT_CONN, &[0x36; MESSAGE_PAYLOAD_BYTES]);
         for _ in 0..32 {
@@ -510,7 +533,7 @@ mod tests {
 
     #[test]
     fn send_message_never_carries_the_kernel_event_conn() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, _connection) = bind_and_connect(&mut manager, "EVT-FORGE");
         assert_eq!(
             manager.send_message(CLIENT_TASK, &Message::new(system::ipc::KERNEL_EVENT_CONN, &[0u8; MESSAGE_PAYLOAD_BYTES])),
@@ -520,8 +543,7 @@ mod tests {
 
     #[test]
     fn disconnect_drops_queued_envelopes() {
-        use crate::future::Future;
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "MSG-DRAIN");
 
         assert_eq!(
@@ -531,19 +553,19 @@ mod tests {
         manager.disconnect(connection);
 
         let fh = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
-        let registry = services().future_registry.borrow_mut();
-        let future_box = registry.borrow_mut(fh).unwrap();
-        let ipc_future = future_box.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
-        assert!(ipc_future.is_completed());
+        let registered = take_registered();
+        let future = registered_future(&registered, fh)
+            .expect("the receive after disconnect registered an error future");
+        assert!(future.is_completed());
         assert!(matches!(
-            ipc_future.result(),
+            future.result(),
             Err(IpcReceiveError::ConnectionNotFound)
         ));
     }
 
     #[test]
     fn close_connections_of_closes_only_the_dying_clients_connections() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, mine) = bind_and_connect(&mut manager, "CLOSE-PAIR");
         let theirs = manager.connect("CLOSE-PAIR", INTRUDER).unwrap();
 
@@ -561,19 +583,19 @@ mod tests {
 
     #[test]
     fn close_connections_of_abandons_parked_receives() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "CLOSE-PARK");
         let parked = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
-        assert_eq!(services().future_registry.borrow_mut().get(parked), Some(false));
+        assert!(FAKE_LIVE.borrow().contains(&parked));
 
         manager.close_connections_of(CLIENT_TASK);
 
-        assert_eq!(services().future_registry.borrow_mut().get(parked), None);
+        assert_eq!(take_abandoned(), vec![parked]);
     }
 
     #[test]
     fn close_connections_of_refunds_the_written_budget() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "CLOSE-BUDGET");
         let chunk = vec![3u8; 64 * 1024];
         for _ in 0..4 {
@@ -590,7 +612,7 @@ mod tests {
 
     #[test]
     fn close_connections_of_reclaims_a_dead_writers_objects_on_foreign_connections() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "CLOSE-WRITER");
         let token = manager.write_data(SERVER_TASK, connection, b"parked push").unwrap();
 
@@ -606,7 +628,7 @@ mod tests {
 
     #[test]
     fn disconnect_gc_frees_objects_and_refunds_budget() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "DATA-GC");
         let chunk = vec![3u8; 64 * 1024];
         let first = manager.write_data(CLIENT_TASK, connection, &chunk).unwrap();
@@ -625,7 +647,7 @@ mod tests {
 
     #[test]
     fn write_on_dead_connection_is_connection_not_found() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "DATA-DEAD");
         manager.disconnect(connection);
         assert_eq!(
@@ -636,7 +658,7 @@ mod tests {
 
     #[test]
     fn read_membership_rejects_non_client_intruder() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "DATA-MEMBER");
         let token = manager.write_data(SERVER_TASK, connection, b"server written").unwrap();
 
@@ -649,7 +671,7 @@ mod tests {
 
     #[test]
     fn client_written_object_readable_by_server_task() {
-        let mut manager = manager_with_ports();
+        let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "DATA-PAIR");
         let token = manager.write_data(CLIENT_TASK, connection, b"client written").unwrap();
 
