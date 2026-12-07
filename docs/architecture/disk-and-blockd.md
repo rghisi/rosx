@@ -2,7 +2,7 @@
 
 ## Invariants
 
-- ATA command semantics live in `atad`; the kernel contributes only the mediated port capability, won through `PortAcquire` (exclusive across tasks, pool-bounded, idempotent for the holder, released on `PortRelease` or at task termination), owned by one `PortAuthority` built at boot from the `KConfig` pool and shared by the port syscalls and the task teardown.
+- ATA command semantics live in `atad`; the kernel contributes only the mediated port capability, won through `PortAcquire` (exclusive across tasks, pool-bounded, idempotent for the holder, released on `PortRelease` or at task termination).
 - `blockd` is the single block-device provider; consumers such as `vfsd` dial `"BLOCKD"` only, and every disk or slice is named by a globally unique stable name (`ata0d0`, `ata0d0p0`).
 - Registering a provider reads sector 0 of each drive and asks `rxpart` for the exposure verdict: a valid MBR exposes its slices and hides the whole drive; a corrupt table exposes the whole drive as `Corrupt`; otherwise the whole drive is exposed `Clean`.
 - Register is the rescan; there is no `Rescan` opcode.
