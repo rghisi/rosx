@@ -463,6 +463,23 @@ pub(crate) mod tests {
         services().task_manager.borrow().get_yield_reason(handle)
     }
 
+    struct NoPreemptAlgorithm;
+
+    impl crate::scheduler::SchedulingAlgorithm for NoPreemptAlgorithm {
+        fn pick_next(&mut self) -> Option<TaskHandle> { None }
+        fn record_yield(&mut self, _handle: TaskHandle, _reason: YieldReason) {}
+        fn requeue_after_run(&mut self, _handle: TaskHandle) {}
+        fn push_ready(&mut self, _handle: TaskHandle) {}
+        fn should_preempt(&mut self) -> bool { false }
+        fn on_task_start(&mut self, _handle: TaskHandle) {}
+    }
+
+    fn install_never_preempting_scheduler() {
+        services()
+            .scheduler
+            .replace(crate::scheduler::Scheduler::new(NoPreemptAlgorithm, crate::scheduler::SchedulerPorts::noop()));
+    }
+
     #[test]
     fn consult_without_intent_is_inert() {
         crate::kernel_services::init();
@@ -500,6 +517,83 @@ pub(crate) mod tests {
         kernel().maybe_resched();
         assert!(!kernel().execution_state.need_resched);
         assert_eq!(yield_reason_of(current), Some(YieldReason::Preempted));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn a_verdict_of_no_clears_the_intent_without_switching() {
+        crate::kernel_services::init();
+        let scheduler = add_created_task("[T] quiet-scheduler");
+        let current = add_created_task("[T] quiet-current");
+        install_stub_kernel(scheduler, Some(current), true, true);
+        install_never_preempting_scheduler();
+        kernel().maybe_resched();
+        assert!(!kernel().execution_state.need_resched);
+        assert_eq!(yield_reason_of(current), None);
+        crate::scheduler::wire_scheduler_for_tests();
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn kill_task_restores_preemption_when_it_was_enabled() {
+        install_kill_stage();
+        let (_victim, completion) = spawn_paired("[T] kill-restore-on");
+        kernel().execution_state.preemption_enabled = true;
+
+        assert_eq!(kernel().kill_task(completion), Ok(()));
+
+        assert!(kernel().execution_state.preemption_enabled);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn kill_task_keeps_preemption_disabled_when_it_was_disabled() {
+        install_kill_stage();
+        let (_victim, completion) = spawn_paired("[T] kill-restore-off");
+        assert!(!kernel().execution_state.preemption_enabled);
+
+        assert_eq!(kernel().kill_task(completion), Ok(()));
+
+        assert!(!kernel().execution_state.preemption_enabled);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn schedule_restores_preemption_when_it_was_enabled() {
+        install_kill_stage();
+        kernel().execution_state.preemption_enabled = true;
+
+        let (_task, _completion) = spawn_paired("[T] sched-restore-on");
+
+        assert!(kernel().execution_state.preemption_enabled);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn schedule_keeps_preemption_disabled_when_it_was_disabled() {
+        install_kill_stage();
+        assert!(!kernel().execution_state.preemption_enabled);
+
+        let (_task, _completion) = spawn_paired("[T] sched-restore-off");
+
+        assert!(!kernel().execution_state.preemption_enabled);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn schedule_restores_preemption_when_the_registry_refuses() {
+        install_kill_stage();
+        kernel().execution_state.preemption_enabled = true;
+        let fillers = exhaust_future_registry();
+
+        let task = Task::new("[T] sched-restore-refused", 0x1000, 0);
+        assert_eq!(
+            kernel().schedule_with_task_handle(task, FutureOwner::Kernel),
+            Err(())
+        );
+
+        assert!(kernel().execution_state.preemption_enabled);
+        release_future_registry(fillers);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 

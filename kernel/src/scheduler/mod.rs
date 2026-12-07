@@ -47,19 +47,13 @@ impl Scheduler {
 
 #[cfg(test)]
 pub(crate) fn wire_scheduler_for_tests() {
-    use std::sync::Once;
-
-    static WIRED: Once = Once::new();
-
     struct KernelPortsTestContextSwitcher;
     impl ForSwitchingTaskContext for KernelPortsTestContextSwitcher {
         fn switch_to_task(&self, handle: crate::task::TaskHandle) -> crate::ports::driven::SwitchOutcome { crate::ports::driven::SwitchOutcome::Unchanged(handle) }
     }
     static CTX: KernelPortsTestContextSwitcher = KernelPortsTestContextSwitcher;
 
-    WIRED.call_once(|| {
-        services().scheduler.replace(*fifo_scheduler(&CTX, services().timer_handler));
-    });
+    services().scheduler.replace(*fifo_scheduler(&CTX, services().timer_handler));
 }
 
 #[cfg(test)]
