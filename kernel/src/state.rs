@@ -24,10 +24,8 @@ impl ReschedFlag {
         *self.pending.borrow()
     }
 
-    pub(crate) fn take(&self) -> bool {
-        let pending = *self.pending.borrow();
+    pub(crate) fn take(&self) {
         *self.pending.borrow_mut() = false;
-        pending
     }
 
     pub(crate) fn reset(&self) {
@@ -115,9 +113,10 @@ mod tests {
         assert!(!flag.peek());
         flag.request_resched();
         assert!(flag.peek());
-        assert!(flag.take());
+        flag.take();
         assert!(!flag.peek());
-        assert!(!flag.take());
+        flag.take();
+        assert!(!flag.peek());
     }
 
     #[test]
