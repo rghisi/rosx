@@ -32,9 +32,17 @@ Gate: `cargo xtask check > /tmp/opencode/m1-check.log 2>&1` → `exit=0`, `==> c
 
 ### M2 — IPC manager tests on fakes
 
-(`services()` calls remaining in `ipc/*.rs` tests, with reasons)
+Shared recording fake: `kernel/src/ipc/fake_futures.rs` (`#[cfg(test)] pub(crate) mod`, the `memory/test_blocks.rs` pattern). It implements `ForRegisteringFutures` + `ForSettlingReceives` and records registrations as `(FutureHandle, Box<dyn Future>)` pairs, deliveries and abandons — the shared module won over two copies because `ipc_manager` tests need to look a future up by handle (`registered_future`), which is the helper both files now use; `mailbox_manager.rs` lost its local fake and kept its behaviour tests unchanged except for the pair accessors.
+
+`ipc_manager.rs`: 22 of the 23 `manager_with_ports()` tests moved to `manager()` over `fake_ports()`; `delivered_message` reads the fake (delivery first, then the registered future). Four tests that had inspected the registry directly (`accept_before_connect_delivers_message`, `receive_on_dead_connection_yields_error_future`, `accept_on_unknown_binding_yields_error_future`, `disconnect_drops_queued_envelopes`) now assert on the recorded future's `is_completed`/`result`; `close_connections_of_abandons_parked_receives` asserts the recorded abandon and liveness. One real-registry adapter test kept: `deliver_to_service_wakes_parked_accept` (over `real_ports()`, with `real_delivered_message`) — the `FutureRegistryReceiver` delivering through the real registry and waking the parked task. `a_zero_cell_bind_answers_before_the_real_manager_and_registers_nothing` untouched (global-manager edge by definition).
+
+`services()` calls remaining in `ipc/*.rs` tests: 16, all justified — 2 in `ipc_manager::real_ports()` and 2 in `mailbox_manager::real_ports()` (the real-registry ports), 1 in `real_delivered_message`, 4 in `deliver_to_service_wakes_parked_accept`, 5 in `delivery_makes_the_message_visible_and_wakes_the_waiter` (the two wake-adapter tests reading global services on purpose), 2 in the zero-cell test (global manager). Plus the production `deliver_to_service` entry in `ipc/mod.rs`, kept as decided in M0. The survey's 28 is retired.
+
+Gate: `cargo xtask check > /tmp/opencode/m2-check.log 2>&1` → `exit=0`, `==> check: all stages green`. Start 2026-12-07T00:04:33+00:00, end 00:04:50+00:00. Kernel unit tests 682 passed — no test lost or gained; the moved tests assert the same behaviour through the fake. `check-style` holds with `fake_futures.rs` in `git ls-files`; no baseline moved.
 
 ### M3 — IRQ delivery port (conditional)
+
+Did not land. D5 decided it in M0: one production implementation, no test needed it. No `ForDeliveringEvents`, no change to `deliver_irq_event` or the `HANDLERS` table.
 
 ### M4 — documentation
 
