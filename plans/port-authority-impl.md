@@ -245,3 +245,5 @@ M0 | session opened detached on an older main; reading `plans/port-authority.md`
 M0 | scratch Send/Sync probe: `rustc --edition 2020` rejected (not a valid edition), retried with 2021 | ENV-TRAP | 0
 M1 | ran the edit tool and a `sed -i` on `port_authority.rs` in one parallel tool block; the two writes raced — a deleted helper reappeared and one assert line was truncated to `orCode::PortRangeNotInPool)` — caught by the compiler, fixed with sequential edits | ENV-TRAP | 1 round
 V | first x86_32 `ata_stress --ignored` run panicked naming a missing `ROSX_KERNEL_ELF`: passed `target/rosx-i486/release/rosx`, but the x86_32 kernel binary is `rosx-x86_32`; retried with the right path | ENV-TRAP | 0
+review (7492672685) | the item-3 commit shipped without the review-item body convention (the pattern lives only in git history; found after the commit), corrected by a message amend with the tree unchanged | MISSING-FACT | 1 round
+review (7492672685) | the review-round table first carried estimated gate stamps for the unstamped item-3 hook run; replaced by an explicit unstamped note before the commit | MISSING-FACT | 0
