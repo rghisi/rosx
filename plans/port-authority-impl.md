@@ -235,7 +235,53 @@ The review confirms the switch itself (no `static GRANTS`, no free `authorize_*`
 | 6 — duplicate range test (optional) | `docs/todo/grant-table-covers-duplicates-grant-covers.md` added: make `GrantTable::covers` call `Grant::covers`; not fixed in this PR | `a9f980d` | green 19:06:35→19:06:49 |
 | 5 — evidence files outside the repository (optional) | "Evidence excerpts" section above carries every cited log's stamps, exit line and stage list | `2e0311f` | green 19:07:55→19:08:09 |
 
-Verify verdict: the review itself states the later changes touch docs and a type location only, so the `verify` verdict needs a re-run only if the gate changes; no gate file (`xtask/`, `rust-toolchain.toml`, target JSONs, lint config) was touched after `753af87`, so the verdict of the V section stands and the new head is `2e0311f9b1871fa403385666cba69428741537a5`. The only code delta since `753af87` is item 3's relocation of one struct between modules, covered by the kernel-suite run above and the per-commit gates.
+Verify verdict note, corrected in round 2: this paragraph originally claimed the `verify` verdict of the V section stood because "no gate file was touched" after `753af87` — that claim was wrong and is deleted. The house rule (AGENTS.md Toolchain notes, "A suite verdict belongs to the head it ran on") is broader than the round-1 wording: commit `0e1427a` touches `kernel/src/kernel.rs` and `kernel/src/port_authority.rs`, which invalidates the `753af87` verdict on its own. Review round 2 below records the fresh `cargo xtask verify` on the final head.
+
+## Review round 2 (2026-12-07) — issue comment 7494798093 (head `871d041`)
+
+The review confirms all six round-1 items in the code and requires one thing: the `verify` verdict must belong to the final head. Commit `0e1427a` touched `kernel/`, so per the house rule the `753af87` verdict was stale; the round-1 comment's "only if the gate changes" wording was narrower than the rule and is deleted above.
+
+Quiet host confirmed before launch: `pgrep -x 'qemu-system-x86'` found 0 processes, load 0.11 against 4 cores, no live `cargo`/`rustc`.
+
+`cargo xtask verify` on head `871d0410b432076ca52bde10e08f67d0767bbd6c`, stamped run (`date -Is > verify2.start; cargo xtask verify > verify2.log 2>&1; echo "exit=$?" >> verify2.log; date -Is > verify2.end`), 5852-line log read:
+
+```
+start: 2026-12-07T20:24:20+00:00
+==> verify stage: build x86_64
+==> verify stage: integration x86_64
+==> verify stage: build x86_32
+==> verify stage: integration x86_32
+==> verify stage: boot-test
+==> boot-test: 26 checkpoints, 0 failures, 0 skipped
+==> verify: gate, build, integration on every arch, and boot-test all green
+exit=0
+end: 2026-12-07T20:29:56+00:00
+```
+
+Unit suite inside: 686 passed, 0 failed on each arch. `IRQGUARD` appears zero times in the log. Port-path suites quoted per arch from the same log:
+
+| suite | x86_64 | x86_32 |
+|---|---|---|
+| `ata_identify` | ok, 1 passed, 1.50s | ok, 1 passed, 1.46s |
+| `ata_read` | ok, 1 passed, 1.74s | ok, 1 passed, 1.64s |
+| `ata_write` | ok, 1 passed, 1.94s | ok, 1 passed, 1.92s |
+| `ata_stress` | ignored by design; separate run below ok, 1.95s | ignored by design; separate run below ok, 1.92s |
+| `blockd_refresh_witness` | ok, 1 passed, 2.73s | ok, 1 passed, 2.65s |
+| `ne2k_smoke` | ok, 1 passed, 4.98s | ok, 1 passed, 4.84s |
+| `ne2k_watch` | ok, 1 passed, 2.23s | ok, 1 passed, 2.23s |
+| `fat_partition_flow` | ok, 1 passed, 8.68s | ok, 1 passed, 8.53s |
+| `ctrl_c` | ok, 1 passed, 5.67s | ok, 1 passed, 5.52s |
+
+`ata_stress --ignored` explicitly, against the kernels this run built: `ROSX_KERNEL_ELF=$PWD/target/rosx/release/rosx cargo test -p tests-integration --test ata_stress -- --ignored --test-threads=1` and the same with `ROSX_ARCH=x86_32 ROSX_KERNEL_ELF=$PWD/target/rosx-i486/release/rosx-x86_32`:
+
+```
+x86_64: test result: ok. 1 passed; 0 failed; finished in 1.95s — exit=0  (verify2-stress64.log)
+x86_32: test result: ok. 1 passed; 0 failed; finished in 1.92s — exit=0  (verify2-stress32.log)
+```
+
+The boot-transcript comparison (head vs `main@61ce2f9`, byte-identical per arch) was pinned at `753af87` and stands as recorded there; on `871d041` the `[ATAD]` boot path is carried by this run itself — 26 boot-test checkpoints and the `ata_*`/`blockd_*` suites green per arch.
+
+Verdict: `cargo xtask verify` is green on `871d041`. The docs-only commits that follow this record do not invalidate the verdict (only kernel and gate changes do, per the rule), and each keeps its own green pre-commit `cargo xtask check`.
 
 ## Friction log
 
@@ -249,3 +295,4 @@ review (7492672685) | the item-3 commit shipped without the review-item body con
 review (7492672685) | the review-round table first carried estimated gate stamps for the unstamped item-3 hook run; replaced by an explicit unstamped note before the commit | MISSING-FACT | 0
 retro (lesson landing) | an inline `pkill -f 'head_branch=plan-port-authority'` to retire a stale CI watcher matched the killing command's own command line and SIGTERMed its own shell; the watcher moved to a script file — the AGENTS.md `-f` self-match rule already covers it | ENV-TRAP | 0
 retro (lesson landing) | the docs-only head `3437550` got a GitHub Actions `startup_failure` with zero jobs and `gh run rerun` refused; `ci.yml` is byte-identical to the green `e48b917` head and the commit touched no workflow-read file, so it is a GitHub-side flake — a docs push to re-trigger, never an edit to the identical workflow | ENV-TRAP | 0
+review (7494798093) | the round-1 comment's "re-run only if the gate changes" wording was recorded into the impl log and the PR description over the stricter AGENTS.md head rule, which the same review then enforced; round 2 caught it and `verify` re-ran on the final head | MISSING-FACT | 1 review round
