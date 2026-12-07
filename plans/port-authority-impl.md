@@ -213,6 +213,30 @@ before-x86_64: start: 2026-12-07T18:20:28+00:00  end: 2026-12-07T18:21:43+00:00 
 before-x86_32: start: 2026-12-07T18:21:47+00:00  end: 2026-12-07T18:23:02+00:00  exit=124 (124=timeout kill, expected)
 ```
 
+`rf-kernel-test` — `cargo test -p kernel -- --test-threads=1` on the review-fix head, after the `PortAccess` move (item 3):
+
+```
+start: 2026-12-07T19:08:30+00:00
+test result: ok. 686 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+exit=0
+end: 2026-12-07T19:08:30+00:00
+```
+
+## Review round 1 (2026-12-07) — issue comment 7492672685 (head `cb087cb` → `2e0311f`)
+
+The review confirms the switch itself (no `static GRANTS`, no free `authorize_*`, no `PortGrantRevoker`, no comments, no new `unsafe`, plan satisfied) and asks for four fixes plus two optional items. All six are addressed, one commit each; the pre-commit hook ran `cargo xtask check` at every commit, green each time.
+
+| item | fix | commit | gate (hook) |
+|---|---|---|---|
+| 3 — `PortAccess` in the policy module names the bus | moved to `kernel.rs` beside `Kernel`, `use …portio::PortIo` dropped from `port_authority.rs`, kernel suite re-run: 686 passed | `0e1427a` | green (hook, unstamped; commit 19:05:16Z; the stamped gates on the five later commits all ran on this code) |
+| 1 — invariant edited against M3 | line 5 of `disk-and-blockd.md` restored byte-identical to `main` (verified by `diff` against `origin/main`), the `PortAuthority` sentence stays in the Design paragraph | `7230711` | green 19:05:32→19:05:46 |
+| 2 — doc claim contradicted `KernelPortHost` | line 13 now reads "reached by the port syscall host through `Kernel.ports` and held by the task lifecycle as its `ForRevokingPortGrants`" (reviewer's suggested text), "cannot drift apart" kept | `3c47e39` | green 19:05:51→19:06:05 |
+| 4 — resolved todo kept instead of deleted | the whole "second victim" paragraph deleted per the house rule; the first-victim item stays open | `f2223cd` | green 19:06:12→19:06:25 |
+| 6 — duplicate range test (optional) | `docs/todo/grant-table-covers-duplicates-grant-covers.md` added: make `GrantTable::covers` call `Grant::covers`; not fixed in this PR | `a9f980d` | green 19:06:35→19:06:49 |
+| 5 — evidence files outside the repository (optional) | "Evidence excerpts" section above carries every cited log's stamps, exit line and stage list | `2e0311f` | green 19:07:55→19:08:09 |
+
+Verify verdict: the review itself states the later changes touch docs and a type location only, so the `verify` verdict needs a re-run only if the gate changes; no gate file (`xtask/`, `rust-toolchain.toml`, target JSONs, lint config) was touched after `753af87`, so the verdict of the V section stands and the new head is `2e0311f9b1871fa403385666cba69428741537a5`. The only code delta since `753af87` is item 3's relocation of one struct between modules, covered by the kernel-suite run above and the per-commit gates.
+
 ## Friction log
 
 Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
