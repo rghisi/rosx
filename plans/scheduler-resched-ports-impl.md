@@ -54,6 +54,14 @@ Gate: `cargo xtask check` exit 0, 2026-12-07T22:32:58Z to 22:33:17Z (`/tmp/openc
 
 ### M2 — the factory takes ports
 
+`SchedulerFactory` is now `fn(SchedulerPorts) -> Box<Scheduler>`; `mfq_scheduler` and `fifo_scheduler` take the ports and pass them to `Scheduler::new`. `kernel_ports()` and the scheduler module's references to the kernel statics are gone — after this commit `scheduler/` names `crate::kernel` nowhere and `services()` only in `Scheduler::run` (out of scope). `Kernel::new` builds the `SchedulerPorts` from the four `kernel_ports` adapters plus `services().timer_handler` and calls the factory. `kconfig.rs` and both arch `main.rs` files are unchanged: the `mfq_scheduler` function item coerces to the new type (D5), proven by building both kernel surfaces.
+
+`wire_scheduler_for_tests` builds its ports with `SchedulerPorts::test_ports` (new `#[cfg(test)]` associated constructor in `scheduler.rs`: test context switcher plus a `LiveTasks` fake that delegates to the real `TaskManager`, noop timer handler/time source/expiry). M0 proved no test needs the real timer handler; the tasks port must stay live because `wake_tasks` and `handle_termination` route task-state changes through it and tests assert those states.
+
+New test: `the_factory_runs_the_scheduler_against_exactly_the_ports_it_receives` — `mfq_scheduler` built from five recording fakes; one `step()` records exactly: `time.now` once, `expiry.pop_expired(4242)`, no timer completion, `tasks.set_state(idle, Running)`, `ctx.switch_to_task(idle)`.
+
+Gate: `cargo xtask check` exit 0, 2026-12-07T22:36:15Z to 22:36:32Z (`/tmp/opencode/pr213/m2-check-gate.log`); the gate builds the x86_32 kernel but not the x86_64 one, so the x86_64 release kernel was built separately: exit 0 (`/tmp/opencode/pr213/m2-x86_64-build.log`). Kernel unit tests: 680 passed, 0 failed (`/tmp/opencode/pr213/m2-kernel-tests.log`).
+
 ### M3 — the resched port
 
 ### M4 — the no-preempt helper

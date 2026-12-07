@@ -68,7 +68,14 @@ impl Kernel {
             .unwrap()
             .prepare_entry(cpu);
 
-        let scheduler = (kconfig.scheduler_factory)(&crate::kernel_ports::KERNEL_CONTEXT_SWITCHER, services().timer_handler);
+        let ports = crate::scheduler::SchedulerPorts::new(
+            &crate::kernel_ports::KERNEL_CONTEXT_SWITCHER,
+            services().timer_handler,
+            &crate::kernel_ports::KERNEL_TIME_SOURCE,
+            &crate::kernel_ports::KERNEL_TIMER_EXPIRY,
+            &crate::kernel_ports::KERNEL_TASK_MANAGER,
+        );
+        let scheduler = (kconfig.scheduler_factory)(ports);
         services().scheduler.replace(*scheduler);
 
         Kernel {
