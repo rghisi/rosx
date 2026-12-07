@@ -68,7 +68,27 @@ Gate: `cargo xtask check` — `exit=0`, `==> check: all stages green` (`pa-m3-ch
 
 ### V — merge evidence
 
-(`cargo xtask verify` command, head SHA, exit code, log path, start/end stamps, stage list, per-arch results; boot-log port acquisitions before and after)
+Quiet host: `pgrep -x 'qemu-system-x86'` idle, load 0.59 against 4 cores, no other suite live. Head SHA: `753af87a512eb831385e5ed6849333679b88909c`.
+
+`date -Is > verify.start; cargo xtask verify > verify.log 2>&1; echo "exit=$?" >> verify.log; date -Is > verify.end` — start `2026-12-07T18:07:06+00:00`, end `2026-12-07T18:13:36+00:00`, `exit=0`, 5892-line log (files: `/tmp/opencode/verify.{start,end,log}`). Stage list read whole: check-style / check-arch / check-isa (x86_32 kernel + 43 user ELFs 486-clean) / build x86_64 / integration x86_64 / build x86_32 / integration x86_32 / boot-test — `==> boot-test: 26 checkpoints, 0 failures, 0 skipped`, `==> verify: gate, build, integration on every arch, and boot-test all green`. Unit suite inside: 686 passed, 0 failed.
+
+Port-path suites, per arch (quoted from the verify log):
+
+| suite | x86_64 | x86_32 |
+|---|---|---|
+| `ata_identify` | ok, 1 passed, 1.51s | ok, 1 passed, 1.48s |
+| `ata_read` | ok, 1 passed, 1.64s | ok, 1 passed, 1.63s |
+| `ata_write` | ok, 1 passed, 1.98s | ok, 1 passed, 1.93s |
+| `ata_stress` | ignored by design; separate run below ok, 1.94s | ignored by design; separate run below ok, 1.94s |
+| `blockd_refresh_witness` | ok, 1 passed, 2.73s | ok, 1 passed, 2.65s |
+| `ne2k_smoke` | ok, 1 passed, 4.95s | ok, 1 passed, 4.86s |
+| `ne2k_watch` | ok, 1 passed, 2.23s | ok, 1 passed, 2.20s |
+| `fat_partition_flow` | ok, 1 passed, 8.75s | ok, 1 passed, 8.46s |
+| `ctrl_c` | ok, 1 passed, 5.66s | ok, 1 passed, 5.50s |
+
+`ata_stress` explicitly, since the suites keep it `#[ignore]`d: `ROSX_KERNEL_ELF=$PWD/target/rosx/release/rosx cargo test -p tests-integration --test ata_stress -- --ignored --test-threads=1` — exit 0, `ata_stress_reads_chunks_and_writebacks_twice ... ok` (`m2-stress64.log`); same with `ROSX_ARCH=x86_32 ROSX_KERNEL_ELF=$PWD/target/rosx-i486/release/rosx-x86_32` — exit 0, ok (`m2-stress32.log`; the first x86_32 attempt panicked naming a wrong ELF path — the x86_32 kernel binary is `rosx-x86_32`, not `rosx` — a launcher mistake, zero cost).
+
+Boot-log comparison before/after (the plan's "if a boot log changes, stop"): `main@61ce2f9` checked out into a scratch worktree, `cargo xtask build` both arches, and head + main booted by-hand through the same scripted QEMU wiring (`boot-capture.sh`, `-debugcon stdio -display none -monitor none -serial none -parallel none`, timeout-killed at 75 s). The full boot transcripts are byte-identical per arch except the pid in QEMU's own `terminating on signal 15 from pid … (timeout)` line (that pid is the capture's own `timeout` process, not guest output): `[INIT] starting rom:atad` → `[ATAD] ATA disk driver` → `[ATAD] ata0 drive0 ready: QEMU HARDDISK sectors=131072` → `[INIT] ATA ready` and every `INIT`/`ATAD`/`BLOCKD`/`KERNEL`/`STAGE` line match exactly on x86_64 and x86_32. No `refused`, no `[IRQGUARD]` in any of the four transcripts, and `IRQGUARD` appears zero times in the verify log.
 
 ## Friction log
 
@@ -77,3 +97,4 @@ Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/s
 M0 | session opened detached on an older main; reading `plans/port-authority.md` failed until the PR branch was checked out and rebased | ENV-TRAP | 0
 M0 | scratch Send/Sync probe: `rustc --edition 2020` rejected (not a valid edition), retried with 2021 | ENV-TRAP | 0
 M1 | ran the edit tool and a `sed -i` on `port_authority.rs` in one parallel tool block; the two writes raced — a deleted helper reappeared and one assert line was truncated to `orCode::PortRangeNotInPool)` — caught by the compiler, fixed with sequential edits | ENV-TRAP | 1 round
+V | first x86_32 `ata_stress --ignored` run panicked naming a missing `ROSX_KERNEL_ELF`: passed `target/rosx-i486/release/rosx`, but the x86_32 kernel binary is `rosx-x86_32`; retried with the right path | ENV-TRAP | 0
