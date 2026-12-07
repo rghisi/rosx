@@ -69,14 +69,6 @@ impl ForDiscardingTaskResources for TaskResourceDiscarder {
     }
 }
 
-struct PortGrantRevoker;
-
-impl ForRevokingPortGrants for PortGrantRevoker {
-    fn revoke(&self, task: TaskHandle) {
-        crate::platform::portio::revoke(task);
-    }
-}
-
 struct GroupReleaser {
     future_registry: &'static KernelCell<FutureRegistry>,
     blocks: &'static dyn ForGroupMemory,
@@ -104,7 +96,7 @@ impl ForRetiringTasks for SchedulerRetirer {
 }
 
 impl TaskLifecycle {
-    pub(crate) fn production() -> Self {
+    pub(crate) fn production(ports: &'static dyn ForRevokingPortGrants) -> Self {
         let s = services();
         TaskLifecycle::new(LifecyclePorts {
             records: Box::leak(Box::new(TaskRecords {
@@ -118,7 +110,7 @@ impl TaskLifecycle {
                 ipc_manager: s.ipc_manager,
                 timer_manager: s.timer_manager,
             })) as &'static dyn ForDiscardingTaskResources,
-            ports: Box::leak(Box::new(PortGrantRevoker)) as &'static dyn ForRevokingPortGrants,
+            ports,
             groups: Box::leak(Box::new(GroupReleaser {
                 future_registry: s.future_registry,
                 blocks: s.memory_manager,

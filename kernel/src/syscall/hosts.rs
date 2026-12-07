@@ -130,39 +130,38 @@ pub(crate) struct KernelPortHost;
 impl PortHost for KernelPortHost {
     fn authorize_single(&self, raw_port: usize, raw_width: usize) -> Result<(u16, PortWidth), ErrorCode> {
         let task = kernel().execution_state.current_task();
-        crate::platform::portio::authorize_single(task, raw_port, raw_width)
+        kernel().ports.authority.authorize_single(task, raw_port, raw_width)
     }
 
     fn authorize_block(&self, raw_port: usize, raw_count: usize) -> Result<(u16, usize), ErrorCode> {
         let task = kernel().execution_state.current_task();
-        crate::platform::portio::authorize_block(task, raw_port, raw_count)
+        kernel().ports.authority.authorize_block(task, raw_port, raw_count)
     }
 
     fn acquire(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
         let task = kernel().execution_state.current_task();
-        let pool = kernel().port_pool;
-        crate::platform::portio::authorize_acquire(task, raw_base, raw_end, pool)
+        kernel().ports.authority.acquire(task, raw_base, raw_end)
     }
 
     fn release(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
         let task = kernel().execution_state.current_task();
-        crate::platform::portio::authorize_release(task, raw_base, raw_end)
+        kernel().ports.authority.release(task, raw_base, raw_end)
     }
 
     fn read(&self, port: u16, width: PortWidth) -> u32 {
-        kernel().port_io.read(port, width)
+        kernel().ports.bus.read(port, width)
     }
 
     fn write(&self, port: u16, value: u32, width: PortWidth) {
-        kernel().port_io.write(port, value, width);
+        kernel().ports.bus.write(port, value, width);
     }
 
     fn read_words(&self, port: u16, destination: &mut [u16]) {
-        kernel().port_io.read_words(port, destination);
+        kernel().ports.bus.read_words(port, destination);
     }
 
     fn write_words(&self, port: u16, source: &[u16]) {
-        kernel().port_io.write_words(port, source);
+        kernel().ports.bus.write_words(port, source);
     }
 
     fn irq_subscribe(&self, raw_irq: usize) -> Result<(), ErrorCode> {

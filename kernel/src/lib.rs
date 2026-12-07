@@ -19,6 +19,7 @@ pub mod memory;
 pub mod once;
 pub mod panic;
 pub mod platform;
+pub(crate) mod port_authority;
 pub mod ports;
 pub mod rom;
 pub mod scheduler;
