@@ -60,6 +60,12 @@ Gate: `cargo xtask check` — `exit=0`, `==> check: all stages green` (`pa-m2-ch
 
 ### M3 — documentation
 
+`docs/architecture/disk-and-blockd.md`: the port invariant line now ends "…owned by one `PortAuthority` built at boot from the `KConfig` pool and shared by the port syscalls and the task teardown" — the parenthetical invariants (exclusive across tasks, pool-bounded, idempotent for the holder, released on `PortRelease` or at task termination) are word for word unchanged; the design paragraph names `kernel/src/port_authority.rs` and states the one-`&'static`-reference sharing and that `platform/portio.rs` keeps only the HAL types.
+
+`rg 'GRANTS|portio::authorize|platform/portio' docs AGENTS.md` (excluding `plans/`, history): the only hit outside `portio.rs` itself was the `docs/todo/interrupt-dispatch-test-needs-kernel-services-init.md` second-victim paragraph; it is now recorded RESOLVED by PR #212 (cause restated in past tense, evidence pointed at this log's M2 row), with the file's first victim — the dispatch test needing `kernel_services::init()` — left open as that todo's subject. No AGENTS.md line names `GRANTS`, `portio::authorize_*` or `PortGrantRevoker`; the `PortAcquire` line in the blockd invariant is still true verbatim. Re-run of the grep after the edits: no hits.
+
+Gate: `cargo xtask check` — `exit=0`, `==> check: all stages green` (`pa-m3-check.log`; stage list and 64 `test result: ok` lines verified). Start `2026-12-07T18:05:14+00:00`, end `2026-12-07T18:05:28+00:00` (warm target; the records stage checks the doc tree).
+
 ### V — merge evidence
 
 (`cargo xtask verify` command, head SHA, exit code, log path, start/end stamps, stage list, per-arch results; boot-log port acquisitions before and after)
