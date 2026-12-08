@@ -24,11 +24,7 @@ impl ReschedFlag {
         *self.pending.borrow()
     }
 
-    pub(crate) fn take(&self) {
-        *self.pending.borrow_mut() = false;
-    }
-
-    pub(crate) fn reset(&self) {
+    pub(crate) fn clear(&self) {
         *self.pending.borrow_mut() = false;
     }
 }
@@ -108,24 +104,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_request_makes_the_flag_pending_and_take_consumes_it_once() {
+    fn a_request_makes_the_flag_pending_and_clear_drops_it() {
         let flag = ReschedFlag::new();
         assert!(!flag.peek());
         flag.request_resched();
         assert!(flag.peek());
-        flag.take();
-        assert!(!flag.peek());
-        flag.take();
+        flag.clear();
         assert!(!flag.peek());
     }
 
     #[test]
-    fn peek_does_not_clear_and_reset_drops_a_pending_request() {
+    fn peek_does_not_clear_the_flag() {
         let flag = ReschedFlag::new();
         flag.request_resched();
         assert!(flag.peek());
         assert!(flag.peek());
-        flag.reset();
-        assert!(!flag.peek());
     }
 }

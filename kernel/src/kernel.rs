@@ -104,7 +104,7 @@ impl Kernel {
 
     pub fn setup(&mut self) {
         *KERNEL_PTR.borrow_mut() = self;
-        self.execution_state.resched.reset();
+        self.execution_state.resched.clear();
         #[cfg(not(test))]
         services().memory_manager.setup(self.cpu);
         self.cpu.setup();
@@ -262,7 +262,7 @@ impl Kernel {
         if !self.execution_state.preemption_enabled {
             return;
         }
-        self.execution_state.resched.take();
+        self.execution_state.resched.clear();
         if services().scheduler.borrow_mut().should_preempt() {
             if let Some(task_handle) = self.execution_state.current_task {
                 services().task_manager.borrow_mut().set_yield_reason(task_handle, YieldReason::Preempted);
@@ -406,7 +406,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn install_stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool, need_resched: bool) {
-        services().resched.reset();
+        services().resched.clear();
         if need_resched {
             services().resched.request_resched();
         }
