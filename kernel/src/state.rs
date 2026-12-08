@@ -1,5 +1,7 @@
 use crate::platform::cpu::Cpu;
+use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
+use crate::ports::driven::ForRequestingResched;
 use crate::task::TaskHandle;
 use crate::task::TaskState::Blocked;
 
@@ -9,11 +11,35 @@ pub enum ExecutionContext {
     UserTask,
 }
 
+pub(crate) struct ReschedFlag {
+    pending: KernelCell<bool>,
+}
+
+impl ReschedFlag {
+    pub(crate) const fn new() -> Self {
+        ReschedFlag { pending: KernelCell::new(false) }
+    }
+
+    pub(crate) fn peek(&self) -> bool {
+        *self.pending.borrow()
+    }
+
+    pub(crate) fn clear(&self) {
+        *self.pending.borrow_mut() = false;
+    }
+}
+
+impl ForRequestingResched for ReschedFlag {
+    fn request_resched(&self) {
+        *self.pending.borrow_mut() = true;
+    }
+}
+
 pub struct ExecutionState {
     pub(crate) scheduler: TaskHandle,
     pub(crate) current_task: Option<TaskHandle>,
     pub(crate) preemption_enabled: bool,
-    pub(crate) need_resched: bool,
+    pub(crate) resched: &'static ReschedFlag,
     pub(crate) execution_context: ExecutionContext,
     pub(crate) cpu: &'static dyn Cpu,
 }
@@ -70,5 +96,28 @@ impl ExecutionState {
 
     pub(crate) fn current_task(&self) -> TaskHandle {
         self.current_task.unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_makes_the_flag_pending_and_clear_drops_it() {
+        let flag = ReschedFlag::new();
+        assert!(!flag.peek());
+        flag.request_resched();
+        assert!(flag.peek());
+        flag.clear();
+        assert!(!flag.peek());
+    }
+
+    #[test]
+    fn peek_does_not_clear_the_flag() {
+        let flag = ReschedFlag::new();
+        flag.request_resched();
+        assert!(flag.peek());
+        assert!(flag.peek());
     }
 }

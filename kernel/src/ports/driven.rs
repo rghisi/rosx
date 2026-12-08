@@ -12,6 +12,10 @@ pub(crate) trait ForWakingTasks: Send + Sync {
     fn wake_tasks(&self, handles: Vec<TaskHandle>);
 }
 
+pub(crate) trait ForRequestingResched: Send + Sync {
+    fn request_resched(&self);
+}
+
 /// Owner-block memory for tasks, stacks and loaded images: `allocate` stamps the
 /// owner, `free_owned` returns one block, `sweep_group` frees the group's blocks.
 /// See docs/rationale/group-stamped-program-memory.md.

@@ -82,6 +82,20 @@ impl SchedulerPorts {
             tasks: &NOOP_TASKS,
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn test_ports(
+        context_switcher: &'static dyn ForSwitchingTaskContext,
+        tasks: &'static dyn ForManagingTasks,
+    ) -> Self {
+        SchedulerPorts {
+            context_switcher,
+            timer_handler: &NOOP_TIMER_HANDLER,
+            time_source: &NOOP_TIME_SOURCE,
+            timer_expiry: &NOOP_TIMER_EXPIRY,
+            tasks,
+        }
+    }
 }
 
 pub struct Scheduler {

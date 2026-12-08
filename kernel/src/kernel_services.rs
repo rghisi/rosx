@@ -8,8 +8,9 @@ use crate::scheduler::fifo_strategy::FifoStrategy;
 use crate::scheduler::Scheduler;
 use crate::scheduler::SchedulerPorts;
 use crate::scheduler::TimerManager;
+use crate::state::ReschedFlag;
 use crate::task_manager::TaskManager;
-use crate::ports::driven::{ForRegisteringFutures, ForSettlingReceives, ForWakingTasks, ForCompletingExpiredTimers};
+use crate::ports::driven::{ForRegisteringFutures, ForRequestingResched, ForSettlingReceives, ForWakingTasks, ForCompletingExpiredTimers};
 use crate::future::Future;
 use crate::handle::FutureHandle;
 use system::ipc::Message;
@@ -20,12 +21,13 @@ use alloc::vec::Vec;
 
 struct SchedulerWakerUseCase {
     scheduler: &'static KernelCell<Scheduler>,
+    resched: &'static dyn ForRequestingResched,
 }
 
 impl ForWakingTasks for SchedulerWakerUseCase {
     fn wake_tasks(&self, handles: Vec<crate::task::TaskHandle>) {
         self.scheduler.borrow_mut().wake_tasks(handles);
-        crate::kernel::Kernel::mark_resched();
+        self.resched.request_resched();
     }
 }
 
@@ -81,6 +83,7 @@ pub(crate) struct KernelServices {
     pub(crate) scheduler: &'static KernelCell<Scheduler>,
     pub(crate) memory_manager: &'static MemoryManager,
     pub(crate) timer_handler: &'static dyn ForCompletingExpiredTimers,
+    pub(crate) resched: &'static ReschedFlag,
 }
 
 static KERNEL_SERVICES: Once<KernelServices> = Once::new();
@@ -93,8 +96,10 @@ pub(crate) fn init() {
         // duration of the process (KERNEL_SERVICES is a static).
         let task_manager = Box::leak(Box::new(KernelCell::new(TaskManager::new())));
         let scheduler_cell = Box::leak(Box::new(KernelCell::new(Scheduler::new(FifoStrategy::new(), SchedulerPorts::noop()))));
+        let resched = Box::leak(Box::new(ReschedFlag::new()));
         let wake_controller = Box::leak(Box::new(SchedulerWakerUseCase {
             scheduler: scheduler_cell,
+            resched: resched as &dyn ForRequestingResched,
         })) as &'static dyn ForWakingTasks;
         let future_registry = Box::leak(Box::new(KernelCell::new(
             FutureRegistry::new_with_wake_controller(wake_controller),
@@ -119,6 +124,7 @@ pub(crate) fn init() {
             scheduler: scheduler_cell,
             memory_manager: &MEMORY_MANAGER,
             timer_handler,
+            resched,
         }
     };
 
@@ -142,6 +148,31 @@ pub(crate) fn services() -> &'static KernelServices {
 mod tests {
     use super::*;
     use crate::task::Task;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RecordingResched {
+        requests: AtomicUsize,
+    }
+    impl ForRequestingResched for RecordingResched {
+        fn request_resched(&self) {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn the_waker_requests_a_resched_through_the_port() {
+        let scheduler_cell: &'static KernelCell<Scheduler> =
+            Box::leak(Box::new(KernelCell::new(Scheduler::new(FifoStrategy::new(), SchedulerPorts::noop()))));
+        let recorder = Box::leak(Box::new(RecordingResched { requests: AtomicUsize::new(0) }));
+        let waker = SchedulerWakerUseCase {
+            scheduler: scheduler_cell,
+            resched: recorder,
+        };
+
+        waker.wake_tasks(Vec::new());
+
+        assert_eq!(recorder.requests.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn init_and_access_services() {
