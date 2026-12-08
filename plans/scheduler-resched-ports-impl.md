@@ -138,8 +138,21 @@ M3 | `request_resched` first drafted inside `impl Kernel`, then moved to a free 
 - `cargo xtask verify` on head `7e4aaad1a36c194801c626cc8648a276d87dd582` (`/tmp/opencode/pr213/verify-rebase-head.txt`): exit 0, 2026-12-07T23:09:40Z → 23:15:13Z (333 s), log `/tmp/opencode/pr213/verify-rebase.log` (5875 lines, `exit=0` at line 5875), stamps `/tmp/opencode/verify.start` / `.end`. All stages green; boot-test 26/0/0; kernel units 699 on both arches (log lines 1049, 3853); zero `[IRQGUARD]` hits.
 - Named suites at the rebased head (per-binary wall), vs the base `9bd82b0` runs of §V: `ipc_wake_latency` x86_64 2.85 s (base 2.83 s, +0.7 %), x86_32 2.82 s (base 2.81 s, +0.4 %); `ctrl_c` 5.54 s (5.61 s) / 5.52 s (5.58 s); `shell_background` 5.41 s (5.39 s) / 5.87 s (5.83 s). All pass; no unexplained shift.
 - `stress_mixed_preemption -- --ignored` at the rebased head: x86_64 pass 1.89 s (23:15:44Z→23:15:46Z), x86_32 pass 1.84 s (23:15:46Z→23:15:48Z), exit 0 both, zero `[IRQGUARD]` (`/tmp/opencode/pr213/rebase-stress-*.log` with stamps).
-- Release kernel sizes, attributed against `origin/main` itself (built at `5c52bfa` in this directory, `cargo xtask build` + `build x86_32`, both exit 0; `stat` + `size` in `/tmp/opencode/pr213/main-sizes.txt`), so the delta is this plan's alone and #212's share is already in the "before":
-  - x86_64: `origin/main` file 1385616 / text 232534 / data 9712 / bss 70336 → rebased head file 1385440 (−176) / text 232190 (−344) / data 9744 (+32) / bss 70344 (+8).
-  - x86_32: `origin/main` file 287668 / text 185200 / data 4776 / bss 67960 → rebased head file 288076 (+408) / text 185108 (−92) / data 4792 (+16) / bss 67964 (+4).
-  - The text sections shrink on both arches: the plan deletes `mark_resched`'s `KERNEL_PTR` guard path and the adapter indirections, and adds less than it removes. The x86_32 file grows while its text shrinks — section alignment, not code. The branch rebuild reproduced the same sizes byte-for-byte (`/tmp/opencode/pr213/branch-rebuild-*.log`).
-  - The §V size rows (vs the pre-#212 baseline 1385600/287760) mix #212 with this plan and are superseded by these rows for attribution.
+- Release kernel sizes, attributed against `origin/main` itself so the delta is this plan's alone and #212's share is already in the "before". Both sides built in this directory (`cargo xtask build` + `build x86_32`, exit 0; the four kernels kept in `/tmp/opencode/pr213/kernels/`, per-section dumps below). Per-section bytes, `size -A` / `readelf -S -W`, head `b9ee74a` minus `origin/main` (`5c52bfa`):
+
+  | section | x86_64 | x86_32 | occupies file |
+  |---|---|---|---|
+  | `.text` | −352 | −96 | yes |
+  | `.rodata` | +8 | +4 | yes |
+  | `.data` | +32 | +16 | yes |
+  | `.got` / `.got.plt` / `.eh_frame*` / `.comment` | 0 | 0 | yes |
+  | `.symtab` | +24 | +48 | yes |
+  | `.strtab` | +108 | +344 | yes |
+  | `.bss` | +8 | +4 | no (NOBITS) |
+  | residual: ELF headers + inter-section padding | +4 | +92 | yes |
+  | **file** | **−176** (1385616 → 1385440) | **+408** (287668 → 288076) | |
+
+  The two residual columns are file delta minus the sum of the in-file section deltas; both files carry the same 13 sections, so the section-header table is size-identical and the residual is alignment padding that moved when `.text` shrank.
+- The x86_32 file growth is measured, not asserted: the symbol/string tables dominate — `.strtab` +344 and `.symtab` +48 (+392 of the +408). The named-symbol delta (`readelf -sW`, anon LLVM names excluded): the four adapter statics re-mangle from `kernel::KERNEL_*` to `kernel_ports::KERNEL_*` (longer paths), the plan's new items (`ReschedFlag` methods, `request_resched`, `without_preemption`, `SchedulerPorts`) add symbols, and `Kernel::mark_resched` is deleted — net +3 symbols on x86_32 (709 → 712), +1 on x86_64 (746 → 747). The code sections shrink: `.text` −96 (x86_32), −352 (x86_64).
+- The pre-rebase x86_64 text grew +264 over the old base while the rebased text is −344 over `origin/main`; both are real measurements against different bases, and the difference is the interaction, not a contradiction: #212 restructured the port-access code the plan's block-device adapter and `Kernel::new` touch (free `authorize_acquire` + raw pool → `PortAuthority` methods + `PortAccess`), so the plan's codegen delta is measured against pre-#212 code on one side and post-#212 code on the other. The per-section table above attributes the merged bytes; the two single-number deltas are not additive.
+- The §V size rows (vs the pre-#212 baseline 1385600/287760) mix #212 with this plan and are superseded by the table above for attribution.
