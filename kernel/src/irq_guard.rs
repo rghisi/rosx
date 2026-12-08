@@ -86,14 +86,14 @@ pub(crate) fn init_cpu(cpu: &'static dyn Cpu) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use super::*;
     use core::sync::atomic::{AtomicBool, AtomicUsize};
 
-    struct StubCpu {
-        enabled: AtomicBool,
-        enables: AtomicUsize,
-        disables: AtomicUsize,
+    pub(crate) struct StubCpu {
+        pub(crate) enabled: AtomicBool,
+        pub(crate) enables: AtomicUsize,
+        pub(crate) disables: AtomicUsize,
     }
 
     impl Cpu for StubCpu {
@@ -119,7 +119,7 @@ mod tests {
         fn halt(&self) {}
     }
 
-    fn leak_stub(start_enabled: bool) -> &'static StubCpu {
+    pub(crate) fn leak_stub(start_enabled: bool) -> &'static StubCpu {
         Box::leak(Box::new(StubCpu {
             enabled: AtomicBool::new(start_enabled),
             enables: AtomicUsize::new(0),
@@ -127,13 +127,19 @@ mod tests {
         }))
     }
 
-    fn leak_cell() -> &'static IrqCell {
-        Box::leak(Box::new(IrqCell::new("test-cell")))
-    }
-
-    fn locked_cpu() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn locked_cpu() -> std::sync::MutexGuard<'static, ()> {
         static SLOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         SLOT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{leak_stub, locked_cpu};
+    use super::*;
+
+    fn leak_cell() -> &'static IrqCell {
+        Box::leak(Box::new(IrqCell::new("test-cell")))
     }
 
     #[test]

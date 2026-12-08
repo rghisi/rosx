@@ -205,6 +205,8 @@ unsafe impl<A: KernelMemoryAllocator> GlobalAlloc for MemoryManager<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::irq_guard::init_cpu;
+    use crate::irq_guard::test_support::{leak_stub, locked_cpu};
     use crate::memory::block_supplier::BlockSupplier;
     use crate::memory::free_list_allocator::{ALLOC_HDR, BACKREF_BYTES, BLOCK_HDR};
     use crate::memory::slab_heap;
@@ -710,5 +712,86 @@ mod tests {
         assert_eq!(after.free_bytes, before.free_bytes + held.len());
         assert_eq!(manager.release_held(), 0, "nothing stays held after the release");
         assert_eq!(manager.stats(), after);
+    }
+
+    fn masks_once_around(name: &str, manager: &MemoryManager, op: impl FnOnce(&MemoryManager)) {
+        let _lock = locked_cpu();
+        let cpu = leak_stub(true);
+        init_cpu(cpu);
+        manager.setup(cpu);
+        op(manager);
+        assert_eq!(cpu.disables.load(Ordering::Relaxed), 1, "{name}: the window disables interrupts once");
+        assert_eq!(cpu.enables.load(Ordering::Relaxed), 1, "{name}: the window re-enables interrupts once");
+        assert!(cpu.are_interrupts_enabled(), "{name}: interrupts are restored");
+    }
+
+    fn stays_masked_when_entered_masked(name: &str, manager: &MemoryManager, op: impl FnOnce(&MemoryManager)) {
+        let _lock = locked_cpu();
+        let cpu = leak_stub(false);
+        init_cpu(cpu);
+        manager.setup(cpu);
+        op(manager);
+        assert_eq!(cpu.enables.load(Ordering::Relaxed), 0, "{name}: a masked entry never enables interrupts");
+        assert!(!cpu.are_interrupts_enabled(), "{name}: interrupts stay off");
+    }
+
+    #[test]
+    fn allocator_windows_mask_once_and_restore_when_interrupts_were_on() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("allocate", &manager, |m| {
+            assert!(m.allocate(layout, BlockOwner::Group(1)).is_some());
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        masks_once_around("group_bytes", &manager, |m| {
+            assert_eq!(m.group_bytes(group), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("release_held", &manager, |m| {
+            assert_eq!(m.release_held(), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("stats", &manager, |m| {
+            assert!(m.stats().total_bytes > 0);
+        });
+    }
+
+    #[test]
+    fn allocator_windows_keep_interrupts_off_when_entered_masked() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("allocate", &manager, |m| {
+            assert!(m.allocate(layout, BlockOwner::Group(1)).is_some());
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        stays_masked_when_entered_masked("group_bytes", &manager, |m| {
+            assert_eq!(m.group_bytes(group), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("release_held", &manager, |m| {
+            assert_eq!(m.release_held(), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("stats", &manager, |m| {
+            assert!(m.stats().total_bytes > 0);
+        });
     }
 }
