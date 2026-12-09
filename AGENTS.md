@@ -85,8 +85,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 - Proceed without asking whenever a choice is covered by a written invariant, a gate, or an existing pattern in the repo.
 - Commit per small, reviewable step when `cargo xtask check` is green, with no message prefix, and push to the working branch. Never create a PR unless asked.
-- End every plan step with the `retro` skill's step-end mode, reported with the step's commit; a lesson changing rules or docs is a proposal that lands only after approval, in its own commit.
-- **Benchmarks:** each time a benchmark runs, write its values, the commit SHA of each tree and the percent difference against the baseline in the plan's impl file and in the PR description. If a difference is more than the limit in the plan (5% when the plan gives none), write `WARNING: threshold exceeded: <row>, <arch>, <percent> (limit <n>%)` next to the values in both places. Continue the work; the reviewer decides in code review.
+- Plan work follows the `new-plan-step` skill: the plan and impl files, the benchmark recording rule, and the `retro` step-end report. A lesson changing rules or docs is a proposal that lands only after approval, in its own commit.
 - Stop and ask only for: breaking an invariant or the architecture principles; new third-party dependencies; ABI or wire changes in `system` or `protocol/*`; widening the 486 feature floor; claims that need hardware evidence; deleting user data or history; anything outward-facing beyond the working branch.
 - Gate failures are fixed at the cause; never skip, loosen or quarantine a gate to get green.
 - PR descriptions follow `.github/pull_request_template.md`; creating the PR stays a manual, user-requested act.
@@ -114,4 +113,5 @@ Skills live in `.claude/skills/<name>/`. Both Claude Code (`/<name>`) and OpenCo
 
 - `xtask-verify` — before `cargo xtask test` or `verify`, before you cite a suite result, and when an integration case fails. A verdict comes from the log files and belongs to the head it ran on; truncated output means the suite never ran.
 - `record-unsafe-or-baseline-raise` — before you add or remove an `unsafe` token, a comment, a doc comment on an unsafe item or a lint attribute, and when `check-style` reports a baseline change.
+- `new-plan-step` — when you write a plan, start, resume or finish a plan step, and each time a benchmark runs.
 - `retro` — at the end of every plan step, and for a retro review.
