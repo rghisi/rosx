@@ -1,6 +1,7 @@
 /target
 **/target
-.claude/
+/.claude/*
+!/.claude/skills/
 sessions
 __pycache__/
 .opencode/artifacts/
