@@ -2,6 +2,32 @@ use crate::kernel_cell::KernelCell;
 use crate::platform::cpu::Cpu;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+pub(crate) struct IrqMask {
+    saved_if: bool,
+}
+
+pub(crate) fn mask_interrupts() -> IrqMask {
+    let saved_if = match *GUARD_CPU.borrow() {
+        Some(cpu) => {
+            let was_enabled = cpu.are_interrupts_enabled();
+            cpu.disable_interrupts();
+            was_enabled
+        }
+        None => false,
+    };
+    IrqMask { saved_if }
+}
+
+impl Drop for IrqMask {
+    fn drop(&mut self) {
+        if self.saved_if {
+            if let Some(cpu) = *GUARD_CPU.borrow() {
+                cpu.enable_interrupts();
+            }
+        }
+    }
+}
+
 pub(crate) struct IrqCell {
     name: &'static str,
     depth: AtomicU32,
@@ -10,7 +36,7 @@ pub(crate) struct IrqCell {
 
 pub(crate) struct IrqGuard<'a> {
     cell: &'a IrqCell,
-    saved_if: bool,
+    _mask: IrqMask,
 }
 
 impl IrqCell {
@@ -27,18 +53,9 @@ impl IrqCell {
         if prior_depth > 0 {
             self.trip();
         }
-        let cpu = *GUARD_CPU.borrow();
-        let saved_if = match cpu {
-            Some(cpu) => {
-                let was_enabled = cpu.are_interrupts_enabled();
-                cpu.disable_interrupts();
-                was_enabled
-            }
-            None => false,
-        };
         IrqGuard {
             cell: self,
-            saved_if,
+            _mask: mask_interrupts(),
         }
     }
 
@@ -71,11 +88,6 @@ fn print_trip(_name: &'static str) {}
 impl Drop for IrqGuard<'_> {
     fn drop(&mut self) {
         self.cell.depth.fetch_sub(1, Relaxed);
-        if self.saved_if {
-            if let Some(cpu) = *GUARD_CPU.borrow() {
-                cpu.enable_interrupts();
-            }
-        }
     }
 }
 
@@ -86,14 +98,14 @@ pub(crate) fn init_cpu(cpu: &'static dyn Cpu) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use super::*;
     use core::sync::atomic::{AtomicBool, AtomicUsize};
 
-    struct StubCpu {
-        enabled: AtomicBool,
-        enables: AtomicUsize,
-        disables: AtomicUsize,
+    pub(crate) struct StubCpu {
+        pub(crate) enabled: AtomicBool,
+        pub(crate) enables: AtomicUsize,
+        pub(crate) disables: AtomicUsize,
     }
 
     impl Cpu for StubCpu {
@@ -119,7 +131,7 @@ mod tests {
         fn halt(&self) {}
     }
 
-    fn leak_stub(start_enabled: bool) -> &'static StubCpu {
+    pub(crate) fn leak_stub(start_enabled: bool) -> &'static StubCpu {
         Box::leak(Box::new(StubCpu {
             enabled: AtomicBool::new(start_enabled),
             enables: AtomicUsize::new(0),
@@ -127,13 +139,23 @@ mod tests {
         }))
     }
 
-    fn leak_cell() -> &'static IrqCell {
-        Box::leak(Box::new(IrqCell::new("test-cell")))
-    }
-
-    fn locked_cpu() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn locked_cpu() -> std::sync::MutexGuard<'static, ()> {
         static SLOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         SLOT_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn clear_cpu() {
+        super::GUARD_CPU.replace(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{clear_cpu, leak_stub, locked_cpu};
+    use super::*;
+
+    fn leak_cell() -> &'static IrqCell {
+        Box::leak(Box::new(IrqCell::new("test-cell")))
     }
 
     #[test]
@@ -146,7 +168,7 @@ mod tests {
             let guard = cell.acquire();
             assert!(!cpu.are_interrupts_enabled());
             assert_eq!(cpu.disables.load(Relaxed), 1);
-            assert!(guard.saved_if);
+            assert!(guard._mask.saved_if);
         }
         assert!(cpu.are_interrupts_enabled());
         assert_eq!(cpu.enables.load(Relaxed), 1);
@@ -160,7 +182,7 @@ mod tests {
         let cell = leak_cell();
         {
             let guard = cell.acquire();
-            assert!(!guard.saved_if);
+            assert!(!guard._mask.saved_if);
         }
         assert_eq!(cpu.enables.load(Relaxed), 0);
     }
@@ -206,9 +228,50 @@ mod tests {
         let cell = leak_cell();
         {
             let guard = cell.acquire();
-            assert!(!guard.saved_if);
+            assert!(!guard._mask.saved_if);
             assert_eq!(cell.depth.load(Relaxed), 1);
         }
         assert_eq!(cell.depth.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn mask_without_a_cpu_installed_is_a_no_op() {
+        let _lock = locked_cpu();
+        clear_cpu();
+        let mask = mask_interrupts();
+        assert!(!mask.saved_if);
+        drop(mask);
+    }
+
+    #[test]
+    fn mask_clears_and_restores_when_interrupts_were_on() {
+        let _lock = locked_cpu();
+        let cpu = leak_stub(true);
+        init_cpu(cpu);
+        {
+            let mask = mask_interrupts();
+            assert!(!cpu.are_interrupts_enabled());
+            assert_eq!(cpu.disables.load(Relaxed), 1);
+            assert!(mask.saved_if);
+        }
+        assert!(cpu.are_interrupts_enabled());
+        assert_eq!(cpu.enables.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn nested_masks_restore_only_the_outermost() {
+        let _lock = locked_cpu();
+        let cpu = leak_stub(true);
+        init_cpu(cpu);
+        let outer = mask_interrupts();
+        {
+            let inner = mask_interrupts();
+            assert!(!inner.saved_if);
+        }
+        assert!(!cpu.are_interrupts_enabled());
+        assert_eq!(cpu.enables.load(Relaxed), 0);
+        drop(outer);
+        assert!(cpu.are_interrupts_enabled());
+        assert_eq!(cpu.enables.load(Relaxed), 1);
     }
 }

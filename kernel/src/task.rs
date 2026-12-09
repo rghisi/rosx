@@ -331,7 +331,7 @@ pub fn new_entrypoint_task(entrypoint: usize, group: GroupId) -> SharedTask {
 }
 
 extern "C" fn idle_entry(cpu_ptr: usize) {
-    kernel().execution_state.preemption_enabled = true;
+    kernel().execution_state.allow_preemption();
     let cpu: &'static dyn Cpu = unsafe { *(cpu_ptr as *const &'static dyn Cpu) };
     loop {
         cpu.enable_interrupts();
@@ -428,7 +428,7 @@ pub(crate) fn write_program(
 pub(crate) extern "C" fn task_wrapper(entry_point: usize) {
     let task_entry_point: fn() = unsafe { core::mem::transmute(entry_point) };
 
-    kernel().execution_state.preemption_enabled = true;
+    kernel().execution_state.allow_preemption();
 
     task_entry_point();
 
@@ -918,7 +918,7 @@ pub(crate) extern "C" fn elf_task_wrapper(record: usize) {
     let task_entry_point: extern "C" fn(i32, *const *const u8) -> i32 =
         unsafe { core::mem::transmute(program.entry) };
 
-    kernel().execution_state.preemption_enabled = true;
+    kernel().execution_state.allow_preemption();
 
     let return_code = task_entry_point(program.argc, program.argv);
 

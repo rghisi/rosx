@@ -10,6 +10,16 @@ const MAX_RATIONALE_COMMENT_LINES: usize = 6;
 const HAZARD_ROOTS: [&str; 5] = ["kernel/", "usrlib/", "apps/", "arch/x86_32/", "arch/x86-generic/"];
 const HAZARD_TOKENS: [&str; 4] = ["f32", "f64", "AtomicU64", "AtomicI64"];
 const BASELINE_PATH: &str = "xtask/style-baseline.txt";
+const IRQ_MASK_ALLOWLIST_PATH: &str = "xtask/irq-mask-allowlist.txt";
+const IRQ_MASK_ROOT: &str = "kernel/src/";
+const MASK_CALLS: [&str; 6] = [
+    ".disable_interrupts(",
+    ".enable_interrupts(",
+    ".are_interrupts_enabled(",
+    "Cpu::disable_interrupts(",
+    "Cpu::enable_interrupts(",
+    "Cpu::are_interrupts_enabled(",
+];
 
 pub const GATES: [&str; 3] = ["comments", "allow", "unsafe"];
 const RAISABLE_GATE: &str = "unsafe";
@@ -213,6 +223,51 @@ pub fn orphan_rationale_files(existing: &[String], reports: &BTreeMap<String, Fi
         .collect()
 }
 
+pub fn parse_irq_mask_allowlist(text: &str) -> BTreeSet<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+pub fn mask_call_violations(path: &str, source: &str, allowlist: &BTreeSet<String>) -> Vec<String> {
+    if !path.starts_with(IRQ_MASK_ROOT) || allowlist.contains(path) {
+        return Vec::new();
+    }
+    let code = rust_scan::scan(source).code;
+    let mut hits: Vec<(usize, &str)> = Vec::new();
+    for call in MASK_CALLS {
+        for (offset, _) in code.match_indices(call) {
+            let line = 1 + code[..offset].bytes().filter(|byte| *byte == b'\n').count();
+            hits.push((line, call.trim_start_matches('.').trim_end_matches('(')));
+        }
+    }
+    hits.sort();
+    hits.into_iter()
+        .map(|(line, name)| {
+            format!(
+                "{path}:{line}: direct {name}() call outside the allow-list; interrupt state changes through the three doors in docs/architecture/scheduling-and-interrupts.md (allow-list: {IRQ_MASK_ALLOWLIST_PATH})"
+            )
+        })
+        .collect()
+}
+
+pub fn irq_mask_rule(root: &Path) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(root.join(IRQ_MASK_ALLOWLIST_PATH))
+        .map_err(|err| format!("{}: {err}", root.join(IRQ_MASK_ALLOWLIST_PATH).display()))?;
+    let allowlist = parse_irq_mask_allowlist(&text);
+    let files = git_lines(root, &["ls-files", "kernel/src/*.rs"])?;
+    let mut violations = Vec::new();
+    for path in files {
+        let Ok(source) = std::fs::read_to_string(root.join(&path)) else {
+            continue;
+        };
+        violations.extend(mask_call_violations(&path, &source, &allowlist));
+    }
+    Ok(violations)
+}
+
 fn git_lines(root: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     let output = Command::new("git")
         .args(args)
@@ -281,6 +336,7 @@ pub fn run(root: &Path) -> Result<Vec<String>, String> {
         violations.extend(report.link_problems.iter().cloned());
     }
     violations.extend(orphan_rationale_files(&survey.rationale, &survey.reports));
+    violations.extend(irq_mask_rule(root)?);
     violations.extend(records::validate_directories(&root.join("docs"))?);
     violations.extend(records::validate_architecture_index(root)?);
     Ok(violations)
@@ -531,5 +587,50 @@ mod tests {
         assert_eq!(frozen_raises(&raised), ["comments: kernel/src/a.rs 0 -> 4", "allow: kernel/src/b.rs 1 -> 2"]);
         assert!(frozen_raises(&raised[2..]).is_empty());
         assert!(frozen_raises(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_allow_list_ignores_comments_and_blank_lines() {
+        let allowlist = parse_irq_mask_allowlist("# a comment\n\n  kernel/src/irq_guard.rs  \n");
+        assert_eq!(allowlist.len(), 1);
+        assert!(allowlist.contains("kernel/src/irq_guard.rs"));
+    }
+
+    #[test]
+    fn a_mask_dot_call_outside_the_allow_list_is_a_violation_with_its_line() {
+        let allowlist = parse_irq_mask_allowlist("kernel/src/irq_guard.rs\n");
+        let source = "fn f(cpu: &dyn Cpu) {\n    cpu.disable_interrupts();\n    cpu.enable_interrupts();\n}\n";
+        let violations = mask_call_violations("kernel/src/other.rs", source, &allowlist);
+        assert_eq!(violations.len(), 2);
+        assert!(violations[0].starts_with("kernel/src/other.rs:2: direct disable_interrupts()"));
+        assert!(violations[1].starts_with("kernel/src/other.rs:3: direct enable_interrupts()"));
+    }
+
+    #[test]
+    fn the_mask_rule_spares_the_allow_list_other_roots_and_non_calls() {
+        let allowlist = parse_irq_mask_allowlist("kernel/src/irq_guard.rs\n");
+        let call = "cpu.are_interrupts_enabled();\n";
+        assert!(mask_call_violations("kernel/src/irq_guard.rs", call, &allowlist).is_empty());
+        assert!(mask_call_violations("arch/x86_64/src/cpu.rs", call, &allowlist).is_empty());
+        let non_calls = "// cpu.disable_interrupts()\n// Cpu::enable_interrupts()\nlet s = \".enable_interrupts(\";\nfn are_interrupts_enabled(&self) -> bool { false }\n";
+        assert!(mask_call_violations("kernel/src/other.rs", non_calls, &allowlist).is_empty());
+    }
+
+    #[test]
+    fn a_dot_call_inside_test_code_outside_the_allow_list_is_a_violation() {
+        let allowlist = parse_irq_mask_allowlist("kernel/src/irq_guard.rs\n");
+        let source = "#[cfg(test)]\nmod tests {\n    fn t(cpu: &dyn Cpu) {\n        cpu.enable_interrupts();\n    }\n}\n";
+        let violations = mask_call_violations("kernel/src/other.rs", source, &allowlist);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].starts_with("kernel/src/other.rs:4: direct enable_interrupts()"));
+    }
+
+    #[test]
+    fn a_ufcs_call_inside_test_code_outside_the_allow_list_is_a_violation() {
+        let allowlist = parse_irq_mask_allowlist("kernel/src/irq_guard.rs\n");
+        let source = "#[cfg(test)]\nmod tests {\n    fn t() {\n        Cpu::are_interrupts_enabled(&stub);\n    }\n}\n";
+        let violations = mask_call_violations("kernel/src/other.rs", source, &allowlist);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].starts_with("kernel/src/other.rs:4: direct Cpu::are_interrupts_enabled()"));
     }
 }

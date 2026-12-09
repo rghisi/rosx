@@ -1,9 +1,11 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr;
 use core::ptr::NonNull;
+
+#[cfg(test)]
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::platform::cpu::Cpu;
+use crate::irq_guard::mask_interrupts;
 use crate::kernel_cell::KernelCell;
 use crate::memory::MemoryBlocks;
 use crate::memory::free_list_allocator::{BlockOwner, FreeListAllocator};
@@ -30,8 +32,6 @@ pub(crate) struct MemoryStats {
 pub(crate) struct MemoryManager<A: KernelMemoryAllocator = KernelSlabAllocator> {
     allocator: KernelCell<Option<FreeListAllocator>>,
     kernel_allocator: KernelCell<A>,
-    is_setup: AtomicBool,
-    cpu: KernelCell<Option<&'static dyn Cpu>>,
     memory_blocks: KernelCell<Option<MemoryBlocks>>,
 }
 
@@ -40,8 +40,6 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
         MemoryManager {
             allocator: KernelCell::new(None),
             kernel_allocator: KernelCell::new(kernel_allocator),
-            is_setup: AtomicBool::new(false),
-            cpu: KernelCell::new(None),
             memory_blocks: KernelCell::new(None),
         }
     }
@@ -51,28 +49,13 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
         *self.allocator.borrow_mut() = Some(FreeListAllocator::new(memory_blocks));
     }
 
-    pub fn setup(&self, cpu: &'static dyn Cpu) {
-        *self.cpu.borrow_mut() = Some(cpu);
-        self.is_setup.store(true, Ordering::SeqCst);
-    }
-
     fn with_tiers<R>(&self, run: impl FnOnce(&mut FreeListAllocator, &mut A) -> R) -> R {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
-        let result = {
-            let slot = self.allocator.borrow_mut();
-            let tier0 = slot
-                .as_mut()
-                .expect("MemoryManager not bootstrapped");
-            run(tier0, self.kernel_allocator.borrow_mut())
-        };
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
-        result
+        let _mask = mask_interrupts();
+        let slot = self.allocator.borrow_mut();
+        let tier0 = slot
+            .as_mut()
+            .expect("MemoryManager not bootstrapped");
+        run(tier0, self.kernel_allocator.borrow_mut())
     }
 
     #[cfg(test)]
@@ -96,11 +79,7 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
     }
 
     pub(crate) fn stats(&self) -> MemoryStats {
-        let interrupts_enabled = self.is_setup.load(Ordering::Relaxed)
-            && self.cpu.borrow().unwrap().are_interrupts_enabled();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().disable_interrupts();
-        }
+        let _mask = mask_interrupts();
         let memory_blocks = self.memory_blocks.borrow();
         let memory_blocks = memory_blocks.as_ref().expect("MemoryManager not bootstrapped");
         let mut total_bytes = 0usize;
@@ -112,9 +91,6 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
             .as_ref()
             .expect("MemoryManager not bootstrapped")
             .stats();
-        if interrupts_enabled {
-            self.cpu.borrow().unwrap().enable_interrupts();
-        }
         MemoryStats {
             total_bytes,
             free_bytes: free_list.free_bytes,
@@ -158,9 +134,9 @@ impl<A: KernelMemoryAllocator> MemoryManager<A> {
 }
 
 /// Safety: the kernel runs one CPU in lockstep and every routed path borrows
-/// the tiers under the `with_tiers` interrupt guard, the same discipline that
-/// lets `KernelCell` claim `Sync`; moving the manager between borrow sites
-/// cannot race with a borrow of it.
+/// the tiers inside `with_tiers`, whose `mask_interrupts` guard covers the
+/// whole body — the same discipline that lets `KernelCell` claim `Sync`;
+/// moving the manager between borrow sites cannot race with a borrow of it.
 /// See docs/rationale/kernel-manager-send.md.
 unsafe impl<A: KernelMemoryAllocator> Send for MemoryManager<A> {}
 
@@ -205,27 +181,13 @@ unsafe impl<A: KernelMemoryAllocator> GlobalAlloc for MemoryManager<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::irq_guard::init_cpu;
+    use crate::irq_guard::test_support::{clear_cpu, leak_stub, locked_cpu};
     use crate::memory::block_supplier::BlockSupplier;
     use crate::memory::free_list_allocator::{ALLOC_HDR, BACKREF_BYTES, BLOCK_HDR};
     use crate::memory::slab_heap;
-    use crate::platform::cpu::Cpu;
     use crate::memory::{BlockUse, MemoryBlock};
     use core::alloc::{GlobalAlloc, Layout};
-
-    struct MockCpu;
-
-    impl Cpu for MockCpu {
-        fn setup(&self) {}
-        fn enable_interrupts(&self) {}
-        fn disable_interrupts(&self) {}
-        fn are_interrupts_enabled(&self) -> bool { false }
-        fn initialize_stack(&self, _: usize, _: usize, _: usize, _: usize) -> usize { 0 }
-        fn swap_context(&self, _: *mut usize, _: *mut usize, _: usize) {}
-        fn get_system_time(&self) -> u64 { 0 }
-        fn halt(&self) {}
-    }
-
-    static MOCK_CPU: MockCpu = MockCpu;
 
     fn make_manager(memory: &mut Vec<u8>) -> MemoryManager {
         make_manager_with(KernelSlabAllocator::new(), memory)
@@ -320,17 +282,6 @@ mod tests {
     }
 
     #[test]
-    fn alloc_with_cpu_setup_returns_non_null() {
-        let mut memory = vec![0u8; 1024 * 1024];
-        let manager = make_manager(&mut memory);
-        manager.setup(&MOCK_CPU);
-        let layout = Layout::from_size_align(64, 8).unwrap();
-        let ptr = unsafe { manager.alloc(layout) };
-        assert!(!ptr.is_null());
-        unsafe { manager.dealloc(ptr, layout) };
-    }
-
-    #[test]
     fn alloc_with_task_owner_returns_non_null() {
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
@@ -352,18 +303,6 @@ mod tests {
         assert_eq!(used(&manager), 128 + ALLOC_HDR);
         unsafe { manager.free_owned(block, layout) };
         assert_eq!(used(&manager), 0);
-    }
-
-    #[test]
-    fn alloc_with_task_owner_and_cpu_setup_returns_non_null() {
-        let mut memory = vec![0u8; 1024 * 1024];
-        let manager = make_manager(&mut memory);
-        manager.setup(&MOCK_CPU);
-        let layout = Layout::from_size_align(64, 8).unwrap();
-        let block = manager
-            .allocate(layout, BlockOwner::Group(1))
-            .expect("allocate an owner block");
-        unsafe { manager.free_owned(block, layout) };
     }
 
     #[test]
@@ -710,5 +649,184 @@ mod tests {
         assert_eq!(after.free_bytes, before.free_bytes + held.len());
         assert_eq!(manager.release_held(), 0, "nothing stays held after the release");
         assert_eq!(manager.stats(), after);
+    }
+
+    fn masks_once_around(name: &str, manager: &MemoryManager, op: impl FnOnce(&MemoryManager)) {
+        let _lock = locked_cpu();
+        let cpu = leak_stub(true);
+        init_cpu(cpu);
+        op(manager);
+        assert_eq!(cpu.disables.load(Ordering::Relaxed), 1, "{name}: the window disables interrupts once");
+        assert_eq!(cpu.enables.load(Ordering::Relaxed), 1, "{name}: the window re-enables interrupts once");
+        assert!(cpu.enabled.load(Ordering::Relaxed), "{name}: interrupts are restored");
+    }
+
+    fn stays_masked_when_entered_masked(name: &str, manager: &MemoryManager, op: impl FnOnce(&MemoryManager)) {
+        let _lock = locked_cpu();
+        let cpu = leak_stub(false);
+        init_cpu(cpu);
+        op(manager);
+        assert_eq!(cpu.enables.load(Ordering::Relaxed), 0, "{name}: a masked entry never enables interrupts");
+        assert!(!cpu.enabled.load(Ordering::Relaxed), "{name}: interrupts stay off");
+    }
+
+    fn alloc_block(manager: &MemoryManager, layout: Layout) -> *mut u8 {
+        let ptr = unsafe { manager.alloc(layout) };
+        assert!(!ptr.is_null(), "the setup allocation returns a block");
+        ptr
+    }
+
+    #[test]
+    fn allocator_windows_mask_once_and_restore_when_interrupts_were_on() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("allocate", &manager, |m| {
+            assert!(m.allocate(layout, BlockOwner::Group(1)).is_some());
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        masks_once_around("group_bytes", &manager, |m| {
+            assert_eq!(m.group_bytes(group), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("release_held", &manager, |m| {
+            assert_eq!(m.release_held(), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("stats", &manager, |m| {
+            assert!(m.stats().total_bytes > 0);
+        });
+    }
+
+    #[test]
+    fn allocator_windows_keep_interrupts_off_when_entered_masked() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("allocate", &manager, |m| {
+            assert!(m.allocate(layout, BlockOwner::Group(1)).is_some());
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        stays_masked_when_entered_masked("group_bytes", &manager, |m| {
+            assert_eq!(m.group_bytes(group), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("release_held", &manager, |m| {
+            assert_eq!(m.release_held(), 0);
+        });
+
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("stats", &manager, |m| {
+            assert!(m.stats().total_bytes > 0);
+        });
+    }
+
+    #[test]
+    fn global_alloc_entry_points_mask_once_and_restore_when_interrupts_were_on() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("alloc", &manager, |m| {
+            let ptr = unsafe { m.alloc(layout) };
+            assert!(!ptr.is_null(), "alloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = alloc_block(&manager, layout);
+        masks_once_around("dealloc", &manager, |m| {
+            unsafe { m.dealloc(ptr, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = alloc_block(&manager, layout);
+        masks_once_around("realloc", &manager, |m| {
+            let moved = unsafe { m.realloc(ptr, layout, 128) };
+            assert!(!moved.is_null(), "realloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let owned = manager.allocate(layout, BlockOwner::Kernel).unwrap();
+        masks_once_around("free_owned", &manager, |m| {
+            unsafe { m.free_owned(owned, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        assert!(manager.allocate(layout, BlockOwner::Group(group.value())).is_some());
+        masks_once_around("sweep_group", &manager, |m| {
+            unsafe { m.sweep_group(group) };
+        });
+    }
+
+    #[test]
+    fn global_alloc_entry_points_keep_interrupts_off_when_entered_masked() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("alloc", &manager, |m| {
+            let ptr = unsafe { m.alloc(layout) };
+            assert!(!ptr.is_null(), "alloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = alloc_block(&manager, layout);
+        stays_masked_when_entered_masked("dealloc", &manager, |m| {
+            unsafe { m.dealloc(ptr, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = alloc_block(&manager, layout);
+        stays_masked_when_entered_masked("realloc", &manager, |m| {
+            let moved = unsafe { m.realloc(ptr, layout, 128) };
+            assert!(!moved.is_null(), "realloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let owned = manager.allocate(layout, BlockOwner::Kernel).unwrap();
+        stays_masked_when_entered_masked("free_owned", &manager, |m| {
+            unsafe { m.free_owned(owned, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        assert!(manager.allocate(layout, BlockOwner::Group(group.value())).is_some());
+        stays_masked_when_entered_masked("sweep_group", &manager, |m| {
+            unsafe { m.sweep_group(group) };
+        });
     }
 }
