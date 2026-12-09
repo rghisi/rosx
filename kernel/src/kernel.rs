@@ -306,10 +306,6 @@ impl Kernel {
         self.cpu.get_system_time()
     }
 
-    pub fn interrupts_enabled(&self) -> bool {
-        self.cpu.are_interrupts_enabled()
-    }
-
     fn schedule_task(&mut self, task_handle: TaskHandle) {
         {
             let result = services().task_manager.borrow_mut().borrow_task_mut(task_handle);

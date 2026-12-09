@@ -54,7 +54,11 @@ Gate: `cargo xtask check > /tmp/opencode/pr214/m1-check.log 2>&1; echo $?` — f
 
 ### M2 — delete the caller-less surface
 
-Not started.
+Done.
+
+1. **`Kernel::interrupts_enabled` deleted** (M0 claim re-checked at this head: `rg 'interrupts_enabled' kernel arch system usrlib apps docs` matched only the definition and no doc — the plan's skip-condition does not apply). The three-line `pub fn` is gone; nothing else referenced it.
+2. **No import or trait method orphaned.** `Cpu::are_interrupts_enabled`, `disable_interrupts` and `enable_interrupts` all keep production callers: `mask_interrupts` and `Drop for IrqMask` call the first two, `Kernel::start` and `idle_entry` call `enable_interrupts` (the two boundary sites M4's gate rule allow-lists). The `#[cfg(test)]` `StubCpu` impl in `kernel.rs` keeps all three trait methods (a trait impl must be complete). After the deletion the only mask dot-calls in `kernel/src` outside `irq_guard.rs` are exactly those two boundary sites — the M4 rule's target set, already clean.
+3. **Tests.** 702 passed, 0 failed.
 
 ### M3 — name the preemption doors
 
