@@ -26,8 +26,8 @@ sites; no early commitment is made here about what that mechanism is.
 - A multikernel: each core runs its own kernel instance sharing memory explicitly.
 
 ## Consequences
-The preemption counter deferred by decision D5 and the `GUARD_CPU` singleton (decision D3)
+The deferred preemption nesting counter and the `GUARD_CPU` static in `kernel/src/irq_guard.rs`
 are revisited here: a counter replaces the IF check only if SMP needs per-CPU nesting
-accounting, and `GUARD_CPU` must become a per-CPU lookup the moment more than one core
+accounting, and the static must become a per-CPU lookup the moment more than one core
 exists. The three-doors contract in `docs/architecture/scheduling-and-interrupts.md` is
 the map of where the change lands.
