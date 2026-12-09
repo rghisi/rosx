@@ -35,7 +35,7 @@ cargo xtask install-hooks            # git pre-commit hook running the gate (the
 Each line links the file holding the detail; every file starts with its own invariants.
 
 - `kernel/` is platform-agnostic and `no_std`, depends only on `system`; all hardware goes through HAL traits (`Cpu`, `ElfArch`, `PortIo`). — `docs/architecture/scheduling-and-interrupts.md`
-- Kernel code runs with IF=0; level-triggered IRQ lines stay masked until the driver calls `IrqClear`; `Kernel::maybe_resched()` is the only forced context-switch site; `[IRQGUARD]` must stay silent. — `docs/architecture/scheduling-and-interrupts.md`
+- Kernel code runs with IF=0; interrupt state changes only through `mask_interrupts()`/`IrqCell`, the named boundaries `Kernel::start` and `idle_entry`, and the arch entry/exit asm; level-triggered IRQ lines stay masked until the driver calls `IrqClear`; `Kernel::maybe_resched()` is the only forced context-switch site; `[IRQGUARD]` must stay silent. — `docs/architecture/scheduling-and-interrupts.md`
 - Futures and IPC are notification-driven; the kernel never interprets IPC payloads. — `docs/architecture/ipc-and-futures.md`
 - `handle_syscall` only routes; `decode` is pure; the `UserMemory` adapter owns user-address dereferences and the `hosts.rs` structs own the `kernel()`/`services()` calls. — `docs/architecture/syscall-edge.md`
 - A task's exit status rides its completion future; future slots are owned by loaded-image groups and swept with the group, and a dying task's own futures and connections are reaped on both `Exit` and `Kill`. — `docs/architecture/exit-status-and-ownership.md`
@@ -75,6 +75,8 @@ Each line links the file holding the detail; every file starts with its own inva
 - **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly (`*.S`, `asm!`/`global_asm!` bodies) keeps its mandatory register and calling-convention comments. The exception is a permission, not a duty: an item containing `unsafe` may carry no comment at all — the gate fails a doc comment that lacks a rationale link or runs past 6 lines, never an undocumented `unsafe` item. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
 - **`#[allow]`** is banned; use `#[expect(lint, reason = "...")]` and never without the maintainer's approval for that specific case. The existing `#[allow]` attributes are baselined.
 - **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`.
+- **Mask-call rule:** a `.disable_interrupts(`, `.enable_interrupts(` or `.are_interrupts_enabled(` call, or a `Cpu::`-prefixed call of the same names, in `kernel/src` outside `xtask/irq-mask-allowlist.txt` fails `check-style`. The rule scans test code too.
+- **Test code follows the production rules:** each rule in this list applies to `#[cfg(test)]` code. A test gets no exemption.
 - **Dependency arrows** and the 486 feature floor: `xtask/arch-rules.txt`.
 - **32-bit hazards** (`f32`, `f64`, `AtomicU64`, `AtomicI64` in 32-bit-reachable crates), **handle kind guards** (`usrlib/tests/handle_kind_guards.rs`), **warnings as errors** (`[workspace.lints.rust]`), **486 ISA audit** (`check-isa`).
 - **check-style surveys `git ls-files` only**: a new source file counts toward the unsafe ratchet and its rationale links only after `git add`.
@@ -95,6 +97,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - A choice not needed now becomes a file in `docs/decisions/` (descriptive kebab-case name, `status: open`, a `revisit-when` trigger; see its README); work continues on the chosen default.
 - Work noticed but out of scope becomes a file in `docs/todo/`; delete it in the commit that completes the work.
 - Raising a gate baseline needs a decision record in the same commit (`check-style --update-baseline --allow-increase "<reason>"` writes it); the `unsafe` ratchet is the only one that rises — `check-style` refuses a `comments` or `allow` raise even with `--allow-increase`.
+- Each new `unsafe` token, in production code or in test code, is recorded with its reason in the plan's impl file and in the PR description. A test that needs `unsafe` is better than no test; the baseline raise follows the rule above.
 - Design rationale for one piece of low-level code goes in `docs/rationale/`.
 
 ## Toolchain notes
