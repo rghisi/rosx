@@ -40,9 +40,9 @@ echo "${files}"
 
 echo
 echo "## plan and impl files"
-plans="$( { cut -f4 <<<"${files}"; grep -o 'plans/[A-Za-z0-9_./-]*\.md' <<<"${body}"; } | grep '^plans/' | sort -u )"
+plans="$( { awk -F'\t' '$1 == "added" && $4 ~ /^plans\// { print $4 }' <<<"${files}"; grep -o 'plans/[A-Za-z0-9_./-]*\.md' <<<"${body}"; } | sort -u )"
 if [ -z "${plans}" ]; then
-  echo "none named: no changed file under plans/ and no plans/ path in the PR body"
+  echo "none: the PR adds no file under plans/ and names none in its body; the PR is not plan-driven"
 else
   while IFS= read -r plan; do
     if git cat-file -e "${head_sha}:${plan}" 2>/dev/null; then
@@ -51,6 +51,10 @@ else
       echo "${plan} (not in the local clone at the head; fetch ${head_ref} first)"
     fi
   done <<<"${plans}"
+fi
+touched="$(awk -F'\t' '$1 != "added" && $4 ~ /^plans\// { n++ } END { print n + 0 }' <<<"${files}")"
+if [ "${touched}" -gt 0 ]; then
+  echo "${touched} existing plan file(s) are modified but not named as the plan; treat them as edited documents, not plan sources"
 fi
 
 echo

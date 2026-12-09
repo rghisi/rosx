@@ -37,6 +37,10 @@ for file in "$@"; do
         paragraph = 0
         next
       }
+      if (raw ~ /^[ \t]*([-*]|[0-9]+\.)[ \t]+/) {
+        if (paragraph > 6) flag("ERROR", NR - 1, "paragraph has " paragraph " sentences; the limit is 6")
+        paragraph = 0
+      }
       gsub(/`[^`]*`/, "X", raw)
       gsub(/\[[^]]*\]\([^)]*\)/, "link", raw)
       gsub(/https?:\/\/[^ ]+/, "link", raw)
