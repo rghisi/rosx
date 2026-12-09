@@ -125,6 +125,10 @@ Median difference: **+4.5%, head faster** — under the 5% limit, so no warning 
 
 Verdict: the yield path recompiled differently in a way consistent with the PR's source deltas and the documented repartitioning; no masking-semantics change is visible in the code, and the controlled median difference (+4.5%, head faster) is under the limit.
 
+## Final verify at the review head
+
+`cargo xtask verify` at `f077b67` (all six review fixes and this remeasurement landed): exit 0, 08:28:54 → 08:34:31 UTC (5 m 37 s, warm target; quiet host confirmed first — no `qemu-system-x86` process, load 0.25/4). Log `/tmp/opencode/pr214/verify2.log` with stamps; the file ends `==> verify: gate, build, integration on every arch, and boot-test all green`; boot-test 26 checkpoints, 0 failures, 0 skipped; `[IRQGUARD]` zero matches; kernel units 705 and xtask units 69 green inside the run. The `42c0991` verdict recorded in V is not cited for the review head: the kernel (`8d77106`, `9160160`) and xtask (`bed6e8b`) changed after it.
+
 ## Friction log
 
 Format and cause classes: `.opencode/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
