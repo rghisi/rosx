@@ -131,7 +131,7 @@ Verdict: the yield path recompiled differently in a way consistent with the PR's
 
 ## Final verify at the review head
 
-`cargo xtask verify` at `f077b67` (all six review fixes and this remeasurement landed): exit 0, 08:28:54 → 08:34:31 UTC (5 m 37 s, warm target; quiet host confirmed first — no `qemu-system-x86` process, load 0.25/4). Log `/tmp/opencode/pr214/verify2.log` with stamps; the file ends `==> verify: gate, build, integration on every arch, and boot-test all green`; boot-test 26 checkpoints, 0 failures, 0 skipped; `[IRQGUARD]` zero matches; kernel units 705 and xtask units 69 green inside the run. The `42c0991` verdict recorded in V is not cited for the review head: the kernel (`8d77106`, `9160160`) and xtask (`bed6e8b`) changed after it.
+`cargo xtask verify` at `dc9bdb9` (both review rounds landed): exit 0, 17:42:05 → 17:47:41 UTC (5 m 36 s, warm target; quiet host confirmed first — no `qemu-system-x86` process, load 0.20/4). Log `/tmp/opencode/pr214/verify3.log` with stamps; the file ends `==> verify: gate, build, integration on every arch, and boot-test all green`; boot-test 26 checkpoints, 0 failures, 0 skipped; `[IRQGUARD]` zero matches; kernel units 705 and xtask units 69 green inside the run. Earlier verdicts are not cited for the final head: `42c0991` (V) and `f077b67` (exit 0, 5 m 37 s, `/tmp/opencode/pr214/verify2.log`) both predate kernel changes (`8d77106`, `9160160`, `9850b04`) and the xtask change (`bed6e8b`); each is evidence of its own head only.
 
 ## Friction log
 
