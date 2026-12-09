@@ -670,6 +670,12 @@ mod tests {
         assert!(!cpu.enabled.load(Ordering::Relaxed), "{name}: interrupts stay off");
     }
 
+    fn alloc_block(manager: &MemoryManager, layout: Layout) -> *mut u8 {
+        let ptr = unsafe { manager.alloc(layout) };
+        assert!(!ptr.is_null(), "the setup allocation returns a block");
+        ptr
+    }
+
     #[test]
     fn allocator_windows_mask_once_and_restore_when_interrupts_were_on() {
         let layout = Layout::from_size_align(64, 8).unwrap();
@@ -731,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_entry_points_mask_once_and_restore_when_interrupts_were_on() {
+    fn global_alloc_entry_points_mask_once_and_restore_when_interrupts_were_on() {
         let layout = Layout::from_size_align(64, 8).unwrap();
 
         clear_cpu();
@@ -745,8 +751,7 @@ mod tests {
         clear_cpu();
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
-        let ptr = unsafe { manager.alloc(layout) };
-        assert!(!ptr.is_null());
+        let ptr = alloc_block(&manager, layout);
         masks_once_around("dealloc", &manager, |m| {
             unsafe { m.dealloc(ptr, layout) };
         });
@@ -754,8 +759,7 @@ mod tests {
         clear_cpu();
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
-        let ptr = unsafe { manager.alloc(layout) };
-        assert!(!ptr.is_null());
+        let ptr = alloc_block(&manager, layout);
         masks_once_around("realloc", &manager, |m| {
             let moved = unsafe { m.realloc(ptr, layout, 128) };
             assert!(!moved.is_null(), "realloc returns a block");
@@ -780,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_entry_points_keep_interrupts_off_when_entered_masked() {
+    fn global_alloc_entry_points_keep_interrupts_off_when_entered_masked() {
         let layout = Layout::from_size_align(64, 8).unwrap();
 
         clear_cpu();
@@ -794,8 +798,7 @@ mod tests {
         clear_cpu();
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
-        let ptr = unsafe { manager.alloc(layout) };
-        assert!(!ptr.is_null());
+        let ptr = alloc_block(&manager, layout);
         stays_masked_when_entered_masked("dealloc", &manager, |m| {
             unsafe { m.dealloc(ptr, layout) };
         });
@@ -803,8 +806,7 @@ mod tests {
         clear_cpu();
         let mut memory = vec![0u8; 1024 * 1024];
         let manager = make_manager(&mut memory);
-        let ptr = unsafe { manager.alloc(layout) };
-        assert!(!ptr.is_null());
+        let ptr = alloc_block(&manager, layout);
         stays_masked_when_entered_masked("realloc", &manager, |m| {
             let moved = unsafe { m.realloc(ptr, layout, 128) };
             assert!(!moved.is_null(), "realloc returns a block");

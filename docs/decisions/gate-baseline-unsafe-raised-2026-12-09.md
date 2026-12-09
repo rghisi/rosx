@@ -5,12 +5,12 @@ revisit-when: the raised counts can be driven back down
 ---
 
 ## Question
-Why was the `unsafe` baseline raised?
+Why does the `unsafe` baseline of the `kernel` crate rise from 371 to 382?
 
 ## Chosen
-five unsafe entry-point mask-window tests in kernel/src/memory/memory_manager.rs (alloc, dealloc, realloc, free_owned, sweep_group; maintainer-approved in PR #214 review)
+The baseline rises because five tests call the unsafe `GlobalAlloc` and `ForGroupMemory` entry points (`alloc`, `dealloc`, `realloc`, `free_owned`, `sweep_group`) in `kernel/src/memory/memory_manager.rs`. The maintainer approved the raise in the review of PR #214: a test that needs `unsafe` is better than no test.
 
-- kernel: 371 -> 385
+- kernel: 371 -> 382
 
 ## Alternatives
 Fixing the cause so the baseline stays put.
