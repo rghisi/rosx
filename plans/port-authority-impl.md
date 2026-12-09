@@ -285,7 +285,7 @@ Verdict: `cargo xtask verify` is green on `871d041`. The docs-only commits that 
 
 ## Friction log
 
-Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.claude/skills/retro/references/cause-classes.md`.
 
 M0 | session opened detached on an older main; reading `plans/port-authority.md` failed until the PR branch was checked out and rebased | ENV-TRAP | 0
 M0 | scratch Send/Sync probe: `rustc --edition 2020` rejected (not a valid edition), retried with 2021 | ENV-TRAP | 0

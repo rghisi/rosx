@@ -123,7 +123,7 @@ The gate rule: a new check in `cargo xtask check` (in `check_style.rs` or a new 
 
 ## Milestones
 
-One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.opencode/skills/retro/SKILL.md`) and append friction events to `plans/irq-mask-standardization-impl.md`.
+One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.claude/skills/retro/SKILL.md`) and append friction events to `plans/irq-mask-standardization-impl.md`.
 
 ### M0 — Pin the behaviour and settle the unverified claims
 

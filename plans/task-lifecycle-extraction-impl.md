@@ -87,7 +87,7 @@ Quiet-host gate before the clean rerun: load `0.06`, `pgrep -x 'qemu-system-x86'
 
 ## Friction log
 
-Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.claude/skills/retro/references/cause-classes.md`.
 
 - `M0` | no friction — both characterisation tests and the gate passed on first execution
 - `M1+M2` | first module under `lifecycle/`: `mod adapters;` declaration and the `no_std` `alloc::boxed::Box` import each cost one compile-fix cycle, plus one for an `Option<GroupId>` deref in the fakes | TASK | 3 host build cycles (~2 min)

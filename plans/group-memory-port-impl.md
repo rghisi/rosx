@@ -167,7 +167,7 @@ The round-4 review found that the Finding 6 fix traded a round-1 invariant for a
 
 ## Friction log
 
-Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.claude/skills/retro/references/cause-classes.md`.
 
 M0 | `cargo test -p kernel -- task::` fails `a_load_failure_after_allocation_releases_the_group_block` with "MemoryManager not bootstrapped": filtered runs skip the alphabetically-earlier tests that bootstrap the shared test heap | ENV-TRAP | 0 (ran the full suite, which is the gate path)
 M0 | the plan predicted zero padding in the program record; the byte-pin's first run showed today's typed write leaves `0x0101_0001` there, and `entry`/`argv` expectations needed correcting to the runtime base-relative values (argv = table address, entry = base + entry_offset) | PLAN-DEFECT | 1 round
