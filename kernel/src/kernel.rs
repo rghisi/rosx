@@ -293,6 +293,8 @@ impl Kernel {
         let result = run(self);
         if previous {
             self.execution_state.allow_preemption();
+        } else {
+            self.execution_state.forbid_preemption();
         }
         result
     }
@@ -505,6 +507,20 @@ pub(crate) mod tests {
 
         kernel().without_preemption(|kernel| {
             assert!(!kernel.execution_state.preemption_allowed());
+        });
+
+        assert!(!kernel().execution_state.preemption_allowed());
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn without_preemption_restores_false_when_the_closure_allows_preemption() {
+        install_kill_stage();
+        assert!(!kernel().execution_state.preemption_allowed());
+
+        kernel().without_preemption(|kernel| {
+            kernel.execution_state.allow_preemption();
+            assert!(kernel.execution_state.preemption_allowed());
         });
 
         assert!(!kernel().execution_state.preemption_allowed());
