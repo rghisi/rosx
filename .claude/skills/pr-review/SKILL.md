@@ -29,7 +29,7 @@ Record each check as passed, failed or not checked. Raise a finding only for a f
    - A change to `system` or `protocol/*` needs the maintainer's approval. Look for it.
    - Check the dependency arrows, the 486 floor, the 32-bit hazards and the mask-call allow-list in the diff.
    - New files in `docs/decisions/` and `docs/todo/` must follow their README format.
-4. **Design.** Apply sections 1 to 8 of the design-review checklist to each boundary the diff touches. Answer its seven review questions.
+4. **Design.** Run `bash .claude/skills/design-review/scripts/docs-for.sh <base ref> <head sha>`. Apply the checklist sections and the architecture docs it lists to each boundary the diff touches. Check each stop-and-ask trigger it fires. Answer the seven review questions.
 5. **PR body.** The Commits table must match the real commits. `Verification` must name exact commands and results. The benchmark rule needs its values, SHAs and any `WARNING:` line in both the impl log and the body.
 6. **Follow-ups.** Work that the diff leaves out must have a `docs/todo/` file or a decision record.
 
