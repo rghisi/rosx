@@ -105,8 +105,6 @@ impl Kernel {
     pub fn setup(&mut self) {
         *KERNEL_PTR.borrow_mut() = self;
         self.execution_state.resched.clear();
-        #[cfg(not(test))]
-        services().memory_manager.setup(self.cpu);
         self.cpu.setup();
         let idle_task = self.task_factory.idle(self.cpu);
         let task_handle = services()

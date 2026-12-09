@@ -9,11 +9,10 @@ The claim holds because there is no cross-thread race to have:
 
 - The kernel runs one CPU in lockstep; nothing moves memory between threads.
 - Every routed path (`GlobalAlloc`, `ForGroupMemory`, `release_held`) borrows Tier 0 and
-  the policy inside `with_tiers`, which runs with interrupts disabled for its whole
-  critical section, so no borrow overlaps another. `stats` borrows Tier 0 under its own
-  inline interrupt-disabled window — the same discipline, so its borrow overlaps no other
-  either.
-- Boot state (`bootstrap`, `setup`) runs before any task exists.
+  the policy inside `with_tiers`, whose `mask_interrupts` guard covers its whole critical
+  section, so no borrow overlaps another. `stats` holds the same `mask_interrupts` guard
+  for its whole body — the same discipline, so its borrow overlaps no other either.
+- Boot state (`bootstrap`) runs before any task exists.
 
 The `Send` bound therefore costs nothing in release and lets the `&'static dyn ForGroupMemory`
 field in `TaskStack` and `TaskFactory` type-check.
