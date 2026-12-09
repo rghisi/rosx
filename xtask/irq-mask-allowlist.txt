@@ -1,0 +1,8 @@
+# The only files where a direct Cpu mask dot-call may appear in kernel/src.
+# Contract: docs/architecture/scheduling-and-interrupts.md, "three doors" —
+#   door 1  kernel/src/irq_guard.rs  mask_interrupts and the IrqCell sections
+#   door 2  kernel/src/kernel.rs (Kernel::start) and kernel/src/task.rs (idle_entry), the boundaries
+# A new line here is a contract change, not a workaround; fix the cause instead.
+kernel/src/irq_guard.rs
+kernel/src/kernel.rs
+kernel/src/task.rs

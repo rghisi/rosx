@@ -28,8 +28,8 @@ to.
 x86_64, a first-fit walk to allocate, a live-list plus two free-list walks to free). Which policy
 serves a request is its own object: `MemoryManager` is built around an injected
 `KernelMemoryAllocator`, today `KernelSlabAllocator` (`kernel/src/memory/kernel_allocator.rs`),
-which owns the slab and routes by `small_class`; the manager keeps the interrupt guard, the Tier 0
-borrow, and owner accounting. Tier 1 (`kernel/src/memory/slab_heap.rs`)
+which owns the slab and routes by `small_class`; every routed path of the manager runs under one `mask_interrupts` guard, over the Tier 0
+borrow and owner accounting. Tier 1 (`kernel/src/memory/slab_heap.rs`)
 is a size-class slab heap: the class table and `SMALL_MAX = 512`
 are fixed by the K0 histogram in `plans/memory-tiers-results.md`; arenas are 16 page-aligned pages
 drawn from Tier 0 as one `Kernel` block; each slab page carries its header at the page end so a slot
