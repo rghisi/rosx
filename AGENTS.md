@@ -72,14 +72,13 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Rules enforced by `cargo xtask check`
 
-- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly (`*.S`, `asm!`/`global_asm!` bodies) keeps its mandatory register and calling-convention comments. The exception is a permission, not a duty: an item containing `unsafe` may carry no comment at all — the gate fails a doc comment that lacks a rationale link or runs past 6 lines, never an undocumented `unsafe` item. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
+- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly keeps its register and calling-convention comments. The exception is a permission, not a duty. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
 - **`#[allow]`** is banned; use `#[expect(lint, reason = "...")]` and never without the maintainer's approval for that specific case. The existing `#[allow]` attributes are baselined.
-- **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`. The counter matches whole words at identifier boundaries (`count_words` in `xtask/src/rust_scan.rs`): `unsafe` inside a longer identifier — a test named `unsafe_window`, say — is not counted.
+- **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`.
 - **Mask-call rule:** a `.disable_interrupts(`, `.enable_interrupts(` or `.are_interrupts_enabled(` call, or a `Cpu::`-prefixed call of the same names, in `kernel/src` outside `xtask/irq-mask-allowlist.txt` fails `check-style`. The rule scans test code too.
 - **Test code follows the production rules:** each rule in this list applies to `#[cfg(test)]` code. A test gets no exemption.
 - **Dependency arrows** and the 486 feature floor: `xtask/arch-rules.txt`.
 - **32-bit hazards** (`f32`, `f64`, `AtomicU64`, `AtomicI64` in 32-bit-reachable crates), **handle kind guards** (`usrlib/tests/handle_kind_guards.rs`), **warnings as errors** (`[workspace.lints.rust]`), **486 ISA audit** (`check-isa`).
-- **check-style surveys `git ls-files` only**: a new source file counts toward the unsafe ratchet and its rationale links only after `git add`.
 - `RUSTFLAGS` in the environment replaces the user-target rustflags that carry `linker.ld`; never export it when building user ELFs.
 
 ## Autonomy
@@ -96,8 +95,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 - A choice not needed now becomes a file in `docs/decisions/` (descriptive kebab-case name, `status: open`, a `revisit-when` trigger; see its README); work continues on the chosen default.
 - Work noticed but out of scope becomes a file in `docs/todo/`; delete it in the commit that completes the work.
-- Raising a gate baseline needs a decision record in the same commit (`check-style --update-baseline --allow-increase "<reason>"` writes it); the `unsafe` ratchet is the only one that rises — `check-style` refuses a `comments` or `allow` raise even with `--allow-increase`.
-- Each new `unsafe` token, in production code or in test code, is recorded with its reason in the plan's impl file and in the PR description. A test that needs `unsafe` is better than no test; the baseline raise follows the rule above.
+- Raising a gate baseline needs a decision record in the same commit; the `unsafe` ratchet is the only one that rises. Each new `unsafe` token, in production code or in test code, is recorded with its reason in the plan's impl file and in the PR description. Load `record-unsafe-or-baseline-raise` for the steps.
 - Design rationale for one piece of low-level code goes in `docs/rationale/`.
 
 ## Toolchain notes
@@ -115,4 +113,5 @@ Each line links the file holding the detail; every file starts with its own inva
 Skills live in `.claude/skills/<name>/`. Both Claude Code (`/<name>`) and OpenCode (`@<name>` in a prompt) read them. Load the skill before the task it names.
 
 - `xtask-verify` — before `cargo xtask test` or `verify`, before you cite a suite result, and when an integration case fails. A verdict comes from the log files and belongs to the head it ran on; truncated output means the suite never ran.
+- `record-unsafe-or-baseline-raise` — before you add or remove an `unsafe` token, a comment, a doc comment on an unsafe item or a lint attribute, and when `check-style` reports a baseline change.
 - `retro` — at the end of every plan step, and for a retro review.
