@@ -182,7 +182,7 @@ unsafe impl<A: KernelMemoryAllocator> GlobalAlloc for MemoryManager<A> {
 mod tests {
     use super::*;
     use crate::irq_guard::init_cpu;
-    use crate::irq_guard::test_support::{leak_stub, locked_cpu};
+    use crate::irq_guard::test_support::{clear_cpu, leak_stub, locked_cpu};
     use crate::memory::block_supplier::BlockSupplier;
     use crate::memory::free_list_allocator::{ALLOC_HDR, BACKREF_BYTES, BLOCK_HDR};
     use crate::memory::slab_heap;
@@ -727,6 +727,104 @@ mod tests {
         let manager = make_manager(&mut memory);
         stays_masked_when_entered_masked("stats", &manager, |m| {
             assert!(m.stats().total_bytes > 0);
+        });
+    }
+
+    #[test]
+    fn unsafe_entry_points_mask_once_and_restore_when_interrupts_were_on() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        masks_once_around("alloc", &manager, |m| {
+            let ptr = unsafe { m.alloc(layout) };
+            assert!(!ptr.is_null(), "alloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = unsafe { manager.alloc(layout) };
+        assert!(!ptr.is_null());
+        masks_once_around("dealloc", &manager, |m| {
+            unsafe { m.dealloc(ptr, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = unsafe { manager.alloc(layout) };
+        assert!(!ptr.is_null());
+        masks_once_around("realloc", &manager, |m| {
+            let moved = unsafe { m.realloc(ptr, layout, 128) };
+            assert!(!moved.is_null(), "realloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let owned = manager.allocate(layout, BlockOwner::Kernel).unwrap();
+        masks_once_around("free_owned", &manager, |m| {
+            unsafe { m.free_owned(owned, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        assert!(manager.allocate(layout, BlockOwner::Group(group.value())).is_some());
+        masks_once_around("sweep_group", &manager, |m| {
+            unsafe { m.sweep_group(group) };
+        });
+    }
+
+    #[test]
+    fn unsafe_entry_points_keep_interrupts_off_when_entered_masked() {
+        let layout = Layout::from_size_align(64, 8).unwrap();
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        stays_masked_when_entered_masked("alloc", &manager, |m| {
+            let ptr = unsafe { m.alloc(layout) };
+            assert!(!ptr.is_null(), "alloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = unsafe { manager.alloc(layout) };
+        assert!(!ptr.is_null());
+        stays_masked_when_entered_masked("dealloc", &manager, |m| {
+            unsafe { m.dealloc(ptr, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let ptr = unsafe { manager.alloc(layout) };
+        assert!(!ptr.is_null());
+        stays_masked_when_entered_masked("realloc", &manager, |m| {
+            let moved = unsafe { m.realloc(ptr, layout, 128) };
+            assert!(!moved.is_null(), "realloc returns a block");
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let owned = manager.allocate(layout, BlockOwner::Kernel).unwrap();
+        stays_masked_when_entered_masked("free_owned", &manager, |m| {
+            unsafe { m.free_owned(owned, layout) };
+        });
+
+        clear_cpu();
+        let mut memory = vec![0u8; 1024 * 1024];
+        let manager = make_manager(&mut memory);
+        let group = GroupId::allocate();
+        assert!(manager.allocate(layout, BlockOwner::Group(group.value())).is_some());
+        stays_masked_when_entered_masked("sweep_group", &manager, |m| {
+            unsafe { m.sweep_group(group) };
         });
     }
 }
