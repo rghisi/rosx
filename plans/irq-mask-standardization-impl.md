@@ -82,7 +82,25 @@ Done.
 
 ### V — merge evidence
 
-Not started.
+All measurements at head `42c0991` (the M4 commit; the V commit itself is this log and nothing else). Evidence lives in `/tmp/opencode/pr214/` with start/end stamps and recorded exit codes.
+
+1. **Quiet host confirmed before the run:** `pgrep -x 'qemu-system-x86'` empty; load average 0.33/0.22/0.19 against 4 CPUs.
+2. **`cargo xtask verify`** (`> verify.log 2>&1; echo $?`): **exit 0**, start `2026-12-09T00:47:13+00:00`, end `00:52:55` (5 m 42 s, warm target). The log is complete — 5895 lines, last line `==> verify: gate, build, integration on every arch, and boot-test all green`; the boot-test stage reports 26 checkpoints, 0 failures, 0 skipped (the `PASS … — timed out` lines are checkpoint labels: those cases expect a timeout).
+3. **Per-arch suites that allocate and switch under load**, from the verify log's two integration stages (`cargo xtask verify` sets `ROSX_KERNEL_ELF` per arch and runs both stages; results extracted per `Running tests/<suite>` block):
+   | suite | x86_64 | x86_32 |
+   |---|---|---|
+   | `shell_background`, `shell_single_shots` | pass | pass |
+   | `ipc_bulk`, `ipc_ping`, `ipc_random`, `ipc_vfs`, `ipc_wake_latency` | pass | pass |
+   | `ata_identify`, `ata_read`, `ata_write` | pass | pass |
+   | `ne2k_smoke`, `ne2k_watch` | pass | pass |
+   | `rom_release` | pass | pass |
+
+   `ata_stress` and `stress_mixed_preemption` report `0 passed, 1 ignored` on both arches — they are `#[ignore]`d by design (the latter needs `--ignored`; the preemption behaviour is pinned by the unit tests instead).
+4. **`[IRQGUARD]` is silent everywhere reachable.** Zero matches in `verify.log` (both integration stages and the boot-test stage), in the M0/M1 bench-record and run logs, and `rom_release` asserts the silence live on both arches (`tests-integration/tests/rom_release.rs:104`, passing). The harness keeps session output in memory only, so the captured logs above are the reachable set; none shows a trip.
+5. **Final release sizes vs the M0 baseline** (M0 rebuild proven byte-identical first, so the deltas are the PR's): x86_64 file 1385440 → 1388576 (+3136), `.text` 222137 → 225689 (+3552), `.rodata` −64, `.data` −264, `.got` +32, `.bss` unchanged; x86_32 file 288076 → 287396 (−680), `.text` 176843 → 177851 (+1008), `.rodata` −48, `.data` −156, `.bss` unchanged. The `.text` growth is attributed in M1 item 7 (M1's own code ≈ +189 B x86_64 / ≈ −14 B x86_32; the rest is `codegen-units=16` inliner repartitioning in untouched code); M3 added +80/+32. The final binaries are byte-identical to the M3 builds (md5), M4 changed no kernel code.
+6. **Allocator benchmark vs the M0 baseline.** `bench_allocator` (`--ignored`, `ROSX_KERNEL_ELF` per arch): x86_64 pass 52.12 s, x86_32 pass 48.65 s, exit 0 both, no BAD-FREE (M0: 52.22 s / 48.44 s). Full sweeps recorded with `BENCH_RECORD=1` per arch (`benchmarks/bench-x86_64-20261209-005732.txt` x86_64, `...-005910.txt` x86_32 — host-local, not committed): x86_64 all 46 rows within ±2.7% of the M0 record; x86_32 45 of 46 rows within ±4.2%, the outlier being `yield` +13.8% (the same non-alloc-sensitive row that read +12.8% in M1 and moved up in both — timer noise, not the mask window). Every alloc row on both arches is flat within noise: the refactor is behaviour- and performance-neutral.
+7. **Gate at every commit.** The pre-commit hook re-ran `cargo xtask check` on each of the seven commits (green each time, including the two amends); the standalone run against the tree that became `42c0991` exited 0 (`m4-check.log`, `m4-exit.txt`), and the deliberate-violation proof is in M4 item 2.
+8. **PR description** updated through the REST API (`gh api -X PATCH repos/rghisi/rosx/pulls/214 -F body=@<file>`, per the AGENTS.md toolchain note), following `.github/pull_request_template.md`: commits table, semantics, where reality differed, this verification, the not-verified list, out-of-scope, the D8 `AGENTS.md` wording as a diff for approval, and the seven design-checklist review questions answered.
 
 ## Friction log
 
