@@ -12,7 +12,14 @@ const HAZARD_TOKENS: [&str; 4] = ["f32", "f64", "AtomicU64", "AtomicI64"];
 const BASELINE_PATH: &str = "xtask/style-baseline.txt";
 const IRQ_MASK_ALLOWLIST_PATH: &str = "xtask/irq-mask-allowlist.txt";
 const IRQ_MASK_ROOT: &str = "kernel/src/";
-const MASK_CALLS: [&str; 3] = [".disable_interrupts(", ".enable_interrupts(", ".are_interrupts_enabled("];
+const MASK_CALLS: [&str; 6] = [
+    ".disable_interrupts(",
+    ".enable_interrupts(",
+    ".are_interrupts_enabled(",
+    "Cpu::disable_interrupts(",
+    "Cpu::enable_interrupts(",
+    "Cpu::are_interrupts_enabled(",
+];
 
 pub const GATES: [&str; 3] = ["comments", "allow", "unsafe"];
 const RAISABLE_GATE: &str = "unsafe";
@@ -233,7 +240,7 @@ pub fn mask_call_violations(path: &str, source: &str, allowlist: &BTreeSet<Strin
     for call in MASK_CALLS {
         for (offset, _) in code.match_indices(call) {
             let line = 1 + code[..offset].bytes().filter(|byte| *byte == b'\n').count();
-            hits.push((line, &call[1..call.len() - 1]));
+            hits.push((line, call.trim_start_matches('.').trim_end_matches('(')));
         }
     }
     hits.sort();
@@ -605,7 +612,25 @@ mod tests {
         let call = "cpu.are_interrupts_enabled();\n";
         assert!(mask_call_violations("kernel/src/irq_guard.rs", call, &allowlist).is_empty());
         assert!(mask_call_violations("arch/x86_64/src/cpu.rs", call, &allowlist).is_empty());
-        let non_calls = "// cpu.disable_interrupts()\nlet s = \".enable_interrupts(\";\nfn are_interrupts_enabled(&self) -> bool { false }\n";
+        let non_calls = "// cpu.disable_interrupts()\n// Cpu::enable_interrupts()\nlet s = \".enable_interrupts(\";\nfn are_interrupts_enabled(&self) -> bool { false }\n";
         assert!(mask_call_violations("kernel/src/other.rs", non_calls, &allowlist).is_empty());
+    }
+
+    #[test]
+    fn a_dot_call_inside_test_code_outside_the_allow_list_is_a_violation() {
+        let allowlist = parse_irq_mask_allowlist("kernel/src/irq_guard.rs\n");
+        let source = "#[cfg(test)]\nmod tests {\n    fn t(cpu: &dyn Cpu) {\n        cpu.enable_interrupts();\n    }\n}\n";
+        let violations = mask_call_violations("kernel/src/other.rs", source, &allowlist);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].starts_with("kernel/src/other.rs:4: direct enable_interrupts()"));
+    }
+
+    #[test]
+    fn a_ufcs_call_inside_test_code_outside_the_allow_list_is_a_violation() {
+        let allowlist = parse_irq_mask_allowlist("kernel/src/irq_guard.rs\n");
+        let source = "#[cfg(test)]\nmod tests {\n    fn t() {\n        Cpu::are_interrupts_enabled(&stub);\n    }\n}\n";
+        let violations = mask_call_violations("kernel/src/other.rs", source, &allowlist);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].starts_with("kernel/src/other.rs:4: direct Cpu::are_interrupts_enabled()"));
     }
 }
