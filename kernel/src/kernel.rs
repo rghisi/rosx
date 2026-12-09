@@ -13,7 +13,7 @@ use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::ports::driven::ForRequestingResched;
-use crate::state::{ExecutionContext, ExecutionState};
+use crate::state::ExecutionState;
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -91,14 +91,7 @@ impl Kernel {
                 bus: port_io,
             },
             lifecycle: TaskLifecycle::production(port_authority),
-            execution_state: ExecutionState {
-                scheduler: scheduler_task_handler,
-                current_task: None,
-                preemption_enabled: false,
-                resched: services().resched,
-                execution_context: ExecutionContext::Kernel,
-                cpu,
-            },
+            execution_state: ExecutionState::new(scheduler_task_handler, cpu),
         }
     }
 
@@ -128,7 +121,7 @@ impl Kernel {
             .borrow()
             .get_task_stack_pointer(main_thread_handle);
         self.cpu.enable_interrupts();
-        self.execution_state.preemption_enabled = false;
+        self.execution_state.forbid_preemption();
         let state_pointer = &mut self.execution_state as *mut ExecutionState as *mut usize;
         self.cpu
             .swap_context(state_pointer, null_mut(), scheduler_thread_stack_pointer);
@@ -257,7 +250,7 @@ impl Kernel {
         if !self.execution_state.resched.peek() {
             return;
         }
-        if !self.execution_state.preemption_enabled {
+        if !self.execution_state.preemption_allowed() {
             return;
         }
         self.execution_state.resched.clear();
@@ -278,7 +271,7 @@ impl Kernel {
     }
 
     pub(crate) fn terminate_with_status(&mut self, status: i32) -> ! {
-        self.execution_state.preemption_enabled = false;
+        self.execution_state.forbid_preemption();
         if let Some(task_handle) = self.execution_state.current_task.take() {
             self.lifecycle.terminate(task_handle, status);
             self.execution_state.current_task = Some(task_handle);
@@ -293,11 +286,14 @@ impl Kernel {
         })
     }
 
+    #[inline]
     fn without_preemption<R>(&mut self, run: impl FnOnce(&mut Kernel) -> R) -> R {
-        let previous = self.execution_state.preemption_enabled;
-        self.execution_state.preemption_enabled = false;
+        let previous = self.execution_state.preemption_allowed();
+        self.execution_state.forbid_preemption();
         let result = run(self);
-        self.execution_state.preemption_enabled = previous;
+        if previous {
+            self.execution_state.allow_preemption();
+        }
         result
     }
 
@@ -329,6 +325,7 @@ pub(crate) mod tests {
     use crate::platform::elf::ElfArch;
     use crate::platform::portio::{PortIo, PortRange};
     use crate::ports::driven::ForGroupMemory;
+    use crate::state::ExecutionContext;
     use crate::task::Task;
 
     const STUB_PORT_POOL: &[PortRange] = &[PortRange::new(0x620, 0x62F), PortRange::new(0x630, 0x63F)];
@@ -376,6 +373,12 @@ pub(crate) mod tests {
     pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
+        let mut execution_state = ExecutionState::new(scheduler, cpu);
+        execution_state.current_task = current_task;
+        execution_state.execution_context = ExecutionContext::UserTask;
+        if preemption_enabled {
+            execution_state.allow_preemption();
+        }
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
             cpu,
             task_factory: TaskFactory::new(
@@ -387,14 +390,7 @@ pub(crate) mod tests {
                 bus: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
             },
             lifecycle: TaskLifecycle::production(port_authority),
-            execution_state: ExecutionState {
-                scheduler,
-                current_task,
-                preemption_enabled,
-                resched: services().resched,
-                execution_context: ExecutionContext::UserTask,
-                cpu,
-            },
+            execution_state,
         }));
         kernel
     }
@@ -466,7 +462,7 @@ pub(crate) mod tests {
         kernel().maybe_resched();
         assert!(kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), None);
-        kernel().execution_state.preemption_enabled = true;
+        kernel().execution_state.allow_preemption();
         kernel().maybe_resched();
         assert!(!kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), Some(YieldReason::Preempted));
@@ -490,46 +486,46 @@ pub(crate) mod tests {
     #[test]
     fn without_preemption_runs_the_closure_disabled_and_restores_an_enabled_flag() {
         install_kill_stage();
-        kernel().execution_state.preemption_enabled = true;
+        kernel().execution_state.allow_preemption();
 
         let (inside, result) = kernel().without_preemption(|kernel| {
-            (kernel.execution_state.preemption_enabled, "done")
+            (kernel.execution_state.preemption_allowed(), "done")
         });
 
         assert!(!inside);
         assert_eq!(result, "done");
-        assert!(kernel().execution_state.preemption_enabled);
+        assert!(kernel().execution_state.preemption_allowed());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     #[test]
     fn without_preemption_restores_a_disabled_flag() {
         install_kill_stage();
-        assert!(!kernel().execution_state.preemption_enabled);
+        assert!(!kernel().execution_state.preemption_allowed());
 
         kernel().without_preemption(|kernel| {
-            assert!(!kernel.execution_state.preemption_enabled);
+            assert!(!kernel.execution_state.preemption_allowed());
         });
 
-        assert!(!kernel().execution_state.preemption_enabled);
+        assert!(!kernel().execution_state.preemption_allowed());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     #[test]
     fn nested_without_preemption_restores_each_level() {
         install_kill_stage();
-        kernel().execution_state.preemption_enabled = true;
+        kernel().execution_state.allow_preemption();
 
         kernel().without_preemption(|outer| {
-            assert!(!outer.execution_state.preemption_enabled);
-            outer.execution_state.preemption_enabled = true;
+            assert!(!outer.execution_state.preemption_allowed());
+            outer.execution_state.allow_preemption();
             outer.without_preemption(|inner| {
-                assert!(!inner.execution_state.preemption_enabled);
+                assert!(!inner.execution_state.preemption_allowed());
             });
-            assert!(outer.execution_state.preemption_enabled);
+            assert!(outer.execution_state.preemption_allowed());
         });
 
-        assert!(kernel().execution_state.preemption_enabled);
+        assert!(kernel().execution_state.preemption_allowed());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
@@ -537,11 +533,11 @@ pub(crate) mod tests {
     fn kill_task_restores_preemption_when_it_was_enabled() {
         install_kill_stage();
         let (_victim, completion) = spawn_paired("[T] kill-restore-on");
-        kernel().execution_state.preemption_enabled = true;
+        kernel().execution_state.allow_preemption();
 
         assert_eq!(kernel().kill_task(completion), Ok(()));
 
-        assert!(kernel().execution_state.preemption_enabled);
+        assert!(kernel().execution_state.preemption_allowed());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
@@ -549,40 +545,40 @@ pub(crate) mod tests {
     fn kill_task_keeps_preemption_disabled_when_it_was_disabled() {
         install_kill_stage();
         let (_victim, completion) = spawn_paired("[T] kill-restore-off");
-        assert!(!kernel().execution_state.preemption_enabled);
+        assert!(!kernel().execution_state.preemption_allowed());
 
         assert_eq!(kernel().kill_task(completion), Ok(()));
 
-        assert!(!kernel().execution_state.preemption_enabled);
+        assert!(!kernel().execution_state.preemption_allowed());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     #[test]
     fn schedule_restores_preemption_when_it_was_enabled() {
         install_kill_stage();
-        kernel().execution_state.preemption_enabled = true;
+        kernel().execution_state.allow_preemption();
 
         let (_task, _completion) = spawn_paired("[T] sched-restore-on");
 
-        assert!(kernel().execution_state.preemption_enabled);
+        assert!(kernel().execution_state.preemption_allowed());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     #[test]
     fn schedule_keeps_preemption_disabled_when_it_was_disabled() {
         install_kill_stage();
-        assert!(!kernel().execution_state.preemption_enabled);
+        assert!(!kernel().execution_state.preemption_allowed());
 
         let (_task, _completion) = spawn_paired("[T] sched-restore-off");
 
-        assert!(!kernel().execution_state.preemption_enabled);
+        assert!(!kernel().execution_state.preemption_allowed());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     #[test]
     fn schedule_restores_preemption_when_the_registry_refuses() {
         install_kill_stage();
-        kernel().execution_state.preemption_enabled = true;
+        kernel().execution_state.allow_preemption();
         let fillers = exhaust_future_registry();
 
         let task = Task::new("[T] sched-restore-refused", 0x1000, 0);
@@ -591,7 +587,7 @@ pub(crate) mod tests {
             Err(())
         );
 
-        assert!(kernel().execution_state.preemption_enabled);
+        assert!(kernel().execution_state.preemption_allowed());
         release_future_registry(fillers);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
