@@ -77,8 +77,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`.
 - **Mask-call rule:** a `.disable_interrupts(`, `.enable_interrupts(` or `.are_interrupts_enabled(` call, or a `Cpu::`-prefixed call of the same names, in `kernel/src` outside `xtask/irq-mask-allowlist.txt` fails `check-style`. The rule scans test code too.
 - **Test code follows the production rules:** each rule in this list applies to `#[cfg(test)]` code. A test gets no exemption.
-- **Dependency arrows** and the 486 feature floor: `xtask/arch-rules.txt`.
-- **32-bit hazards** (`f32`, `f64`, `AtomicU64`, `AtomicI64` in 32-bit-reachable crates), **handle kind guards** (`usrlib/tests/handle_kind_guards.rs`), **warnings as errors** (`[workspace.lints.rust]`), **486 ISA audit** (`check-isa`).
+- Further rules fail with a message that names the rule: dependency arrows and the 486 feature floor (`xtask/arch-rules.txt`), 32-bit hazards, handle kind guards, warnings as errors and the 486 ISA audit.
 - `RUSTFLAGS` in the environment replaces the user-target rustflags that carry `linker.ld`; never export it when building user ELFs.
 
 ## Autonomy
@@ -101,9 +100,9 @@ Each line links the file holding the detail; every file starts with its own inva
 
 - `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86_64/` (`rosx.json`, `rosx-user.json`) and `arch/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`).
 - No bootimage and no carrier: both arches chain-boot the unified disk that `arch/x86-runner` packs from `arch/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`.
-- `gh pr edit` on `rghisi/rosx` fails with a Projects (classic) GraphQL error. Update PRs and post comment bodies through `gh api` with `-F body=@<file>`; `-f` posts the literal text `@<file>` (PR #210 once shipped thread replies reading `@/tmp/...`). The `pr-description` skill does this.
-- A shuffled kernel unit run is `cargo test -p kernel -- --test-threads=1 -Z unstable-options --shuffle-seed N`: `--seed` is not an option, and `-Z` reaches libtest only after `--`. `--test-threads=1` is a precondition, not an optimization: the kernel unit suite changes shared statics and is not safe in parallel.
-- **Taking over a PR means fetching and checking out the PR branch first.** The session worktree can open on a stale detached HEAD (an older `main`) where the branch's plan file does not exist yet; read the plan only after the checkout.
+- `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
+- A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.
+- Taking over a PR starts with `new-plan-step`'s `resume.sh <PR>`: the session worktree can open on a stale detached HEAD where the plan file does not exist.
 - **A behaviour or size claim names the check that pins it, and that check runs against the real entity the claim is about.** A fake host's canned answer is not evidence of the real host, and a size number without section-level attribution goes stale under codegen layout shifts; both misses arrived as review rounds (`plans/group-memory-port-impl.md` REVIEW-R3, `plans/syscall-host-seam-impl.md` review 4805326900).
 
 ## Skills
