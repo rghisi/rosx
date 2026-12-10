@@ -21,7 +21,7 @@ The user starts this skill by name. That authorizes one posted review on the PR 
 
 Record each check as passed, failed or not checked. Raise a finding only for a fact you confirmed in the code, the log or the diff.
 
-1. **Plan conformance.** If `pr-context.sh` reports that the PR is not plan-driven, write "not checked: no plan" in the summary and go on. Otherwise make one row per plan step or milestone: its commit, its evidence and its status. A step with no commit, a commit with no step and a deviation that the impl log does not record are findings.
+1. **Plan conformance.** If `pr-context.sh` reports that the PR is not plan-driven, write "not checked: no plan" in the summary and go on. Otherwise run `bash .claude/skills/pr-review/scripts/plan-table.sh <plan file> <base ref> <head sha>`. It prints one row per plan step or milestone with the commits that name it and whether the impl log has a section for it, and it lists the commits that name no step. Fill the `<judge>` column: the evidence and the status of each row. A step with no commit, a commit with no step and a deviation that the impl log does not record are findings.
 2. **Evidence.** A verdict belongs to the head it ran on. A claim names the check that pins it, and the check runs against the real entity. A fake host's canned answer is not evidence. Compare each verification line in the PR body and the impl log with the CI runs. Check that `Not verified` lists what was not run.
 3. **Rules.**
    - Run `bash .claude/skills/record-unsafe-or-baseline-raise/scripts/new-unsafe.sh <base>`. Each new `unsafe` token needs its reason in the impl log and in the PR body. A raised baseline needs a decision record in the same commit.

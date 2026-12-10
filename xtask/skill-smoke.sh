@@ -50,6 +50,31 @@ printf 'You should not touch the valve, e.g. the big one.\n' > bad.md
 expect "ste good" 0 "$(run pr-review/scripts/ste-lint.sh good.md)"
 expect "ste bad" 1 "$(run pr-review/scripts/ste-lint.sh bad.md)"
 
+cat > plan.md <<'PLAN'
+### M1 — one
+### M2 — two
+### V — merge
+PLAN
+git add plan.md
+git commit -q -m "M1 first step"
+bash "${skills}/pr-review/scripts/plan-table.sh" plan.md main HEAD > "${work}/table"
+grep -q '^| M1 | [0-9a-f]* | no impl file' "${work}/table" || { echo "FAIL plan-table M1"; failures=$((failures + 1)); }
+grep -q '^| M2 | none |' "${work}/table" || { echo "FAIL plan-table M2"; failures=$((failures + 1)); }
+grep -q '^| V | n/a |' "${work}/table" || { echo "FAIL plan-table V"; failures=$((failures + 1)); }
+
+mkdir -p plans
+printf '## Friction log\n\n## Other\n' > plans/s-impl.md
+expect "friction ok" 0 "$(run retro/scripts/friction.sh s M1 "event | with pipe" ENV-TRAP "1 round")"
+expect "friction bad class" 1 "$(run retro/scripts/friction.sh s M1 event NOPE 0)"
+grep -q '^M1 | event | with pipe | ENV-TRAP | 1 round$' plans/s-impl.md || { echo "FAIL friction line"; failures=$((failures + 1)); }
+expect "recurrence reads it" 0 "$(PLANS_DIR=plans run retro/scripts/recurrence.sh ENV-TRAP)"
+grep -q 'plans with a matching entry: 1' "${work}/out" || { echo "FAIL recurrence count"; failures=$((failures + 1)); }
+
+bash "${skills}/record-unsafe-or-baseline-raise/scripts/new-unsafe.sh" --block main | grep -q '^- `a.rs:1` — <reason>' || { echo "FAIL unsafe block"; failures=$((failures + 1)); }
+expect "unsafe check unrecorded" 1 "$(run record-unsafe-or-baseline-raise/scripts/new-unsafe.sh --check plans/s-impl.md main)"
+echo "a.rs: the reason" >> plans/s-impl.md
+expect "unsafe check recorded" 0 "$(run record-unsafe-or-baseline-raise/scripts/new-unsafe.sh --check plans/s-impl.md main)"
+
 if [ "${failures}" -ne 0 ]; then
   echo "skill-smoke: ${failures} failure(s)"
   exit 1

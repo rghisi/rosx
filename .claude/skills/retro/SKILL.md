@@ -12,8 +12,7 @@ Scope: single-agent work. The multi-agent workflow mode retrospects through the 
 ## Mode 1: step end
 
 1. Run `bash .claude/skills/retro/scripts/signals.sh` and read the output before judging the step. For a branch cut from something other than `main`, pass the base ref as the first argument or set `RETRO_BASE`.
-2. Append each friction event to the `## Friction log` section of the plan's `-impl` file, one line:
-   `<step> | <event> | <CAUSE-CLASS> | <cost>`
+2. Append each friction event with `bash .claude/skills/retro/scripts/friction.sh <slug|impl-file> "<step>" "<event>" <CAUSE-CLASS> "<cost>"`. The script rejects an unknown cause class and writes one line, `<step> | <event> | <CAUSE-CLASS> | <cost>`, at the end of the `## Friction log` section.
    Cause classes and routing: `references/cause-classes.md`. Entry format: `references/friction-log.md`.
 3. Report to the user, as part of the step's commit report:
    - `Friction:` none, or 1-3 lines with cause class and cost.

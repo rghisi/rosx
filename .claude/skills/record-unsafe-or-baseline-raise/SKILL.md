@@ -26,9 +26,10 @@ description: Rules for unsafe code, comments, #[allow] and the check-style basel
 
 ## Record each new unsafe token
 
-1. Run `bash .claude/skills/record-unsafe-or-baseline-raise/scripts/new-unsafe.sh [base]`. It lists every added line that contains `unsafe` as `file:line`. The base defaults to `main`.
-2. Write each new token with its reason in the plan's impl file.
-3. Write the same list in the PR description.
+1. Run `bash .claude/skills/record-unsafe-or-baseline-raise/scripts/new-unsafe.sh --block [base]`. It prints one bullet per added line that contains `unsafe`, as `file:line — <reason>`. Without `--block` it lists the lines. The base defaults to `main`.
+2. Paste the bullets into the plan's impl file and replace each `<reason>` with the real reason.
+3. Paste the same bullets into the PR description.
+4. Run `bash .claude/skills/record-unsafe-or-baseline-raise/scripts/new-unsafe.sh --check <impl-file> [base]`. It exits 1 and names each file with an added `unsafe` line that the impl file does not mention.
 
 ## Raise the unsafe baseline
 
