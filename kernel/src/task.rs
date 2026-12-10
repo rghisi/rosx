@@ -911,6 +911,63 @@ mod tests {
         let spawned = new_entrypoint_task(0x1000, caller.group());
         assert_eq!(spawned.group(), caller.group());
     }
+
+    struct RecordingCpu {
+        initialize_stack_calls: std::sync::Mutex<Vec<(usize, usize, usize, usize)>>,
+        stack_pointer_returned: usize,
+    }
+
+    impl Cpu for RecordingCpu {
+        fn setup(&self) {}
+        fn enable_interrupts(&self) {}
+        fn disable_interrupts(&self) {}
+        fn are_interrupts_enabled(&self) -> bool {
+            false
+        }
+        fn initialize_stack(
+            &self,
+            stack_pointer: usize,
+            entry_point: usize,
+            param1: usize,
+            param2: usize,
+        ) -> usize {
+            self.initialize_stack_calls
+                .lock()
+                .unwrap()
+                .push((stack_pointer, entry_point, param1, param2));
+            self.stack_pointer_returned
+        }
+        fn swap_context(
+            &self,
+            _state: *mut usize,
+            _stack_pointer_to_store: *mut usize,
+            _stack_pointer_to_load: usize,
+        ) {
+        }
+        fn get_system_time(&self) -> u64 {
+            0
+        }
+        fn halt(&self) {}
+    }
+
+    #[test]
+    fn prepare_entry_sets_the_stack_pointer_from_the_cpu_and_readies_the_task() {
+        let mut task = Task::new("prep", 0x2000, 0x33);
+        let old_stack_pointer = task.stack_pointer();
+        let cpu = RecordingCpu {
+            initialize_stack_calls: std::sync::Mutex::new(Vec::new()),
+            stack_pointer_returned: old_stack_pointer - 64,
+        };
+
+        task.prepare_entry(&cpu);
+
+        assert_eq!(
+            *cpu.initialize_stack_calls.lock().unwrap(),
+            vec![(old_stack_pointer, 0x2000, 0x33, 0)]
+        );
+        assert_eq!(task.stack_pointer(), old_stack_pointer - 64);
+        assert_eq!(task.state(), Ready);
+    }
 }
 
 pub(crate) extern "C" fn elf_task_wrapper(record: usize) {

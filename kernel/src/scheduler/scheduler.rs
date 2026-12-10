@@ -918,4 +918,141 @@ mod tests {
         assert!(fake.take_on_task_start().is_empty());
         assert!(fake.take_requeued().is_empty());
     }
+
+    #[test]
+    fn fifo_step_round_robins_ready_tasks_and_requeues_after_yield() {
+        let fm = FakeTaskManager::new();
+        let (ctx, calls, _outcome) = make_ctx();
+
+        let h1 = create_ready_task(&fm);
+        let h2 = create_ready_task(&fm);
+
+        let mut engine = Scheduler::new(
+            crate::scheduler::fifo_strategy::FifoStrategy::new(),
+            ports_ctx_and_tasks(ctx, fm.leak()),
+        );
+        engine.push_task(h1);
+        engine.push_task(h2);
+
+        engine.step();
+        engine.step();
+        engine.step();
+
+        assert_eq!(*calls.lock().unwrap(), vec![h1, h2, h1]);
+        assert_eq!(fm.state_of(h1), KS::Ready);
+        assert_eq!(fm.state_of(h2), KS::Ready);
+    }
+
+    #[test]
+    fn fifo_step_picks_a_woken_task_after_the_already_ready_one() {
+        let fm = FakeTaskManager::new();
+        let (ctx, calls, _outcome) = make_ctx();
+
+        let ready = create_ready_task(&fm);
+        let blocked = fm.next_handle();
+        fm.seed(blocked, KS::Blocked);
+
+        let mut engine = Scheduler::new(
+            crate::scheduler::fifo_strategy::FifoStrategy::new(),
+            ports_ctx_and_tasks(ctx, fm.leak()),
+        );
+        engine.push_task(ready);
+
+        engine.step();
+        engine.wake_tasks(vec![blocked]);
+        engine.step();
+        engine.step();
+
+        assert_eq!(*calls.lock().unwrap(), vec![ready, ready, blocked]);
+        assert_eq!(fm.state_of(blocked), KS::Ready);
+    }
+
+    #[test]
+    fn mlfq_step_demotes_a_preempted_task_below_the_still_ready_one() {
+        let fm = FakeTaskManager::new();
+        let (ctx, calls, outcome) = make_ctx();
+
+        let h1 = create_ready_task(&fm);
+        let h2 = create_ready_task(&fm);
+
+        let mut engine = Scheduler::new(
+            crate::scheduler::mlfq_strategy::MlfqStrategy::new(),
+            ports_ctx_and_tasks(ctx, fm.leak()),
+        );
+        engine.push_task(h1);
+        engine.push_task(h2);
+
+        *outcome.lock().unwrap() = Some(SwitchOutcome::Yielded(h1, YieldReason::Preempted));
+        engine.step();
+
+        *outcome.lock().unwrap() = Some(SwitchOutcome::Yielded(h2, YieldReason::Voluntary));
+        engine.step();
+
+        *outcome.lock().unwrap() = None;
+        engine.step();
+
+        assert_eq!(*calls.lock().unwrap(), vec![h1, h2, h2]);
+    }
+
+    fn timer_before_pick_ports(
+        tasks: &'static dyn ForManagingTasks,
+    ) -> (SchedulerPorts, CallLog, Arc<Mutex<Vec<FutureHandle>>>) {
+        let log = new_call_log();
+        let fh = FutureHandle::new(7, 0);
+        let completed = Arc::new(Mutex::new(Vec::new()));
+        let time = Box::leak(Box::new(FakeTimeSource { now: 50 }));
+        let expiry = Box::leak(Box::new(StepExpiry {
+            handles: Some(vec![fh]),
+            seen_now: Arc::new(Mutex::new(Vec::new())),
+            log: log.clone(),
+        }));
+        let timer = Box::leak(Box::new(StepTimerHandler {
+            completed: completed.clone(),
+            log: log.clone(),
+        }));
+        let ctx = Box::leak(Box::new(StepContextSwitcher {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            outcome: Arc::new(Mutex::new(None)),
+            log: log.clone(),
+        }));
+        (
+            SchedulerPorts {
+                context_switcher: ctx,
+                timer_handler: timer,
+                time_source: time,
+                timer_expiry: expiry,
+                tasks,
+            },
+            log,
+            completed,
+        )
+    }
+
+    #[test]
+    fn fifo_step_completes_expired_timer_futures_before_the_pick() {
+        let fm = FakeTaskManager::new();
+        let (ports, log, completed) = timer_before_pick_ports(fm.leak());
+        let h = create_ready_task(&fm);
+
+        let mut engine = Scheduler::new(crate::scheduler::fifo_strategy::FifoStrategy::new(), ports);
+        engine.push_task(h);
+        engine.step();
+
+        assert_eq!(*log.lock().unwrap(), vec!["pop_expired", "complete", "switch"]);
+        assert_eq!(*completed.lock().unwrap(), vec![FutureHandle::new(7, 0)]);
+    }
+
+    #[test]
+    fn mlfq_step_completes_expired_timer_futures_before_the_pick() {
+        let fm = FakeTaskManager::new();
+        let (ports, log, completed) = timer_before_pick_ports(fm.leak());
+        let h = create_ready_task(&fm);
+
+        let mut engine = Scheduler::new(crate::scheduler::mlfq_strategy::MlfqStrategy::new(), ports);
+        engine.push_task(h);
+        engine.step();
+
+        assert_eq!(*log.lock().unwrap(), vec!["pop_expired", "complete", "switch"]);
+        assert_eq!(*completed.lock().unwrap(), vec![FutureHandle::new(7, 0)]);
+    }
 }
