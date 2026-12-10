@@ -115,5 +115,7 @@ Skills live in `.claude/skills/<name>/`. Both Claude Code (`/<name>`) and OpenCo
 - `pr-description` — when you write or refresh a PR body, and after you push more commits to a PR; `update-pr.sh` checks the body against the commits.
 - `pr-review` — only when the user asks for a PR review (`@pr-review <PR>` or `/pr-review <PR>`); it posts one `COMMENT` review.
 - `qemu-integration-debugging` — before you run the integration suites or boot QEMU by hand, and when a boot looks silent or an x86_32 run fails at once; `ROSX_KERNEL_ELF` must be an absolute path.
+- `plan-feature` — only when the user asks to plan a feature (`@plan-feature <description>`); it discusses without code, then commits the plan and its empty evidence log and opens the plan PR.
+- `execute-plan` — only when the user asks to take over a plan PR (`@execute-plan <PR>`); it runs the plan milestone by milestone and never merges.
 - `new-plan-step` — when you write a plan, start, resume or finish a plan step, and each time a benchmark runs.
 - `retro` — at the end of every plan step, and for a retro review.
