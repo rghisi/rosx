@@ -42,15 +42,15 @@ x86_64 row +12.3 % in the same sign — the vtable-class cost is material and
 the benchmark resolves it. P4 now awaits its own plan; the unsafe baseline
 record and the `static-dispatch-lto` decision stay inside that plan.
 
-**M6 addendum (`b6123d9`, P2+P3 landed).** A same-window three-kernel boot A/B
-(M0/P1/M6 ELFs swept alternately in one quiet session, table in
-`plans/static-dispatch-platform-impl.md` M6) shows the generic kernel *regressed*
-kernel-entry rows: `yield` −25.4 % x86_64 / −13.7 % x86_32 against M0, every
-`alloc` row and `alloc_cached` ≥4097 down 11–30 %, while the pure user-space
-control rows stay within ±2 %. So P4 inherits a recovery duty, not just an
-optimization: attribute the syscall-entry growth (candidates: the one big
-inlined `handle_syscall::<P>` region under TCG, the `ExecutionState` layout
-shift, the per-step `SCHED_CTX`/`KERNEL_CTX` re-loads) before adding the mask
-seam. Measurement method that worked: boot the historical kernel ELFs in the
-same window — cross-window sweep comparison is invalid (one M6 window doubled
-even the user-only rows).
+**M6 addendum (`b6123d9`, P2+P3 landed), corrected by the PR #216 review round.** A
+same-window three-kernel boot A/B showed kernel-entry rows regressed at M6 (`yield`
+−25.4 % x86_64 / −13.7 % x86_32 against M0, every `alloc` row down 11–30 %, pure
+user-space controls flat). The follow-up experiments (P3-only head `0054c9d`, the
+cell-hoist head `503b618`, handler-outlining `96358e9`, dyn-Cpu `ExecutionState`
+`8017501`, and a TCG exec-log profile — all in
+`plans/static-dispatch-platform-impl.md`, Review round 1) eliminated all three
+candidate causes and measured guest work per syscall op flat-to-lower at M6: the
+regression is the host-side cost of the generic binary's code layout under TCG, not
+the mask seam and not the named candidates. P4 therefore carries **no recovery duty**;
+recovery lives in `docs/todo/recover-kernel-entry-from-tcg-code-layout-cost.md`. P4
+stays the mask seam, on its own plan.

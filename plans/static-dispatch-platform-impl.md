@@ -20,6 +20,17 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - P2 and P3 land as one commit against the plan's M4/M5 vs M7–M9 split: a generic `Kernel<P>` cannot compile while the non-generic `kernel()`/`KERNEL_PTR` exist, and the arch handlers that must name `P` need the locator. The scheduler cell cannot be a generic function-local static (Rust rejects a static whose type mentions `P`, `E0401`, and shares such statics across monomorphizations — both verified in `/tmp/opencode/genstatic*.rs`), and cannot be a `Kernel<P>` field or a `KernelServices` field (waker tests wake through the shared `ForWakingTasks` port with no kernel context): a second erased slot `SCHED_CTX` behind `scheduler::<P>()`. The `static-dispatch-locator-shape` decision is finalized with this shape; the fn-pointer form is rejected there.
 - `request_resched` moves from the `kernel::kernel` free function to `Kernel<P>::request_resched()`: the two arch timer tails are its only callers, and retiring the global route is the `done when` of the two-globals todo deleted here.
 
+- Review round 1 (`503b618`, kept): resolving the scheduler cell at construction keeps every locator invariant
+  true — `SCHED_CTX` stays the one `scheduler::<P>()` rendezvous outside `Kernel<P>` and `KernelServices`, so the
+  waker still wakes with no kernel context (the waker use case resolves the cell through `scheduler::<P>()` at
+  registration); `Kernel::maybe_resched()` stays the only forced context-switch site; the two erased slots and
+  their store-before-interrupts discipline are untouched. The review's measurement ablations (`96358e9`
+  `#[inline(never)]` on the six domain `handle`s, `8017501` dyn-Cpu `ExecutionState`) are reverted at `bb1a467`
+  because they measured neutral-to-worse; the revert restores the `503b618` code state exactly
+  (`git diff 503b618 bb1a467 -- kernel/src` empty), so no invariant, decision or doc claim moves with it.
+  Recovery of the TCG-layout entry cost is tracked in `docs/todo/recover-kernel-entry-from-tcg-code-layout-cost.md`,
+  not on the P4 mask-seam todo.
+
 ## Milestones
 
 ### M0 — pin the behaviour
@@ -318,6 +329,9 @@ description. The plan's hypothesis "static dispatch makes the kernel faster" is 
 measured effect of P2+P3 on kernel entry is negative and must be recovered in P4 before merge-worthy performance
 claims are made (the merge is a maintainer call on this evidence).
 
+**Superseded by Review round 1 (below): the three candidates were tested there, none is the cause, and the
+recovery duty no longer sits on P4.**
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -374,6 +388,111 @@ the six-sweep benchmark A/B (M6 entry), and `cargo xtask verify` above.
 *Stop-and-ask trigger check:* the x86_32/bootloader trigger fired by path; confirmed against the real change —
 no ISA surface change (check-isa green at every commit and in `verify`), so no stop was warranted.
 
+## Review round 1 — attribution of the kernel-entry regression (PR #216 review)
+
+The review (issue comment + inline `plans/static-dispatch-platform-impl.md:299`, 2026-12-10) required: (1) build
+the P2 and P3 changes as separate heads and run the same-window A/B on both; (2) move the `SCHED_CTX` null-check
+out of `step` and re-run the A/B; (3) if neither finds the cause, add a perf profile or a third experiment for the
+other two candidates (the inlined `handle_syscall::<P>` region, the `ExecutionState` layout); record commands,
+SHAs and percent differences here and in the PR body; and take the recovery duty out of the P4 todo. All of it was
+done; none of the named candidates is the cause. Every A/B below is one quiet-host session per arch, kernels
+alternated, the pure-user `alloc_cached` ≤2048 / `alloc_churn` rows as controls; records
+`/tmp/opencode/pr216/e{2,3,4,5}-*.txt`, chains `chain-e{2,3,4,5}.sh`, per-run command
+`BENCH_RECORD=1 ROSX_ARCH=<a> ROSX_KERNEL_ELF=<absolute saved ELF> cargo test -p tests-integration --test
+bench_baseline -- --ignored --test-threads=1`.
+
+**Experiment 2 first (head `503b618`, kept): scheduler cell resolved once, not per step.** `Kernel<P>` holds
+`&'static KernelCell<ActiveScheduler<P>>` from `new()`, `run()` resolves the cell before the loop, the waker use
+case holds the cell — the per-step `SCHED_CTX` load + null-check is gone from the hot paths. Window
+16:29–16:39 UTC (`e2-*.txt`):
+
+| arch | row | P1 | M6 | H1 | H1 vs M6 | H1 vs P1 |
+|---|---|---|---|---|---|---|
+| x86_64 | yield | 436 906 | 307 200 | 348 595 | +13.5 % | −20.2 % |
+| x86_64 | alloc size=16 | 609 637 | 427 408 | 468 114 | +9.5 % | −23.2 % |
+| x86_64 | alloc_cached size=16 (control) | 5 825 422 | 5 825 422 | 5 825 422 | 0.0 % | 0.0 % |
+| x86_32 | yield | 364 088 | 249 321 | 269 473 | +8.1 % | −26.0 % |
+| x86_32 | alloc size=16 | 131 282 | 113 777 | 104 489 | **−8.2 %** | −20.4 % |
+
+Partial recovery on x86_64, *worse* x86_32 `alloc` rows — and the `alloc` rows do not traverse the scheduler cell
+at all, so what moved is codegen placement, not semantics. The per-step context loads are not the cause; the
+hoist stays as a real improvement.
+
+**Experiment 1 (head `0054c9d` on `experiment/p3-only`, pushed): the P2/P3 split.** A P2-only head does not
+compile — a generic `Kernel<P>` cannot exist without an erased locator (that is M5's compile blocker, recorded
+above), so the review's split was operationalized as the complementary head: the P3-only locator on P1 internals
+(`KERNEL_CTX` + `kernel::<P>()`, arch consult sites naming their arch type; `Kernel` stays the non-generic
+dyn-field struct). Window 16:52–17:02 UTC (`e3-*.txt`):
+
+| arch | row | P1 | P3-only | M6 | P3-only vs P1 | M6 vs P1 |
+|---|---|---|---|---|---|---|
+| x86_64 | yield | 457 227 | 504 123 | 301 176 | +10.3 % | −34.1 % |
+| x86_64 | alloc size=16 | 609 637 | 595 781 | 436 906 | −2.3 % | −28.3 % |
+| x86_64 | alloc_cached size=16 (control) | 5 851 428 | 5 715 348 | 5 851 428 | −2.3 % | 0.0 % |
+| x86_32 | yield | 349 090 | 341 333 | 256 000 | −2.2 % | −26.7 % |
+| x86_32 | alloc size=16 | 131 282 | 121 904 | 108 936 | −7.1 % | −17.0 % |
+
+P3-only runs at P1 speed (rows inside the band); the regression is inside P2's genericization, not the locator.
+
+**Third experiment a (head `96358e9`): the inlined `handle_syscall::<P>` region.** `#[inline(never)]` on the six
+domain `handle`s outlines the domain work while the dispatch stays static. Window 17:04–17:15 UTC (`e4-*.txt`):
+the x86_64 P1 boot ran in a host-boosted window (control rows at 11.7 M ops/s, doubled — same trap as M6 run1),
+so the valid intra-window read is V-b vs H1: every row within ±2 % except `yield` −8.5 % on x86_64; x86_32 V-b
+vs P1 (`alloc` −18.0/−18.9/−12.3 %) equals H1 vs P1 (−18.0/−17.3/−14.0 %). No recovery — the inlined region is
+not the cause.
+
+**Third experiment b (head `8017501`): the `ExecutionState` layout.** The `cpu` field back to `&'static dyn Cpu`
+and the struct back to non-generic, rest of the generic kernel unchanged. Window 17:20–17:33 UTC (`e5-*.txt`,
+controls ±3 %):
+
+| arch | row | P1 | V-a | V-b | H1 | V-a vs P1 |
+|---|---|---|---|---|---|---|
+| x86_64 | yield | 468 114 | 301 176 | 326 808 | 357 469 | −35.7 % |
+| x86_64 | alloc size=16 | 595 781 | 364 088 | 457 227 | 468 114 | −38.9 % |
+| x86_64 | alloc_cached size=16 (control) | 5 957 818 | 5 698 782 | 5 825 422 | 5 935 335 | −4.3 % |
+| x86_32 | yield | 356 173 | 213 333 | 254 862 | 249 321 | −40.1 % |
+| x86_32 | alloc size=16 | 128 000 | 111 304 | 104 489 | 104 489 | −13.0 % |
+
+V-a is materially worse on x86_64 (the dyn hop costs more than the layout it removes) — the `ExecutionState`
+layout is not the cause either.
+
+**Perf profile (the review's fallback).** QEMU 10.2.1 with `-d nochain,in_asm,exec` captured raw through a PATH
+wrapper (`gzip -1`, no aggregator in the loop; wrapper + scripts in `/home/ghisi/rosx-scratch/`), workload
+`bench yield` driven through the integration harness (temporary one-shot test, not committed); records
+`/tmp/opencode/pr216/raw-{p1,m6}-x86_64.gz`, analysis `/home/ghisi/rosx-scratch/qplug/prof1.py`. Every executed
+TB is reconstructed (guest start PC + guest byte length from the translation records; `nochain` means chained TB
+entries are counted too), work attributed by `nm -S` ranges, the **operation count anchored on the executions of
+the syscall-entry handler's first TB** (exactly one per syscall, so calibration differences cancel). Both
+sessions ran the identical bench command; calibration adapted the reps (1 600 vs 4 096) and the anchor divides
+that out:
+
+| kernel | syscall entries | TB executions | TB bytes | execs/op | bytes/op |
+|---|---|---|---|---|---|
+| P1 `3d51f35` | 16 803 | 7 704 626 | 97 841 603 | 45.9 | 5 823 |
+| M6 `b6123d9` | 28 353 | 10 636 219 | 153 797 541 | **37.5 (−18 %)** | **5 424 (−6.8 %)** |
+
+M6 executes *less* guest work per syscall operation than P1 — fewer TB entries and fewer bytes — while the wall
+benchmark measures −20…−30 %. (Background-task bytes (boot, shell, kstatsd) add the same absolute count to both
+sessions and bias the ratio toward "M6 does more", so −6.8 % is the conservative reading.) Static text of the
+candidate region confirms the V-b framing without endorsing it as the cost: `handle_syscall::<Platform>` is
+2 825 B vs P1's 1 053 B, yet outlining it changed nothing.
+
+**Conclusion.** The kernel-entry regression is not any of the three named candidates and not the P3 locator: the
+generic kernel does the same or less guest work per syscall, and the wall cost sits on the host side — the way
+TCG executes the generic binary's code layout on this host (QEMU 10.2.1). No claim is made about real hardware
+(the x86_32 hardware checklist stays open; the claim guard applies). Disposition: the two unjustified ablations
+are reverted (`bb1a467`), the cell hoist `503b618` is kept, recovery moves out of the P4 todo to
+`docs/todo/recover-kernel-entry-from-tcg-code-layout-cost.md` (levers: `codegen-units = 1`, reopening the LTO
+decision — a maintainer call —, text-ordering experiments), and the PR body carries the experiment tables.
+
+**Gates on the review-round heads.** Kernel unit suite 710 passed at every head (`503b618`, `96358e9`,
+`8017501`, `bb1a467`); `cargo xtask check` green as the pre-commit hook on each; experiment head `0054c9d` built
+and gated green on `experiment/p3-only`; full re-verification on the final head:
+`PASS verify-final exit=0 head=bb1a46700910 seconds=340 DIRTY-TREE` (`target/suite-logs/verify-final.log` — the
+DIRTY-TREE flag covers only the documents of this recording commit, no code; 202 green `test result` sections,
+`[IRQGUARD]` 0 hits, 486 checks green, `boot-test: 26 checkpoints, 0 failures, 0 skipped`).
+`xtask-verify` skill: verdicts from `target/suite-logs/` only.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -388,3 +507,6 @@ M5 | arch call sites first written as the path `kernel::kernel::<P>()` (module, 
 M6 | first sweep chain ran in a host-boosted window: pure user-space control rows doubled vs the M0 record, x86_64 kernel rows read a fake +50 % and x86_32 a fake drop; invalidating the run and re-measuring as a same-window three-kernel boot A/B (six sweeps + a cold P1 kernel build) | ENV-TRAP | ~35 min
 M6 | symbol-join attribution across the genericization is impossible (mangling renames the joined symbols); fell back to section totals + named monomorphs, the M3 precedent | PROCESS | 10 min
 V | `cargo xtask verify` failed first run on `shell_background`: the shared-session reset anchored its prompt wait to the buffer end returned by the header wait, so a coalesced serial chunk put the prompt behind the offset; harness fix (`72a796a`) re-anchors to the table header in the cumulative delta, passed plain and twice under a three-spinner load; verify green on the rerun | ENV-TRAP | 1 re-verification
+REV | the pre-commit hook failed on `rxfat host_images` in a `/tmp/opencode` worktree: tmpfs quota — the FAT32 test writes a dense 563 MB image into `target/tmp` on a nearly-full tmpfs; moved the experiment worktree to `/home` (`git worktree move` cannot cross devices: diff, remove, re-add) | ENV-TRAP | 15 min
+REV | an E4 x86_64 P1 boot ran in a host-boosted window mid-chain (pure-user control rows at 11.7 M ops/s, doubled); the P1 column was discarded and the valid intra-window V-b:H1 read kept — quiet-host gating does not detect a boost, only the control rows do | ENV-TRAP | 5 min
+REV | the first exec-log profiler ran the aggregator inside the QEMU log pipe: awk throughput set the stretch factor and two same-kernel sessions aggregated 15.5 M vs 9.1 M executions; re-designed to raw gzip capture with op-count normalization anchored on the syscall-entry handler's executions | TASK | 25 min
