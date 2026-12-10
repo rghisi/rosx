@@ -35,17 +35,17 @@ impl ForRequestingResched for ReschedFlag {
     }
 }
 
-pub struct ExecutionState<C: Cpu + 'static> {
+pub struct ExecutionState {
     pub(crate) scheduler: TaskHandle,
     pub(crate) current_task: Option<TaskHandle>,
     preemption_enabled: bool,
     pub(crate) resched: &'static ReschedFlag,
     pub(crate) execution_context: ExecutionContext,
-    pub(crate) cpu: &'static C,
+    pub(crate) cpu: &'static dyn Cpu,
 }
 
-impl<C: Cpu + 'static> ExecutionState<C> {
-    pub(crate) fn new(scheduler: TaskHandle, cpu: &'static C) -> Self {
+impl ExecutionState {
+    pub(crate) fn new(scheduler: TaskHandle, cpu: &'static dyn Cpu) -> Self {
         ExecutionState {
             scheduler,
             current_task: None,
@@ -84,7 +84,7 @@ impl<C: Cpu + 'static> ExecutionState<C> {
             .get_task_stack_pointer_ref(self.scheduler);
         self.execution_context = ExecutionContext::UserTask;
         self.allow_preemption();
-        let state_pointer = self as *mut ExecutionState<C> as *mut usize;
+        let state_pointer = self as *mut ExecutionState as *mut usize;
         self.cpu.swap_context(state_pointer, scheduler_stack_pointer_pointer, task_stack_pointer);
         self.forbid_preemption();
         self.execution_context = ExecutionContext::Kernel;
@@ -105,7 +105,7 @@ impl<C: Cpu + 'static> ExecutionState<C> {
             let scheduler_stack_pointer = services().task_manager
                 .borrow()
                 .get_task_stack_pointer(self.scheduler);
-            let state_pointer = self as *mut ExecutionState<C> as *mut usize;
+            let state_pointer = self as *mut ExecutionState as *mut usize;
             self.cpu.swap_context(state_pointer, task_stack_pointer_reference, scheduler_stack_pointer);
             self.execution_context = ExecutionContext::UserTask;
             self.allow_preemption();
