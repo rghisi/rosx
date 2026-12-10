@@ -95,6 +95,41 @@ Probe-kernel sizes for the monomorphization-growth claim (Unverified #2, first d
 
 **Gate (commit head).** First run `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet p1-check cargo xtask check` → `FAIL p1-check exit=1 head=da4b008e988d seconds=1 DIRTY-TREE`: `check-style: comments: kernel/src/kernel.rs has 4, baseline allows 0` — two explanatory comment blocks added to the verdict test; the rule admits no comments outside unsafe-item docs (test code included), so they came out and their content lives in this file. Rerun: `suite.sh --no-quiet p1-check2 cargo xtask check` → `PASS p1-check2 exit=0 head=da4b008e988d seconds=20 DIRTY-TREE` (pre-commit gate over the working tree; DIRTY-TREE flags the uncommitted change itself, not a merge verdict). Kernel unit suite on the changed tree: `cargo test -p kernel -- --test-threads=1` → `710 passed; 0 failed`. Not run at this commit: the QEMU integration suites and the size/benchmark remeasurement — those are M3 and land next, before any merge claim.
 
+### M3 — integration and measurement on both arches (at `3d51f35`)
+
+**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet p1-test cargo xtask test` → `PASS p1-test exit=0 head=3d51f35675d5 seconds=183` — the QEMU integration suites on both arches plus the boot tests (`harness-pass`, `stage2-hdd-lba-x86_64`) on the committed P1 head. This is merge-grade evidence for the scheduler swap; the earlier `p1-check2` was the pre-commit gate only.
+
+**Sizes, and the baseline first re-verified.** The `size -A` numbers at the head (raw logs `p1-size-*.log`):
+
+| Section | x86_64 | Δ vs M0 | x86_32 | Δ vs M0 |
+|---|---:|---:|---:|---:|
+| .text | 268 825 | +43 216 | 207 099 | +29 280 |
+| .rodata | 9 877 | −112 | 7 677 | −472 |
+| .data | 7 720 | −496 | 4 276 | −276 |
+| .bss | 70 328 | −16 | 67 956 | −8 |
+| .got (+plt) | 1 288 | −8 | 72 | −12 |
+| .eh_frame(_hdr) | — | — | 68 | 0 |
+| .comment | — | — | 148 | 0 |
+| **Total** | **358 038** | **+42 584 (+13.5 %)** | **287 296** | **+28 512 (+11.0 %)** |
+
+The growth is large enough that the baseline itself was re-established before being cited: a fresh worktree of `3fbb2e8` with a cold, isolated target directory, built with the same `cargo xtask build` commands, reproduced 315 454 and 258 784 exactly (`/tmp/opencode/pr216/m0-rebuild.log`) — the P1 delta is real, not a build-flavor drift. Attribution at symbol granularity (`m0-syms.txt`/`p1-syms.txt`, sizes summed per demangled item): the mechanism itself is small — `Scheduler<MlfqStrategy, ProductionWiring>` emits +3 292 B new, `MlfqStrategy` out-of-line shrinks −1 382 B into it (its `should_preempt`/`on_task_start` now inline), the old `Scheduler` vtable shims vanish; that is ≈ +1.9 KB net. The rest is codegen re-decisions spread over unrelated generic instances the changed call graph re-priced: `alloc`'s BTreeMap machinery +6.6 KB (`NodeRef<Owned, TaskHandle, Vec<FutureHandle>>` alone +3 411 B, new `Box<LeafNode/InternalNode<…>>` glue +2.2 KB), `slab_heap::allocate/deallocate::<FreeListAllocator>` −3.2 KB re-emitted as `KernelSlabAllocator` methods +2.4 KB, the `services::init` closure +1 145 B (the scheduler construction inlines), the task-arena `GenerationalArena::add` +839 B, and a long ±0.5…1 KB tail. No single symbol explains the step; the shape is the "layout confounds single readings" pattern M0 documented, now in size. **The x86_32 cost, stated per checklist §7: +28 512 B of footprint (+11.0 %), entirely in `.text` (+29 280 B); no ISA cost — the 486 floor is untouched and `check-isa` is green.** Whether that footprint buys its keep is answered by the runtime rows below; P2's `Platform` instantiation is measured again at M5 and the LTO decision (`docs/decisions/static-dispatch-lto.md`) stays the counterweight if size becomes the binding constraint.
+
+**bench_allocator** (`--ignored`, absolute `ROSX_KERNEL_ELF`, quiet-host gated): x86_64 pass 54.05 s, x86_32 pass 49.91 s, exit 0 both — the no-`BAD-FREE` assertion is inside the test (M0: 50.74 s / 51.23 s; host wall-clock through QEMU boot and record, so these carry host-side variance, not a guest claim).
+
+**Full sweeps (`BENCH_RECORD=1`, per-stage `quiet-host.sh` gates, chain `chain-p1-bench.sh`).** Records carry `git_commit=3d51f35` (copies `/tmp/opencode/pr216/p1-record-x86_64.txt`, `p1-record-x86_32.txt`; the generated `benchmarks/bench-*` files were moved out of the tree after copying, same as M0). Against the M0 sweeps, headline rows:
+
+| Row | M0 x86_64 → P1 | M0 x86_32 → P1 |
+|---|---:|---:|
+| yield voluntary | 409 600 → **459 901 (+12.3 %)** | 301 176 → **348 595 (+15.7 %)** |
+| alloc 16 B | 569 878 → 609 637 (+7.0 %) | 128 000 → 128 000 (0 %) |
+| alloc_cached 16 B–4 KiB | 5 825 422 → 5 825 422 (0 %) | 2 824 827 → 2 824 827 (0 %) |
+| alloc_cached 1–4 MiB | 284 939 → 312 076 (+9.5 %) | 46 811 → 44 281 (−5.4 %) |
+| alloc_churn mixed 256–1024 | 5 715 348 → 5 825 422 (+1.9 %) | 3 150 769 → 3 084 047 (−2.1 %) |
+
+The x86_64 alloc bands sit at +4…11 %, the x86_32 large-block cached bands at −3…−5.4 % — both inside the ±4…17 % build-to-build band M0 measured with no mechanism change, and the small cached bands are byte-identical on both arches. The yield row is the one that moves out of the noise: **+12.3 % and +15.7 % on the two arches, same sign, with the x86_64 run leaving the 409 600 exact-quantum plateau entirely.** The M0 probe (algorithm concrete, nine port hops left in) had split signs and +4.76 %; the complete removal of all fourteen hops moves the same benchmark both arches agree on — the vtable cost M0 bounded is confirmed material, and M0's ~17 ns/hop stands as a floor, not an estimate.
+
+**P4 trigger — fired.** `docs/todo/route-the-interrupt-mask-through-a-statically-dispatched-cpu.md`: "an x86_32 row moves at or past 5 % against the M0 baseline" — the yield row moved +15.7 %, so the condition is met at M3. Per the todo's own instruction P4 runs **as its own plan** (its unsafe record and the LTO decision are maintainer-approval items, and the Platform route it names as the mechanism to try first only exists after P2). This plan still finishes at P3; the firing is recorded in the todo and carried into the PR description as a flag for the maintainer.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -107,3 +142,4 @@ M0 | three of six new scheduler tests failed their first run: helper seeded a wr
 P1 | the plan pinned FifoStrategy as the cfg(test) algorithm, but FifoStrategy::should_preempt is unconditionally true, so the shared instance cannot express the pinned no verdict | PLAN-DEFECT | 1 round
 P1 | drafted kernel_services::init edits from a truncated first read; the body on disk differed and the edit matched nothing until a full read | MISSING-FACT | 1 round
 P1 | check-style rejected two explanatory comments added to the verdict test (kernel.rs 4 > baseline 0); the no-comments rule covers test code too | MISSING-FACT | 1 round
+M3 | release kernel measured +42.6 KB (x86_64) / +28.5 KB (x86_32) over the M0 table; baseline re-established in an isolated cold worktree and the delta attributed by symbol aggregation to codegen re-pricing, not mechanism | TASK | ~30 min

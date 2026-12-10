@@ -35,3 +35,9 @@ If the trigger fires, run P4 as its own plan: the M0 numbers here are the
 baseline to compare against, and the Platform route (code inside `Kernel<P>`
 takes `P::Cpu` statically; `GUARD_CPU` shrinks to the free-standing statics)
 is the mechanism to try before the link-time seam.
+
+**The trigger fired at M3** (`3d51f35`, see `plans/static-dispatch-platform-impl.md`):
+the P1 sweep moved x86_32 `bench yield` +15.7 % (301 176 → 348 595) with the
+x86_64 row +12.3 % in the same sign — the vtable-class cost is material and
+the benchmark resolves it. P4 now awaits its own plan; the unsafe baseline
+record and the `static-dispatch-lto` decision stay inside that plan.
