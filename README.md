@@ -24,6 +24,7 @@ RosX is a hobby operating system written in Rust, with minimal assembly. It star
 ## How this repo is developed
 
 - [`AGENTS.md`](AGENTS.md) is the context document for coding agents: commands, invariants, working rules and autonomy limits. `CLAUDE.md` and `GEMINI.md` point to it.
+- [`SKILLS.md`](SKILLS.md) summarizes the agent skills in `.claude/skills/`: the problem each one solves, when to use it and how. Claude Code and OpenCode both load them.
 - `cargo xtask check` is the gate: style rules, architecture rules, the 486 ISA audit, builds and unit tests. A change that fails it is not committed.
 - `cargo xtask verify` is the merge evidence: the gate plus the full QEMU integration suite on both architectures.
 - [`plans/`](plans/) holds the design notes and step-by-step plans agents work from.
