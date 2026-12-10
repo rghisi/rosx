@@ -17,6 +17,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 - P2 lands in two commits against the plan's M4/M5 split. M4 is `trait Platform` (four associated types + `PORT_POOL`), implemented once per arch on a unit struct, with `KConfig` deleted in the same commit rather than kept as a shim: `Kernel::new::<P>()` builds the `&'static dyn` fields from `P::Cpu/ElfArch/PortIo::default()` (all four HAL impls gained `#[derive(Default)]`), so the shim would only rename `KCONFIG` and the deletion keeps the tree compiling at the commit. The dyn fields survive until M5 exactly as M4 says. M5 makes `Kernel<P>`/`ExecutionState<C>`/`TaskFactory<E>`/the elf functions generic, moves `ActiveAlgorithm` onto `P::Algorithm`, and deletes the `&dyn` fields. The `platform.rs` file (new) replaces `kconfig.rs`; the subsystem map moves with it.
 
+- P2 and P3 land as one commit against the plan's M4/M5 vs M7–M9 split: a generic `Kernel<P>` cannot compile while the non-generic `kernel()`/`KERNEL_PTR` exist, and the arch handlers that must name `P` need the locator. The scheduler cell cannot be a generic function-local static (Rust rejects a static whose type mentions `P`, `E0401`, and shares such statics across monomorphizations — both verified in `/tmp/opencode/genstatic*.rs`), and cannot be a `Kernel<P>` field or a `KernelServices` field (waker tests wake through the shared `ForWakingTasks` port with no kernel context): a second erased slot `SCHED_CTX` behind `scheduler::<P>()`. The `static-dispatch-locator-shape` decision is finalized with this shape; the fn-pointer form is rejected there.
+- `request_resched` moves from the `kernel::kernel` free function to `Kernel<P>::request_resched()`: the two arch timer tails are its only callers, and retiring the global route is the `done when` of the two-globals todo deleted here.
+
 ## Milestones
 
 ### M0 — pin the behaviour
@@ -140,6 +143,96 @@ Design review (subsystem map updated: `kernel/src/platform/platform.rs` now poin
 
 **Gate.** `suite.sh --no-quiet m4-check cargo xtask check` → `FAIL m4-check` on the ratchet (`unsafe: kernel dropped from 382 to 381`); fixed with `--update-baseline`, rerun `suite.sh --no-quiet m4-check2 cargo xtask check` → `PASS m4-check2 exit=0 head=d217eb67b099 seconds=15 DIRTY-TREE` (pre-commit). Both `cargo xtask build` arches and `cargo test -p kernel -- --test-threads=1` (`710 passed`) green on the changed tree. Not run this commit: the QEMU integration suites — M4 is a boot-seam-only change and the suites run at M6 with the generic `Kernel<P>`.
 
+### M5 + P3 (combined) — generic `Kernel<P>`, the erased-context locator, arch wiring
+
+**Plan deviation — why combined.** `Kernel<P>` cannot compile while the non-generic
+`kernel()`/`KERNEL_PTR` exist (the summary's M5 finding): every `kernel()` call site inside
+the generic kernel needs a `P` that the old locator cannot supply, and the arch handlers that
+must call `kernel::<P>()` need the locator to exist. The smallest compiling head contains both
+P2's genericization and P3's locator, so M5, M7 and M9 land as one change; M6 (measurement)
+follows separately, as the plan asks.
+
+**The locator (P3, finalized shape).** Two `KernelCell<*mut ()>` statics, not one struct of
+function pointers:
+
+- `KERNEL_CTX` (`kernel.rs`) — registered once by `Kernel::<P>::setup` (`self as *mut Self as
+  *mut ()`); `kernel::<P>()` is the one erased cast back to `&'static mut Kernel<P>`.
+- `SCHED_CTX` (`scheduler/mod.rs`) — the per-`P` scheduler cell (`ActiveScheduler<P> =
+  Scheduler<P::Algorithm, ProductionWiring<P>>`), created on first use in `scheduler::<P>()`.
+  It is deliberately *not* a field of `Kernel<P>` and *not* in `KernelServices`: `KernelServices`
+  is `P`-free (286 `services()` sites unchanged) and a generic function-local static is rejected
+  by Rust (`E0401`, verified in `/tmp/opencode/genstatic4.rs`, and shared across
+  monomorphizations even when allowed, `genstatic.rs`). It is also not reachable through
+  `kernel::<P>()`: unit tests wake tasks through the shared `ForWakingTasks` port with no stub
+  kernel installed (`future/mod.rs notify_moves_waiters_to_ready`), so the cell must exist
+  before any kernel context.
+- Function pointers per arch were rejected: every kernel-internal consumer already knows `P`
+  statically (hosts, ports, waker, retirer are generic), so a vtable would re-introduce exactly
+  the indirection this plan removes. The decision file `static-dispatch-locator-shape` records
+  the finalization.
+
+**`unsafe` record (`new-unsafe.sh --block main`; token count 381 → 382, net +1):**
+
+- `kernel/src/kernel.rs:36` — `kernel::<P>()`: casts the erased `KERNEL_CTX` back to
+  `&'static mut Kernel<P>`; replaces the identical old `kernel()` cast (removed), sound by
+  one-`P`-per-binary + store-before-interrupts, `docs/rationale/erased-kernel-context.md`.
+- `kernel/src/scheduler/mod.rs:35` — `scheduler::<P>()`: casts `SCHED_CTX` back to the
+  `&'static KernelCell<ActiveScheduler<P>>` created on first use; this is the single net-new
+  token, recorded in `docs/decisions/gate-baseline-unsafe-raised-2026-12-10.md`.
+- `kernel/src/task.rs:346` — `idle_entry::<P>`: recovers `&'static P::Cpu` from the pointer
+  `TaskFactory::idle::<P>` stored in the task param; replaces the old dyn-Cpu cast (removed).
+
+Removed `unsafe` lines (3): old `kernel()`, old `idle_entry` dyn cast, old `install_stub_kernel`
+-era cast sites folded into the ctx store. Baseline raised via
+`cargo xtask check-style --update-baseline --allow-increase`, decision recorded the same commit.
+
+**What landed (P2 completion).** `Kernel<P: Platform>` holds `cpu: &'static P::Cpu`,
+`TaskFactory<P::ElfArch>`, `PortAccess<P> { bus: &'static P::PortIo }`,
+`ExecutionState<P::Cpu>` — no `&dyn Cpu/ElfArch/PortIo` anywhere in the kernel struct graph.
+`ExecutionState<C: Cpu + 'static>`; `Task::prepare_entry(&impl Cpu)`; the five `elf/mod.rs`
+functions take `&impl ElfArch`. `main_thread_run::<P>`, `task_wrapper::<P>`,
+`elf_task_wrapper::<P>`, `idle_entry::<P>` are instantiated to fn pointers at build time
+(the task param stays a raw `usize`; the idle `Box::into_raw` wrapper is gone).
+`ProductionWiring<P>` (`kernel_ports.rs`) resolves the five associated types; only
+`KernelContextSwitcher<P>`/`KernelTimeSource<P>` need `P` — timer expiry, task manager and
+timer completion stay `P`-free ZSTs (they reach `services()`), and the now-unused
+`KERNEL_CONTEXT_SWITCHER`/`KERNEL_TIME_SOURCE`/`KERNEL_TIMER_EXPIRY`/`KERNEL_TASK_MANAGER`
+statics are deleted. `KernelServices` loses `scheduler`; the waker is
+`SchedulerWakerUseCase<P>` registered by `Kernel::new::<P>` through the new
+`FutureRegistry::set_wake_controller` (init's default is a `NoopWaker`; `cfg(test)` init
+registers the `TestPlatform` waker so every `notify` test keeps waking).
+`TaskLifecycle::production::<P>` builds `SchedulerRetirer<P>`; `handle_syscall<P>` and the six
+hosts are generic with `PhantomData`; `kstatsd::main<P>`/`KernelKstatsHost<P>`; arch boot calls
+`Kernel::<X8664Platform>::new()`/`::start()` and
+`schedule_function(..., kstatsd::main::<X..Platform>, ...)`.
+
+**`request_resched` (retires the two-globals todo).** The free `kernel::kernel::request_resched`
+is deleted; `Kernel<P>::request_resched()` delegates to `services().resched`. The timer tails of
+both arches now reach the kernel only through `kernel::<P>()` — the todo's "done when" list
+holds (no `services()`/`kernel()` in the timer handlers; the flag owner is one; `maybe_resched`
+is still the only forced context-switch site; the flag test passes), so
+`docs/todo/arch-timer-handlers-reach-the-kernel-through-two-globals.md` is deleted here (M9).
+
+**Tests.** `TestPlatform` (`kernel::tests`) over the existing `StubCpu`/`StubElfArch`/
+`StubPortIo` (each now `Default`, shared as `pub(crate)` with the task.rs `FactoryPlatform` and
+the scheduler/waker/kstatsd/syscall tests); `install_stub_kernel` registers
+`Kernel<TestPlatform>` in `KERNEL_CTX`; `new_entrypoint_task` instantiates `task_wrapper::<TestPlatform>`.
+The whole ~1,100-line test module keeps its shape — only `kernel()` → `kernel::<TestPlatform>()`
+and the ctx store/teardown lines moved.
+
+**Design review.** §1 layers: the new generic seams name traits only (`Platform` bounds);
+no upward dependency (platform → scheduler::SchedulingAlgorithm is intra-crate, unchanged from
+M4). The two erased casts are the whole new `unsafe` surface and are documented at their sites.
+§2: no ownership change — the scheduler's identity is still owned by `scheduler/`; the locator
+stores no state, it names it. §3: the cost claim of this phase is "zero-cost specialization +
+no vtable on the arch boundary"; measured at M6, not asserted. §7: docs updated in this commit:
+`scheduling-and-interrupts.md` (locator paragraph), `syscall-edge.md` (generic route),
+`AGENTS.md` (kernel() invariant line), `static-dispatch-locator-shape` finalized.
+
+**Gate (commit head).** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet
+m5-check cargo xtask check` → see the verdict line below; unit suite
+`cargo test -p kernel -- --test-threads=1` → 710 passed. QEMU integration + sizes + benches: M6.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -153,3 +246,5 @@ P1 | the plan pinned FifoStrategy as the cfg(test) algorithm, but FifoStrategy::
 P1 | drafted kernel_services::init edits from a truncated first read; the body on disk differed and the edit matched nothing until a full read | MISSING-FACT | 1 round
 P1 | check-style rejected two explanatory comments added to the verdict test (kernel.rs 4 > baseline 0); the no-comments rule covers test code too | MISSING-FACT | 1 round
 M3 | release kernel measured +42.6 KB (x86_64) / +28.5 KB (x86_32) over the M0 table; baseline re-established in an isolated cold worktree and the delta attributed by symbol aggregation to codegen re-pricing, not mechanism | TASK | ~30 min
+M5 | drafted the per-P scheduler cell as a generic function-local static; Rust rejects a static whose type names P (E0401) and shares such statics across monomorphizations; host probes then the redesign to the second erased slot | PLAN-DEFECT | 1 round
+M5 | arch call sites first written as the path `kernel::kernel::<P>()` (module, not fn); reverted to the imported `kernel` fn with explicit generics | TASK | 0

@@ -4,11 +4,12 @@ use crate::handle::FutureHandle;
 use crate::ipc::ipc_manager::IpcManager;
 use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
+use crate::platform::platform::Platform;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
     ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
 };
-use crate::scheduler::{ActiveScheduler, TimerManager};
+use crate::scheduler::TimerManager;
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::TaskManager;
 use alloc::boxed::Box;
@@ -85,18 +86,20 @@ impl ForReleasingGroupResources for GroupReleaser {
     }
 }
 
-struct SchedulerRetirer {
-    scheduler: &'static KernelCell<ActiveScheduler>,
+struct SchedulerRetirer<P: Platform> {
+    marker: core::marker::PhantomData<P>,
 }
 
-impl ForRetiringTasks for SchedulerRetirer {
+impl<P: Platform> ForRetiringTasks for SchedulerRetirer<P> {
     fn retire(&self, task: TaskHandle) {
-        self.scheduler.borrow_mut().handle_termination(task);
+        crate::scheduler::scheduler::<P>()
+            .borrow_mut()
+            .handle_termination(task);
     }
 }
 
 impl TaskLifecycle {
-    pub(crate) fn production(ports: &'static dyn ForRevokingPortGrants) -> Self {
+    pub(crate) fn production<P: Platform>(ports: &'static dyn ForRevokingPortGrants) -> Self {
         let s = services();
         TaskLifecycle::new(LifecyclePorts {
             records: Box::leak(Box::new(TaskRecords {
@@ -115,8 +118,8 @@ impl TaskLifecycle {
                 future_registry: s.future_registry,
                 blocks: s.memory_manager,
             })) as &'static dyn ForReleasingGroupResources,
-            scheduler: Box::leak(Box::new(SchedulerRetirer {
-                scheduler: s.scheduler,
+            scheduler: Box::leak(Box::new(SchedulerRetirer::<P> {
+                marker: core::marker::PhantomData,
             })) as &'static dyn ForRetiringTasks,
         })
     }

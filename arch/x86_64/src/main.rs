@@ -62,7 +62,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     };
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kprintln!("[KERNEL] Initializing");
-    let mut kernel = Kernel::new::<X8664Platform>();
+    let mut kernel = Kernel::<X8664Platform>::new();
     kernel.setup();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)
@@ -74,7 +74,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
         files
     );
     kernel::rom::init(initrd);
-    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main::<X8664Platform>, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     let boot_plan = BootPlan::new()
         .service("rom:atad", ata_protocol::wire::SERVICE_NAME)

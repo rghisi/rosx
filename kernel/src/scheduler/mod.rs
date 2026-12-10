@@ -4,29 +4,51 @@ pub mod mlfq_strategy;
 mod scheduler;
 pub mod timer;
 
-use crate::kernel_services::services;
+use crate::kernel_cell::KernelCell;
+use crate::platform::platform::Platform;
+use alloc::boxed::Box;
 
 pub use algorithm::SchedulingAlgorithm;
 pub use scheduler::Scheduler;
 pub use scheduler::SchedulerWiring;
 pub use timer::TimerManager;
 
-pub(crate) type ActiveScheduler =
-    scheduler::Scheduler<mlfq_strategy::MlfqStrategy, crate::kernel_ports::ProductionWiring>;
+pub(crate) type ActiveScheduler<P> =
+    scheduler::Scheduler<<P as Platform>::Algorithm, crate::kernel_ports::ProductionWiring<P>>;
 
-impl ActiveScheduler {
+static SCHED_CTX: KernelCell<*mut ()> = KernelCell::new(core::ptr::null_mut());
+
+/// The scheduler cell behind one erased pointer, created on first use for
+/// the single `P` a kernel binary or the unit-test binary instantiates;
+/// callers name the same `P` they name for the kernel context.
+/// Rationale: docs/rationale/erased-kernel-context.md
+pub(crate) fn scheduler<P: Platform>() -> &'static KernelCell<ActiveScheduler<P>> {
+    if (*SCHED_CTX.borrow()).is_null() {
+        let cell: &'static KernelCell<ActiveScheduler<P>> = Box::leak(Box::new(KernelCell::new(
+            Scheduler::new(
+                P::Algorithm::default(),
+                crate::kernel_ports::ProductionWiring::new(),
+            ),
+        )));
+        *SCHED_CTX.borrow_mut() = cell as *const KernelCell<ActiveScheduler<P>> as *mut ();
+    }
+    unsafe { &*(*SCHED_CTX.borrow() as *const KernelCell<ActiveScheduler<P>>) }
+}
+
+impl<P: Platform> ActiveScheduler<P> {
     pub fn run() {
         loop {
-            services().scheduler.borrow_mut().step();
+            scheduler::<P>().borrow_mut().step();
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) fn wire_scheduler_for_tests() {
-    services()
-        .scheduler
-        .replace(Scheduler::new(mlfq_strategy::MlfqStrategy::new(), crate::kernel_ports::ProductionWiring));
+    scheduler::<crate::kernel::tests::TestPlatform>().replace(Scheduler::new(
+        mlfq_strategy::MlfqStrategy::new(),
+        crate::kernel_ports::ProductionWiring::new(),
+    ));
 }
 
 #[cfg(test)]
@@ -45,7 +67,9 @@ mod tests {
         INIT.call_once(|| init());
     }
 
-    fn wake_a_blocked_task<A: SchedulingAlgorithm>(mut scheduler: Scheduler<A, ProductionWiring>) {
+    fn wake_a_blocked_task<A: SchedulingAlgorithm>(
+        mut scheduler: Scheduler<A, ProductionWiring<crate::kernel::tests::TestPlatform>>,
+    ) {
         let task = Task::new("T", 0x1000, 0);
         let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
         services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
@@ -57,13 +81,13 @@ mod tests {
     #[test]
     fn a_fifo_scheduler_over_the_production_wiring_wakes_blocked_tasks() {
         setup();
-        wake_a_blocked_task(Scheduler::new(super::fifo_strategy::FifoStrategy::new(), ProductionWiring));
+        wake_a_blocked_task(Scheduler::new(super::fifo_strategy::FifoStrategy::new(), ProductionWiring::new()));
     }
 
     #[test]
     fn an_mlfq_scheduler_over_the_production_wiring_wakes_blocked_tasks() {
         setup();
-        wake_a_blocked_task(Scheduler::new(super::mlfq_strategy::MlfqStrategy::new(), ProductionWiring));
+        wake_a_blocked_task(Scheduler::new(super::mlfq_strategy::MlfqStrategy::new(), ProductionWiring::new()));
     }
 
     struct RecordingContextSwitcher {

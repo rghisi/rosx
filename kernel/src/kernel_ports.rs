@@ -1,6 +1,7 @@
 use crate::handle::FutureHandle;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
+use crate::platform::platform::Platform;
 use crate::ports::driven::ForCompletingExpiredTimers;
 use crate::ports::driven::ForExpiringTimers;
 use crate::ports::driven::ForManagingTasks;
@@ -9,13 +10,15 @@ use crate::ports::driven::ForSwitchingTaskContext;
 use crate::ports::driven::SwitchOutcome;
 use crate::scheduler::SchedulerWiring;
 use crate::task::{TaskHandle, TaskState, YieldReason};
+use core::marker::PhantomData;
 
-pub(crate) struct KernelContextSwitcher;
-pub(crate) static KERNEL_CONTEXT_SWITCHER: KernelContextSwitcher = KernelContextSwitcher;
+pub(crate) struct KernelContextSwitcher<P: Platform> {
+    marker: PhantomData<P>,
+}
 
-impl ForSwitchingTaskContext for KernelContextSwitcher {
+impl<P: Platform> ForSwitchingTaskContext for KernelContextSwitcher<P> {
     fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome {
-        let returned = kernel().execution_state.switch_to_task(handle);
+        let returned = kernel::<P>().execution_state.switch_to_task(handle);
         services()
             .task_manager
             .borrow_mut()
@@ -32,17 +35,17 @@ impl ForSwitchingTaskContext for KernelContextSwitcher {
     }
 }
 
-pub(crate) struct KernelTimeSource;
-pub(crate) static KERNEL_TIME_SOURCE: KernelTimeSource = KernelTimeSource;
+pub(crate) struct KernelTimeSource<P: Platform> {
+    marker: PhantomData<P>,
+}
 
-impl ForReadingSystemTime for KernelTimeSource {
+impl<P: Platform> ForReadingSystemTime for KernelTimeSource<P> {
     fn now(&self) -> u64 {
-        kernel().get_system_time()
+        kernel::<P>().get_system_time()
     }
 }
 
 pub(crate) struct KernelTimerExpiry;
-pub(crate) static KERNEL_TIMER_EXPIRY: KernelTimerExpiry = KernelTimerExpiry;
 
 impl ForExpiringTimers for KernelTimerExpiry {
     fn pop_expired(&self, now: u64) -> Option<alloc::vec::Vec<FutureHandle>> {
@@ -51,7 +54,6 @@ impl ForExpiringTimers for KernelTimerExpiry {
 }
 
 pub(crate) struct KernelTaskManager;
-pub(crate) static KERNEL_TASK_MANAGER: KernelTaskManager = KernelTaskManager;
 
 impl ForManagingTasks for KernelTaskManager {
     fn get_state(&self, handle: TaskHandle) -> TaskState {
@@ -66,7 +68,6 @@ impl ForManagingTasks for KernelTaskManager {
 }
 
 pub(crate) struct KernelTimerCompletion;
-pub(crate) static KERNEL_TIMER_COMPLETION: KernelTimerCompletion = KernelTimerCompletion;
 
 impl ForCompletingExpiredTimers for KernelTimerCompletion {
     fn complete_timer_future(&self, handle: FutureHandle) {
@@ -74,18 +75,36 @@ impl ForCompletingExpiredTimers for KernelTimerCompletion {
     }
 }
 
-pub(crate) struct ProductionWiring;
+pub(crate) struct ProductionWiring<P: Platform> {
+    context_switcher: KernelContextSwitcher<P>,
+    timer_handler: KernelTimerCompletion,
+    time_source: KernelTimeSource<P>,
+    timer_expiry: KernelTimerExpiry,
+    tasks: KernelTaskManager,
+}
 
-impl SchedulerWiring for ProductionWiring {
-    type ContextSwitcher = KernelContextSwitcher;
+impl<P: Platform> ProductionWiring<P> {
+    pub(crate) fn new() -> Self {
+        ProductionWiring {
+            context_switcher: KernelContextSwitcher { marker: PhantomData },
+            timer_handler: KernelTimerCompletion,
+            time_source: KernelTimeSource { marker: PhantomData },
+            timer_expiry: KernelTimerExpiry,
+            tasks: KernelTaskManager,
+        }
+    }
+}
+
+impl<P: Platform> SchedulerWiring for ProductionWiring<P> {
+    type ContextSwitcher = KernelContextSwitcher<P>;
     type TimerHandler = KernelTimerCompletion;
-    type TimeSource = KernelTimeSource;
+    type TimeSource = KernelTimeSource<P>;
     type TimerExpiry = KernelTimerExpiry;
     type Tasks = KernelTaskManager;
 
-    fn context_switcher(&self) -> &Self::ContextSwitcher { &KERNEL_CONTEXT_SWITCHER }
-    fn timer_handler(&self) -> &Self::TimerHandler { &KERNEL_TIMER_COMPLETION }
-    fn time_source(&self) -> &Self::TimeSource { &KERNEL_TIME_SOURCE }
-    fn timer_expiry(&self) -> &Self::TimerExpiry { &KERNEL_TIMER_EXPIRY }
-    fn tasks(&self) -> &Self::Tasks { &KERNEL_TASK_MANAGER }
+    fn context_switcher(&self) -> &Self::ContextSwitcher { &self.context_switcher }
+    fn timer_handler(&self) -> &Self::TimerHandler { &self.timer_handler }
+    fn time_source(&self) -> &Self::TimeSource { &self.time_source }
+    fn timer_expiry(&self) -> &Self::TimerExpiry { &self.timer_expiry }
+    fn tasks(&self) -> &Self::Tasks { &self.tasks }
 }

@@ -2,11 +2,9 @@ use crate::future::{FutureOwner, FutureRegistry};
 use crate::ipc::ipc_manager::IpcManager;
 use crate::ipc::mailbox_manager::MailboxPorts;
 use crate::kernel_cell::KernelCell;
-use crate::kernel_ports::ProductionWiring;
 use crate::memory::memory_manager::{MEMORY_MANAGER, MemoryManager};
 use crate::once::Once;
-use crate::scheduler::mlfq_strategy::MlfqStrategy;
-use crate::scheduler::{ActiveScheduler, Scheduler};
+use crate::platform::platform::Platform;
 use crate::scheduler::TimerManager;
 use crate::state::ReschedFlag;
 use crate::task_manager::TaskManager;
@@ -19,16 +17,35 @@ use alloc::vec::Vec;
 
 // === Port implementations (UseCases) ===
 
-struct SchedulerWakerUseCase {
-    scheduler: &'static KernelCell<ActiveScheduler>,
-    resched: &'static dyn ForRequestingResched,
+struct NoopWaker;
+
+impl ForWakingTasks for NoopWaker {
+    fn wake_tasks(&self, _handles: Vec<crate::task::TaskHandle>) {}
 }
 
-impl ForWakingTasks for SchedulerWakerUseCase {
+struct SchedulerWakerUseCase<P: Platform> {
+    resched: &'static dyn ForRequestingResched,
+    marker: core::marker::PhantomData<P>,
+}
+
+impl<P: Platform> ForWakingTasks for SchedulerWakerUseCase<P> {
     fn wake_tasks(&self, handles: Vec<crate::task::TaskHandle>) {
-        self.scheduler.borrow_mut().wake_tasks(handles);
+        crate::scheduler::scheduler::<P>()
+            .borrow_mut()
+            .wake_tasks(handles);
         self.resched.request_resched();
     }
+}
+
+pub(crate) fn register_scheduler_waker<P: Platform>() {
+    let waker = Box::leak(Box::new(SchedulerWakerUseCase::<P> {
+        resched: services().resched as &dyn ForRequestingResched,
+        marker: core::marker::PhantomData,
+    })) as &'static dyn ForWakingTasks;
+    services()
+        .future_registry
+        .borrow_mut()
+        .set_wake_controller(waker);
 }
 
 pub(crate) struct FutureRegistryRegistrar {
@@ -70,7 +87,6 @@ pub(crate) struct KernelServices {
     pub(crate) future_registry: &'static KernelCell<FutureRegistry>,
     pub(crate) ipc_manager: &'static KernelCell<IpcManager>,
     pub(crate) timer_manager: &'static KernelCell<TimerManager>,
-    pub(crate) scheduler: &'static KernelCell<ActiveScheduler>,
     pub(crate) memory_manager: &'static MemoryManager,
     pub(crate) resched: &'static ReschedFlag,
 }
@@ -84,12 +100,8 @@ pub(crate) fn init() {
         // no Drop, so leaking the wrapper is safe — the T lives for the
         // duration of the process (KERNEL_SERVICES is a static).
         let task_manager = Box::leak(Box::new(KernelCell::new(TaskManager::new())));
-        let scheduler_cell = Box::leak(Box::new(KernelCell::new(Scheduler::new(MlfqStrategy::new(), ProductionWiring))));
         let resched = Box::leak(Box::new(ReschedFlag::new()));
-        let wake_controller = Box::leak(Box::new(SchedulerWakerUseCase {
-            scheduler: scheduler_cell,
-            resched: resched as &dyn ForRequestingResched,
-        })) as &'static dyn ForWakingTasks;
+        let wake_controller = Box::leak(Box::new(NoopWaker)) as &'static dyn ForWakingTasks;
         let future_registry = Box::leak(Box::new(KernelCell::new(
             FutureRegistry::new_with_wake_controller(wake_controller),
         )));
@@ -107,7 +119,6 @@ pub(crate) fn init() {
             future_registry,
             ipc_manager,
             timer_manager,
-            scheduler: scheduler_cell,
             memory_manager: &MEMORY_MANAGER,
             resched,
         }
@@ -121,6 +132,7 @@ pub(crate) fn init() {
         static TEST_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         TEST_INIT.get_or_init(|| {
             KERNEL_SERVICES.call_once(create_services);
+            register_scheduler_waker::<crate::kernel::tests::TestPlatform>();
         });
     }
 }
@@ -146,12 +158,10 @@ mod tests {
 
     #[test]
     fn the_waker_requests_a_resched_through_the_port() {
-        let scheduler_cell: &'static KernelCell<ActiveScheduler> =
-            Box::leak(Box::new(KernelCell::new(Scheduler::new(MlfqStrategy::new(), ProductionWiring))));
         let recorder = Box::leak(Box::new(RecordingResched { requests: AtomicUsize::new(0) }));
-        let waker = SchedulerWakerUseCase {
-            scheduler: scheduler_cell,
+        let waker = SchedulerWakerUseCase::<crate::kernel::tests::TestPlatform> {
             resched: recorder,
+            marker: core::marker::PhantomData,
         };
 
         waker.wake_tasks(Vec::new());

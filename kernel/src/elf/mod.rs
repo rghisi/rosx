@@ -79,7 +79,7 @@ pub fn load_into(
     bytes: &[u8],
     dst: &mut [u8],
     layout: &ElfLayout,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &impl ElfArch,
 ) -> Result<usize, ElfError> {
     match layout.class {
         ElfClass::Elf32 => load_into32(bytes, dst, layout, elf_arch),
@@ -210,7 +210,7 @@ fn load_into32(
     bytes: &[u8],
     dst: &mut [u8],
     layout: &ElfLayout,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &impl ElfArch,
 ) -> Result<usize, ElfError> {
     let header: Elf32Header = read_at(bytes, 0).ok_or(ElfError::TooSmall)?;
     let phdrs = phdr_table32(bytes, header.e_phoff, header.e_phnum)?;
@@ -246,7 +246,7 @@ fn load_into64(
     bytes: &[u8],
     dst: &mut [u8],
     layout: &ElfLayout,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &impl ElfArch,
 ) -> Result<usize, ElfError> {
     let header: Elf64Header = read_at(bytes, 0).ok_or(ElfError::TooSmall)?;
     let phdrs = phdr_table64(bytes, header.e_phoff, header.e_phnum)?;
@@ -282,7 +282,7 @@ fn apply_relocations64(
     image: &[u8],
     base: usize,
     dynamic_phdr: &Elf64Phdr,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &impl ElfArch,
 ) -> Result<(), ElfError> {
     let dyn_start = usize::try_from(dynamic_phdr.p_vaddr).map_err(|_| ElfError::MalformedSegment)?;
     let dyn_size = usize::try_from(dynamic_phdr.p_memsz).map_err(|_| ElfError::MalformedSegment)?;
@@ -333,7 +333,7 @@ fn apply_relocations32(
     image: &[u8],
     base: usize,
     dynamic_phdr: &Elf32Phdr,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &impl ElfArch,
 ) -> Result<(), ElfError> {
     let dyn_start = dynamic_phdr.p_vaddr as usize;
     let dyn_size = dynamic_phdr.p_memsz as usize;
