@@ -122,13 +122,20 @@ impl SharedSession {
         let mark = self.session.mark();
         self.session.send_key('\x03');
         self.session.send_line("ps");
-        let after_header = self
+        let _ = self
             .session
             .wait_until_since(mark, |delta| delta.contains(PS_TABLE_MARKER), PS_TIMEOUT)
             .unwrap_or_else(|_| self.reset_failed("`ps` printed no table", mark));
         if self
             .session
-            .wait_until_since(after_header, |delta| delta.contains(PROMPT), PS_TIMEOUT)
+            .wait_until_since(
+                mark,
+                |delta| match delta.find(PS_TABLE_MARKER) {
+                    Some(header) => delta[header..].contains(PROMPT),
+                    None => false,
+                },
+                PS_TIMEOUT,
+            )
             .is_err()
         {
             self.reset_failed("the `ps` table never ended at a prompt", mark);
