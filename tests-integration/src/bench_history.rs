@@ -514,6 +514,60 @@ mod tests {
     }
 
     #[test]
+    fn compare_flags_only_drops_strictly_beyond_tolerance_pct() {
+        let mut baseline = Measurements::new();
+        baseline.insert("alloc size=64 align=8".to_string(), 100);
+
+        let mut at_edge = Measurements::new();
+        at_edge.insert("alloc size=64 align=8".to_string(), 80);
+        assert!(
+            compare(&baseline, &at_edge, 20).is_empty(),
+            "a drop of exactly tolerance_pct is not a regression"
+        );
+
+        let mut past_edge = Measurements::new();
+        past_edge.insert("alloc size=64 align=8".to_string(), 79);
+        let problems = compare(&baseline, &past_edge, 20);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("alloc size=64"));
+        assert!(problems[0].contains("-21%"));
+    }
+
+    #[test]
+    fn compare_tolerances_of_100_and_above_never_flag() {
+        let mut baseline = Measurements::new();
+        baseline.insert("yield shape=voluntary".to_string(), 100);
+        let mut current = Measurements::new();
+        current.insert("yield shape=voluntary".to_string(), 1);
+        assert!(compare(&baseline, &current, 100).is_empty());
+        assert!(compare(&baseline, &current, 150).is_empty());
+    }
+
+    #[test]
+    fn round_trip_preserves_identities_with_spaces_and_equals() {
+        let mut measurements = Measurements::new();
+        measurements.insert("alloc size=64 align=8".to_string(), 52244);
+        measurements.insert("exotic name=7 tail".to_string(), 1);
+        let context = sample_context();
+        let rendered = render_record(&context, &measurements);
+        let (header, parsed) = parse_record(&rendered);
+        assert_eq!(header["recorded_at_utc"], "2026-11-01T12:00:00Z");
+        assert_eq!(parsed, measurements);
+    }
+
+    #[test]
+    fn parse_record_skips_rows_whose_value_is_not_a_number() {
+        let record = "# rosx-bench-record v3\n\
+                      # host=testhost\n\
+                      bad row ops_per_sec=abc\n\
+                      good row ops_per_sec=42\n";
+        let (header, parsed) = parse_record(record);
+        assert_eq!(header["host"], "testhost");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed["good row"], 42);
+    }
+
+    #[test]
     fn reports_identity_present_on_only_one_side() {
         let mut baseline = Measurements::new();
         baseline.insert("alloc size=4096 align=8".to_string(), 100);
@@ -586,6 +640,59 @@ mod tests {
         assert_eq!(
             latest.file_name().unwrap().to_str().unwrap(),
             "bench-x86_64-20261231-235959.txt"
+        );
+    }
+
+    #[test]
+    fn non_comparable_context_fields_never_report_mismatches() {
+        let context = Context {
+            recorded_at_utc: "2027-01-01T00:00:00Z".to_string(),
+            git_commit: "deadbeef".to_string(),
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("recorded_at_utc".to_string(), "2026-11-01T12:00:00Z".to_string());
+        header.insert("git_commit".to_string(), "abc1234".to_string());
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        assert!(context_mismatches(&context, &header).is_empty());
+    }
+
+    #[test]
+    fn latest_record_selects_by_filename_without_reading_the_record() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join("bench-x86_64-20260101-000000.txt"),
+            "not a record at all",
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("bench-x86_64-20260601-000000.txt"),
+            "# garbage header\n",
+        )
+        .unwrap();
+        let latest = latest_record(directory.path()).unwrap();
+        assert_eq!(
+            latest.file_name().unwrap().to_str().unwrap(),
+            "bench-x86_64-20260601-000000.txt"
+        );
+    }
+
+    #[test]
+    fn latest_record_never_selects_another_arch_record() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("bench-x86_64-20260101-000000.txt"), "").unwrap();
+        fs::write(directory.path().join("bench-x86_32-20260601-000000.txt"), "").unwrap();
+        let latest = latest_record(directory.path()).unwrap();
+        assert_eq!(
+            latest.file_name().unwrap().to_str().unwrap(),
+            "bench-x86_64-20260101-000000.txt"
         );
     }
 
