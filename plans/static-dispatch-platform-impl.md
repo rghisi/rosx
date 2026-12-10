@@ -313,6 +313,56 @@ claims are made (the merge is a maintainer call on this evidence).
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+First run: `FAIL verify exit=101 head=99a88baf8d40 seconds=151` — one failure,
+`shell_background_cases_share_one_session`, a harness reset race (see the friction line
+and the fix `72a796a`), not a kernel fault: the reset transcript shows the full `ps` table
+ending at a prompt.
+Merge evidence: `PASS verify-rerun exit=0 head=72a796a4c661 seconds=337`
+(`target/suite-logs/verify-rerun.log` — the DIRTY-TREE flag covers only the two documents
+of this commit, no code). 78 integration binaries across both arches, zero failures,
+`shell_background` green on each arch, `[IRQGUARD]` 0 hits, `check-isa x86_32: kernel and
+43 user ELFs are 486-clean`, boot-test stages green.
+
+Suites named (and what was NOT run: nothing in the matrix was skipped): unit
+(`cargo test -p kernel -- --test-threads=1` 710 passed; `cargo test -p usrlib` 47+3; rxfs in the gate),
+`cargo xtask check` as the pre-commit hook on every commit of the series, QEMU integration on both arches
+(`PASS m6-test exit=0 head=b6123d9ba676 seconds=179`, `[IRQGUARD]` 0 hits), `bench_allocator` both arches,
+the six-sweep benchmark A/B (M6 entry), and `cargo xtask verify` above.
+
+**Design-review questions (checklist "Review questions", answered against `main..99a88ba`).**
+
+1. *Claims vs code.* `docs/architecture/scheduling-and-interrupts.md` (erased-context locator,
+   `ActiveScheduler<P>`), `docs/architecture/syscall-edge.md` (`handle_syscall::<P>` route) and the
+   `AGENTS.md` invariant line were rewritten in `b6123d9` and match the code: `rg 'kernel\(\)|KERNEL_PTR'
+   kernel/src` is empty, the four arch consult sites call `kernel::<X86..Platform>()`, and the M6 entry keeps
+   every performance claim honest (no "static dispatch is faster" claim survives — it is reported as not observed).
+2. *Types named from lower layers.* The generic seams name only traits: `Platform` and its associated types
+   bounded by `Cpu`/`ElfArch`/`PortIo`/`SchedulingAlgorithm`. The erased slots name no type at all
+   (`*mut ()`); the arch crates name their concrete types upward only through `impl Platform` — the allowed
+   direction (§1).
+3. *Wrong-route callers.* Only `kernel::<P>()` and `scheduler::<P>()` can route wrongly: casting with a `Q`
+   other than the stored `P` reads a foreign layout. What stops them: one binary monomorphizes exactly one
+   `Platform` (each arch names its own impl; the unit-test binary names only `TestPlatform`) and the store
+   happens before interrupts open — construction, not a runtime check; `docs/rationale/erased-kernel-context.md`.
+4. *Create-one, release-one loop.* Task creation gained nothing per call (wrappers are fn pointers resolved at
+   build time; the idle task now shares the one leaked `P::Cpu` instead of boxing a dyn — strictly cheaper);
+   release reuses the existing group sweep. Nothing allocates per syscall (hosts are ZSTs). The measured cost
+   of the loop that does exist — the kernel-entry round trip — is the M6 table, and it regressed; recorded with
+   the P4 recovery duty rather than glossed.
+5. *Additions to `system` / `protocol/*`.* None: `git diff main..HEAD -- system protocol/*` is empty. No ABI or
+   wire change, so no maintainer approval is needed on that axis; the `unsafe` baseline raise 381→382 is
+   recorded per `record-unsafe-or-baseline-raise` (`docs/decisions/gate-baseline-unsafe-raised-2026-12-10.md`).
+6. *Old numbers.* The plan's "23 `&dyn` hits" is the pre-state and stays true as history; after this PR the
+   kernel struct graph has zero `&dyn Cpu/ElfArch/PortIo/SchedulingAlgorithm`. Any perf sentence citing M0/P1
+   numbers is stale for the head — the PR description carries the M6 tables as the current numbers.
+7. *x86_32 cost.* Size: +20.3 KB total over M0 (+7.9%), −8.2 KB vs P1; 486 floor held — every gate ran
+   `check-isa` (no FP, no `cpuid`, no >32-bit atomics; the change is generics only). Runtime: the kernel-entry
+   rows are −11…−17% vs M0 (yield −13.7%), reproducible across two windows; this is the PR's main x86_32 cost
+   and it is flagged for P4 in the todo and the PR description.
+
+*Stop-and-ask trigger check:* the x86_32/bootloader trigger fired by path; confirmed against the real change —
+no ISA surface change (check-isa green at every commit and in `verify`), so no stop was warranted.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -326,3 +376,4 @@ M5 | drafted the per-P scheduler cell as a generic function-local static; Rust r
 M5 | arch call sites first written as the path `kernel::kernel::<P>()` (module, not fn); reverted to the imported `kernel` fn with explicit generics | TASK | 0
 M6 | first sweep chain ran in a host-boosted window: pure user-space control rows doubled vs the M0 record, x86_64 kernel rows read a fake +50 % and x86_32 a fake drop; invalidating the run and re-measuring as a same-window three-kernel boot A/B (six sweeps + a cold P1 kernel build) | ENV-TRAP | ~35 min
 M6 | symbol-join attribution across the genericization is impossible (mangling renames the joined symbols); fell back to section totals + named monomorphs, the M3 precedent | PROCESS | 10 min
+V | `cargo xtask verify` failed first run on `shell_background`: the shared-session reset anchored its prompt wait to the buffer end returned by the header wait, so a coalesced serial chunk put the prompt behind the offset; harness fix (`72a796a`) re-anchors to the table header in the cumulative delta, passed plain and twice under a three-spinner load; verify green on the rerun | ENV-TRAP | 1 re-verification

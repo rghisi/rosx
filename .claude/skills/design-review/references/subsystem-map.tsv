@@ -4,6 +4,7 @@ kernel/src/scheduler/*	scheduling-and-interrupts.md	1,3,7
 kernel/src/irq_guard.rs	scheduling-and-interrupts.md	1,3,7
 kernel/src/state.rs	scheduling-and-interrupts.md	1,3,7
 kernel/src/kernel.rs	scheduling-and-interrupts.md	1,7
+kernel/src/lib.rs	scheduling-and-interrupts.md	1
 kernel/src/kernel_*.rs	scheduling-and-interrupts.md	1,7
 kernel/src/platform/platform.rs	scheduling-and-interrupts.md	1,7
 kernel/src/task.rs	scheduling-and-interrupts.md,boot-media-and-harness.md	1,3
