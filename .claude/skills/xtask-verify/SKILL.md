@@ -37,4 +37,4 @@ A suite verdict comes from files. It never comes from piped, truncated or notifi
 2. Run the failed suite once more against the same prebuilt kernel: `ROSX_KERNEL_ELF=<absolute path> cargo test -p tests-integration --test <suite> -- --test-threads=1`. Add `ROSX_ARCH=x86_32` for the 32-bit port. Run it through `run-suite.sh`.
 3. Only a second failure is real. Do not rerun a whole `verify` for a first slow boot.
 4. Known load-sensitive rows are in `plans/integration-flakiness-assessment-2026-11-20.md`. They fail only under contention.
-5. By-hand QEMU boots need `-monitor none -serial none -parallel none`. The default monitor swallows the debug stream, and a healthy boot then looks like a hang. See `docs/architecture/boot-media-and-harness.md`.
+5. For by-hand runs, the kernel path and the QEMU flags, load `qemu-integration-debugging`.
