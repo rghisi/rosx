@@ -16,9 +16,9 @@ A suite verdict comes from files. It never comes from piped, truncated or notifi
 
 ## Procedure
 
-1. For `test` or `verify`, run `bash .claude/skills/xtask-verify/scripts/quiet-host.sh`. It exits 1 and names the cause when a qemu or xtask process is live or the load is high. To wait for a quiet host inside the same background command, run `quiet-host.sh --wait 1800 && bash .claude/skills/xtask-verify/scripts/run-suite.sh ...`.
-2. Run the suite through the wrapper: `bash .claude/skills/xtask-verify/scripts/run-suite.sh <name> cargo xtask verify`. The wrapper writes the start stamp, the head SHA, the log, the `exit=` line and the end stamp under `target/suite-logs/`. If your harness times out foreground calls, start the wrapper in the background. The suite keeps running.
-3. Read the verdict: `bash .claude/skills/xtask-verify/scripts/verdict.sh <name>`.
+1. Run `bash .claude/skills/xtask-verify/scripts/suite.sh <name> cargo xtask verify`. For `test` or `verify` the script waits up to 1800 seconds for a quiet host (`--wait N` changes this), then runs the suite through `run-suite.sh` and prints the verdict. The exit code is the verdict: 0 PASS, 1 FAIL, 3 INCOMPLETE or NEVER-RAN, 4 the host stayed busy. Add `--no-quiet` for `cargo xtask check`, which needs no quiet host. If your harness times out foreground calls, start the script in the background. The suite keeps running.
+2. The files under `target/suite-logs/` hold the start stamp, the head SHA, the log, the `exit=` line and the end stamp. Read the verdict again at any time: `bash .claude/skills/xtask-verify/scripts/verdict.sh <name>`.
+3. Read the verdict line:
    - `PASS` or `FAIL` carries the exit code, the head and the elapsed seconds.
    - `INCOMPLETE` or `NEVER-RAN` means the suite did not finish. Treat it as not run. A truncated tail looks like a pass.
    - `STALE-HEAD` means HEAD moved after the run. `DIRTY-TREE` means the tree had uncommitted changes. Neither one is merge evidence.
@@ -34,7 +34,7 @@ A suite verdict comes from files. It never comes from piped, truncated or notifi
 ## When an integration case fails
 
 1. The first session boot after a kernel rebuild can run several times slower than the steady state. A slow boot can overrun the harness window and fail with `RESET FAILURE ... never ended at a prompt`.
-2. Run the failed suite once more against the same prebuilt kernel: `ROSX_KERNEL_ELF=<absolute path> cargo test -p tests-integration --test <suite> -- --test-threads=1`. Add `ROSX_ARCH=x86_32` for the 32-bit port. Run it through `run-suite.sh`.
+2. Run `bash .claude/skills/xtask-verify/scripts/rerun-failed.sh <name> --arch <x86_64|x86_32>`. It reads the failed test target from the log, takes the kernel path from `by-hand-env.sh` and reruns that one target through `run-suite.sh`. When the log names more than one target, add `--suite <target>`.
 3. Only a second failure is real. Do not rerun a whole `verify` for a first slow boot.
 4. Known load-sensitive rows are in `plans/integration-flakiness-assessment-2026-11-20.md`. They fail only under contention.
 5. For by-hand runs, the kernel path and the QEMU flags, load `qemu-integration-debugging`.

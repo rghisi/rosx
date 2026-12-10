@@ -15,8 +15,8 @@ A plan is `plans/<slug>.md`. Its evidence log is `plans/<slug>-impl.md`. Each st
 
 ## Start or resume
 
-1. Fetch and check out the PR branch first. A session can open on a stale detached HEAD where the plan file does not exist. Read the plan only after the checkout.
-2. Read the plan, its impl file and `docs/architecture/design-review-checklist.md`. Read the architecture doc of each subsystem you touch.
+1. Run `bash .claude/skills/new-plan-step/scripts/resume.sh <PR number|branch>`. It fetches the branch, checks it out, fast-forwards it, refuses a dirty tree and prints the base, the plan and impl files and the docs that apply. A session can open on a stale detached HEAD where the plan file does not exist. Read the plan only after the script ran.
+2. Read the plan, its impl file and `docs/architecture/design-review-checklist.md`. Read each architecture doc that the script lists.
 3. Proceed without asking when a written invariant, a gate or an existing pattern covers the choice.
 4. Stop and ask only for: breaking an invariant or the architecture principles; a new third-party dependency; an ABI or wire change in `system` or `protocol/*`; widening the 486 feature floor; a claim that needs hardware evidence; deleting user data or history; anything outward-facing beyond the working branch.
 
