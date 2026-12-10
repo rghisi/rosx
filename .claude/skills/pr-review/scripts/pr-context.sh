@@ -82,6 +82,15 @@ else
 fi
 
 if [ -n "${review_dir}" ]; then
+  if [ -d "${review_dir}" ] && [ -n "$(ls -A "${review_dir}")" ]; then
+    previous="$(tr -d '[:space:]' < "${review_dir}/head" 2>/dev/null || true)"
+    if [ "${previous}" != "${head_sha}" ]; then
+      aside="${review_dir%/}.prev-$(date +%Y%m%d%H%M%S)"
+      mv "${review_dir}" "${aside}"
+      echo
+      echo "the review directory held files for another head; moved to ${aside}"
+    fi
+  fi
   mkdir -p "${review_dir}"
   echo "${head_sha}" > "${review_dir}/head"
   echo

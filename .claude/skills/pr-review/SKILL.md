@@ -12,7 +12,7 @@ The user starts this skill by name. That authorizes one posted review on the PR 
 
 ## 1. Collect the context
 
-1. Run `bash .claude/skills/pr-review/scripts/pr-context.sh <PR> target/pr-review/<PR>`. It prints the PR, its commits, its files, the plan and impl files, the PR body against the template, the CI runs and any earlier review. It writes the head SHA to the review directory.
+1. Run `bash .claude/skills/pr-review/scripts/pr-context.sh <PR> target/pr-review/<PR>`. It prints the PR, its commits, its files, the plan and impl files, the PR body against the template, the CI runs and any earlier review. It writes the head SHA to the review directory. If the directory holds files for another head, the script moves it aside, so old findings never reach a new review.
 2. If it prints `already reviewed`, stop and tell the user.
 3. Read the code at the head without a checkout: `git fetch origin <head ref>`, then `git show <sha>:<path>` and `git diff <merge-base>..<sha>`. For a fork PR, read the diff through the API.
 4. Read the plan and the impl log in full. Read `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem the diff touches.
