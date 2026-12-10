@@ -88,7 +88,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Plan work follows the `new-plan-step` skill: the plan and impl files, the benchmark recording rule, and the `retro` step-end report. A lesson changing rules or docs is a proposal that lands only after approval, in its own commit.
 - Stop and ask only for: breaking an invariant or the architecture principles; new third-party dependencies; ABI or wire changes in `system` or `protocol/*`; widening the 486 feature floor; claims that need hardware evidence; deleting user data or history; anything outward-facing beyond the working branch.
 - Gate failures are fixed at the cause; never skip, loosen or quarantine a gate to get green.
-- PR descriptions follow `.github/pull_request_template.md`; creating the PR stays a manual, user-requested act.
+- PR descriptions follow `.github/pull_request_template.md` through the `pr-description` skill; creating the PR stays a manual, user-requested act.
 
 ## Decision log
 
@@ -101,8 +101,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 - `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86_64/` (`rosx.json`, `rosx-user.json`) and `arch/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`).
 - No bootimage and no carrier: both arches chain-boot the unified disk that `arch/x86-runner` packs from `arch/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`.
-- `gh pr edit` on `rghisi/rosx` fails with a Projects (classic) GraphQL error; update PRs through the REST API: `gh api -X PATCH repos/rghisi/rosx/pulls/<n> -f title="..." -F body=@<file>`.
-- In `gh api`, `-F` expands `body=@<file>` and `-f` posts it as the literal text; comment bodies must use `-F` (PR #210 once shipped thread replies reading `@/tmp/...`).
+- `gh pr edit` on `rghisi/rosx` fails with a Projects (classic) GraphQL error. Update PRs and post comment bodies through `gh api` with `-F body=@<file>`; `-f` posts the literal text `@<file>` (PR #210 once shipped thread replies reading `@/tmp/...`). The `pr-description` skill does this.
 - A shuffled kernel unit run is `cargo test -p kernel -- --test-threads=1 -Z unstable-options --shuffle-seed N`: `--seed` is not an option, and `-Z` reaches libtest only after `--`. `--test-threads=1` is a precondition, not an optimization: the kernel unit suite changes shared statics and is not safe in parallel.
 - **Taking over a PR means fetching and checking out the PR branch first.** The session worktree can open on a stale detached HEAD (an older `main`) where the branch's plan file does not exist yet; read the plan only after the checkout.
 - **A behaviour or size claim names the check that pins it, and that check runs against the real entity the claim is about.** A fake host's canned answer is not evidence of the real host, and a size number without section-level attribution goes stale under codegen layout shifts; both misses arrived as review rounds (`plans/group-memory-port-impl.md` REVIEW-R3, `plans/syscall-host-seam-impl.md` review 4805326900).
@@ -113,5 +112,8 @@ Skills live in `.claude/skills/<name>/`. Both Claude Code (`/<name>`) and OpenCo
 
 - `xtask-verify` — before `cargo xtask test` or `verify`, before you cite a suite result, and when an integration case fails. A verdict comes from the log files and belongs to the head it ran on; truncated output means the suite never ran.
 - `record-unsafe-or-baseline-raise` — before you add or remove an `unsafe` token, a comment, a doc comment on an unsafe item or a lint attribute, and when `check-style` reports a baseline change.
+- `design-review` — before you change a subsystem, a trait boundary, a crate dependency or a wire format, and again before you commit; it finds the architecture docs and checklist sections that apply.
+- `pr-description` — when you write or refresh a PR body, and after you push more commits to a PR; `update-pr.sh` checks the body against the commits.
+- `pr-review` — only when the user asks for a PR review (`@pr-review <PR>` or `/pr-review <PR>`); it posts one `COMMENT` review.
 - `new-plan-step` — when you write a plan, start, resume or finish a plan step, and each time a benchmark runs.
 - `retro` — at the end of every plan step, and for a retro review.
