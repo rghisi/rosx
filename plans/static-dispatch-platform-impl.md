@@ -86,3 +86,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | first git commit ran the skill-smoke fixture with the hook's GIT_DIR/GIT_INDEX_FILE inherited; the fixture committed onto the PR branch and created stray branches, aborting the commit | ENV-TRAP | 30 min recovery plus a gate-fix commit
+M0 | three of six new scheduler tests failed their first run: helper seeded a wrong initial vector and the wake-into-queue order was assumed wrong | TASK | 1 round
