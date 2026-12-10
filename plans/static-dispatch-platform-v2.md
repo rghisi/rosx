@@ -1,127 +1,132 @@
-# Static Dispatch Platform v2 — measure first, change one type at a time
+# Static Dispatch Platform v2 — a clean design, built one type at a time, with a priced performance budget
 
-> **Status:** planned (2026-12-10), DRAFT for maintainer approval. Written against `main@1b76b1d`. Nothing in this plan is built yet.
-> **Origin:** the review rounds of PR #216 (`plans/static-dispatch-platform.md`, branch `claude/funny-ritchie-uy1kze`, head `b1e1137`). That attempt delivered the design but a kernel-entry regression with no confirmed cause. This plan keeps the design goal and changes the method.
-> **Evidence base:** `plans/static-dispatch-platform-impl.md` on the PR #216 head (M0 probe, M3, M6, Review rounds 1 and 2, friction log), `docs/todo/recover-kernel-entry-regression.md`, `docs/rationale/pit-lapic-calibration.md`, `xtask/tcgprof/README.md` (all on that head), the three PR reviews, `docs/architecture/design-review-checklist.md`.
-> **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first (`scheduling-and-interrupts.md`, `486-baseline.md`, `syscall-edge.md`, `boot-media-and-harness.md`). Load `design-review` before S2 and `record-unsafe-or-baseline-raise` before any `unsafe` token changes.
+> **Status:** planned (2026-12-10), DRAFT for maintainer approval. Written against `main@de9a630`. Nothing in this plan is built yet.
+> **Origin:** the review rounds of PR #216 (`plans/static-dispatch-platform.md`, branch `claude/funny-ritchie-uy1kze`, head `b1e1137`), which is abandoned. That attempt delivered the design with a kernel-entry regression of unconfirmed cause. This plan restarts from `main` and keeps the design goal. PR #216 is a reference for ideas and for failure modes only; none of its commits is cherry-picked, and none of its numbers is a baseline.
+> **Evidence base:** `plans/static-dispatch-platform-impl.md` on the PR #216 head (M0 probe, M3, M6, Review rounds 1 and 2, friction log), its three PR reviews, `docs/rationale/pit-lapic-calibration.md`, `xtask/tcgprof/README.md` (both on `main` since PR #217), `docs/architecture/design-review-checklist.md`, `docs/architecture/scheduling-and-interrupts.md`.
+> **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first (`scheduling-and-interrupts.md`, `486-baseline.md`, `syscall-edge.md`, `boot-media-and-harness.md`). Load `design-review` before S1 and `record-unsafe-or-baseline-raise` before any `unsafe` token changes.
 
 ## Goal
 
-A. **Design (primary).** Replace boot-time `dyn` injection by compile-time wiring: `KConfig` becomes a `Platform` trait, the scheduler is `Scheduler<A, W>`, the kernel and its helpers are generic over `Platform`, and arch handlers reach the kernel through one erased context. Every step is a single, bisectable commit.
-B. **Performance (constraint, not promise).** No step may regress a kernel-entry row or grow the release `.text` beyond the budgets below. A gain is claimed only when it exceeds the measured noise floor on the performance authority (see Design, "Performance authority").
-C. **Measurement foundation.** Land a trustworthy A/B tool and a KVM-capable x86_64 boot as a separate, earlier PR, so no later step is judged by an ad-hoc protocol.
+A. **Design and ergonomics first.** Replace boot-time `dyn` injection by compile-time wiring, so that a wrong wiring is a compile error and tests state their platform as a type:
+   1. `KConfig` becomes a `Platform` trait, implemented once per arch.
+   2. The scheduler is `Scheduler<A, W>`; the two-phase `noop()`-then-replace init and the scheduler factory disappear.
+   3. The kernel, its task factory, the ELF loader, the port access and the syscall hosts are generic over `Platform`; no `&dyn Cpu`, `&dyn ElfArch` or `&dyn PortIo` field is left in the kernel struct graph.
+   4. Arch handlers reach the kernel through one registered, erased context instead of `KERNEL_PTR` and a second global.
+   5. Unit tests build a `TestPlatform` type instead of patching globals.
+B. **Performance is a priced budget, not a promise.** The design is worth its cost up to a stated budget (Design, "Budget"). A native gain is welcome and not required; "no measurable gain, design improved" is a good result. A cost beyond the budget goes to the maintainer with numbers; it is not hidden and not silently accepted.
+C. **Trustworthy measurement.** Every claim about speed or size comes from one tool, run in the same step that makes the change.
 
 Unchanged: the ABI, `system/`, `protocol/*`, the 486 feature floor, `kernel/` depending only on `system`, no third-party dependency. The only new `unsafe` is the erased-context cast of S4, through `record-unsafe-or-baseline-raise`.
 
 ## Lessons from PR #216 and how this plan applies them
 
-Each lesson names the evidence; each row names the plan element that answers it.
-
 | # | What happened in PR #216 | Evidence | Answer in this plan |
 |---|---|---|---|
-| L1 | The performance premise rested on TCG numbers. TCG prices an indirect call far above hardware (the M0 probe read ~17 ns/hop; a 486 `call [mem]` costs a few cycles more than `call`). Under KVM the whole effect shrank to the ±12 % noise floor, and even P1's gain (+8 % `yield`) is inside it. | impl M0 probe; KVM A/B table, Review round 2 | M0 makes KVM (+ a deterministic icount mode if it works) the performance authority and TCG a functional-only venue. The perf goal is a constraint (Goal B), not a promise. |
-| L2 | Performance and design were bundled in one goal. Only P1 (scheduler hops) and P4 (mask hops) had a performance rationale. P2/P3 (`Kernel<P>`, locator) are design work with no measured gain, yet carried the whole regression risk. | plan "Today"; M6 | The plan has two tracks: S1–S3 design with a flatness gate; S4–S6 flips that need a measured reason each. |
-| L3 | P2 and P3 landed as one commit because a generic `Kernel<P>` cannot coexist with the non-generic `kernel()`. The plan did not spike this, so the regression sat in an unbisectable 1 000-line commit and needed four ablation rounds. | impl "P2 and P3 land as one commit"; Review round 1 | S3 uses a `DynPlatform` shim so `Kernel<P>` becomes generic while the locator stays concrete. M0 spikes this on a throwaway branch before the plan is approved as buildable. Every step compiles alone; "combine two steps" is a stop-and-replan event, not a deviation. |
-| L4 | Measurement was a separate milestone after the change (M6). The regression was found after the commit, then chased. | plan M5–M6 | Every step records its A/B in the same step, before the next step starts. A regression stops the plan (stop rule). |
-| L5 | The measurement tool did not exist: ad-hoc chain scripts in `/tmp`, a host boost that doubled control rows twice, KVM could not boot (PIT calibration), a stale-record picker moved a checked-in bench file. ~3 h lost to tooling. | friction log M6, REV, REV2 | M0 builds `cargo xtask bench-ab` and the KVM knob first, and lands them as their own PR with the calibration fix. |
-| L6 | The noise floor was learned late (±12 % under KVM from 1 ms quantization, one boot per kernel). Effects of 10 % could not be judged. | KVM table | M0 measures the floor with an A/A run (same kernel twice) and lengthens bench windows so quantization is ≤ 1 %. A claim needs ≥ 3 boots per kernel and the median beyond the A/A floor. |
-| L7 | Candidates were named, then tested one by one after merge-ready. The most informative evidence (the M0 probe) came first and was the only clean one. | M0 probe vs Review round 1 | M0 runs a throwaway probe per candidate; only candidates with a native, above-floor effect become flip steps. |
-| L8 | Size grew +20 KB (+7.9 %) on x86_32 with attribution impossible across renamed symbols. | M3, M6 size tables | Per-step `size -A` budget (below) and a `cargo xtask`-recorded table, so the step that grows is known. |
-| L9 | Claims were stronger than evidence ("does not reproduce", "locates the cost") and needed three reviews to fix. | reviews 1–3 | Claim vocabulary in Design: a result is "above floor", "within floor" or "inconclusive". Nothing else. |
-| L10 | Evidence lived in `/tmp` and `/home/...` and could not be re-run. | impl log paths | Tools and raw records the claim depends on are committed (`xtask/`, `benchmarks/`), or the claim is dropped. |
+| L1 | The speed premise rested on TCG numbers. TCG prices indirect calls far above hardware. Under KVM the whole effect shrank into the ±12 % noise floor; even the scheduler step's gain (+8 % `yield`) was inside it. | impl M0 probe; KVM table, Review round 2 | Speed is a constraint with a budget. KVM medians (plus icount if it works) judge it; TCG is a functional venue only. |
+| L2 | Design and performance were one goal. Only the scheduler hops and the interrupt-mask hops had a speed argument; the generic `Kernel<P>` and the locator did not, yet carried all the regression risk. | plan "Today"; M6 | Design steps (S1–S4) are justified by design and gated by the budget. No step needs a speed argument to land. |
+| L3 | Two steps landed as one 1 000-line commit, because a generic `Kernel<P>` cannot coexist with the non-generic `kernel()`. The plan had not spiked it. The regression could not be bisected. | impl "P2 and P3 land as one commit"; Review round 1 | S3 uses a `DynPlatform` shim so every type becomes generic one commit at a time while `kernel()` stays concrete. M0 spikes it before approval. "Combine two steps" is a stop-and-replan event. |
+| L4 | Measurement was a later milestone. The regression was found after the change, then chased through four ablations. | M5–M6 | Each step records its A/B in the step that makes the change, before the next step starts. |
+| L5 | The tooling did not exist: ad-hoc scripts in `/tmp`, a host clock boost that doubled control rows twice, KVM could not boot, a record picker moved a checked-in file. About 3 hours lost. | friction log | KVM boot and the profiler are on `main` (PR #217). M0 builds the A/B tool and the accel knob before any refactor commit. |
+| L6 | The noise floor was learned late: ±12 % under KVM from 1 ms quantization and one boot per kernel. | KVM table | M0 measures the floor with an A/A run and lengthens bench windows so quantization is ≤ 1 %. A claim needs ≥ 3 boots per kernel. |
+| L7 | Claims ran ahead of evidence ("does not reproduce", "locates the cost"). Evidence lived in `/tmp` and could not be re-run. | reviews 1–3 | Fixed claim vocabulary (Design). Every tool a claim depends on is committed. |
+| L8 | Size grew +20 KB (+7.9 %) on x86_32; attribution failed because mangling renames symbols. | M3, M6 | Per-step `size -A` row and a cumulative budget; each step's growth is known. |
 
 ## Today
 
-- **Unverified:** that vtable hops cost anything measurable natively. PR #216's only native data (x86_64 KVM, one boot per kernel, floor ±12 %): `yield` M0 3.03 M, P1 3.28 M (+8 %), P3-only 3.42 M, M6 2.93 M (−10.7 % vs P1), final 2.91 M ops/s. M0 settles it with the probes of S0.3.
-- **Unverified:** that `Kernel<DynPlatform>` can keep a concrete, non-erased locator while every internal type is generic over `P`, and that the existing `stub_kernel`-style tests survive with small edits (M0 spike).
-- **Unverified:** that `-icount` (deterministic guest time) works with this harness and the LAPIC/PIT calibration. If it does, the guest instruction count per row becomes a deterministic gate; if not, KVM medians are the gate.
-- **Unverified:** KVM on x86_32 (`qemu-system-i386 -accel kvm` running the 486-floor kernel). The previous round measured x86_64 only.
-- Known from PR #216 (verified there, reused here as inputs, each re-checked by the step that depends on it):
-  - P1 form (`Scheduler<A, W>`, `SchedulerWiring`, ZST `ProductionWiring`, no `noop()` two-phase init) compiles, passes `cargo xtask test`, and its TCG `yield` is +12.3 % (x86_64) / +15.7 % (x86_32) over M0 (commit `3d51f35`).
-  - The erased locator alone (`0054c9d`, branch `experiment/p3-only`) runs at P1 speed under TCG.
-  - A generic `Kernel<P>` with `ExecutionState` back on `&dyn Cpu` still regressed (`8017501`), so the cost is the genericization, not the removed `dyn Cpu`.
-  - `ProductionWiring<P>`, `KernelContextSwitcher<P>`, `TaskFactory<E>` and the generic hosts were never varied separately.
-  - M6 executes fewer guest TBs and bytes per syscall than P1 (37.5 vs 45.9 TB/op); the wall loss under TCG is not extra guest work.
-  - PIT channel-2 calibration fails under KVM; the channel-0 read-back (`312d18c`) fixes it (527 696 vs 514 587 ticks/ms).
-- Call-site counts at `main@1b76b1d`: 23 `dyn (Cpu|ElfArch|PortIo|SchedulingAlgorithm)` hits, five `&'static dyn For*` scheduler ports, four `kernel().maybe_resched()` arch sites, release profile `opt-level = 2`, no LTO (from the PR #216 M0 log; M0 re-runs the greps).
+All numbers from PR #216 are **historical inputs, not baselines**. M0 re-records every number on `main@de9a630`.
+
+- **Unverified:** that `Kernel<DynPlatform>` can keep a concrete, non-erased `kernel()` while every internal type is generic over `P`, and that the `stub_kernel`-style tests (`kernel/src/kernel.rs` test module) survive with constructor edits only (M0 spike).
+- **Unverified:** that `-icount` (deterministic guest time) works with this harness and the LAPIC/PIT calibration of PR #217. If it does, guest instruction count per bench row is a deterministic gate; if not, KVM medians are the gate.
+- **Unverified:** KVM on x86_32 (`qemu-system-i386 -accel kvm` with the 486-floor kernel). PR #216 measured x86_64 only.
+- **Unverified:** the noise floor after longer bench windows and ≥ 3 boots per kernel.
+- On `main` now (PR #217): the PIT channel-0 LAPIC calibration (the kernel boots under KVM; ~2–3 s boot stalls remain, `docs/todo/chase-the-remaining-boot-stalls-under-kvm.md`), `xtask/tcgprof/` (exec-log profiler and the `-accel` PATH shim), the shared-session prompt anchor, the skill-smoke git-env fix.
+- **Not on `main`:** an accel knob in the harness (the shim is a PATH hack), a bench A/B tool, bench windows long enough for KVM speed, an icount decision.
+- Current code facts, to re-grep at M0: `KConfig` runtime struct with `&'static dyn Cpu/ElfArch/PortIo` and `scheduler_factory`; `Scheduler` holds `Box<dyn SchedulingAlgorithm + Send>` and five `&'static dyn For*` ports; `SchedulerPorts::noop()` replaced in `Kernel::new`; `KERNEL_PTR` and `KERNEL_SERVICES` as non-generic globals; four `kernel().maybe_resched()` arch sites; `GUARD_CPU` for the interrupt mask; release profile `opt-level = 2`, no LTO.
+- Inputs from PR #216, to be re-derived, not trusted:
+  - a `SchedulerWiring` trait with the five port types as associated types and a ZST production bundle compiled and passed the suites;
+  - an erased `*mut ()` locator alone ran at the speed of the step before it;
+  - a generic `Kernel<P>` with `ExecutionState` back on `&dyn Cpu` still regressed under TCG, so the cost sat in the genericization, not in the removed `dyn`;
+  - the generic kernel executed fewer guest TBs and bytes per syscall, so the TCG wall loss was not extra guest work;
+  - a Rust static whose type names `P` is rejected (E0401) and is shared across monomorphizations, so a per-`P` cell needs an erased slot.
 
 ## Design
 
-**Performance authority.** Gate verdicts come from, in order: (1) the icount guest-instruction count per bench row if M0 proves it works; (2) KVM medians of ≥ 3 alternating boots per kernel with an A/A-derived floor; (3) neither TCG wall time nor one-boot numbers. TCG stays the functional venue (`cargo xtask test`). Real hardware stays an open claim ("Not verified" in every PR) until the x86_32 checklist runs.
+**Performance authority.** Verdicts come from, in order: (1) icount guest-instruction counts per bench row, if M0 proves them deterministic; (2) KVM medians of ≥ 3 alternating boots per kernel against an A/A-derived floor; never (3) TCG wall time or a single boot. TCG remains the functional venue (`cargo xtask test`). Real hardware stays an open claim ("Not verified" in every PR) until the x86_32 hardware checklist runs.
 
-**Claim vocabulary.** `above floor` (|Δ| > A/A floor, ≥ 3 boots), `within floor`, `inconclusive` (floor larger than the effect asked about). A PR body, impl log or todo uses only these words for a performance result.
+**Claim vocabulary.** A performance result is `above floor`, `within floor` or `inconclusive`. Nothing else. A PR body, impl log or todo uses only these words.
 
-**Budgets.** Per step: no kernel-entry row (`yield`, `alloc`, `alloc_cached` ≥ 4097) below the A/A floor; release `.text` growth ≤ 1 % on either arch. Cumulative: `.text` ≤ +3 %, and ≥ 90 % of the growth attributed to named monomorphs or recorded as codegen re-pricing with section totals. A budget miss stops the plan (stop rule).
+**Budget (proposed, for the maintainer to confirm or change at approval).**
 
-**Stop rule.** If a step breaks a budget, do not start the next step. Revert the step or bisect it into smaller commits (one type per commit), re-measure, and record the finding. A step that cannot be split smaller than a budget miss is a plan defect: stop and ask.
+- Per step: no kernel-entry row (`yield`, `alloc`, `alloc_cached` ≥ 4097) worse than `max(A/A floor, 3 %)`; release `.text` growth ≤ 1.5 % on either arch.
+- Cumulative at V: kernel-entry rows ≤ 5 % worse than the M0 baseline; `.text` ≤ +5 % on either arch. These numbers price "acceptable" for the design in Goal A.
+- A step that misses its limit does not start the next step. The agent bisects it into smaller commits, applies the inline policy below, re-measures, and then either stays inside the limit or **asks the maintainer** with the table: accept as the price of the design, or change the design. The agent never decides this alone.
+- A gain above floor is recorded and not required.
 
 **Shape.**
 
-- `trait Platform { type Cpu; type ElfArch; type PortIo; type Algorithm; const PORT_POOL; }`, one impl per arch (as M4 of PR #216, `91f8c41`).
-- `Scheduler<A: SchedulingAlgorithm, W: SchedulerWiring>` with one `SchedulerWiring` trait carrying the five port types (as P1, `3d51f35`); `ActiveScheduler<P>` in the kernel crate.
-- **`DynPlatform` (kernel crate).** A `Platform` whose associated types are forwarding wrappers over `&'static dyn Cpu`/`ElfArch`/`PortIo` and a boxed algorithm. With it `Kernel<DynPlatform>` is today's behaviour expressed generically, and `kernel()` can name `Kernel<DynPlatform>` directly, so S3 needs no erased cast, no new `unsafe` and no SCHED_CTX slot. Flipping an arch from `DynPlatform` to its own `Platform` (S4) is where the erased context becomes necessary (kernel code can no longer name `P`).
-- **One associated type per flip commit** in S4 (Algorithm, Cpu, ElfArch, PortIo in that order), each followed by its A/B, so the culprit of any regression is the last commit.
-- Hot path rule for generics: monomorphized dispatch roots (`handle_syscall`, scheduler `step`) keep an explicit inline decision; a generic function with a body over ~1 KB gets a thin generic shell over a non-generic or `#[inline(never)]` core. The decision is made per function and recorded with its A/B, not blanket.
-- Stays `dyn`: `lifecycle/` ports, `mailbox_manager`/`ipc_manager` ports, `timer_handler`, `ForGroupMemory`, `Box<dyn Future>`, `KernelOutput` (`docs/decisions/keep-hexagonal-ports-dyn.md`).
-- P4 (interrupt-mask seam, LTO) stays a separate plan and is decided by S0.3's mask probe.
+- `trait Platform { type Cpu; type ElfArch; type PortIo; type Algorithm; const PORT_POOL; }`, one impl per arch.
+- `Scheduler<A: SchedulingAlgorithm, W: SchedulerWiring>`; one `SchedulerWiring` trait with the five port types as associated types; a ZST production wiring over `kernel_ports.rs`; tests supply their own. `ActiveScheduler<P>` is the kernel-crate alias.
+- **`DynPlatform` (kernel crate).** A `Platform` whose associated types are forwarding wrappers over `&'static dyn Cpu/ElfArch/PortIo` and a boxed algorithm. `Kernel<DynPlatform>` is today's behaviour expressed generically, so `kernel()` can name `Kernel<DynPlatform>` directly: S3 needs no erased cast, no new `unsafe` and no extra slot. Flipping an arch from `DynPlatform` to its own `Platform` (S4) is where the erased context appears, because kernel code can no longer name `P`.
+- **One associated type per flip commit** in S4 (Algorithm, Cpu, ElfArch, PortIo), each followed by its A/B, so a regression names its commit. Flips land by default: uniform static wiring is the design goal. A flip is skipped only if its A/B misses the budget and the maintainer decides so.
+- **Inline policy.** Monomorphized dispatch roots (`handle_syscall`, the scheduler `step`) keep an explicit inline decision. A generic function with a body over about 1 KB gets a thin generic shell over a non-generic or `#[inline(never)]` core. The decision is per function and is recorded with its A/B, not applied blanket.
+- Stays `dyn` (`docs/decisions/keep-hexagonal-ports-dyn.md`, to be re-created from the PR #216 text): `lifecycle/` ports, `mailbox_manager`/`ipc_manager` ports, `timer_handler`, `ForGroupMemory`, `Box<dyn Future>`, `KernelOutput`.
+- The interrupt-mask seam (`GUARD_CPU`, `IrqCell`) is the one remaining global `dyn Cpu`. It is a design smell, but a clean fix needs either the Platform route or a link-time seam with `unsafe` and an LTO decision. It is S5: a decision with numbers, not a build step.
 
-**Decisions to record at M0:** `bench-performance-authority` (icount vs KVM medians), `static-dispatch-flip-policy` (flip a cold-port type only if neutral and uniformity is wanted), reuse `static-dispatch-lto` and `keep-hexagonal-ports-dyn` from PR #216 (cherry-picked).
+**Decisions to record at M0:** `bench-performance-authority` (icount or KVM medians), `static-dispatch-budget` (the numbers above as approved), `keep-hexagonal-ports-dyn`, `static-dispatch-lto` (default: no LTO), `static-dispatch-irqcell-mechanism` (default: the Platform route, open).
 
 ## Milestones
 
-### M0 — measurement foundation and probes (own PR, lands before any refactor)
+### M0 — remaining measurement tooling, fresh baselines and spikes (own PR, before any refactor)
 
-1. **Cherry-pick the foundation commits from PR #216** as a PR with no kernel behaviour change except the calibration: `a86422c` (skill-smoke git env), `72a796a` (shared-session prompt anchor), `f223af8` (tcgprof), `312d18c` (PIT channel-0 calibration, its rationale and `arch/x86_64` unsafe ratchet 38→36), plus the harness-doc facts of `301adcf`. Re-run the gate on the new base; if the calibration review question (stale first latch read) is still open, answer it in this PR.
-2. **A real accel knob.** Replace the PATH shim by a harness option (`ROSX_QEMU_ACCEL=kvm|tcg` read by `tests-integration`), which aborts instead of falling back and records the QEMU command line in the bench record header.
-3. **`cargo xtask bench-ab <elf>...`.** Boots the given kernels alternately, ≥ 3 rounds, same disk, same window; reads the pure-user `alloc_cached` ≤ 2048 rows as window controls and invalidates a window whose controls drift > 3 %; prints medians, percent differences, the floor and the verdict word of the claim vocabulary; writes the record under `benchmarks/` (never picks a record by `ls -t`). `bench-ab A A` is the A/A calibration and is run first.
-4. **Bench resolution.** Lengthen `apps/bench` windows so `Syscall::now()` ms quantization is ≤ 1 % at KVM speed; keep the TCG sizes working.
-5. **icount spike.** Boot with `-icount shift=0,sleep=off` (TCG) and decide whether bench rows become a deterministic function of guest instructions. Record the decision `bench-performance-authority`.
-6. **Baselines on `main`.** Both arches where KVM allows (x86_32 KVM is unverified; if it fails record why and use icount/TCG for x86_32), A/A floor, release `size -A` both arches. Values with commit SHAs in the impl log.
-7. **Candidate probes (throwaway, uncommitted, recorded).** For each candidate flip alone on `main`: (a) scheduler algorithm + five ports; (b) `GUARD_CPU` mask; (c) `Cpu` in `ExecutionState`/`Task::prepare_entry`; (d) `ElfArch`; (e) `PortIo`. Measure with `bench-ab`. A candidate is **in** if its gain is above floor on the authority, **out** otherwise (design-only).
-8. **Spikes (throwaway branch).** (i) `Kernel<DynPlatform>` with a concrete `kernel()` compiles and the 1 100-line `kernel.rs` test module survives with only constructor edits; (ii) a per-step-compilable ordering of the S3 sub-commits exists (list it in the impl log). If (i) or (ii) fails, stop and rewrite S3 before approval.
+Part 1 is done: PR #217 (calibration, profiler, harness fixes). Remaining:
 
-Gate: `cargo xtask check`; `cargo xtask test`; `bench-ab main main` prints `within floor` on every row; the decisions, baselines, probe table and spike results are in the impl log; the foundation PR is green on CI.
+1. **Harness accel knob.** `tests-integration` reads `ROSX_QEMU_ACCEL=kvm|tcg`, aborts instead of falling back, and writes the QEMU command line into the bench record header. The PATH shim of `xtask/tcgprof/` stays for the profiler only.
+2. **`cargo xtask bench-ab <elf>...`.** Boots the given kernels alternately, ≥ 3 rounds, same disk, same window. Reads the pure-user `alloc_cached` ≤ 2048 rows as window controls and invalidates a window whose controls drift > 3 %. Prints medians, percent differences, the floor and one claim-vocabulary word per row. Writes its record under `benchmarks/`, picked by an explicit path, never by `ls -t`. `bench-ab main main` is the A/A calibration and runs first.
+3. **Bench resolution.** Lengthen `apps/bench` windows so `Syscall::now()` quantization is ≤ 1 % at KVM speed. TCG sizes keep working.
+4. **icount spike.** Boot with `-icount shift=0,sleep=off` and decide whether bench rows become a deterministic function of guest instructions. Record `bench-performance-authority`.
+5. **Fresh baselines on `main@de9a630`.** x86_64 under KVM and x86_32 where KVM allows (otherwise icount or TCG, stated). A/A floor, release `size -A` for both arches, with commit SHAs, in the impl log.
+6. **Spikes on a throwaway branch.** (i) `Kernel<DynPlatform>` with a concrete `kernel()` compiles and the kernel test module survives with only constructor edits. (ii) A per-commit-compilable order for the S3 sub-steps exists; write it in the impl log. If (i) or (ii) fails, stop and rewrite S3 before approval.
+7. **Maintainer budget.** Put the Budget numbers to the maintainer with the measured floor and record the answer in `static-dispatch-budget`.
 
-### S1 — `trait Platform` over `KConfig`
+Gate: `cargo xtask check`; `cargo xtask test`; `bench-ab main main` prints `within floor` on every row; the decisions, baselines and spike results are in the impl log; CI green.
 
-`Platform` with four associated types and `PORT_POOL`, one impl per arch; `Kernel::new::<P>()` builds the same `&'static dyn` fields from `P::*::default()`; `KConfig` deleted (the shape of `91f8c41`). Boot seam only; docs (`disk-and-blockd.md` port-pool line) in the same commit.
+### S1 — `trait Platform` replaces `KConfig`
 
-Gate: `cargo xtask check`; `bench-ab main S1` verdict `within floor` on every row; size budget row recorded.
+Four associated types and `PORT_POOL`, one impl per arch; `Kernel::new::<P>()` builds today's `&'static dyn` fields from the `P::*` types; `KConfig` and its statics are deleted. Boot seam only. Docs in the same commit (`disk-and-blockd.md` port-pool line, subsystem map).
 
-### S2 — static scheduler (only if probe 7a is **in**; otherwise design-only form below)
+Gate: `cargo xtask check`; `cargo xtask test`; `bench-ab main S1` recorded per row; size row recorded.
 
-`Scheduler<A, W>`, `SchedulerWiring`, ZST `ProductionWiring`, `ActiveScheduler`, delete `SchedulerFactory`, `noop()` two-phase init and `KConfig`-era scheduler factory (the shape of `3d51f35`, cherry-picked and adapted). Scheduler tests: the M0 pins move with only wiring edits. If 7a is **out**, still land it as a design change (it removes the two-phase init and the factory), with the same flatness gate; its claim is then "within floor", not a gain.
+### S2 — static scheduler
 
-Gate: `cargo xtask check`; `cargo xtask test`; `bench-ab S1 S2` verdict recorded per row; size budget.
+`Scheduler<A, W>`, `SchedulerWiring`, ZST production wiring, `ActiveScheduler`; delete `SchedulerFactory`, the factory functions, `SchedulerPorts::noop()` and the two-phase init in `Kernel::new`. Scheduler tests move with only wiring edits; a test that cannot express its case through the new shape is recorded as a plan defect, not reshaped silently. Docs: `scheduling-and-interrupts.md`, the `AGENTS.md` pluggable-subsystem line.
+
+Gate: `cargo xtask check`; `cargo xtask test`; `bench-ab S1 S2` recorded per row; size row; `FifoStrategy` keeps a production caller or the maintainer decides on its fate.
 
 ### S3 — generic kernel over `DynPlatform`, one type per commit
 
-Sub-steps, each its own commit with its own `bench-ab` (order fixed by the M0 spike):
-- S3a `ExecutionState<C>`; S3b `TaskFactory<E>` and the five `elf/mod.rs` functions (`impl ElfArch`); S3c `PortAccess<P>`; S3d `ProductionWiring<P>` and `KernelContextSwitcher<P>`; S3e `handle_syscall<P>` and the six `hosts.rs` structs; S3f `Kernel<P>` and `kernel_services` generic, `kernel()` returns `&mut Kernel<DynPlatform>`.
-- The arch crates still instantiate `DynPlatform`; behaviour is identical to S2.
+The order is fixed by M0.6: `ExecutionState<C>`; `TaskFactory<E>` and the five `elf/mod.rs` functions; `PortAccess<P>`; the production wiring and `KernelContextSwitcher<P>`; `handle_syscall<P>` and the six `hosts.rs` structs; `Kernel<P>` and `kernel_services`. Arch crates still instantiate `DynPlatform`; behaviour equals S2.
 
-Gate (each sub-step): `cargo xtask check`; unit suite; `bench-ab prev this` verdict recorded. **This milestone is where PR #216's regression is expected to reappear if it lives in the genericization.** The first sub-step that is not `within floor` stops the plan (stop rule): bisect it with the inline policy from Design (thin shell over cold core), re-measure, and record before continuing.
+Gate (each sub-step): `cargo xtask check`; unit suite; `bench-ab prev this` recorded per row. If the genericization is where PR #216's regression lives, it appears here at one named commit. The first sub-step over its limit stops the plan (Budget).
 
-### S4 — flip the arch to its own `Platform`, one associated type per commit (only candidates marked **in** at M0.7, plus uniformity flips by policy)
+### S4 — arch `Platform`, erased context, one associated type per commit
 
-Introduce the erased context (`KERNEL_CTX` slot, `kernel::<P>()`, the shape of `b6123d9`'s locator without the genericization) in S4a with its `unsafe` record; then S4b Algorithm, S4c Cpu, S4d ElfArch, S4e PortIo, each flipping `type X = DynX` to the arch type. The arch timer handlers and `maybe_resched` sites move to the context in S4a; delete `docs/todo/arch-timer-handlers-reach-the-kernel-through-two-globals.md` there.
+S4a: the erased context (`KERNEL_CTX` slot, `kernel::<P>()`), the arch handlers and `maybe_resched` sites move onto it, `docs/todo/arch-timer-handlers-reach-the-kernel-through-two-globals.md` is deleted, the `unsafe` record is written. If a per-`P` scheduler cell needs its own slot, record why. Then S4b Algorithm, S4c Cpu, S4d ElfArch, S4e PortIo: each flips `type X = DynX` to the arch type. All four land unless a flip misses the budget and the maintainer decides otherwise.
 
-Gate (each): `cargo xtask check` (including `check-arch`, `check-isa`); `cargo xtask test`; `[IRQGUARD]` silent; `bench-ab prev this`. A flip with a result `within floor` and no design reason is skipped and recorded, not forced.
+Gate (each): `cargo xtask check` (including `check-arch` and `check-isa`); `cargo xtask test`; `[IRQGUARD]` silent; `bench-ab prev this`.
 
-### S5 — recorded decision on P4
+### S5 — decision on the interrupt-mask seam
 
-If probe 7b is **in** and the flips of S4 left a native effect above floor on the allocator rows, write the P4 plan; otherwise write `docs/todo/route-the-interrupt-mask-through-a-statically-dispatched-cpu.md` with the probe numbers.
+Write the decision with numbers from the allocator rows: the Platform route, a link-time seam, or leave `GUARD_CPU` as `dyn`. If the maintainer wants it built, it is its own plan (it needs the `unsafe` record and the LTO decision). Output: a decision record and, if built later, a plan.
 
-Gate: the todo or the new plan exists; `cargo xtask check`.
+Gate: the record exists; `cargo xtask check`.
 
 ### V — merge evidence
 
-`cargo xtask verify` through `xtask-verify` on the final head. The PR body carries one table: each step, its commit SHA, `bench-ab` verdict per kernel-entry row, `.text` delta on both arches, and the verdict words only. No result is written as "does not reproduce" or "locates"; an `inconclusive` row says so. `Not verified` lists real hardware and every arch/accel combination not run.
+`cargo xtask verify` through `xtask-verify` on the final head. The PR body carries one table: each step, its commit SHA, the `bench-ab` verdict word per kernel-entry row, the `.text` delta on both arches, and the cumulative result against the Budget. `Not verified` lists real hardware and every arch/accel combination not run.
 
 ## Out of scope
 
-- LTO, `codegen-units = 1` and text-region ordering: `docs/decisions/static-dispatch-lto.md`; reopening is a maintainer call after S4.
-- A runtime scheduler-selection layer: `docs/todo/runtime-scheduler-selection-layer.md`.
-- The remaining boot stalls under KVM: `docs/todo/chase-the-remaining-boot-stalls-under-kvm.md` (from PR #216, cherry-picked with M0).
+- LTO, `codegen-units = 1` and text-region ordering: `docs/decisions/static-dispatch-lto.md` (created at M0); reopening is a maintainer call.
+- A runtime scheduler-selection layer: `docs/todo/runtime-scheduler-selection-layer.md` (created at M0; the text exists on the PR #216 branch).
 - Hexagonal ports in `lifecycle/` and `ipc/*`, `Box<dyn Future>`, `KernelOutput`: `docs/decisions/keep-hexagonal-ports-dyn.md`.
 - Real-hardware performance: open until the x86_32 hardware checklist runs.
