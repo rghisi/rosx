@@ -132,7 +132,7 @@ mod tests {
     }
 
     fn stale_handle() -> FutureHandle {
-        let handle = register_future(CompletedFuture { owner: kernel().execution_state.current_task() });
+        let handle = register_future(CompletedFuture { owner: kernel::<()>().execution_state.current_task() });
         services().future_registry.borrow_mut().consume(handle).unwrap();
         handle
     }
@@ -210,14 +210,14 @@ mod tests {
     #[test]
     fn now_returns_the_cpu_clock() {
         with_stub_kernel(|| {
-            assert_eq!(handle_syscall(SyscallNum::Now as usize, 0, 0, 0), kernel().get_system_time() as usize);
+            assert_eq!(handle_syscall(SyscallNum::Now as usize, 0, 0, 0), kernel::<()>().get_system_time() as usize);
         });
     }
 
     #[test]
     fn alloc_then_dealloc_moves_group_bytes_out_and_back() {
         with_stub_kernel(|| {
-            let caller = kernel().execution_state.current_task();
+            let caller = kernel::<()>().execution_state.current_task();
             let group = services().task_manager.borrow().get_group(caller).unwrap();
             let before = services().memory_manager.group_bytes(group);
             let pointer = handle_syscall(SyscallNum::Alloc as usize, 64, 8, 0);
@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn dealloc_of_address_zero_is_reported_and_frees_nothing() {
         with_stub_kernel(|| {
-            let caller = kernel().execution_state.current_task();
+            let caller = kernel::<()>().execution_state.current_task();
             let group = services().task_manager.borrow().get_group(caller).unwrap();
             let bytes_before = services().memory_manager.group_bytes(group);
             let reports_before = BAD_FREE_COUNT.load(Ordering::Relaxed);
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn is_future_completed_reads_a_live_future_then_its_completion() {
         with_stub_kernel(|| {
-            let handle = register_future(TimeFuture::owned_by(kernel().execution_state.current_task()));
+            let handle = register_future(TimeFuture::owned_by(kernel::<()>().execution_state.current_task()));
             assert_eq!(handle_syscall(SyscallNum::IsFutureCompleted as usize, handle.pack(), 0, 0), 0);
             services().future_registry.borrow_mut().borrow_mut(handle).unwrap().complete();
             assert_eq!(handle_syscall(SyscallNum::IsFutureCompleted as usize, handle.pack(), 0, 0), 1);
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn wait_future_of_a_completed_plain_future_returns_zero() {
         with_stub_kernel(|| {
-            let handle = register_future(CompletedFuture { owner: kernel().execution_state.current_task() });
+            let handle = register_future(CompletedFuture { owner: kernel::<()>().execution_state.current_task() });
             assert_eq!(handle_syscall(SyscallNum::WaitFuture as usize, handle.pack(), 0, 0), 0);
         });
     }
@@ -327,7 +327,7 @@ mod tests {
     fn waitset_attach_checks_the_child_before_the_parent() {
         with_stub_kernel(|| {
             let set = FutureHandle::from_packed(create_waitset()).unwrap();
-            let child = register_future(TimeFuture::owned_by(kernel().execution_state.current_task()));
+            let child = register_future(TimeFuture::owned_by(kernel::<()>().execution_state.current_task()));
             assert_eq!(
                 handle_syscall(SyscallNum::WaitsetAttach as usize, SHAPED_BUT_ABSENT, child.pack(), 0),
                 ErrorCode::WaitsetNotFound.to_reg()
@@ -363,7 +363,7 @@ mod tests {
     fn waitset_attach_then_detach_round_trips() {
         with_stub_kernel(|| {
             let set = FutureHandle::from_packed(create_waitset()).unwrap();
-            let child = register_future(TimeFuture::owned_by(kernel().execution_state.current_task()));
+            let child = register_future(TimeFuture::owned_by(kernel::<()>().execution_state.current_task()));
             assert_eq!(
                 handle_syscall(SyscallNum::WaitsetAttach as usize, set.pack(), child.pack(), 7),
                 0
@@ -394,7 +394,7 @@ mod tests {
     fn waitset_drop_invalidates_the_set_for_later_attaches() {
         with_stub_kernel(|| {
             let set = FutureHandle::from_packed(create_waitset()).unwrap();
-            let child = register_future(TimeFuture::owned_by(kernel().execution_state.current_task()));
+            let child = register_future(TimeFuture::owned_by(kernel::<()>().execution_state.current_task()));
             assert_eq!(handle_syscall(SyscallNum::WaitsetDrop as usize, set.pack(), 0, 0), 0);
             assert_eq!(
                 handle_syscall(SyscallNum::WaitsetAttach as usize, set.pack(), child.pack(), 0),

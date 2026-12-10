@@ -259,7 +259,7 @@ extern "x86-interrupt" fn timer_interrupt_handler(_frame: InterruptStackFrame) {
     SYSTEM_TIME_MS.fetch_add(MS_PER_TICK as u32, Relaxed);
     unsafe { outb(PIC_MASTER_CMD, PIC_EOI) };
     request_resched();
-    kernel().maybe_resched();
+    kernel::<crate::cpu::X86_32>().maybe_resched();
 }
 
 extern "x86-interrupt" fn keyboard_interrupt_handler(_frame: InterruptStackFrame) {

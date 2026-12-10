@@ -26,7 +26,7 @@ use system::rom::RomRef;
 use system::waitset::WaitEvent;
 
 pub(crate) fn current_group_owner() -> FutureOwner {
-    let caller = kernel().execution_state.current_task();
+    let caller = kernel::<()>().execution_state.current_task();
     services()
         .task_manager
         .borrow()
@@ -43,19 +43,19 @@ impl FuturesHost for KernelFuturesHost {
     }
 
     fn wait_future(&self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, ()> {
-        kernel().wait_future(handle).map_err(|_| ())
+        kernel::<()>().wait_future(handle).map_err(|_| ())
     }
 
     fn is_completed(&self, handle: FutureHandle) -> bool {
-        kernel().is_future_completed(handle)
+        kernel::<()>().is_future_completed(handle)
     }
 
     fn wait_waitset(&self, set: FutureHandle) -> Result<WaitEvent, ()> {
-        kernel().wait_waitset(set).map_err(|_| ())
+        kernel::<()>().wait_waitset(set).map_err(|_| ())
     }
 
     fn create_waitset(&self) -> Option<FutureHandle> {
-        let caller = kernel().execution_state.current_task();
+        let caller = kernel::<()>().execution_state.current_task();
         services()
             .future_registry
             .borrow_mut()
@@ -79,7 +79,7 @@ pub(crate) struct KernelMemoryHost;
 
 impl MemoryHost for KernelMemoryHost {
     fn alloc_for_caller_group(&self, layout: Layout) -> usize {
-        let caller = kernel().execution_state.current_task();
+        let caller = kernel::<()>().execution_state.current_task();
         let Some(group) = services().task_manager.borrow().get_group(caller) else {
             return 0;
         };
@@ -129,39 +129,39 @@ impl RomHost for KernelRomHost {
 pub(crate) struct KernelPortHost;
 impl PortHost for KernelPortHost {
     fn authorize_single(&self, raw_port: usize, raw_width: usize) -> Result<(u16, PortWidth), ErrorCode> {
-        let task = kernel().execution_state.current_task();
-        kernel().ports.authority.authorize_single(task, raw_port, raw_width)
+        let task = kernel::<()>().execution_state.current_task();
+        kernel::<()>().ports.authority.authorize_single(task, raw_port, raw_width)
     }
 
     fn authorize_block(&self, raw_port: usize, raw_count: usize) -> Result<(u16, usize), ErrorCode> {
-        let task = kernel().execution_state.current_task();
-        kernel().ports.authority.authorize_block(task, raw_port, raw_count)
+        let task = kernel::<()>().execution_state.current_task();
+        kernel::<()>().ports.authority.authorize_block(task, raw_port, raw_count)
     }
 
     fn acquire(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
-        let task = kernel().execution_state.current_task();
-        kernel().ports.authority.acquire(task, raw_base, raw_end)
+        let task = kernel::<()>().execution_state.current_task();
+        kernel::<()>().ports.authority.acquire(task, raw_base, raw_end)
     }
 
     fn release(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
-        let task = kernel().execution_state.current_task();
-        kernel().ports.authority.release(task, raw_base, raw_end)
+        let task = kernel::<()>().execution_state.current_task();
+        kernel::<()>().ports.authority.release(task, raw_base, raw_end)
     }
 
     fn read(&self, port: u16, width: PortWidth) -> u32 {
-        kernel().ports.bus.read(port, width)
+        kernel::<()>().ports.bus.read(port, width)
     }
 
     fn write(&self, port: u16, value: u32, width: PortWidth) {
-        kernel().ports.bus.write(port, value, width);
+        kernel::<()>().ports.bus.write(port, value, width);
     }
 
     fn read_words(&self, port: u16, destination: &mut [u16]) {
-        kernel().ports.bus.read_words(port, destination);
+        kernel::<()>().ports.bus.read_words(port, destination);
     }
 
     fn write_words(&self, port: u16, source: &[u16]) {
-        kernel().ports.bus.write_words(port, source);
+        kernel::<()>().ports.bus.write_words(port, source);
     }
 
     fn irq_subscribe(&self, raw_irq: usize) -> Result<(), ErrorCode> {
@@ -183,7 +183,7 @@ pub(crate) struct KernelIpcHost;
 
 impl IpcHost for KernelIpcHost {
     fn connect(&self, service: &str) -> Result<IpcConnectionHandle, ErrorCode> {
-        services().ipc_manager.borrow_mut().connect(service, kernel().execution_state.current_task()).map_err(ErrorCode::from)
+        services().ipc_manager.borrow_mut().connect(service, kernel::<()>().execution_state.current_task()).map_err(ErrorCode::from)
     }
 
     fn disconnect(&self, connection: IpcConnectionHandle) {
@@ -195,28 +195,28 @@ impl IpcHost for KernelIpcHost {
     }
 
     fn send_message(&self, envelope: &Message) -> Result<(), ErrorCode> {
-        services().ipc_manager.borrow_mut().send_message(kernel().execution_state.current_task(), envelope).map_err(ErrorCode::from)
+        services().ipc_manager.borrow_mut().send_message(kernel::<()>().execution_state.current_task(), envelope).map_err(ErrorCode::from)
     }
 
     fn receive(&self, connection: IpcConnectionHandle) -> Option<FutureHandle> {
         services()
             .ipc_manager
             .borrow_mut()
-            .receive_message_async(connection, current_group_owner(), kernel().execution_state.current_task())
+            .receive_message_async(connection, current_group_owner(), kernel::<()>().execution_state.current_task())
     }
 
     fn accept(&self, binding: IpcBindingHandle) -> Option<FutureHandle> {
         services()
             .ipc_manager
             .borrow_mut()
-            .accept_message_async(binding, current_group_owner(), kernel().execution_state.current_task())
+            .accept_message_async(binding, current_group_owner(), kernel::<()>().execution_state.current_task())
     }
 
     fn write_data(&self, connection: IpcConnectionHandle, payload: &[u8]) -> Result<IpcDataHandle, ErrorCode> {
         services()
             .ipc_manager
             .borrow_mut()
-            .write_data(kernel().execution_state.current_task(), connection, payload)
+            .write_data(kernel::<()>().execution_state.current_task(), connection, payload)
             .map_err(ErrorCode::from)
     }
 
@@ -224,7 +224,7 @@ impl IpcHost for KernelIpcHost {
         services()
             .ipc_manager
             .borrow_mut()
-            .read_data(kernel().execution_state.current_task(), token, destination)
+            .read_data(kernel::<()>().execution_state.current_task(), token, destination)
             .map_err(ErrorCode::from)
     }
 
@@ -232,7 +232,7 @@ impl IpcHost for KernelIpcHost {
         services()
             .ipc_manager
             .borrow_mut()
-            .release_data(kernel().execution_state.current_task(), token)
+            .release_data(kernel::<()>().execution_state.current_task(), token)
             .map_err(ErrorCode::from)
     }
 }
@@ -245,37 +245,37 @@ impl ProcessHost for KernelProcessHost {
     }
 
     fn now(&self) -> u64 {
-        kernel().get_system_time()
+        kernel::<()>().get_system_time()
     }
 
     fn sleep(&self, millis: u64) -> Result<(), ()> {
-        kernel().sleep(millis, current_group_owner())
+        kernel::<()>().sleep(millis, current_group_owner())
     }
 
     fn spawn(&self, entry: usize) -> Option<FutureHandle> {
-        let caller = kernel().execution_state.current_task();
+        let caller = kernel::<()>().execution_state.current_task();
         let caller_group = services().task_manager.borrow().get_group(caller);
         caller_group.and_then(|group| {
-            let task = kernel().task_factory.entrypoint(entry, group);
-            kernel().schedule(task, FutureOwner::Group(group)).ok()
+            let task = kernel::<()>().task_factory.entrypoint(entry, group);
+            kernel::<()>().schedule(task, FutureOwner::Group(group)).ok()
         })
     }
 
     fn task_yield(&self) {
-        kernel().task_yield();
+        kernel::<()>().task_yield();
     }
 
     fn terminate(&self, status: i32) -> ! {
-        kernel().terminate_with_status(status)
+        kernel::<()>().terminate_with_status(status)
     }
 
     fn load_elf(&self, name: &str, elf: &[u8], arguments_blob: Vec<u8>) -> Result<FutureHandle, ElfError> {
-        kernel()
+        kernel::<()>()
             .load_elf_program(name, elf, arguments_blob, current_group_owner())
             .inspect_err(|error| crate::kprintln!("[ELF] '{name}' rejected: {error:?}"))
     }
 
     fn kill(&self, completion: FutureHandle) -> Result<(), KillError> {
-        kernel().kill_task(completion)
+        kernel::<()>().kill_task(completion)
     }
 }

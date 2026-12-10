@@ -43,7 +43,7 @@ pub(crate) struct KernelKstatsHost;
 
 impl KstatsHost for KernelKstatsHost {
     fn current_task(&self) -> TaskHandle {
-        kernel().execution_state.current_task()
+        kernel::<()>().execution_state.current_task()
     }
 
     fn bind(&self) -> Result<IpcBindingHandle, IpcBindingError> {
@@ -61,14 +61,14 @@ impl KstatsHost for KernelKstatsHost {
     }
 
     fn await_request(&self, accepted: FutureHandle) -> Option<Message> {
-        kernel()
+        kernel::<()>()
             .wait::<IpcMessageFuture>(accepted)?
             .result()
             .ok()
     }
 
     fn pause(&self) {
-        kernel().task_yield();
+        kernel::<()>().task_yield();
     }
 
     fn memory_stats(&self) -> MemoryStats {
@@ -76,7 +76,7 @@ impl KstatsHost for KernelKstatsHost {
     }
 
     fn uptime_ms(&self) -> u64 {
-        kernel().get_system_time()
+        kernel::<()>().get_system_time()
     }
 
     fn process_rows(&self) -> Vec<ProcessSnapshot> {

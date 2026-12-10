@@ -15,7 +15,7 @@ pub(crate) static KERNEL_CONTEXT_SWITCHER: KernelContextSwitcher = KernelContext
 
 impl ForSwitchingTaskContext for KernelContextSwitcher {
     fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome {
-        let returned = kernel().execution_state.switch_to_task(handle);
+        let returned = kernel::<()>().execution_state.switch_to_task(handle);
         services()
             .task_manager
             .borrow_mut()
@@ -37,7 +37,7 @@ pub(crate) static KERNEL_TIME_SOURCE: KernelTimeSource = KernelTimeSource;
 
 impl ForReadingSystemTime for KernelTimeSource {
     fn now(&self) -> u64 {
-        kernel().get_system_time()
+        kernel::<()>().get_system_time()
     }
 }
 
