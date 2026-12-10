@@ -49,6 +49,7 @@ pub struct Kernel<P: Platform> {
     pub(crate) ports: PortAccess<P>,
     lifecycle: TaskLifecycle,
     pub(crate) execution_state: ExecutionState<P::Cpu>,
+    pub(crate) scheduler: &'static KernelCell<crate::scheduler::ActiveScheduler<P>>,
 }
 
 impl<P: Platform> Kernel<P> {
@@ -87,6 +88,7 @@ impl<P: Platform> Kernel<P> {
             },
             lifecycle: TaskLifecycle::production::<P>(port_authority),
             execution_state: ExecutionState::new(scheduler_task_handler, cpu),
+            scheduler: crate::scheduler::scheduler::<P>(),
         }
     }
 
@@ -106,7 +108,7 @@ impl<P: Platform> Kernel<P> {
             .borrow_task_mut(task_handle)
             .unwrap()
             .prepare_entry(self.cpu);
-        let _ = crate::scheduler::scheduler::<P>().borrow_mut().set_idle_task(task_handle);
+        let _ = self.scheduler.borrow_mut().set_idle_task(task_handle);
     }
 
     pub fn start(&mut self) {
@@ -249,7 +251,7 @@ impl<P: Platform> Kernel<P> {
             return;
         }
         self.execution_state.resched.clear();
-        if crate::scheduler::scheduler::<P>().borrow_mut().should_preempt() {
+        if self.scheduler.borrow_mut().should_preempt() {
             if let Some(task_handle) = self.execution_state.current_task {
                 services().task_manager.borrow_mut().set_yield_reason(task_handle, YieldReason::Preempted);
             }
@@ -315,7 +317,7 @@ impl<P: Platform> Kernel<P> {
                 }
             }
         }
-        crate::scheduler::scheduler::<P>().borrow_mut().push_task(task_handle);
+        self.scheduler.borrow_mut().push_task(task_handle);
     }
 
 }
@@ -403,6 +405,7 @@ pub(crate) mod tests {
             },
             lifecycle: TaskLifecycle::production::<TestPlatform>(port_authority),
             execution_state,
+            scheduler: crate::scheduler::scheduler::<TestPlatform>(),
         }));
         kernel
     }

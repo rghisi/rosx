@@ -37,8 +37,9 @@ pub(crate) fn scheduler<P: Platform>() -> &'static KernelCell<ActiveScheduler<P>
 
 impl<P: Platform> ActiveScheduler<P> {
     pub fn run() {
+        let cell = scheduler::<P>();
         loop {
-            scheduler::<P>().borrow_mut().step();
+            cell.borrow_mut().step();
         }
     }
 }

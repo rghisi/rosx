@@ -25,14 +25,13 @@ impl ForWakingTasks for NoopWaker {
 
 struct SchedulerWakerUseCase<P: Platform> {
     resched: &'static dyn ForRequestingResched,
+    scheduler: &'static crate::kernel_cell::KernelCell<crate::scheduler::ActiveScheduler<P>>,
     marker: core::marker::PhantomData<P>,
 }
 
 impl<P: Platform> ForWakingTasks for SchedulerWakerUseCase<P> {
     fn wake_tasks(&self, handles: Vec<crate::task::TaskHandle>) {
-        crate::scheduler::scheduler::<P>()
-            .borrow_mut()
-            .wake_tasks(handles);
+        self.scheduler.borrow_mut().wake_tasks(handles);
         self.resched.request_resched();
     }
 }
@@ -40,6 +39,7 @@ impl<P: Platform> ForWakingTasks for SchedulerWakerUseCase<P> {
 pub(crate) fn register_scheduler_waker<P: Platform>() {
     let waker = Box::leak(Box::new(SchedulerWakerUseCase::<P> {
         resched: services().resched as &dyn ForRequestingResched,
+        scheduler: crate::scheduler::scheduler::<P>(),
         marker: core::marker::PhantomData,
     })) as &'static dyn ForWakingTasks;
     services()
@@ -161,6 +161,7 @@ mod tests {
         let recorder = Box::leak(Box::new(RecordingResched { requests: AtomicUsize::new(0) }));
         let waker = SchedulerWakerUseCase::<crate::kernel::tests::TestPlatform> {
             resched: recorder,
+            scheduler: crate::scheduler::scheduler::<crate::kernel::tests::TestPlatform>(),
             marker: core::marker::PhantomData,
         };
 
