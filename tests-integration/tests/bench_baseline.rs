@@ -27,9 +27,13 @@ fn bench_history_gate() {
     );
 
     if record_requested() {
+        let context = Context {
+            qemu_cmdline: session.qemu_cmdline().to_string(),
+            ..Context::detect_now()
+        };
         let path = bench_history::append_record(
             &bench_history::history_directory(),
-            &Context::detect_now(),
+            &context,
             &measurements,
             pull_request_tag().as_deref(),
         )

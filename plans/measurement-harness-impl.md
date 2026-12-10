@@ -42,6 +42,32 @@ Gate, on the tree with the new tests:
 
 Commit: `07917fe` — "Pin the bench-record behaviour with characterization tests", pushed to `claude/optimistic-davinci-c31pdi`.
 
+### M1 — accelerator knob
+
+Edits:
+
+- New `tests-integration/src/accel.rs`: `Accel::{Kvm,Tcg}`, `requested()` reads `ROSX_QEMU_ACCEL` (empty/unset → `None`, any other value panics naming the rule), `kvm_usable()` probes `/dev/kvm` read-write, `effective()` resolves the unset case to the accelerator QEMU's own default would take. Unit tests cover the parse, the refusal and the resolution.
+- `tests-integration/src/qemu.rs`: `spawn_capturing` refuses to start when `ROSX_QEMU_ACCEL=kvm` and `/dev/kvm` is not usable (panic naming the request and the refusal), appends `-accel <value>` when requested, and captures the full launch line into `QemuSession::qemu_cmdline()`.
+- `tests-integration/src/bench_history.rs`: `Context` gains `accel` and `qemu_cmdline`; the record header is now **v4** with `# accel=` (the resolved accelerator) and `# qemu_cmdline=` (the full launch line); `accel` joins the comparable set, so `context_mismatches` refuses a record of another accelerator — including the old v3 records, which carry no `accel` key. `qemu_cmdline` stays non-comparable (tempdir paths differ per run).
+- `tests-integration/tests/bench_baseline.rs`: the recorded context takes `qemu_cmdline` from the live session.
+- Docs in the same commit: `docs/architecture/boot-media-and-harness.md` (the knob, the abort rule, the v4 header) and the `qemu-integration-debugging` skill (one step under "Set up a by-hand run").
+
+Deviations and open choices:
+
+- The knob lives in `tests-integration` (`spawn_capturing` is the one choke point every session flavor passes), so `arch/x86-runner` and `cargo xtask run` are untouched — the plan scopes the change to `tests-integration/`, `xtask/`, `apps/bench/`.
+- The header version marker goes v3 → v4 because two fields were added; `parse_record` never validated the version, so the three existing v3 records still parse (and are now refused as baselines by the missing `accel` key, which is the intended refusal).
+- "Hiding `/dev/kvm`" without root: user namespaces are blocked on this host and sudo needs a password, so the proof preloads an `LD_PRELOAD` shim (`/tmp/opencode/libkvmblackhole.so`, verified effective against Rust `std::fs::OpenOptions`) that fails `open`/`openat`/`open64`/`openat64` on `/dev/kvm` with `EACCES` for the test process. The harness abort path under test is the same one a truly hidden device takes.
+- The gating record `benchmarks/bench-x86_64-20261210-231632.txt` was written by the KVM proof run and deleted after its header was quoted here: it is a proof artifact, not history, and leaving it as `latest_record` would pose it as the baseline for later milestones. Its header: `# rosx-bench-record v4`, `# accel=kvm`, `# qemu_cmdline=qemu-system-x86_64 … -accel kvm -monitor unix:… `, `# kernel_profile=custom`, `# git_commit=841841f`.
+
+Gate:
+
+- `cargo test -p tests-integration --lib` → `62 passed; 0 failed` (4 new accel tests, 1 new cross-accelerator refusal test, 1 new cmdline test; the two context-mismatch tests updated for the ninth comparable key).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` → `PASS check exit=0 head=841841fdae0b seconds=16`. The gate excludes `tests-integration`, so it proves the tree builds and every other crate's tests hold with the new module in place.
+- `ROSX_QEMU_ACCEL=kvm` boot proof: `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs> ROSX_QEMU_ACCEL=kvm BENCH_RECORD=1 cargo test -p tests-integration --test bench_baseline -- --ignored --test-threads=1` via `run-suite.sh m1-kvm-record` → `PASS exit=0 seconds=163`. The session reached the shell prompt and ran the full bench sweep; the new record header says `accel=kvm` and its `qemu_cmdline` contains `-accel kvm`.
+- Hidden-`/dev/kvm` abort proof: same command plus `LD_PRELOAD=/tmp/opencode/libkvmblackhole.so` via `run-suite.sh m1-kvm-hidden` → `FAIL exit=101 seconds=0`, panic `ROSX_QEMU_ACCEL=kvm was requested but /dev/kvm is not usable; the run aborts instead of falling back to another accelerator`. The `FAIL` verdict is the evidence: the run aborted at once, with no fallback and no boot.
+- Default unchanged: `bash .claude/skills/xtask-verify/scripts/suite.sh test cargo xtask test` → `PASS test exit=0 head=841841fdae0b seconds=177`; every unit and integration suite green with the knob unset (no `-accel` passed; QEMU default).
+- No new `unsafe` tokens; the new file `tests-integration/src/accel.rs` was `git add`ed before the gate so `check-style` surveyed it; no baseline change.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

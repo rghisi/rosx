@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::accel;
 use crate::arch::Arch;
 use crate::fat_disk;
 use crate::kernel_build;
@@ -32,6 +33,7 @@ pub struct QemuSession {
     stderr_tail: Arc<Mutex<String>>,
     monitor: Option<Monitor>,
     temp_dir: Option<tempfile::TempDir>,
+    cmdline: String,
 }
 
 impl QemuSession {
@@ -125,6 +127,16 @@ impl QemuSession {
     }
 
     fn spawn_capturing(mut command: Command, temp_dir: tempfile::TempDir) -> QemuSession {
+        let requested = accel::requested();
+        if requested == Some(accel::Accel::Kvm) && !accel::kvm_usable() {
+            panic!(
+                "{}=kvm was requested but /dev/kvm is not usable; the run aborts instead of falling back to another accelerator",
+                accel::ACCEL_ENV
+            );
+        }
+        if let Some(value) = requested {
+            command.arg("-accel").arg(value.as_str());
+        }
         let monitor_socket = temp_dir.path().join("monitor.sock");
         let mut child = command
             .arg("-monitor")
@@ -184,7 +196,12 @@ impl QemuSession {
             stderr_tail,
             monitor: None,
             temp_dir: Some(temp_dir),
+            cmdline: format_command_line(&command),
         }
+    }
+
+    pub fn qemu_cmdline(&self) -> &str {
+        &self.cmdline
     }
 
     pub fn temp_dir(&self) -> &Path {
@@ -341,6 +358,15 @@ impl QemuSession {
     }
 }
 
+fn format_command_line(command: &Command) -> String {
+    let mut line = command.get_program().to_string_lossy().into_owned();
+    for arg in command.get_args() {
+        line.push(' ');
+        line.push_str(&arg.to_string_lossy());
+    }
+    line
+}
+
 fn session_command(temp_dir: &Path) -> Command {
     let kernel_elf = kernel_build::kernel_elf();
     let master = fat_disk::create_boot_master(temp_dir, &kernel_elf);
@@ -424,8 +450,19 @@ impl QemuSession {
 
 #[cfg(test)]
 mod tests {
-    use super::should_keep_temp_dir;
+    use super::{format_command_line, should_keep_temp_dir};
     use std::ffi::OsStr;
+    use std::process::Command;
+
+    #[test]
+    fn command_line_captures_program_and_arguments() {
+        let mut command = Command::new("qemu-system-x86_64");
+        command.arg("-display").arg("none");
+        assert_eq!(
+            format_command_line(&command),
+            "qemu-system-x86_64 -display none"
+        );
+    }
 
     #[test]
     fn keep_tmp_disabled_when_unset() {

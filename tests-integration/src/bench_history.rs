@@ -1,3 +1,4 @@
+use crate::accel;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -29,6 +30,8 @@ pub struct Context {
     pub mem_total_kb: u64,
     pub virtualization: String,
     pub kvm_available: bool,
+    pub accel: String,
+    pub qemu_cmdline: String,
     pub kernel_profile: String,
     pub qemu_version: String,
     pub git_commit: String,
@@ -48,6 +51,8 @@ impl Context {
             mem_total_kb: detect_mem_total_kb(),
             virtualization: detect_virtualization(),
             kvm_available: detect_kvm_available(),
+            accel: accel::effective(accel::requested()).as_str().to_string(),
+            qemu_cmdline: String::new(),
             kernel_profile: detect_kernel_profile(),
             qemu_version: detect_qemu_version(),
             git_commit: detect_git_commit(),
@@ -56,7 +61,7 @@ impl Context {
 
     pub fn header(&self) -> String {
         format!(
-            "# rosx-bench-record v3\n\
+            "# rosx-bench-record v4\n\
              # recorded_at_utc={}\n\
              # host={}\n\
              # host_cpus={}\n\
@@ -64,6 +69,8 @@ impl Context {
              # mem_total_kb={}\n\
              # virtualization={}\n\
              # kvm_available={}\n\
+             # accel={}\n\
+             # qemu_cmdline={}\n\
              # kernel_profile={}\n\
              # qemu={}\n\
              # git_commit={}\n",
@@ -74,6 +81,8 @@ impl Context {
             self.mem_total_kb,
             self.virtualization,
             yes_no(self.kvm_available),
+            self.accel,
+            self.qemu_cmdline,
             self.kernel_profile,
             self.qemu_version,
             self.git_commit
@@ -88,6 +97,7 @@ impl Context {
             ("mem_total_kb", self.mem_total_kb.to_string()),
             ("virtualization", self.virtualization.clone()),
             ("kvm_available", yes_no(self.kvm_available).to_string()),
+            ("accel", self.accel.clone()),
             ("kernel_profile", self.kernel_profile.clone()),
             ("qemu", self.qemu_version.clone()),
         ]
@@ -459,6 +469,8 @@ mod tests {
             mem_total_kb: 33_554_432,
             virtualization: "kvm".to_string(),
             kvm_available: false,
+            accel: "tcg".to_string(),
+            qemu_cmdline: "qemu-system-x86_64 -accel tcg".to_string(),
             kernel_profile: "dev".to_string(),
             qemu_version: "QEMU emulator version 9.2.0".to_string(),
             git_commit: "abc1234".to_string(),
@@ -491,6 +503,8 @@ mod tests {
         assert_eq!(header["mem_total_kb"], "33554432");
         assert_eq!(header["virtualization"], "kvm");
         assert_eq!(header["kvm_available"], "no");
+        assert_eq!(header["accel"], "tcg");
+        assert_eq!(header["qemu_cmdline"], "qemu-system-x86_64 -accel tcg");
         assert_eq!(header["kernel_profile"], "dev");
         assert_eq!(parsed, measurements);
     }
@@ -599,11 +613,33 @@ mod tests {
         header.insert("mem_total_kb".to_string(), "33554432".to_string());
         header.insert("virtualization".to_string(), "kvm".to_string());
         header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
         assert_eq!(mismatches.len(), 1);
         assert!(mismatches[0].contains("kernel_profile"));
+    }
+
+    #[test]
+    fn cross_accelerator_records_are_refused_as_mismatches() {
+        let context = Context {
+            accel: "kvm".to_string(),
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        let mismatches = context_mismatches(&context, &header);
+        assert_eq!(mismatches.len(), 1);
+        assert!(mismatches[0].contains("accel differs"));
     }
 
     #[test]
@@ -614,7 +650,7 @@ mod tests {
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
-        assert_eq!(mismatches.len(), 5);
+        assert_eq!(mismatches.len(), 6);
         assert!(mismatches.iter().all(|problem| problem.contains("differs")));
     }
 
@@ -659,6 +695,7 @@ mod tests {
         header.insert("mem_total_kb".to_string(), "33554432".to_string());
         header.insert("virtualization".to_string(), "kvm".to_string());
         header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         assert!(context_mismatches(&context, &header).is_empty());
