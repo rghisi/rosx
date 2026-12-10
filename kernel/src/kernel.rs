@@ -1,10 +1,10 @@
 use crate::platform::cpu::Cpu;
+use crate::platform::elf::ElfArch;
 #[cfg(not(test))]
 use crate::platform::output::{KernelOutput, setup_default_output};
 use crate::future::{FutureOwner, TaskCompletionFuture, TimeFuture};
 use crate::future::waitset::WaitsetTake;
 use system::waitset::WaitEvent;
-use crate::kconfig::KConfig;
 use crate::kernel_services::services;
 #[cfg(not(test))]
 use crate::kprintln;
@@ -51,11 +51,14 @@ pub struct Kernel {
 }
 
 impl Kernel {
-    pub fn new(kconfig: &'static KConfig) -> Self {
-        let cpu = kconfig.cpu;
-        let elf_arch = kconfig.elf_arch;
-        let port_authority = Box::leak(Box::new(PortAuthority::new(kconfig.port_pool)));
-        let port_io = kconfig.port_io;
+    pub fn new<P: crate::platform::platform::Platform>() -> Self {
+        let cpu = Box::leak(Box::new(<P::Cpu as Default>::default()));
+        let elf_arch = Box::leak(Box::new(<P::ElfArch as Default>::default()));
+        let port_io = Box::leak(Box::new(<P::PortIo as Default>::default()));
+        let port_authority = Box::leak(Box::new(PortAuthority::new(P::PORT_POOL)));
+        let cpu: &'static dyn Cpu = cpu;
+        let elf_arch: &'static dyn ElfArch = elf_arch;
+        let port_io: &'static dyn PortIo = port_io;
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
         let task_factory = TaskFactory::new(services().memory_manager, elf_arch);

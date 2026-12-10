@@ -2,6 +2,7 @@ use kernel::platform::elf::ElfArch;
 
 const R_X86_64_RELATIVE: u64 = 8;
 
+#[derive(Default)]
 pub struct X86_64ElfArch;
 
 impl ElfArch for X86_64ElfArch {

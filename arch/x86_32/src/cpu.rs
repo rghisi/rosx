@@ -3,6 +3,7 @@ use core::sync::atomic::Ordering::Relaxed;
 use kernel::kernel::kernel;
 use kernel::platform::cpu::Cpu;
 
+#[derive(Default)]
 pub struct X86_32 {}
 
 impl X86_32 {

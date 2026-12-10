@@ -7,6 +7,7 @@ use x86_64::registers::model_specific::{Efer, EferFlags, LStar, SFMask, Star};
 use x86_64::structures::gdt::SegmentSelector;
 use x86_64::VirtAddr;
 
+#[derive(Default)]
 pub struct X86_64 {}
 
 impl X86_64 {
