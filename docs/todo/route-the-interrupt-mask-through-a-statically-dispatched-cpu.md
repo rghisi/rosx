@@ -49,8 +49,9 @@ user-space controls flat). The follow-up experiments (P3-only head `0054c9d`, th
 cell-hoist head `503b618`, handler-outlining `96358e9`, dyn-Cpu `ExecutionState`
 `8017501`, and a TCG exec-log profile — all in
 `plans/static-dispatch-platform-impl.md`, Review round 1) eliminated all three
-candidate causes and measured guest work per syscall op flat-to-lower at M6: the
-regression is the host-side cost of the generic binary's code layout under TCG, not
-the mask seam and not the named candidates. P4 therefore carries **no recovery duty**;
-recovery lives in `docs/todo/recover-kernel-entry-from-tcg-code-layout-cost.md`. P4
+candidate causes and measured guest work per syscall op flat-to-lower at M6: more
+executed guest work is not the cause, the cause itself stays unconfirmed (see
+`docs/todo/recover-kernel-entry-regression.md`); the regression is not the mask seam
+and not the named candidates. P4 therefore carries **no recovery duty**;
+recovery lives in `docs/todo/recover-kernel-entry-regression.md`. P4
 stays the mask seam, on its own plan.

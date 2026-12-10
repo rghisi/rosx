@@ -28,7 +28,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
   `#[inline(never)]` on the six domain `handle`s, `8017501` dyn-Cpu `ExecutionState`) are reverted at `bb1a467`
   because they measured neutral-to-worse; the revert restores the `503b618` code state exactly
   (`git diff 503b618 bb1a467 -- kernel/src` empty), so no invariant, decision or doc claim moves with it.
-  Recovery of the TCG-layout entry cost is tracked in `docs/todo/recover-kernel-entry-from-tcg-code-layout-cost.md`,
+  Recovery of the entry cost is tracked in `docs/todo/recover-kernel-entry-regression.md`,
   not on the P4 mask-seam todo.
 
 ## Milestones
@@ -415,8 +415,10 @@ case holds the cell — the per-step `SCHED_CTX` load + null-check is gone from 
 | x86_32 | alloc size=16 | 131 282 | 113 777 | 104 489 | **−8.2 %** | −20.4 % |
 
 Partial recovery on x86_64, *worse* x86_32 `alloc` rows — and the `alloc` rows do not traverse the scheduler cell
-at all, so what moved is codegen placement, not semantics. The per-step context loads are not the cause; the
-hoist stays as a real improvement.
+at all, so what moved is codegen placement, not semantics. The per-step context loads are not the cause. The
+hoist stays on **design grounds only** (second review, Note): it removes one load and one null-check per `step`
+and resolves the cell at construction; its benchmark deltas are not cited as the reason — the +13.5 % is read by
+the same argument that rejects the x86_32 dip, and a delta of that size can be codegen placement.
 
 **Experiment 1 (head `0054c9d` on `experiment/p3-only`, pushed): the P2/P3 split.** A P2-only head does not
 compile — a generic `Kernel<P>` cannot exist without an erased locator (that is M5's compile blocker, recorded
@@ -477,13 +479,18 @@ sessions and bias the ratio toward "M6 does more", so −6.8 % is the conservati
 candidate region confirms the V-b framing without endorsing it as the cost: `handle_syscall::<Platform>` is
 2 825 B vs P1's 1 053 B, yet outlining it changed nothing.
 
-**Conclusion.** The kernel-entry regression is not any of the three named candidates and not the P3 locator: the
-generic kernel does the same or less guest work per syscall, and the wall cost sits on the host side — the way
-TCG executes the generic binary's code layout on this host (QEMU 10.2.1). No claim is made about real hardware
-(the x86_32 hardware checklist stays open; the claim guard applies). Disposition: the two unjustified ablations
-are reverted (`bb1a467`), the cell hoist `503b618` is kept, recovery moves out of the P4 todo to
-`docs/todo/recover-kernel-entry-from-tcg-code-layout-cost.md` (levers: `codegen-units = 1`, reopening the LTO
-decision — a maintainer call —, text-ordering experiments), and the PR body carries the experiment tables.
+**Conclusion.** The kernel-entry regression is not any of the three named candidates and not the P3 locator.
+What is measured: guest work per syscall operation is not the cause — the generic kernel does the same or less
+work per op than P1; and under KVM (native execution) the regression does not reproduce — the M6−vs−P1 gap
+collapses to the ±12 % KVM noise floor (Review round 2 below). The cause is **unconfirmed**. The residual wall
+delta is consistent with a host-side code-layout/translation cost under TCG on this host (QEMU 10.2.1) — the
+KVM result supports that direction — but the specific mechanism remains a hypothesis, not a demonstration.
+Coverage limit: the P2 ablations exercised only two of its generic parts; `ProductionWiring<P>`,
+`KernelContextSwitcher<P>`, `TaskFactory<E>` and the generic hosts are untested. No claim is made about real
+hardware (the x86_32 hardware checklist stays open; the claim guard applies). Disposition: the two unjustified
+ablations are reverted (`bb1a467`), the cell hoist `503b618` is kept, recovery moves out of the P4 todo to
+`docs/todo/recover-kernel-entry-regression.md` (levers: `codegen-units = 1`, reopening the LTO decision — a
+maintainer call —, text-ordering experiments), and the PR body carries the experiment tables.
 
 **Gates on the review-round heads.** Kernel unit suite 710 passed at every head (`503b618`, `96358e9`,
 `8017501`, `bb1a467`); `cargo xtask check` green as the pre-commit hook on each; experiment head `0054c9d` built
@@ -492,6 +499,91 @@ and gated green on `experiment/p3-only`; full re-verification on the final head:
 DIRTY-TREE flag covers only the documents of this recording commit, no code; 202 green `test result` sections,
 `[IRQGUARD]` 0 hits, 486 checks green, `boot-test: 26 checkpoints, 0 failures, 0 skipped`).
 `xtask-verify` skill: verdicts from `target/suite-logs/` only.
+
+**Merge evidence for the round-2 head** (`312d18c` is a kernel-code commit, so verify re-ran):
+`PASS verify-round2 exit=0 head=312d18c3132c seconds=337 DIRTY-TREE` (`target/suite-logs/verify-round2.log` —
+202 green `test result` sections, `[IRQGUARD]` 0 hits, `check-isa x86_32` 486-clean, `boot-test: 26 checkpoints,
+0 failures, 0 skipped`; the DIRTY-TREE flag covers only the documents of this recording commit, no code). The
+KVM runs' `bench_baseline` invocations exit 0 on KVM because the history gate flags regressions only — the KVM
+rows far exceed the TCG-recorded baseline.
+
+## Review round 2 — KVM isolation, overclaim fixes, and a KVM boot bug (PR #216 review)
+
+The second review (review `pullrequestreview-6285955624` + inline comments, 18:36 UTC, and an issue comment at
+18:46 covering head `301adcf`) required: (A) rerun the kernel-entry A/B under **KVM** — same five heads, x86_64
+only, one quiet session, KVM confirmed before the first run, the QEMU command line or accel value recorded;
+(B) fix the overclaim that the "TCG code-layout cost" is a tested fact — reword the recovery todo, this file's
+Conclusion and the PR body, and name the P2 parts the ablations never covered; (C) commit the exec-log profiler
+and wrapper (or write the exact commands) so the profile reruns; a Note: justify the `503b618` hoist by design
+only, not by benchmark deltas; and two questions: was the `experiment/p3-only` push approved, and does the
+ledger quote "Commit the lessons as well" stand.
+
+**Required C — the profiler is in the repo (`f223af8`).** `xtask/tcgprof/` holds the QEMU PATH shim
+(exec-log capture through a fifo into gzip; `ROSX_QEMU_ACCEL` pins the accelerator so a run cannot silently
+fall back; per-launch argv records) and `execlog-report.py`, with the entry-anchored op-count method and the
+full rerun recipe in `xtask/tcgprof/README.md`. The recovery todo points at it.
+
+**Required B — overclaim fixes.** `docs/todo/recover-kernel-entry-from-tcg-code-layout-cost.md` was renamed to
+`docs/todo/recover-kernel-entry-regression.md`; its title and body now state the cause as **unconfirmed** and
+mark the TCG code-layout cost as a hypothesis. The Conclusion above and the PR body ("locates the cost" →
+"rules out more guest work") carry the same wording, and the P4 todo's sentence that still asserted the
+host-side cost as fact now says the cause stays unconfirmed. The coverage limit is named in all three places:
+the P2 ablations exercised only the `handle_syscall::<P>` region and the `ExecutionState` layout;
+`ProductionWiring<P>`, `KernelContextSwitcher<P>`, `TaskFactory<E>` and the generic hosts are untested.
+
+**Note — the hoist justification.** Rewritten above: `503b618` is kept because it removes one load and one
+null-check per `step` and resolves the cell at construction; its benchmark deltas are explicitly not cited.
+
+**Finding — x86_64 did not run under KVM at all, and `312d18c` fixes it.** The required KVM boot woke every
+timed wait ~300x late (every `[INIT]` step +2.8…4.7 s; boot 34 s vs 1.5 s TCG), and the harness's echo-ACK
+retry loop retyped `bench` into `beennnccchhh` because echoes arrived after the 500 ms cap. Cause:
+`calibrate_ticks_per_ms` timed the LAPIC against PIT channel 2 through the speaker gate at port 0x61 and never
+raised that gate — TCG's PIT boots the gate high and updates live, KVM's in-kernel PIT boots it low and updates
+in coarse steps, so the measured ticks-per-ms swung 18 M…35 M against TCG's 0.54 M. Raising the gate
+(Linux's trick) fixed the stalls halfway but the window kept racing; the calibration now counts channel 0 down
+through a read-back latch, exact on both accelerators (KVM 527 696 vs TCG 514 587 ticks/ms, ±2.5 %). x86_64
+only; the x86_32 legacy path is untouched; calibration runs on the boot path with interrupts masked and
+changes no interrupt-state transition. The single unsafe block replaces three (ratchet `arch/x86_64` 38→36);
+reasoning in `docs/rationale/pit-lapic-calibration.md`. Residual, tracked as noticed work in
+`docs/todo/chase-the-remaining-boot-stalls-under-kvm.md`: ~2–3 s stalls remain around the pcid/ne2kd probe and
+the shell handover under KVM — boot completes (20 s), the bench sweeps are unaffected, and full KVM support is
+not this PR's scope.
+
+**Required A — the same A/B under KVM.** Five kernels in one quiet session (19:42–19:56 UTC, chain
+`/tmp/opencode/pr216/chain-kvm2.sh`), reviewer-listed order M0 `3fbb2e8`, P1 `3d51f35`, P3-only head 0054c9d,
+M6 `b6123d9`, PR final `312d18c`, each tree carrying the `312d18c` calibration cherry-pick (without it no
+kernel runs under KVM — see the Finding above); per kernel
+`BENCH_RECORD=1 ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs> cargo test -p tests-integration --test bench_baseline
+-- --ignored --test-threads=1`, records `/tmp/opencode/pr216/kvm-{m0,p1,p3,m6,final}.txt`. KVM confirmation
+before the first run: `/dev/kvm` `crw-rw---- root:kvm` with the runner in group `kvm`; every chain launch line
+in `kvm-argv.txt` carries `-accel kvm` (injected by the `xtask/tcgprof/` shim, which aborts rather than
+falling back); a control boot under `-accel kvm` produced an empty exec log and the KVM-only CPUID warning;
+every record header carries `virtualization=kvm kvm_available=yes`. Representative `ops_per_sec`:
+
+| row | M0 | P1 | P3-only | M6 | final |
+|---|---|---|---|---|---|
+| yield | 3 034 074 | 3 276 800 | 3 419 269 | 2 925 714 | 2 912 711 |
+| alloc size=16 | 3 657 823 | 3 657 142 | 3 822 933 | 3 900 952 | 3 900 952 |
+| alloc_cached size=16 (control) | 50 000 000 | 50 000 000 | 50 000 000 | 50 000 000 | 50 000 000 |
+| alloc_churn (control) | 50 000 000 | 50 000 000 | 50 000 000 | 50 000 000 | 44 444 444 |
+
+vs P1: `yield` M0 −7.4 %, P3-only +4.3 %, M6 −10.7 %, final −11.1 %; `alloc size=16` M6/final +6.7 %; all
+other `alloc` rows inside ±8 %. Resolution caveat: at KVM speed the bench's 1 ms `elapsed_ms` granularity
+quantizes the small rows to ±12 % steps and the pure-user control rows spread 12.5 % across the five boots —
+that is the noise floor, and M0 itself reads −7.4 % against P1 inside it.
+
+Finding: **the kernel-entry regression does not reproduce under KVM.** The M6−vs−P1 gap collapses from
+−20…−34 % (TCG, controls inside ±2 %) to at-or-below the KVM noise floor. This is evidence **consistent with**
+the host-side hypothesis — if the cost were intrinsic to the generic guest code, native execution under KVM
+would show the same ~25 % gap, and it does not — while still not demonstrating the specific TCG mechanism, and
+the KVM floor cannot exclude a ≤10 % effect on KVM. Combined state of the attribution: more guest work per
+syscall ruled out (round 1), intrinsic guest-side cost ruled out to the measurable extent (round 2), cause
+unconfirmed, TCG-side mechanism a supported hypothesis. The TCG tables above were measured on the pre-fix
+calibration (`bb1a467`); the five KVM kernels share the identical `312d18c` fix, so the KVM A/B is internally
+consistent.
+
+**Questions.** The `experiment/p3-only` push: the maintainer confirmed in session that it was approved; the
+branch stays. The ledger quote "Commit the lessons as well": confirmed by the maintainer; `301adcf` stands.
 
 ## Friction log
 
@@ -510,3 +602,6 @@ V | `cargo xtask verify` failed first run on `shell_background`: the shared-sess
 REV | the pre-commit hook failed on `rxfat host_images` in a `/tmp/opencode` worktree: tmpfs quota — the FAT32 test writes a dense 563 MB image into `target/tmp` on a nearly-full tmpfs; moved the experiment worktree to `/home` (`git worktree move` cannot cross devices: diff, remove, re-add) | ENV-TRAP | 15 min
 REV | an E4 x86_64 P1 boot ran in a host-boosted window mid-chain (pure-user control rows at 11.7 M ops/s, doubled); the P1 column was discarded and the valid intra-window V-b:H1 read kept — quiet-host gating does not detect a boost, only the control rows do | ENV-TRAP | 5 min
 REV | the first exec-log profiler ran the aggregator inside the QEMU log pipe: awk throughput set the stretch factor and two same-kernel sessions aggregated 15.5 M vs 9.1 M executions; re-designed to raw gzip capture with op-count normalization anchored on the syscall-entry handler's executions | TASK | 25 min
+REV2 | the required KVM A/B could not boot: the LAPIC calibration piggybacked on PIT channel 2's speaker gate, which only TCG boots enabled; four accelerator/irqchip variants and an instrumented kernel before the ticks-per-ms reading pinned it, fixed by PIT channel-0 read-back | ENV-TRAP | ~40 min
+REV2 | the first KVM chain moved a checked-in November bench record because the record picker used ls -t with no freshness bound; restored the tree files and re-picked with find -newermt | TASK | 5 min
+REV2 | KVM never ran before on this host for this kernel and the harness has no accel knob: the accel pinning, argv recording and boot-stream timestamping had to be built ad hoc before the measurement itself | MISSING-FACT | ~30 min
