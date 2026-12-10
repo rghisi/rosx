@@ -267,7 +267,7 @@ fn check_skills_command() {
             eprintln!("error: {message}");
             process::exit(1);
         }
-        Ok(violations) if violations.is_empty() => println!("==> check-skills: skill files and the AGENTS.md index agree"),
+        Ok(violations) if violations.is_empty() => println!("==> check-skills: skill files, the AGENTS.md index and SKILLS.md agree"),
         Ok(violations) => {
             eprintln!("check-skills violations:");
             for violation in &violations {
