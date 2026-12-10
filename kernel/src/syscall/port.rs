@@ -78,7 +78,6 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
     }
 }
 
-#[inline(never)]
 pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::In { raw_port, raw_width, out_ptr } => match host.authorize_single(raw_port, raw_width) {

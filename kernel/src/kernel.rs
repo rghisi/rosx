@@ -48,7 +48,7 @@ pub struct Kernel<P: Platform> {
     pub(crate) task_factory: TaskFactory<P::ElfArch>,
     pub(crate) ports: PortAccess<P>,
     lifecycle: TaskLifecycle,
-    pub(crate) execution_state: ExecutionState,
+    pub(crate) execution_state: ExecutionState<P::Cpu>,
     pub(crate) scheduler: &'static KernelCell<crate::scheduler::ActiveScheduler<P>>,
 }
 
@@ -119,7 +119,7 @@ impl<P: Platform> Kernel<P> {
             .get_task_stack_pointer(main_thread_handle);
         self.cpu.enable_interrupts();
         self.execution_state.forbid_preemption();
-        let state_pointer = &mut self.execution_state as *mut ExecutionState as *mut usize;
+        let state_pointer = &mut self.execution_state as *mut ExecutionState<P::Cpu> as *mut usize;
         self.cpu
             .swap_context(state_pointer, null_mut(), scheduler_thread_stack_pointer);
     }
