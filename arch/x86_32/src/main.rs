@@ -17,7 +17,6 @@ static KCONFIG: kernel::kconfig::KConfig = kernel::kconfig::KConfig {
     elf_arch: &ELF_ARCH,
     port_io: &PORT_IO,
     port_pool: x86_generic::port::X86_PORT_POOL,
-    scheduler_factory: kernel::scheduler::mfq_scheduler,
 };
 
 use core::panic::PanicInfo;

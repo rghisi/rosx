@@ -73,16 +73,6 @@ impl Kernel {
             .unwrap()
             .prepare_entry(cpu);
 
-        let ports = crate::scheduler::SchedulerPorts::new(
-            &crate::kernel_ports::KERNEL_CONTEXT_SWITCHER,
-            services().timer_handler,
-            &crate::kernel_ports::KERNEL_TIME_SOURCE,
-            &crate::kernel_ports::KERNEL_TIMER_EXPIRY,
-            &crate::kernel_ports::KERNEL_TASK_MANAGER,
-        );
-        let scheduler = (kconfig.scheduler_factory)(ports);
-        services().scheduler.replace(*scheduler);
-
         Kernel {
             cpu,
             task_factory,
@@ -414,23 +404,6 @@ pub(crate) mod tests {
         services().task_manager.borrow().get_yield_reason(handle)
     }
 
-    struct NoPreemptAlgorithm;
-
-    impl crate::scheduler::SchedulingAlgorithm for NoPreemptAlgorithm {
-        fn pick_next(&mut self) -> Option<TaskHandle> { None }
-        fn record_yield(&mut self, _handle: TaskHandle, _reason: YieldReason) {}
-        fn requeue_after_run(&mut self, _handle: TaskHandle) {}
-        fn push_ready(&mut self, _handle: TaskHandle) {}
-        fn should_preempt(&mut self) -> bool { false }
-        fn on_task_start(&mut self, _handle: TaskHandle) {}
-    }
-
-    fn install_never_preempting_scheduler() {
-        services()
-            .scheduler
-            .replace(crate::scheduler::Scheduler::new(NoPreemptAlgorithm, crate::scheduler::SchedulerPorts::noop()));
-    }
-
     #[test]
     fn consult_without_intent_is_inert() {
         crate::kernel_services::init();
@@ -446,6 +419,7 @@ pub(crate) mod tests {
     #[test]
     fn consult_with_intent_and_enabled_preemption_clears_intent_and_stamps_preemption() {
         crate::kernel_services::init();
+        crate::scheduler::wire_scheduler_for_tests();
         let scheduler = add_created_task("[T] fire-scheduler");
         let current = add_created_task("[T] fire-current");
         install_stub_kernel(scheduler, Some(current), true, true);
@@ -458,6 +432,7 @@ pub(crate) mod tests {
     #[test]
     fn intent_survives_disabled_window_until_next_consult() {
         crate::kernel_services::init();
+        crate::scheduler::wire_scheduler_for_tests();
         let scheduler = add_created_task("[T] defer-scheduler");
         let current = add_created_task("[T] defer-current");
         install_stub_kernel(scheduler, Some(current), false, true);
@@ -474,10 +449,14 @@ pub(crate) mod tests {
     #[test]
     fn a_verdict_of_no_clears_the_intent_without_switching() {
         crate::kernel_services::init();
+        crate::scheduler::wire_scheduler_for_tests();
         let scheduler = add_created_task("[T] quiet-scheduler");
         let current = add_created_task("[T] quiet-current");
         install_stub_kernel(scheduler, Some(current), true, true);
-        install_never_preempting_scheduler();
+        services().task_manager.borrow_mut().set_state(current, crate::task::TaskState::Ready);
+        services().scheduler.borrow_mut().push_task(current);
+        services().scheduler.borrow_mut().step();
+        kernel().execution_state.allow_preemption();
         kernel().maybe_resched();
         assert!(!kernel().execution_state.resched.peek());
         assert_eq!(yield_reason_of(current), None);
@@ -1208,7 +1187,7 @@ pub fn bootstrap(
 }
 
 extern "C" fn main_thread_run() -> ! {
-    crate::scheduler::Scheduler::run();
+    crate::scheduler::ActiveScheduler::run();
 
     panic!("Kernel main thread returned");
 }

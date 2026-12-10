@@ -2,15 +2,15 @@ use crate::future::{FutureOwner, FutureRegistry};
 use crate::ipc::ipc_manager::IpcManager;
 use crate::ipc::mailbox_manager::MailboxPorts;
 use crate::kernel_cell::KernelCell;
+use crate::kernel_ports::ProductionWiring;
 use crate::memory::memory_manager::{MEMORY_MANAGER, MemoryManager};
 use crate::once::Once;
-use crate::scheduler::fifo_strategy::FifoStrategy;
-use crate::scheduler::Scheduler;
-use crate::scheduler::SchedulerPorts;
+use crate::scheduler::mlfq_strategy::MlfqStrategy;
+use crate::scheduler::{ActiveScheduler, Scheduler};
 use crate::scheduler::TimerManager;
 use crate::state::ReschedFlag;
 use crate::task_manager::TaskManager;
-use crate::ports::driven::{ForRegisteringFutures, ForRequestingResched, ForSettlingReceives, ForWakingTasks, ForCompletingExpiredTimers};
+use crate::ports::driven::{ForRegisteringFutures, ForRequestingResched, ForSettlingReceives, ForWakingTasks};
 use crate::future::Future;
 use crate::handle::FutureHandle;
 use system::ipc::Message;
@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 // === Port implementations (UseCases) ===
 
 struct SchedulerWakerUseCase {
-    scheduler: &'static KernelCell<Scheduler>,
+    scheduler: &'static KernelCell<ActiveScheduler>,
     resched: &'static dyn ForRequestingResched,
 }
 
@@ -63,16 +63,6 @@ impl ForSettlingReceives for FutureRegistryReceiver {
     }
 }
 
-struct FutureRegistryTimerUseCase {
-    future_registry: &'static KernelCell<FutureRegistry>,
-}
-
-impl ForCompletingExpiredTimers for FutureRegistryTimerUseCase {
-    fn complete_timer_future(&self, handle: FutureHandle) {
-        self.future_registry.borrow_mut().complete(handle);
-    }
-}
-
 // === KernelServices ===
 
 pub(crate) struct KernelServices {
@@ -80,9 +70,8 @@ pub(crate) struct KernelServices {
     pub(crate) future_registry: &'static KernelCell<FutureRegistry>,
     pub(crate) ipc_manager: &'static KernelCell<IpcManager>,
     pub(crate) timer_manager: &'static KernelCell<TimerManager>,
-    pub(crate) scheduler: &'static KernelCell<Scheduler>,
+    pub(crate) scheduler: &'static KernelCell<ActiveScheduler>,
     pub(crate) memory_manager: &'static MemoryManager,
-    pub(crate) timer_handler: &'static dyn ForCompletingExpiredTimers,
     pub(crate) resched: &'static ReschedFlag,
 }
 
@@ -95,7 +84,7 @@ pub(crate) fn init() {
         // no Drop, so leaking the wrapper is safe — the T lives for the
         // duration of the process (KERNEL_SERVICES is a static).
         let task_manager = Box::leak(Box::new(KernelCell::new(TaskManager::new())));
-        let scheduler_cell = Box::leak(Box::new(KernelCell::new(Scheduler::new(FifoStrategy::new(), SchedulerPorts::noop()))));
+        let scheduler_cell = Box::leak(Box::new(KernelCell::new(Scheduler::new(MlfqStrategy::new(), ProductionWiring))));
         let resched = Box::leak(Box::new(ReschedFlag::new()));
         let wake_controller = Box::leak(Box::new(SchedulerWakerUseCase {
             scheduler: scheduler_cell,
@@ -110,9 +99,6 @@ pub(crate) fn init() {
         let receives = Box::leak(Box::new(FutureRegistryReceiver {
             future_registry: future_registry,
         })) as &'static dyn ForSettlingReceives;
-        let timer_handler = Box::leak(Box::new(FutureRegistryTimerUseCase {
-            future_registry: future_registry,
-        })) as &'static dyn ForCompletingExpiredTimers;
         let timer_manager = Box::leak(Box::new(KernelCell::new(TimerManager::new())));
         let ipc_manager = Box::leak(Box::new(KernelCell::new(IpcManager::new(MailboxPorts::new(registrar, receives)))));
 
@@ -123,7 +109,6 @@ pub(crate) fn init() {
             timer_manager,
             scheduler: scheduler_cell,
             memory_manager: &MEMORY_MANAGER,
-            timer_handler,
             resched,
         }
     };
@@ -161,8 +146,8 @@ mod tests {
 
     #[test]
     fn the_waker_requests_a_resched_through_the_port() {
-        let scheduler_cell: &'static KernelCell<Scheduler> =
-            Box::leak(Box::new(KernelCell::new(Scheduler::new(FifoStrategy::new(), SchedulerPorts::noop()))));
+        let scheduler_cell: &'static KernelCell<ActiveScheduler> =
+            Box::leak(Box::new(KernelCell::new(Scheduler::new(MlfqStrategy::new(), ProductionWiring))));
         let recorder = Box::leak(Box::new(RecordingResched { requests: AtomicUsize::new(0) }));
         let waker = SchedulerWakerUseCase {
             scheduler: scheduler_cell,

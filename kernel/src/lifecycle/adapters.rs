@@ -8,7 +8,7 @@ use crate::ports::driven::{
     ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
     ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
 };
-use crate::scheduler::{Scheduler, TimerManager};
+use crate::scheduler::{ActiveScheduler, TimerManager};
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::TaskManager;
 use alloc::boxed::Box;
@@ -86,7 +86,7 @@ impl ForReleasingGroupResources for GroupReleaser {
 }
 
 struct SchedulerRetirer {
-    scheduler: &'static KernelCell<Scheduler>,
+    scheduler: &'static KernelCell<ActiveScheduler>,
 }
 
 impl ForRetiringTasks for SchedulerRetirer {

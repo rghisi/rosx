@@ -375,6 +375,7 @@ mod tests {
     use crate::collections::arena::PAGE_SLOTS;
     use crate::kernel_cell::KernelCell;
     use crate::kernel_services::{init as init_services, services};
+    use crate::ports::driven::ForCompletingExpiredTimers;
     use crate::task::Task;
     use crate::task::TaskState;
     use std::sync::Once;
@@ -886,7 +887,7 @@ mod tests {
             .unwrap();
         services().future_registry.borrow_mut().register_waiter(future_handle, handle);
 
-        services().timer_handler.complete_timer_future(future_handle);
+        crate::kernel_ports::KERNEL_TIMER_COMPLETION.complete_timer_future(future_handle);
 
         assert_eq!(services().future_registry.borrow_mut().get(future_handle), Some(true));
         assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);

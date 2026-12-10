@@ -1,6 +1,4 @@
-use alloc::boxed::Box;
 use alloc::vec::Vec;
-use crate::handle::FutureHandle;
 use crate::irq_guard::IrqCell;
 use crate::scheduler::algorithm::SchedulingAlgorithm;
 use crate::task::{TaskHandle, TaskState};
@@ -11,122 +9,51 @@ use crate::ports::driven::ForReadingSystemTime;
 use crate::ports::driven::ForSwitchingTaskContext;
 use crate::ports::driven::SwitchOutcome;
 
-struct NoopTimerHandler;
-impl ForCompletingExpiredTimers for NoopTimerHandler {
-    fn complete_timer_future(&self, _handle: FutureHandle) {}
+pub trait SchedulerWiring {
+    type ContextSwitcher: ForSwitchingTaskContext + ?Sized;
+    type TimerHandler: ForCompletingExpiredTimers + ?Sized;
+    type TimeSource: ForReadingSystemTime + ?Sized;
+    type TimerExpiry: ForExpiringTimers + ?Sized;
+    type Tasks: ForManagingTasks + ?Sized;
+
+    fn context_switcher(&self) -> &Self::ContextSwitcher;
+    fn timer_handler(&self) -> &Self::TimerHandler;
+    fn time_source(&self) -> &Self::TimeSource;
+    fn timer_expiry(&self) -> &Self::TimerExpiry;
+    fn tasks(&self) -> &Self::Tasks;
 }
-
-static NOOP_TIMER_HANDLER: NoopTimerHandler = NoopTimerHandler;
-
-struct NoopTimeSource;
-impl ForReadingSystemTime for NoopTimeSource {
-    fn now(&self) -> u64 { 0 }
-}
-static NOOP_TIME_SOURCE: NoopTimeSource = NoopTimeSource;
-
-struct NoopTimerExpiry;
-impl ForExpiringTimers for NoopTimerExpiry {
-    fn pop_expired(&self, _now: u64) -> Option<Vec<FutureHandle>> { None }
-}
-static NOOP_TIMER_EXPIRY: NoopTimerExpiry = NoopTimerExpiry;
-
-struct NoopContextSwitcher;
-impl ForSwitchingTaskContext for NoopContextSwitcher {
-    fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome { SwitchOutcome::Unchanged(handle) }
-}
-
-static NOOP_CONTEXT_SWITCHER: NoopContextSwitcher = NoopContextSwitcher;
-
-struct NoopTasks;
-impl ForManagingTasks for NoopTasks {
-    fn get_state(&self, _handle: TaskHandle) -> TaskState { TaskState::Created }
-    fn set_state(&self, _handle: TaskHandle, _state: TaskState) {}
-    fn remove_task(&self, _handle: TaskHandle) {}
-}
-static NOOP_TASKS: NoopTasks = NoopTasks;
 
 static SCHED_SECTION: IrqCell = IrqCell::new("scheduler");
 
-#[derive(Clone, Copy)]
-pub struct SchedulerPorts {
-    context_switcher: &'static dyn ForSwitchingTaskContext,
-    timer_handler: &'static dyn ForCompletingExpiredTimers,
-    time_source: &'static dyn ForReadingSystemTime,
-    timer_expiry: &'static dyn ForExpiringTimers,
-    tasks: &'static dyn ForManagingTasks,
-}
-
-impl SchedulerPorts {
-    pub fn new(
-        context_switcher: &'static dyn ForSwitchingTaskContext,
-        timer_handler: &'static dyn ForCompletingExpiredTimers,
-        time_source: &'static dyn ForReadingSystemTime,
-        timer_expiry: &'static dyn ForExpiringTimers,
-        tasks: &'static dyn ForManagingTasks,
-    ) -> Self {
-        SchedulerPorts {
-            context_switcher,
-            timer_handler,
-            time_source,
-            timer_expiry,
-            tasks,
-        }
-    }
-
-    pub fn noop() -> Self {
-        SchedulerPorts {
-            context_switcher: &NOOP_CONTEXT_SWITCHER,
-            timer_handler: &NOOP_TIMER_HANDLER,
-            time_source: &NOOP_TIME_SOURCE,
-            timer_expiry: &NOOP_TIMER_EXPIRY,
-            tasks: &NOOP_TASKS,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn test_ports(
-        context_switcher: &'static dyn ForSwitchingTaskContext,
-        tasks: &'static dyn ForManagingTasks,
-    ) -> Self {
-        SchedulerPorts {
-            context_switcher,
-            timer_handler: &NOOP_TIMER_HANDLER,
-            time_source: &NOOP_TIME_SOURCE,
-            timer_expiry: &NOOP_TIMER_EXPIRY,
-            tasks,
-        }
-    }
-}
-
-pub struct Scheduler {
-    algorithm: Box<dyn SchedulingAlgorithm + Send>,
+pub struct Scheduler<A, W> {
+    algorithm: A,
     idle_task: Option<TaskHandle>,
-    ports: SchedulerPorts,
+    wiring: W,
 }
 
-impl Scheduler {
-    pub fn new(algorithm: impl SchedulingAlgorithm + 'static, ports: SchedulerPorts) -> Self {
+impl<A: SchedulingAlgorithm, W: SchedulerWiring> Scheduler<A, W> {
+    pub fn new(algorithm: A, wiring: W) -> Self {
         Scheduler {
-            algorithm: Box::new(algorithm),
+            algorithm,
             idle_task: None,
-            ports,
+            wiring,
         }
     }
 
-    pub(super) fn step(&mut self) {
-        if let Some(handles) = self.ports.timer_expiry.pop_expired(self.ports.time_source.now()) {
+    pub(crate) fn step(&mut self) {
+        if let Some(handles) = self.wiring.timer_expiry().pop_expired(self.wiring.time_source().now()) {
             for handle in handles {
-                self.ports.timer_handler.complete_timer_future(handle);
+                self.wiring.timer_handler().complete_timer_future(handle);
             }
         }
         let next_handle = self.start_next_task();
-        let outcome = self.ports.context_switcher.switch_to_task(next_handle);
+        let outcome = self.wiring.context_switcher().switch_to_task(next_handle);
         self.reconcile_returned_task(outcome);
     }
 
     pub fn push_task(&mut self, handle: TaskHandle) {
         let _section = SCHED_SECTION.acquire();
-        match self.ports.tasks.get_state(handle) {
+        match self.wiring.tasks().get_state(handle) {
             TaskState::Ready => self.algorithm.push_ready(handle),
             _ => {}
         }
@@ -135,8 +62,8 @@ impl Scheduler {
     pub fn wake_tasks(&mut self, handles: Vec<TaskHandle>) {
         let _section = SCHED_SECTION.acquire();
         for handle in handles {
-            if self.ports.tasks.get_state(handle) != TaskState::Terminated {
-                self.ports.tasks.set_state(handle, TaskState::Ready);
+            if self.wiring.tasks().get_state(handle) != TaskState::Terminated {
+                self.wiring.tasks().set_state(handle, TaskState::Ready);
                 self.algorithm.push_ready(handle);
             }
         }
@@ -161,7 +88,7 @@ impl Scheduler {
             self.idle_task = None;
         }
         self.algorithm.on_task_terminate(handle);
-        self.ports.tasks.remove_task(handle);
+        self.wiring.tasks().remove_task(handle);
     }
 
     fn start_next_task(&mut self) -> TaskHandle {
@@ -169,20 +96,20 @@ impl Scheduler {
             Some(handle) => handle,
             None => {
                 let idle = self.idle_task.unwrap();
-                self.ports.tasks.set_state(idle, TaskState::Running);
+                self.wiring.tasks().set_state(idle, TaskState::Running);
                 return idle;
             }
         };
 
         self.algorithm.on_task_start(next_handle);
-        self.ports.tasks.set_state(next_handle, TaskState::Running);
+        self.wiring.tasks().set_state(next_handle, TaskState::Running);
         next_handle
     }
 
     fn reconcile_returned_task(&mut self, outcome: SwitchOutcome) {
         match outcome {
             SwitchOutcome::Yielded(returned_handle, yield_reason) => {
-                self.ports.tasks.set_state(returned_handle, TaskState::Ready);
+                self.wiring.tasks().set_state(returned_handle, TaskState::Ready);
                 if Some(returned_handle) != self.idle_task {
                     self.algorithm.record_yield(returned_handle, yield_reason);
                     self.algorithm.requeue_after_run(returned_handle);
@@ -202,11 +129,76 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::handle::FutureHandle;
     use crate::task::YieldReason;
     use crate::task::TaskState as KS;
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    struct NoopTimerHandler;
+    impl ForCompletingExpiredTimers for NoopTimerHandler {
+        fn complete_timer_future(&self, _handle: FutureHandle) {}
+    }
+    static NOOP_TIMER_HANDLER: NoopTimerHandler = NoopTimerHandler;
+
+    struct NoopTimeSource;
+    impl ForReadingSystemTime for NoopTimeSource {
+        fn now(&self) -> u64 { 0 }
+    }
+    static NOOP_TIME_SOURCE: NoopTimeSource = NoopTimeSource;
+
+    struct NoopTimerExpiry;
+    impl ForExpiringTimers for NoopTimerExpiry {
+        fn pop_expired(&self, _now: u64) -> Option<Vec<FutureHandle>> { None }
+    }
+    static NOOP_TIMER_EXPIRY: NoopTimerExpiry = NoopTimerExpiry;
+
+    struct NoopContextSwitcher;
+    impl ForSwitchingTaskContext for NoopContextSwitcher {
+        fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome { SwitchOutcome::Unchanged(handle) }
+    }
+    static NOOP_CONTEXT_SWITCHER: NoopContextSwitcher = NoopContextSwitcher;
+
+    struct NoopTasks;
+    impl ForManagingTasks for NoopTasks {
+        fn get_state(&self, _handle: TaskHandle) -> TaskState { TaskState::Created }
+        fn set_state(&self, _handle: TaskHandle, _state: TaskState) {}
+        fn remove_task(&self, _handle: TaskHandle) {}
+    }
+    static NOOP_TASKS: NoopTasks = NoopTasks;
+
+    struct FixedWiring {
+        context_switcher: &'static dyn ForSwitchingTaskContext,
+        timer_handler: &'static dyn ForCompletingExpiredTimers,
+        time_source: &'static dyn ForReadingSystemTime,
+        timer_expiry: &'static dyn ForExpiringTimers,
+        tasks: &'static dyn ForManagingTasks,
+    }
+
+    impl SchedulerWiring for FixedWiring {
+        type ContextSwitcher = dyn ForSwitchingTaskContext + 'static;
+        type TimerHandler = dyn ForCompletingExpiredTimers + 'static;
+        type TimeSource = dyn ForReadingSystemTime + 'static;
+        type TimerExpiry = dyn ForExpiringTimers + 'static;
+        type Tasks = dyn ForManagingTasks + 'static;
+
+        fn context_switcher(&self) -> &Self::ContextSwitcher { self.context_switcher }
+        fn timer_handler(&self) -> &Self::TimerHandler { self.timer_handler }
+        fn time_source(&self) -> &Self::TimeSource { self.time_source }
+        fn timer_expiry(&self) -> &Self::TimerExpiry { self.timer_expiry }
+        fn tasks(&self) -> &Self::Tasks { self.tasks }
+    }
+
+    fn noop_wiring() -> FixedWiring {
+        FixedWiring {
+            context_switcher: &NOOP_CONTEXT_SWITCHER,
+            timer_handler: &NOOP_TIMER_HANDLER,
+            time_source: &NOOP_TIME_SOURCE,
+            timer_expiry: &NOOP_TIMER_EXPIRY,
+            tasks: &NOOP_TASKS,
+        }
+    }
 
     #[derive(Clone)]
     struct FakeTaskManager {
@@ -449,7 +441,7 @@ mod tests {
     #[test]
     fn should_preempt_forwards_to_algorithm() {
         let fake = FakeAlgorithm::new();
-        let mut engine = Scheduler::new(fake.clone(), SchedulerPorts::noop());
+        let mut engine = Scheduler::new(fake.clone(), noop_wiring());
 
         *fake.should_preempt_result.lock().unwrap() = true;
         assert!(engine.should_preempt());
@@ -572,27 +564,15 @@ mod tests {
         (leaked, calls, outcome)
     }
 
-    fn ports_with_tasks(tasks: &'static dyn ForManagingTasks) -> SchedulerPorts {
-        SchedulerPorts {
-            context_switcher: &NOOP_CONTEXT_SWITCHER,
-            timer_handler: &NOOP_TIMER_HANDLER,
-            time_source: &NOOP_TIME_SOURCE,
-            timer_expiry: &NOOP_TIMER_EXPIRY,
-            tasks,
-        }
+    fn ports_with_tasks(tasks: &'static dyn ForManagingTasks) -> FixedWiring {
+        FixedWiring { tasks, ..noop_wiring() }
     }
 
-    fn ports_ctx_and_tasks(context_switcher: &'static dyn ForSwitchingTaskContext, tasks: &'static dyn ForManagingTasks) -> SchedulerPorts {
-        SchedulerPorts {
-            context_switcher,
-            timer_handler: &NOOP_TIMER_HANDLER,
-            time_source: &NOOP_TIME_SOURCE,
-            timer_expiry: &NOOP_TIMER_EXPIRY,
-            tasks,
-        }
+    fn ports_ctx_and_tasks(context_switcher: &'static dyn ForSwitchingTaskContext, tasks: &'static dyn ForManagingTasks) -> FixedWiring {
+        FixedWiring { context_switcher, tasks, ..noop_wiring() }
     }
 
-    fn run_one_round(engine: &mut Scheduler, ctx: &FakeContextSwitcher) {
+    fn run_one_round<A: SchedulingAlgorithm, W: SchedulerWiring>(engine: &mut Scheduler<A, W>, ctx: &FakeContextSwitcher) {
         let next = engine.start_next_task();
         let outcome = ctx.switch_to_task(next);
         engine.reconcile_returned_task(outcome);
@@ -827,7 +807,7 @@ mod tests {
 
         let mut engine = Scheduler::new(
             fake,
-            SchedulerPorts {
+            FixedWiring {
                 context_switcher: ctx,
                 timer_handler: timer,
                 time_source: time,
@@ -857,7 +837,7 @@ mod tests {
 
         let mut engine = Scheduler::new(
             fake,
-            SchedulerPorts {
+            FixedWiring {
                 context_switcher: ctx,
                 timer_handler: handler,
                 time_source: time,
@@ -996,7 +976,7 @@ mod tests {
 
     fn timer_before_pick_ports(
         tasks: &'static dyn ForManagingTasks,
-    ) -> (SchedulerPorts, CallLog, Arc<Mutex<Vec<FutureHandle>>>) {
+    ) -> (FixedWiring, CallLog, Arc<Mutex<Vec<FutureHandle>>>) {
         let log = new_call_log();
         let fh = FutureHandle::new(7, 0);
         let completed = Arc::new(Mutex::new(Vec::new()));
@@ -1016,7 +996,7 @@ mod tests {
             log: log.clone(),
         }));
         (
-            SchedulerPorts {
+            FixedWiring {
                 context_switcher: ctx,
                 timer_handler: timer,
                 time_source: time,

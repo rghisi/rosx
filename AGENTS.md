@@ -65,7 +65,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Prefer safe Rust; `unsafe` only when unavoidable (hardware access, inline assembly), in the smallest possible blocks behind safe wrappers.
 - Hardware abstraction: platform code goes in `arch/<platform>/`; x86-family code that is not bit-width-specific goes in `arch/x86-generic/`; use traits (`Cpu` is the reference).
 - No test-only production surface: every production item has a non-test caller; test scaffolding lives in the `#[cfg(test)]` module of the unit under test; production API with no caller is deleted.
-- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `KConfig`); memory is not pluggable yet (low-priority goal).
+- Subsystems are pluggable by trait; the scheduler's choice is compile time: `KernelServices.scheduler` holds the concrete `ActiveScheduler = Scheduler<MlfqStrategy, ProductionWiring>` (`kernel/src/scheduler/mod.rs`); memory is not pluggable yet (low-priority goal).
 - Write unit tests for every kernel module (`kernel/src/scheduler/mlfq_strategy.rs` is the model); verify behaviour in QEMU where a unit test cannot.
 - Follow standard Rust conventions, small focused functions, type safety over raw integers and pointers, descriptive names.
 - `kernel/` allows no third-party crates, only the workspace crate `system`.

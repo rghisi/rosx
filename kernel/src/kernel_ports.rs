@@ -1,11 +1,13 @@
 use crate::handle::FutureHandle;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
+use crate::ports::driven::ForCompletingExpiredTimers;
 use crate::ports::driven::ForExpiringTimers;
 use crate::ports::driven::ForManagingTasks;
 use crate::ports::driven::ForReadingSystemTime;
 use crate::ports::driven::ForSwitchingTaskContext;
 use crate::ports::driven::SwitchOutcome;
+use crate::scheduler::SchedulerWiring;
 use crate::task::{TaskHandle, TaskState, YieldReason};
 
 pub(crate) struct KernelContextSwitcher;
@@ -61,4 +63,29 @@ impl ForManagingTasks for KernelTaskManager {
     fn remove_task(&self, handle: TaskHandle) {
         services().task_manager.borrow_mut().remove_task(handle)
     }
+}
+
+pub(crate) struct KernelTimerCompletion;
+pub(crate) static KERNEL_TIMER_COMPLETION: KernelTimerCompletion = KernelTimerCompletion;
+
+impl ForCompletingExpiredTimers for KernelTimerCompletion {
+    fn complete_timer_future(&self, handle: FutureHandle) {
+        services().future_registry.borrow_mut().complete(handle);
+    }
+}
+
+pub(crate) struct ProductionWiring;
+
+impl SchedulerWiring for ProductionWiring {
+    type ContextSwitcher = KernelContextSwitcher;
+    type TimerHandler = KernelTimerCompletion;
+    type TimeSource = KernelTimeSource;
+    type TimerExpiry = KernelTimerExpiry;
+    type Tasks = KernelTaskManager;
+
+    fn context_switcher(&self) -> &Self::ContextSwitcher { &KERNEL_CONTEXT_SWITCHER }
+    fn timer_handler(&self) -> &Self::TimerHandler { &KERNEL_TIMER_COMPLETION }
+    fn time_source(&self) -> &Self::TimeSource { &KERNEL_TIME_SOURCE }
+    fn timer_expiry(&self) -> &Self::TimerExpiry { &KERNEL_TIMER_EXPIRY }
+    fn tasks(&self) -> &Self::Tasks { &KERNEL_TASK_MANAGER }
 }

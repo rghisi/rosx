@@ -21,7 +21,6 @@ use kernel::platform::output::MultiplexOutput;
 use kernel::kconfig::KConfig;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
-use kernel::scheduler;
 use kernel::kprintln;
 use kernel::panic::handle_panic;
 use system::boot_plan::BootPlan;
@@ -45,7 +44,6 @@ static KCONFIG: KConfig = KConfig {
     elf_arch: &ELF_ARCH,
     port_io: &PORT_IO,
     port_pool: x86_generic::port::X86_PORT_POOL,
-    scheduler_factory: scheduler::mfq_scheduler,
 };
 
 #[cfg_attr(not(test), panic_handler)]
