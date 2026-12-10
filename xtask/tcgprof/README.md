@@ -2,9 +2,8 @@
 
 Measures *guest work per syscall operation* for a kernel ELF under QEMU TCG,
 and proves KVM ran when `ROSX_QEMU_ACCEL=kvm` is used (under KVM the exec log
-stays empty). Used by `plans/static-dispatch-platform-impl.md` (Review round 1
-and round 2) for the kernel-entry regression; the recovery duty is
-`docs/todo/recover-kernel-entry-regression.md`.
+stays empty). First used by the review rounds of PR #216 (static dispatch Platform) to
+attribute a kernel-entry regression.
 
 ## Files
 

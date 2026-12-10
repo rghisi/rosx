@@ -33,7 +33,7 @@ hard-coded bus frequency that is wrong on a different LAPIC bus speed.
 
 ## Evidence
 
-PR #216 Review round 2 KVM A/B (`plans/static-dispatch-platform-impl.md`):
+PR #216 review round 2, KVM A/B run (record kept in that PR's impl log):
 before the fix the KVM boot stream shows ~2.8–4.7 s stalls at every `[INIT]`
 step and `bench_baseline` fails under `-accel kvm`; after it the calibrated
 ticks-per-ms agree between accelerators (KVM 527 696 vs TCG 514 587, ±2.5 %)
