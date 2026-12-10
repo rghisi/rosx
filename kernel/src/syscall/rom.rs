@@ -26,6 +26,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, _arg2: usize, _arg3: usiz
     }
 }
 
+#[inline(never)]
 pub(crate) fn handle<H: RomHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::Map { out_ptr } => match host.map() {

@@ -95,6 +95,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
     }
 }
 
+#[inline(never)]
 pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::WaitFuture { handle, out_ptr } => {

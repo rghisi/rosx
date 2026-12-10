@@ -33,6 +33,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
     }
 }
 
+#[inline(never)]
 pub(crate) fn handle<H: MemoryHost>(host: &H, request: Request) -> usize {
     match request {
         Request::Alloc { layout } => host.alloc_for_caller_group(layout),
