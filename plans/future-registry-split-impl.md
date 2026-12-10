@@ -165,7 +165,7 @@ R18 — `new_with_notifier` caller count in the PR description (comment `4811886
 
 ## Friction log
 
-Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.claude/skills/retro/references/cause-classes.md`.
 
 M0 | session worktree sat on a stale detached HEAD; `plans/future-registry-split.md` was absent until PR #209's branch was fetched and checked out | ENV-TRAP | 0
 M0 | first `cargo xtask check` on the worktree needed a full cold build before the gate verdict | ENV-TRAP | 0

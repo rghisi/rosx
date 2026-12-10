@@ -99,7 +99,7 @@ impl ForRevokingPortGrants for PortAuthority {
 
 ## Milestones
 
-One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.opencode/skills/retro/SKILL.md`) and append friction events to `plans/port-authority-impl.md`.
+One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.claude/skills/retro/SKILL.md`) and append friction events to `plans/port-authority-impl.md`.
 
 ### M0 — Pin the behaviour and settle the unverified claims
 

@@ -140,7 +140,7 @@ The failure path becomes one place. `TaskFactory::elf` returns the task or sweep
 
 ## Milestones
 
-One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.opencode/skills/retro/SKILL.md`) and append friction events to `plans/group-memory-port-impl.md`.
+One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.claude/skills/retro/SKILL.md`) and append friction events to `plans/group-memory-port-impl.md`.
 
 ### M0 — Pin the behaviour and settle the unverified claims
 

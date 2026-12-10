@@ -155,7 +155,7 @@ Each milestone commit must pass `cargo xtask check` (the gate), run per commit w
 
 ## Milestones
 
-One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.opencode/skills/retro/SKILL.md`) and append friction events to `plans/task-lifecycle-extraction-impl.md`.
+One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.claude/skills/retro/SKILL.md`) and append friction events to `plans/task-lifecycle-extraction-impl.md`.
 
 ### M0 — Pin the behaviour with characterisation tests
 

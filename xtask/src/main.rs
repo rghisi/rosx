@@ -8,6 +8,7 @@ mod boot_image;
 mod boot_test;
 mod check_arch;
 mod check_isa;
+mod check_skills;
 mod check_style;
 mod json;
 mod records;
@@ -145,6 +146,21 @@ fn run_tests(arch: &ArchSpec, skip_integration: bool) {
     run(&mut cmd, description);
 }
 
+fn kernel_shuffle_command(extras: &[String]) {
+    let seed = match extras {
+        [seed] if seed.parse::<u64>().is_ok() => seed,
+        _ => {
+            eprintln!("kernel-shuffle expects one numeric seed");
+            usage();
+            process::exit(2);
+        }
+    };
+    let mut cmd = cargo();
+    cmd.args(["test", "-p", "kernel", "--", "--test-threads=1", "-Z", "unstable-options", "--shuffle-seed"]);
+    cmd.arg(seed);
+    run(&mut cmd, &format!("run kernel unit tests shuffled with seed {seed}"));
+}
+
 fn check_arch_command() {
     match check_arch::run(&workspace_root()) {
         Err(message) => {
@@ -224,11 +240,42 @@ fn gate_stages() {
     check_style_command(&[]);
     println!("==> check stage: check-arch");
     check_arch_command();
+    println!("==> check stage: check-skills");
+    check_skills_command();
+    println!("==> check stage: skill-smoke");
+    run_skill_smoke();
     println!("==> check stage: check-isa");
     let spec = arch::find("x86_32").expect("x86_32 is a registered arch");
     build_apps(spec);
     build_kernel(false, spec);
     check_isa_command(spec);
+}
+
+fn run_skill_smoke() {
+    let status = Command::new("bash")
+        .arg(workspace_root().join("xtask/skill-smoke.sh"))
+        .status()
+        .expect("bash is available");
+    if !status.success() {
+        process::exit(1);
+    }
+}
+
+fn check_skills_command() {
+    match check_skills::run(&workspace_root()) {
+        Err(message) => {
+            eprintln!("error: {message}");
+            process::exit(1);
+        }
+        Ok(violations) if violations.is_empty() => println!("==> check-skills: skill files, the AGENTS.md index and SKILLS.md agree"),
+        Ok(violations) => {
+            eprintln!("check-skills violations:");
+            for violation in &violations {
+                eprintln!("  {violation}");
+            }
+            process::exit(1);
+        }
+    }
 }
 
 fn check_command() {
@@ -312,7 +359,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32] [--debug] | run [x86_64|x86_32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-style [--update-baseline [--allow-increase <reason>]] | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32]>"
+        "usage: cargo xtask <build [x86_64|x86_32] [--debug] | run [x86_64|x86_32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32]>"
     );
 }
 
@@ -418,6 +465,11 @@ fn main() {
         "decisions" => {
             require_no_extras(extras);
             decisions_command();
+        }
+        "kernel-shuffle" => kernel_shuffle_command(extras),
+        "check-skills" => {
+            require_no_extras(extras);
+            check_skills_command();
         }
         "check-arch" => {
             require_no_extras(extras);

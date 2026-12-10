@@ -135,7 +135,7 @@ Verdict: the yield path recompiled differently in a way consistent with the PR's
 
 ## Friction log
 
-Format and cause classes: `.opencode/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 
 M0 | first draft of the masking tests called the five unsafe entry points; `cargo xtask check` failed with "unsafe: kernel has 388, baseline allows 374" because the ratchet counts `unsafe` tokens in test code — the plan's nine-entry-point test list and its "unsafe count must not rise" rule collide and the collision was not visible at plan time | PLAN-DEFECT | 1 round
 M1 | the plan deletes `MemoryManager::setup` without saying what happens to the two unit tests that call it and to `MOCK_CPU`; the compiler cascade (dead static under warnings-as-errors, then duplicate tests) settled it, resolved inside the milestone | PLAN-DEFECT | 0

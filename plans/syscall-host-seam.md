@@ -165,7 +165,7 @@ A pure decode must not change when things happen. These arms have an order that 
 
 ## Milestones
 
-One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.opencode/skills/retro/SKILL.md`) and append friction events to `plans/syscall-host-seam-impl.md`.
+One commit each, bare imperative subjects, no prefix. After each commit run the retro step-end mode (`.claude/skills/retro/SKILL.md`) and append friction events to `plans/syscall-host-seam-impl.md`.
 
 ### M0 — Find out what blocks the syscall file under test
 

@@ -1,5 +1,5 @@
 ---
-name: Retro
+name: retro
 description: Retrospective for RosX work. Use at the end of every plan step, as part of the step's commit report, and when the user asks for a retro review.
 ---
 
@@ -11,14 +11,13 @@ Scope: single-agent work. The multi-agent workflow mode retrospects through the 
 
 ## Mode 1: step end
 
-1. Run `bash .opencode/skills/retro/scripts/signals.sh` and read the output before judging the step. For a branch cut from something other than `main`, pass the base ref as the first argument or set `RETRO_BASE`.
-2. Append each friction event to the `## Friction log` section of the plan's `-impl` file, one line:
-   `<step> | <event> | <CAUSE-CLASS> | <cost>`
+1. Run `bash .claude/skills/retro/scripts/signals.sh` and read the output before judging the step. For a branch cut from something other than `main`, pass the base ref as the first argument or set `RETRO_BASE`.
+2. Append each friction event with `bash .claude/skills/retro/scripts/friction.sh <slug|impl-file> "<step>" "<event>" <CAUSE-CLASS> "<cost>"`. The script rejects an unknown cause class and writes one line, `<step> | <event> | <CAUSE-CLASS> | <cost>`, at the end of the `## Friction log` section.
    Cause classes and routing: `references/cause-classes.md`. Entry format: `references/friction-log.md`.
 3. Report to the user, as part of the step's commit report:
    - `Friction:` none, or 1-3 lines with cause class and cost.
    - `Lesson:` none, or one proposed change and the sink it lands in.
-4. For a lesson that is a process rule, run `bash .opencode/skills/retro/scripts/recurrence.sh <CAUSE-CLASS> [keyword]`.
+4. For a lesson that is a process rule, run `bash .claude/skills/retro/scripts/recurrence.sh <CAUSE-CLASS> [keyword]`.
    A process rule needs the same friction in two plans. A factual correction needs one.
 5. Propose the change as a diff with its evidence and an expected effect. Apply it only after approval, in its own commit, separate from code, and record it in `docs/rules-ledger.md`; a lesson that is a decision also gets a `docs/decisions/` record (`references/ledger.md`).
 

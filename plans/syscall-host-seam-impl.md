@@ -175,7 +175,7 @@ The nit touches `kernel/` (a `#[cfg(test)]` module), so per the head-validity ru
 
 ## Friction log
 
-Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.claude/skills/retro/references/cause-classes.md`.
 
 M0 | first `cargo test -p kernel --lib` failed: two `WaitsetDetach` test calls missed the 4th `handle_syscall` argument | TASK | 1 round
 M0 | drafted a test with an `unsafe` block, then recalled AGENTS.md counts `unsafe` in `cfg(test)` code; replaced with a group-accounting assertion before the gate | MISSING-FACT | 0

@@ -21,7 +21,7 @@ cargo xtask build [x86_64|x86_32]    # apps + ROM + kernel + boot artifacts (FAT
 cargo xtask run [x86_64|x86_32]      # boot QEMU to the shell prompt
 cargo xtask test [--skip-integration]
 cargo xtask decisions                # open decisions and every todo, by priority
-cargo xtask install-hooks            # git pre-commit hook running the gate (the Claude Stop hook in .claude/settings.json runs it too)
+cargo xtask install-hooks            # git pre-commit hook running the gate
 ```
 
 - `cargo xtask help` lists every subcommand; CI recipes are in `.github/workflows/ci.yml` and `build-artifacts.yml`.
@@ -72,44 +72,50 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Rules enforced by `cargo xtask check`
 
-- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly (`*.S`, `asm!`/`global_asm!` bodies) keeps its mandatory register and calling-convention comments. The exception is a permission, not a duty: an item containing `unsafe` may carry no comment at all — the gate fails a doc comment that lacks a rationale link or runs past 6 lines, never an undocumented `unsafe` item. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
+- **Comments:** none, except a short (at most 6 lines) `///`/`//!` on an item containing `unsafe`/`asm!`/`global_asm!` (or an `unsafe fn`/`unsafe impl`) that links its `docs/rationale/<slug>.md`; assembly keeps its register and calling-convention comments. The exception is a permission, not a duty. Today's comments are frozen in `xtask/style-baseline.txt`, which only ratchets down.
 - **`#[allow]`** is banned; use `#[expect(lint, reason = "...")]` and never without the maintainer's approval for that specific case. The existing `#[allow]` attributes are baselined.
-- **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`. The counter matches whole words at identifier boundaries (`count_words` in `xtask/src/rust_scan.rs`): `unsafe` inside a longer identifier — a test named `unsafe_window`, say — is not counted.
+- **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`.
 - **Mask-call rule:** a `.disable_interrupts(`, `.enable_interrupts(` or `.are_interrupts_enabled(` call, or a `Cpu::`-prefixed call of the same names, in `kernel/src` outside `xtask/irq-mask-allowlist.txt` fails `check-style`. The rule scans test code too.
 - **Test code follows the production rules:** each rule in this list applies to `#[cfg(test)]` code. A test gets no exemption.
-- **Dependency arrows** and the 486 feature floor: `xtask/arch-rules.txt`.
-- **32-bit hazards** (`f32`, `f64`, `AtomicU64`, `AtomicI64` in 32-bit-reachable crates), **handle kind guards** (`usrlib/tests/handle_kind_guards.rs`), **warnings as errors** (`[workspace.lints.rust]`), **486 ISA audit** (`check-isa`).
-- **check-style surveys `git ls-files` only**: a new source file counts toward the unsafe ratchet and its rationale links only after `git add`.
+- Further rules fail with a message that names the rule: dependency arrows and the 486 feature floor (`xtask/arch-rules.txt`), 32-bit hazards, handle kind guards, warnings as errors and the 486 ISA audit.
 - `RUSTFLAGS` in the environment replaces the user-target rustflags that carry `linker.ld`; never export it when building user ELFs.
 
 ## Autonomy
 
 - Proceed without asking whenever a choice is covered by a written invariant, a gate, or an existing pattern in the repo.
 - Commit per small, reviewable step when `cargo xtask check` is green, with no message prefix, and push to the working branch. Never create a PR unless asked.
-- End every plan step with the `retro` skill's step-end mode, reported with the step's commit; a lesson changing rules or docs is a proposal that lands only after approval, in its own commit.
-- **Benchmarks:** each time a benchmark runs, write its values, the commit SHA of each tree and the percent difference against the baseline in the plan's impl file and in the PR description. If a difference is more than the limit in the plan (5% when the plan gives none), write `WARNING: threshold exceeded: <row>, <arch>, <percent> (limit <n>%)` next to the values in both places. Continue the work; the reviewer decides in code review.
+- Plan work follows the `new-plan-step` skill: the plan and impl files, the benchmark recording rule, and the `retro` step-end report. A lesson changing rules or docs is a proposal that lands only after approval, in its own commit.
 - Stop and ask only for: breaking an invariant or the architecture principles; new third-party dependencies; ABI or wire changes in `system` or `protocol/*`; widening the 486 feature floor; claims that need hardware evidence; deleting user data or history; anything outward-facing beyond the working branch.
 - Gate failures are fixed at the cause; never skip, loosen or quarantine a gate to get green.
-- PR descriptions follow `.github/pull_request_template.md`; creating the PR stays a manual, user-requested act.
+- PR descriptions follow `.github/pull_request_template.md` through the `pr-description` skill; creating the PR stays a manual, user-requested act.
 
 ## Decision log
 
 - A choice not needed now becomes a file in `docs/decisions/` (descriptive kebab-case name, `status: open`, a `revisit-when` trigger; see its README); work continues on the chosen default.
 - Work noticed but out of scope becomes a file in `docs/todo/`; delete it in the commit that completes the work.
-- Raising a gate baseline needs a decision record in the same commit (`check-style --update-baseline --allow-increase "<reason>"` writes it); the `unsafe` ratchet is the only one that rises — `check-style` refuses a `comments` or `allow` raise even with `--allow-increase`.
-- Each new `unsafe` token, in production code or in test code, is recorded with its reason in the plan's impl file and in the PR description. A test that needs `unsafe` is better than no test; the baseline raise follows the rule above.
+- Raising a gate baseline needs a decision record in the same commit; the `unsafe` ratchet is the only one that rises. Each new `unsafe` token, in production code or in test code, is recorded with its reason in the plan's impl file and in the PR description. Load `record-unsafe-or-baseline-raise` for the steps.
 - Design rationale for one piece of low-level code goes in `docs/rationale/`.
 
 ## Toolchain notes
 
 - `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86_64/` (`rosx.json`, `rosx-user.json`) and `arch/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`).
 - No bootimage and no carrier: both arches chain-boot the unified disk that `arch/x86-runner` packs from `arch/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`.
-- `gh pr edit` on `rghisi/rosx` fails with a Projects (classic) GraphQL error; update PRs through the REST API: `gh api -X PATCH repos/rghisi/rosx/pulls/<n> -f title="..." -F body=@<file>`.
-- In `gh api`, `-F` expands `body=@<file>` and `-f` posts it as the literal text; comment bodies must use `-F` (PR #210 once shipped thread replies reading `@/tmp/...`).
-- A shuffled kernel unit run is `cargo test -p kernel -- --test-threads=1 -Z unstable-options --shuffle-seed N`: `--seed` is not an option, and `-Z` reaches libtest only after `--`. `--test-threads=1` is a precondition, not an optimization: the kernel unit suite changes shared statics and is not safe in parallel.
-- Run `cargo xtask test` and `cargo xtask verify` one at a time: the QEMU suites share `target/` and contend with any suite already running.
-- **A suite verdict comes from its files, never from piped, truncated or notification output.** Run long suites captured to a file with the exit code recorded (`cmd > out.log 2>&1; echo $?`), and read their elapsed time from the start/end stamps the chain writes, one log per step. A hand-launched suite writes its own stamps around the command (`date -Is > out.start; cmd > out.log 2>&1; echo "exit=$?" >> out.log; date -Is > out.end`). Without them the wall clock is unrecoverable after the launcher dies (`plans/integration-speedup-impl.md` step 6, `plans/future-registry-split-impl.md` V). A truncated tail looks like a pass: a `cargo xtask verify` that died mid-run once made `rosx-x86_32` look like it passed (`plans/x86_64-carrier-swap.md` M1+V), and suite walls once came from a background notification whose tool call had timed out while the chain kept running (`plans/elf-load-at-syscall-impl.md` M4, `plans/integration-speedup-impl.md` step 6). If a suite's output was truncated, the suite never ran.
-- **A suite verdict belongs to the head it ran on.** `cargo xtask verify` runs the gate itself, so a commit touching `xtask/` (or the kernel) invalidates an earlier run's evidence — record the head SHA with every run's result and never cite a verdict across a gate change.
-- **Taking over a PR means fetching and checking out the PR branch first.** The session worktree can open on a stale detached HEAD (an older `main`) where the branch's plan file does not exist yet; read the plan only after the checkout.
+- `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
+- A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.
+- Taking over a PR starts with `new-plan-step`'s `resume.sh <PR>`: the session worktree can open on a stale detached HEAD where the plan file does not exist.
 - **A behaviour or size claim names the check that pins it, and that check runs against the real entity the claim is about.** A fake host's canned answer is not evidence of the real host, and a size number without section-level attribution goes stale under codegen layout shifts; both misses arrived as review rounds (`plans/group-memory-port-impl.md` REVIEW-R3, `plans/syscall-host-seam-impl.md` review 4805326900).
-- `cargo xtask verify` needs a quiet host: its integration boots are load-sensitive (the flake rows catalogued in `plans/integration-flakiness-assessment-2026-11-20.md` fail only under contention). Before trusting a verdict, confirm no other suite is live by process name — `pgrep -x 'qemu-system-x86'`, which both qemu binaries share once `comm` truncates them at 15 chars (the full binary names never match, and pgrep says so) — with load average against `nproc`; an inline `pgrep -f 'cargo test|qemu-system'` matches the checking command's own command line and so never reports idle, which is why any `-f` gate belongs in a script file. When the box is busy, chain verify behind a quiet-machine wait instead of rerunning into contention.
+
+## Skills
+
+Skills live in `.claude/skills/<name>/`. Both Claude Code (`/<name>`) and OpenCode (`@<name>` in a prompt) read them. Load the skill before the task it names.
+
+- `xtask-verify` — before `cargo xtask test` or `verify`, before you cite a suite result, and when an integration case fails. A verdict comes from the log files and belongs to the head it ran on; truncated output means the suite never ran.
+- `record-unsafe-or-baseline-raise` — before you add or remove an `unsafe` token, a comment, a doc comment on an unsafe item or a lint attribute, and when `check-style` reports a baseline change.
+- `design-review` — before you change a subsystem, a trait boundary, a crate dependency or a wire format, and again before you commit; it finds the architecture docs and checklist sections that apply.
+- `pr-description` — when you write or refresh a PR body, and after you push more commits to a PR; `update-pr.sh` checks the body against the commits.
+- `pr-review` — only when the user asks for a PR review (`@pr-review <PR>` or `/pr-review <PR>`); it posts one `COMMENT` review.
+- `qemu-integration-debugging` — before you run the integration suites or boot QEMU by hand, and when a boot looks silent or an x86_32 run fails at once; `ROSX_KERNEL_ELF` must be an absolute path.
+- `plan-feature` — only when the user asks to plan a feature (`@plan-feature <description>`); it discusses without code, then commits the plan and its empty evidence log and opens the plan PR.
+- `execute-plan` — only when the user asks to take over a plan PR (`@execute-plan <PR>`); it runs the plan milestone by milestone and never merges.
+- `new-plan-step` — when you write a plan, start, resume or finish a plan step, and each time a benchmark runs.
+- `retro` — at the end of every plan step, and for a retro review.

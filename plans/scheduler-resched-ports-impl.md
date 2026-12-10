@@ -122,7 +122,7 @@ Gate: `cargo xtask check` exit 0, 2026-12-07T22:43:00Z to 22:43:14Z (`/tmp/openc
 
 ## Friction log
 
-Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.claude/skills/retro/references/cause-classes.md`.
 
 M0 | the plan claimed the arch crates do not change, but both arch timer handlers called `Kernel::mark_resched()`, which M3 deletes; resolved by D9's `kernel::request_resched()` facade (one line + import per arch) | MISSING-FACT | 1 round (found in M0, landed in M3)
 M2 | first wiring of `SchedulerPorts::test_ports` had the wrong call shape; compiler-caught, fixed inside the M2 commit, no fixup commit | TASK | 0

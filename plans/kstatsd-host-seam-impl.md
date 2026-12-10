@@ -82,7 +82,7 @@ Summary review 6217163486 ("changes requested") on head `15732c4`, four inline c
 
 ## Friction log
 
-Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.opencode/skills/retro/references/cause-classes.md`.
+Format: `<step> | <event> | <CAUSE-CLASS> | <cost>`. Cause classes: `.claude/skills/retro/references/cause-classes.md`.
 
 M0 | `gh pr view 211` fails with the same Projects-classic GraphQL error AGENTS.md documents for `gh pr edit`; viewing needs the REST API too (`gh api repos/rghisi/rosx/pulls/211`) | ENV-TRAP | 0
 M1 | first `cargo test -p kernel kstatsd` emitted two `drop_ref` warnings on `drop(cell.borrow())` — `KernelCell::borrow` returns a plain `&T`, so the drops are inert and the warnings-as-errors gate would have failed the check | MISSING-FACT | 1 round (caught by reading the test-build warnings before running the gate)
