@@ -1,7 +1,7 @@
 # Measurement harness — KVM-capable boots and an A/B judge for benchmarks
 
 > **Status:** planned (2026-12-10), DRAFT for maintainer approval. Written against `main@de9a630`. Nothing in this plan is built yet.
-> **Origin:** the review rounds of PR #216 showed that kernel changes were judged by ad-hoc scripts, one boot per kernel and an unmeasured noise floor. PR #217 landed the KVM-capable calibration and the profiler. This plan builds the rest of the tooling as its own change, before `plans/static-dispatch-platform-v2.md` (its M0 depends on it).
+> **Origin:** the review rounds of PR #216 showed that kernel changes were judged by ad-hoc scripts, one boot per kernel and an unmeasured noise floor. PR #217 landed the KVM-capable calibration and the profiler. This plan builds the rest of the tooling as its own change, before the static dispatch plan (`plans/static-dispatch-platform-v2.md`, its own PR), whose M0 depends on it.
 > **Evidence base:** `tests-integration/src/bench_history.rs`, `tests-integration/tests/bench_baseline.rs`, `tests-integration/src/qemu.rs`, `apps/bench/src/windows.rs`, `xtask/tcgprof/README.md`, `docs/rationale/pit-lapic-calibration.md`, `docs/architecture/boot-media-and-harness.md`, `benchmarks/`, the PR #216 impl log (friction log, KVM table).
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/boot-media-and-harness.md` and the `qemu-integration-debugging` and `xtask-verify` skills first. The host must have `/dev/kvm` and QEMU for M1 onward; without them stop at M0 and say so.
 
@@ -76,6 +76,6 @@ Gate: the impl log holds the result and, if it fails, a `docs/todo/` file with t
 
 ## Out of scope
 
-- Any kernel change, including the static dispatch refactor (`plans/static-dispatch-platform-v2.md`).
+- Any kernel change, including the static dispatch refactor (`plans/static-dispatch-platform-v2.md`, its own plan PR).
 - The remaining KVM boot stalls: `docs/todo/chase-the-remaining-boot-stalls-under-kvm.md`.
 - Real-hardware benchmarking.
