@@ -171,20 +171,26 @@ function pointers:
   the indirection this plan removes. The decision file `static-dispatch-locator-shape` records
   the finalization.
 
-**`unsafe` record (`new-unsafe.sh --block main`; token count 381 → 382, net +1):**
+**`unsafe` record (`new-unsafe.sh --block main`: 3 added / 3 removed token lines against the
+merge base; the `kernel` count is 382 at this commit and 382 on `main` — **no net baseline raise**
+across the PR, `git diff origin/main..HEAD -- xtask/style-baseline.txt` is empty. `91f8c41` had
+lowered the ratchet to 381 when it deleted `unsafe impl Sync for KConfig`; this commit restores
+it to 382 with the new scheduler-slot cast, which is a restore to the `main` value, not a raise,
+so no raise record exists):**
 
 - `kernel/src/kernel.rs:36` — `kernel::<P>()`: casts the erased `KERNEL_CTX` back to
   `&'static mut Kernel<P>`; replaces the identical old `kernel()` cast (removed), sound by
   one-`P`-per-binary + store-before-interrupts, `docs/rationale/erased-kernel-context.md`.
 - `kernel/src/scheduler/mod.rs:35` — `scheduler::<P>()`: casts `SCHED_CTX` back to the
-  `&'static KernelCell<ActiveScheduler<P>>` created on first use; this is the single net-new
-  token, recorded in `docs/decisions/gate-baseline-unsafe-raised-2026-12-10.md`.
+  `&'static KernelCell<ActiveScheduler<P>>` created on first use; this is the single token line
+  the commit adds beyond the ones it removes.
 - `kernel/src/task.rs:346` — `idle_entry::<P>`: recovers `&'static P::Cpu` from the pointer
   `TaskFactory::idle::<P>` stored in the task param; replaces the old dyn-Cpu cast (removed).
 
 Removed `unsafe` lines (3): old `kernel()`, old `idle_entry` dyn cast, old `install_stub_kernel`
--era cast sites folded into the ctx store. Baseline raised via
-`cargo xtask check-style --update-baseline --allow-increase`, decision recorded the same commit.
+-era cast sites folded into the ctx store. The file ratchet was moved with
+`cargo xtask check-style --update-baseline --allow-increase` at the commit (381→382 against the
+parent), which review corrected to a no-op against `main`.
 
 **What landed (P2 completion).** `Kernel<P: Platform>` holds `cpu: &'static P::Cpu`,
 `TaskFactory<P::ElfArch>`, `PortAccess<P> { bus: &'static P::PortIo }`,
@@ -230,7 +236,10 @@ no vtable on the arch boundary"; measured at M6, not asserted. §7: docs updated
 `AGENTS.md` (kernel() invariant line), `static-dispatch-locator-shape` finalized.
 
 **Gate (commit head).** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet
-m5-check cargo xtask check` → see the verdict line below; unit suite
+m5-check cargo xtask check` → `PASS m5-check exit=0 head=91f8c41f71c8 seconds=16 DIRTY-TREE`
+(`target/suite-logs/m5-check.log`; run on the uncommitted genericization tree before the commit —
+the stamped head is the then-HEAD `91f8c41`, the change was in the working tree, hence DIRTY-TREE —
+and the tree committed as `b6123d9`); unit suite
 `cargo test -p kernel -- --test-threads=1` → 710 passed. QEMU integration + sizes + benches: M6.
 
 ### M6 — sizes and benchmarks against M0
@@ -350,8 +359,10 @@ the six-sweep benchmark A/B (M6 entry), and `cargo xtask verify` above.
    of the loop that does exist — the kernel-entry round trip — is the M6 table, and it regressed; recorded with
    the P4 recovery duty rather than glossed.
 5. *Additions to `system` / `protocol/*`.* None: `git diff main..HEAD -- system protocol/*` is empty. No ABI or
-   wire change, so no maintainer approval is needed on that axis; the `unsafe` baseline raise 381→382 is
-   recorded per `record-unsafe-or-baseline-raise` (`docs/decisions/gate-baseline-unsafe-raised-2026-12-10.md`).
+   wire change, so no maintainer approval is needed on that axis. The `kernel` `unsafe` ratchet is **unchanged
+   against `main`** (382 at both, `git diff origin/main..HEAD -- xtask/style-baseline.txt` empty — the intra-PR
+   dip to 381 at `91f8c41` was restored at `b6123d9`), so no raise record exists; the three casts keep their
+   reasons in the M5+P3 entry.
 6. *Old numbers.* The plan's "23 `&dyn` hits" is the pre-state and stays true as history; after this PR the
    kernel struct graph has zero `&dyn Cpu/ElfArch/PortIo/SchedulingAlgorithm`. Any perf sentence citing M0/P1
    numbers is stale for the head — the PR description carries the M6 tables as the current numbers.

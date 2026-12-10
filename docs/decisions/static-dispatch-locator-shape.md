@@ -38,8 +38,9 @@ are in `docs/rationale/erased-kernel-context.md`.
   to reach the now-generic `Kernel<P>`.
 
 ## Consequences
-One erased cast per slot (two total) is the only new `unsafe`, recorded under
-`record-unsafe-or-baseline-raise` (`docs/decisions/gate-baseline-unsafe-raised-2026-12-10.md`).
+One erased cast per slot (two total) is the only new `unsafe`; the `kernel` ratchet is unchanged
+against `main` (the two added token lines replace removed casts and a dip at `91f8c41`, so
+`xtask/style-baseline.txt` diffs empty against `main` and no raise record exists).
 Retires `docs/todo/arch-timer-handlers-reach-the-kernel-through-two-globals.md`, deleted in the
 commit that lands this. A second `Platform` in one binary would make each slot hold two concrete
 types and break the cast; nothing in the tree does that today.
