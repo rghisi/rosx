@@ -5,6 +5,8 @@ description: Run a plan from plans/ step by step. Use when you write a plan, sta
 
 # new-plan-step
 
+The `plan-feature` skill starts a plan and opens its PR. The `execute-plan` skill takes a plan PR over and runs it. This skill holds the shared rules that both use.
+
 A plan is `plans/<slug>.md`. Its evidence log is `plans/<slug>-impl.md`. Each step is one reviewable commit with the gate green.
 
 ## Write a plan

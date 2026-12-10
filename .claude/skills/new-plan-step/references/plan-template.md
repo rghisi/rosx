@@ -21,16 +21,14 @@ The shapes, signatures and boundaries. Name the invariant or the principle each 
 
 ### M0 — pin the behaviour
 Characterisation tests that pass on the unchanged code. They settle every **Unverified:** claim.
-**Done when:** the commands and their expected output.
+Gate: the commands and their expected output.
 
 ### M1 ... Mn — one reviewable step each
 Files to change, the exact change and why. Each step leaves `cargo xtask check` green.
-**Done when:** the commands and their expected output.
+Gate: the commands and their expected output.
 
 ### V — merge evidence
 `cargo xtask verify` through the `xtask-verify` skill, on the final head.
-
-## Risks and edge cases
 
 ## Out of scope
 

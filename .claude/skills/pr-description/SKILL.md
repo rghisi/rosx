@@ -23,7 +23,7 @@ The PR template is `.github/pull_request_template.md`. Creating a PR stays a man
 ## Check and update
 
 1. Run `bash .claude/skills/pr-description/scripts/check-body.sh <body-file> [base]`. It fails on a missing section, a left-over placeholder, a commit that the body omits, a commit that HEAD cannot reach, a vague `Verification` and an `unsafe` line the body does not mention.
-2. Run `bash .claude/skills/pr-description/scripts/update-pr.sh <PR> <body-file> [base]`. It runs the check again and then updates the PR with `gh api -X PATCH` and `-F body=@<file>`.
+2. Run `bash .claude/skills/pr-description/scripts/update-pr.sh <PR> <body-file> [base] [--title "<title>"]`. It runs the check again and then updates the PR with `gh api -X PATCH` and `-F body=@<file>`. `--title` also sets the PR title, for example to drop the `Plan ` prefix when the plan is done.
 3. Do the check again after each push to the PR. The Commits table drifts with every new commit.
 
 ## Why the script uses the REST call

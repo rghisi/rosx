@@ -1,13 +1,13 @@
 # RosX agent skills
 
-Eight skills turn the repeated procedures of this repository into short, loadable instructions. Most come with scripts, so the fixed steps run the same way every time. `AGENTS.md` holds the rules and the index. This file explains what each skill is for and how to use it.
+Ten skills turn the repeated procedures of this repository into short, loadable instructions. Most come with scripts, so the fixed steps run the same way every time. `AGENTS.md` holds the rules and the index. This file explains what each skill is for and how to use it.
 
 ## How to use a skill
 
 - Skills live in `.claude/skills/<name>/`. Each has a `SKILL.md` and, where useful, `scripts/` and `references/`.
 - Claude Code: type `/<name>`, or let the agent load the skill from its description.
 - OpenCode: write `@<name>` in a prompt. The agent can also load a skill itself through the `skill` tool.
-- `pr-review` loads only when you name it, because it posts to GitHub.
+- `plan-feature`, `execute-plan` and `pr-review` load only when you name them, because they commit, push or post to GitHub.
 - Run a script from the repository root: `bash .claude/skills/<name>/scripts/<script>.sh`. A script that needs arguments prints its usage when you call it without them.
 - Scripts target Linux with GNU tools. macOS is out of scope.
 
@@ -17,6 +17,8 @@ Eight skills turn the repeated procedures of this repository into short, loadabl
 
 | Skill | Problem it solves | Start it |
 |---|---|---|
+| `plan-feature` | Each new feature needs the same plan, evidence log and plan PR | when you ask for a plan, as `@plan-feature <description>` |
+| `execute-plan` | A fresh agent must take over a plan PR and run the plan to the end | when you ask to execute a plan PR, as `@execute-plan <PR>` |
 | `xtask-verify` | A truncated log or a stale run gets cited as a passing suite | before `cargo xtask test` or `verify` |
 | `qemu-integration-debugging` | A by-hand QEMU run fails or looks silent for a known reason | before a by-hand suite or boot |
 | `record-unsafe-or-baseline-raise` | A new `unsafe`, comment or `#[allow]` trips the style gate | before you add one |
@@ -25,6 +27,32 @@ Eight skills turn the repeated procedures of this repository into short, loadabl
 | `retro` | The same friction repeats from step to step | at the end of every plan step |
 | `pr-description` | A PR body disagrees with the real commits | when you write or refresh a PR body |
 | `pr-review` | A plan-driven PR needs a consistent review | when you ask for a review |
+
+## `plan-feature`
+
+**Solves.** Every feature starts the same way: a discussion without code, then a plan and an empty evidence log, then a plan PR. The steps were typed out as a prompt each time.
+
+**Use it when** you start a new feature or change: `@plan-feature <description>`. Starting it authorizes the plan commit, a push to the working branch and one plan PR, after you approve the plan in the conversation. It writes no code.
+
+**How.**
+1. Orient: `scripts/plan-branch.sh <slug>` keeps the session branch, or creates `plan-<slug>` from `origin/main`. The agent reads the docs `design-review` lists, the open decisions and the existing plans.
+2. Discuss: the agent asks only the questions that change the plan and measures what it can.
+3. Approval gate: one question, "approved? commit, push and open the PR?".
+4. Write: `plans/<slug>.md` from the template and `plans/<slug>-impl.md` from `new-plan-step/scripts/new-impl.sh`. `scripts/plan-lint.sh plans/<slug>.md` checks the plan: required sections, a `Gate:` line per milestone, the base commit, an empty friction log, and no file outside `plans/` and `docs/`. Then `cargo xtask check`.
+5. Commit, push and `scripts/open-plan-pr.sh "Plan <what it does>" <body-file>`. The title starts with `Plan `. The script checks the body and creates the PR through the REST API.
+
+## `execute-plan`
+
+**Solves.** A fresh agent with no context must take over a plan PR and carry it out the same way each time, with the same gates and evidence.
+
+**Use it when** a plan PR exists and you want it built: `@execute-plan <PR>`. It commits and pushes to the PR branch and updates the PR body and title. It never merges.
+
+**How.**
+1. Take over: `new-plan-step/scripts/resume.sh <PR>`, then read the plan and the impl log.
+2. `scripts/plan-status.sh plans/<slug>.md` prints the milestone table and the next step (`NEXT: M2`, `NEXT: V` or `NEXT: finish`). The commits, not the agent's memory, hold the state, so a new session can resume.
+3. Per milestone: change, `design-review`, the gate through `xtask-verify`, `unsafe` records, the impl entry, one commit, `retro`.
+4. Merge evidence: `suite.sh verify cargo xtask verify`, with the verdict lines in the impl log.
+5. Finish: `pr-description/scripts/update-pr.sh <PR> <body-file> --title "<result>"` drops the `Plan ` prefix and states what the PR now does.
 
 ## `xtask-verify`
 

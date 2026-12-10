@@ -75,6 +75,74 @@ expect "unsafe check unrecorded" 1 "$(run record-unsafe-or-baseline-raise/script
 echo "a.rs: the reason" >> plans/s-impl.md
 expect "unsafe check recorded" 0 "$(run record-unsafe-or-baseline-raise/scripts/new-unsafe.sh --check plans/s-impl.md main)"
 
+git checkout -q main
+git checkout -q -b feature-branch
+sha="$(git rev-parse --short main)"
+mkdir -p plans
+cat > plans/feat.md <<PLAN
+# Feat — goal
+
+> **Status:** proposed. Written 2026-12-10 against \`main@${sha}\`.
+> **Origin:** smoke.
+> **Evidence base:** smoke.
+> **Audience:** an agent.
+
+## Goal
+
+A.
+
+## Today
+
+Nothing. **Unverified:** a claim.
+
+## Design
+
+D.
+
+## Milestones
+
+### M0 — pin
+Gate: \`cargo xtask check\`.
+
+### M1 — change
+Gate: \`cargo xtask check\`.
+
+### V — merge evidence
+Verify.
+
+## Out of scope
+
+Nothing.
+PLAN
+printf '# Feat — implementation evidence log\n\nParent document: `plans/feat.md`.\n\n## Friction log\n\nFormat.\n' > plans/feat-impl.md
+git add plans
+git commit -q -m "Add the plan"
+expect "plan-lint good" 0 "$(run plan-feature/scripts/plan-lint.sh plans/feat.md main)"
+sed -i 's/^### V — merge evidence$/### W — other/' plans/feat.md
+expect "plan-lint missing V" 1 "$(run plan-feature/scripts/plan-lint.sh plans/feat.md main)"
+sed -i 's/^### W — other$/### V — merge evidence/' plans/feat.md
+printf 'x | y | TASK | 0\n' >> plans/feat-impl.md
+expect "plan-lint filled friction log" 1 "$(run plan-feature/scripts/plan-lint.sh plans/feat.md main)"
+git checkout -q plans/feat-impl.md 2>/dev/null || true
+echo code > code.rs
+git add code.rs
+git commit -q -m "Add code"
+expect "plan-lint code in a plan PR" 1 "$(run plan-feature/scripts/plan-lint.sh plans/feat.md main)"
+
+expect "plan-branch keeps a branch" 0 "$(run plan-feature/scripts/plan-branch.sh feat)"
+grep -q 'keeping feature-branch' "${work}/out" || { echo "FAIL plan-branch keep"; failures=$((failures + 1)); }
+expect "plan-branch bad slug" 2 "$(run plan-feature/scripts/plan-branch.sh Bad_Slug)"
+expect "open-plan-pr bad title" 1 "$(run plan-feature/scripts/open-plan-pr.sh "Add a thing" body.md)"
+
+expect "plan-status runs" 0 "$(run execute-plan/scripts/plan-status.sh plans/feat.md main)"
+tail -n 1 "${work}/out" | grep -q '^NEXT: M0$' || { echo "FAIL plan-status first"; failures=$((failures + 1)); }
+git commit -q --allow-empty -m "M0 pin the behaviour"
+bash "${skills}/execute-plan/scripts/plan-status.sh" plans/feat.md main | tail -n 1 | grep -q '^NEXT: M1$' || { echo "FAIL plan-status M1"; failures=$((failures + 1)); }
+git commit -q --allow-empty -m "M1 change it"
+bash "${skills}/execute-plan/scripts/plan-status.sh" plans/feat.md main | tail -n 1 | grep -q '^NEXT: V' || { echo "FAIL plan-status V"; failures=$((failures + 1)); }
+echo "PASS verify exit=0 head=abc123 seconds=1" >> plans/feat-impl.md
+bash "${skills}/execute-plan/scripts/plan-status.sh" plans/feat.md main | tail -n 1 | grep -q '^NEXT: finish' || { echo "FAIL plan-status finish"; failures=$((failures + 1)); }
+
 if [ "${failures}" -ne 0 ]; then
   echo "skill-smoke: ${failures} failure(s)"
   exit 1
