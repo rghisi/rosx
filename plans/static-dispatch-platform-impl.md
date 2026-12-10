@@ -233,6 +233,82 @@ no vtable on the arch boundary"; measured at M6, not asserted. §7: docs updated
 m5-check cargo xtask check` → see the verdict line below; unit suite
 `cargo test -p kernel -- --test-threads=1` → 710 passed. QEMU integration + sizes + benches: M6.
 
+### M6 — sizes and benchmarks against M0
+
+**Integration gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-test cargo xtask test`
+→ `PASS m6-test exit=0 head=b6123d9ba676 seconds=179` (`target/suite-logs/m6-test.log`); `[IRQGUARD]` 0 hits in the log;
+`rg 'services\(\)|kernel\(\)' arch` clean (M9 gate re-checked at this head); `maybe_resched` is still the only
+forced context-switch site. `bench_allocator` passed both arches (51.77 s x86_64, 43.06 s x86_32, no BAD-FREE).
+
+**Release sizes (section totals, `size -A`, all three plan heads).**
+
+| arch | head | .text | Total | vs M0 | vs P1 |
+|---|---|---|---|---|---|
+| x86_64 | `3fbb2e8` (M0) | 225 609 | 315 454 | — | — |
+| x86_64 | `3d51f35` (P1) | 268 825 | 358 038 | +42.6 KB | — |
+| x86_64 | `b6123d9` (M6) | 257 081 | 346 942 | +31.5 KB (+10.0%) | −11.1 KB (−3.1%) |
+| x86_32 | `3fbb2e8` (M0) | 177 819 | 258 784 | — | — |
+| x86_32 | `3d51f35` (P1) | 207 099 | 287 296 | +28.5 KB | — |
+| x86_32 | `b6123d9` (M6) | 198 171 | 279 124 | +20.3 KB (+7.9%) | −8.2 KB (−2.8%) |
+
+The generic kernel is *smaller* than P1 on both arches: the dyn vtables and `&dyn` fields are gone and the
+monomorphized set replaced them at a lower total. M0→M6 growth attributed by symbol aggregation to the
+monomorphized entry set (`handle_syscall<Platform>` +2.8 KB x86_64, `Kernel::<P>::new`, `kstatsd::main<P>`,
+`elf::load_into<E>`, `Scheduler<MlfqStrategy, ProductionWiring<P>>::run`, the six host `handle`s) plus codegen
+re-pricing; exact per-symbol accounting across the genericization is impossible because name mangling renames
+the joined symbols (the same limitation noted at M3).
+
+**Benchmarks — first sweep superseded.** The `b6123d9` sweep chain at 13:56–14:03 UTC (records
+`/tmp/opencode/pr216/m6-record-x86_*.txt`) moved *uniformly* +40…+102% on x86_64 and −8…−17% on x86_32 across
+rows including ones that never enter the kernel. `apps/bench` times windows with `Syscall::now()` (ms ticks), and
+the `alloc_cached` sizes ≤2048 rows are pure user-space (usrlib binner hit path, `usrlib` and `apps` are identical
+M0→HEAD — `git diff --stat 3fbb2e8 HEAD -- apps usrlib system` empty). Those control rows doubling in the same
+window proves the x86_64 window was host-boosted ~2×; cross-window comparison against the M0/P1 records is
+therefore invalid and run1 is superseded.
+
+**Benchmarks — same-window three-kernel A/B (the evidence).** Six sweeps in one quiet-host session
+(14:14–14:24 UTC, `/tmp/opencode/pr216/chain-m6-ab.sh`, records `ab-{64,32}-{m0,p1,m6}.txt`, chain status
+`ab-chain-status.txt`): each kernel ELF (M0 `3fbb2e8`, P1 `3d51f35`, M6 `b6123d9`, prebuilt; `apps`/`usrlib`/`system`
+identical across the heads) booted through the current harness, order alternated per arch. Control rows:
+`alloc_cached` ≤2048 and `alloc_churn` land within ±2% across all three kernels on x86_32 and on M0-vs-M6 on
+x86_64 — the window is clean and the gate measurement is valid. Representative rows (all 22 rows of each suite
+move the same way within ±2 pts):
+
+| arch | row | M0 | P1 | M6 | M6 vs M0 | M6 vs P1 |
+|---|---|---|---|---|---|---|
+| x86_64 | alloc size=16 | 557 753 | 609 637 | 427 408 | −23.4% | −29.9% |
+| x86_64 | alloc size=4096 | 534 987 | 582 542 | 418 314 | −21.8% | −28.2% |
+| x86_64 | alloc size=524288 | 341 333 | 372 363 | 297 890 | −12.7% | −20.0% |
+| x86_64 | alloc_cached size=16 | 5 825 422 | 5 461 333 | 5 825 422 | 0.0% | +6.7% |
+| x86_64 | alloc_cached size=4097 | 512 000 | 512 000 | 365 714 | −28.6% | −28.6% |
+| x86_64 | alloc_churn | 5 715 348 | 5 719 505 | 5 719 505 | +0.1% | 0.0% |
+| x86_64 | yield | 418 314 | 446 836 | 312 076 | −25.4% | −30.2% |
+| x86_32 | alloc size=16 | 124 878 | 131 282 | 108 936 | −12.8% | −17.0% |
+| x86_32 | alloc size=4096 | 121 904 | 121 904 | 102 400 | −16.0% | −16.0% |
+| x86_32 | alloc size=4194304 | 56 888 | 56 888 | 50 196 | −11.8% | −11.8% |
+| x86_32 | alloc_cached size=16 | 2 849 391 | 2 813 186 | 2 824 827 | −0.9% | +0.4% |
+| x86_32 | alloc_cached size=4097 | 98 461 | 96 603 | 86 779 | −11.9% | −10.2% |
+| x86_32 | alloc_churn | 3 084 047 | 3 150 769 | 3 084 047 | 0.0% | −2.1% |
+| x86_32 | yield | 297 890 | 334 367 | 257 003 | −13.7% | −23.1% |
+
+`WARNING: threshold exceeded` — every `alloc` row, every `alloc_cached` row ≥4097 (the slab-miss path that pays
+two syscalls per op) and `yield` exceed the 5% band on both arches at M6. The pattern is exact: **every row that
+enters the kernel per operation is down 11–30% at M6; every pure user-space row is flat.** (On x86_64 the P1
+boot's control rows ran ~−7% low, so the x86_64 M6-vs-P1 column overstates slightly; M6-vs-M0 is the clean read.)
+
+**Attribution and disposition.** M0→P1 was flat-to-positive on these rows (−1…+12%), so the regression is
+introduced by the combined M5+P3 commit `b6123d9`, not by P1/M4. It is reproducible across two independent
+windows on x86_32 (run1 −8…−15%, A/B −11…−17% despite the window drift that inflated x86_64). Candidate
+mechanisms, in order: the syscall route is now one big `handle_syscall::<P>` region with all six monomorphized
+hosts inlined (under TCG the executed-code region re-prices the entry path, cf. M3); the `ExecutionState` layout
+shift (thin `&'static C` for the field that was a fat dyn pair); per-step `SCHED_CTX` null-check + `KERNEL_CTX`
+re-loads in the hot tail. Not fixed in this plan: perf follow-up belongs to P4 (its own plan, its own maintainer
+items), whose trigger already fired at P1. Recorded in
+`docs/todo/route-the-interrupt-mask-through-a-statically-dispatched-cpu.md` as P4 input and flagged in the PR
+description. The plan's hypothesis "static dispatch makes the kernel faster" is NOT observed at `b6123d9`; the
+measured effect of P2+P3 on kernel entry is negative and must be recovered in P4 before merge-worthy performance
+claims are made (the merge is a maintainer call on this evidence).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -248,3 +324,5 @@ P1 | check-style rejected two explanatory comments added to the verdict test (ke
 M3 | release kernel measured +42.6 KB (x86_64) / +28.5 KB (x86_32) over the M0 table; baseline re-established in an isolated cold worktree and the delta attributed by symbol aggregation to codegen re-pricing, not mechanism | TASK | ~30 min
 M5 | drafted the per-P scheduler cell as a generic function-local static; Rust rejects a static whose type names P (E0401) and shares such statics across monomorphizations; host probes then the redesign to the second erased slot | PLAN-DEFECT | 1 round
 M5 | arch call sites first written as the path `kernel::kernel::<P>()` (module, not fn); reverted to the imported `kernel` fn with explicit generics | TASK | 0
+M6 | first sweep chain ran in a host-boosted window: pure user-space control rows doubled vs the M0 record, x86_64 kernel rows read a fake +50 % and x86_32 a fake drop; invalidating the run and re-measuring as a same-window three-kernel boot A/B (six sweeps + a cold P1 kernel build) | ENV-TRAP | ~35 min
+M6 | symbol-join attribution across the genericization is impossible (mangling renames the joined symbols); fell back to section totals + named monomorphs, the M3 precedent | PROCESS | 10 min

@@ -41,3 +41,16 @@ the P1 sweep moved x86_32 `bench yield` +15.7 % (301 176 → 348 595) with the
 x86_64 row +12.3 % in the same sign — the vtable-class cost is material and
 the benchmark resolves it. P4 now awaits its own plan; the unsafe baseline
 record and the `static-dispatch-lto` decision stay inside that plan.
+
+**M6 addendum (`b6123d9`, P2+P3 landed).** A same-window three-kernel boot A/B
+(M0/P1/M6 ELFs swept alternately in one quiet session, table in
+`plans/static-dispatch-platform-impl.md` M6) shows the generic kernel *regressed*
+kernel-entry rows: `yield` −25.4 % x86_64 / −13.7 % x86_32 against M0, every
+`alloc` row and `alloc_cached` ≥4097 down 11–30 %, while the pure user-space
+control rows stay within ±2 %. So P4 inherits a recovery duty, not just an
+optimization: attribute the syscall-entry growth (candidates: the one big
+inlined `handle_syscall::<P>` region under TCG, the `ExecutionState` layout
+shift, the per-step `SCHED_CTX`/`KERNEL_CTX` re-loads) before adding the mask
+seam. Measurement method that worked: boot the historical kernel ELFs in the
+same window — cross-window sweep comparison is invalid (one M6 window doubled
+even the user-only rows).
