@@ -68,6 +68,8 @@ Gate:
 - Default unchanged: `bash .claude/skills/xtask-verify/scripts/suite.sh test cargo xtask test` → `PASS test exit=0 head=841841fdae0b seconds=177`; every unit and integration suite green with the knob unset (no `-accel` passed; QEMU default).
 - No new `unsafe` tokens; the new file `tests-integration/src/accel.rs` was `git add`ed before the gate so `check-style` surveyed it; no baseline change.
 
+Commit: `ab560f5` — "Add the ROSX_QEMU_ACCEL knob and state the accelerator in every record", pushed to `claude/optimistic-davinci-c31pdi`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -76,3 +78,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | M0 gate names cargo xtask check, but check excludes tests-integration, so proving the new characterization tests needs the separate cargo test -p tests-integration --lib run | ENV-TRAP | low
+M1 | the hidden-/dev/kvm abort proof needs root on this host (sudo wants a password, unprivileged user namespaces are blocked); proved it with an LD_PRELOAD shim that fails open/open64/openat/openat64 on /dev/kvm | ENV-TRAP | medium
