@@ -52,9 +52,9 @@ merge_base="$(git merge-base "origin/${base_branch}" HEAD)"
 echo "base: ${base_branch}@$(git rev-parse --short "${merge_base}")"
 echo "commits on the branch: $(git rev-list --count "${merge_base}..HEAD")"
 
-plans="$(git diff --name-only "${merge_base}" HEAD -- 'plans/*.md' | sort -u)"
+plans="$(git diff --name-only --diff-filter=A "${merge_base}" HEAD -- 'plans/*.md' | sort -u)"
 if [ -z "${plans}" ]; then
-  echo "plan: none added or changed on this branch (not plan-driven, or the plan is on the base)"
+  echo "plan: none added on this branch (not plan-driven, or the plan is on the base; name it yourself)"
 else
   echo "plan files:"
   printf '  %s\n' ${plans}
