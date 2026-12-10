@@ -38,10 +38,11 @@ const TIMER_VECTOR: u32 = 0x20;
 const TIMER_MODE_PERIODIC: u32 = 1 << 17;
 
 const PIT_COMMAND_PORT: u16 = 0x43;
-const PIT_CHANNEL2_PORT: u16 = 0x42;
-const PIT_TIMER_CTRL_PORT: u16 = 0x61;
-const PIT_OUT2_MASK: u8 = 1 << 5;
-const PIT_LATCH_ONE_MILLISECOND: u16 = 1193;
+const PIT_CHANNEL0_PORT: u16 = 0x40;
+const PIT_CH0_RW_MODE2: u8 = 0x34;
+const PIT_CH0_LATCH: u8 = 0x00;
+const PIT_COUNTER_HZ: u64 = 1_193_182;
+const PIT_WINDOW_COUNTS: u16 = 2_386;
 
 pub fn cpu_supports_local_apic() -> bool {
     let edx: u32;
@@ -122,28 +123,33 @@ pub fn arm_periodic_tick(millis: u32) {
     lapic_write(LAPIC_INIT_COUNT, ticks);
 }
 
+/// Times the LAPIC down-count against a PIT channel-0 read-back, which is
+/// exact under TCG and under KVM's in-kernel PIT. The channel-2 gate/speaker
+/// trick (Linux's calibration) races kvm_pit's coarse updates and armed the
+/// periodic tick hundreds of times late. docs/rationale/pit-lapic-calibration.md
 fn calibrate_ticks_per_ms() -> u32 {
     lapic_write(LAPIC_TDCR, 0);
     lapic_write(LAPIC_LVT_TIMER, TIMER_VECTOR);
     lapic_write(LAPIC_INIT_COUNT, u32::MAX);
 
-    let mut ctrl: Port<u8> = Port::new(PIT_TIMER_CTRL_PORT);
-    unsafe {
-        Port::<u8>::new(PIT_COMMAND_PORT).write(0xB4);
-        Port::<u8>::new(PIT_CHANNEL2_PORT).write(PIT_LATCH_ONE_MILLISECOND as u8);
-        Port::<u8>::new(PIT_CHANNEL2_PORT).write((PIT_LATCH_ONE_MILLISECOND >> 8) as u8);
-    }
-    loop {
-        if unsafe { ctrl.read() } & PIT_OUT2_MASK == 0 {
-            break;
+    let mut command: Port<u8> = Port::new(PIT_COMMAND_PORT);
+    let mut channel0: Port<u8> = Port::new(PIT_CHANNEL0_PORT);
+    let elapsed = unsafe {
+        command.write(PIT_CH0_RW_MODE2);
+        channel0.write(0x00);
+        channel0.write(0x00);
+        loop {
+            command.write(PIT_CH0_LATCH);
+            let low = u16::from(channel0.read());
+            let high = u16::from(channel0.read());
+            let elapsed = 0u16.wrapping_sub(high << 8 | low);
+            if elapsed >= PIT_WINDOW_COUNTS {
+                break elapsed;
+            }
         }
-    }
-    loop {
-        if unsafe { ctrl.read() } & PIT_OUT2_MASK != 0 {
-            break;
-        }
-    }
-    u32::MAX - lapic_read(LAPIC_CURRENT_COUNT)
+    };
+    let lap = u64::from(u32::MAX - lapic_read(LAPIC_CURRENT_COUNT));
+    ((lap * PIT_COUNTER_HZ + u64::from(elapsed) * 500) / (u64::from(elapsed) * 1_000)) as u32
 }
 
 fn enable_local_apic() {

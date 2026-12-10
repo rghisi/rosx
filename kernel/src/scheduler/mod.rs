@@ -4,74 +4,60 @@ pub mod mlfq_strategy;
 mod scheduler;
 pub mod timer;
 
+use crate::kernel_cell::KernelCell;
+use crate::platform::platform::Platform;
 use alloc::boxed::Box;
-use crate::kernel_services::services;
 
 pub use algorithm::SchedulingAlgorithm;
 pub use scheduler::Scheduler;
-pub use scheduler::SchedulerPorts;
+pub use scheduler::SchedulerWiring;
 pub use timer::TimerManager;
 
-pub type SchedulerFactory = fn(SchedulerPorts) -> Box<Scheduler>;
+pub(crate) type ActiveScheduler<P> =
+    scheduler::Scheduler<<P as Platform>::Algorithm, crate::kernel_ports::ProductionWiring<P>>;
 
-pub fn mfq_scheduler(ports: SchedulerPorts) -> Box<Scheduler> {
-    Box::new(Scheduler::new(mlfq_strategy::MlfqStrategy::new(), ports))
+static SCHED_CTX: KernelCell<*mut ()> = KernelCell::new(core::ptr::null_mut());
+
+/// The scheduler cell behind one erased pointer, created on first use for
+/// the single `P` a kernel binary or the unit-test binary instantiates;
+/// callers name the same `P` they name for the kernel context.
+/// Rationale: docs/rationale/erased-kernel-context.md
+pub(crate) fn scheduler<P: Platform>() -> &'static KernelCell<ActiveScheduler<P>> {
+    if (*SCHED_CTX.borrow()).is_null() {
+        let cell: &'static KernelCell<ActiveScheduler<P>> = Box::leak(Box::new(KernelCell::new(
+            Scheduler::new(
+                P::Algorithm::default(),
+                crate::kernel_ports::ProductionWiring::new(),
+            ),
+        )));
+        *SCHED_CTX.borrow_mut() = cell as *const KernelCell<ActiveScheduler<P>> as *mut ();
+    }
+    unsafe { &*(*SCHED_CTX.borrow() as *const KernelCell<ActiveScheduler<P>>) }
 }
 
-pub fn fifo_scheduler(ports: SchedulerPorts) -> Box<Scheduler> {
-    Box::new(Scheduler::new(fifo_strategy::FifoStrategy::new(), ports))
-}
-
-impl Scheduler {
+impl<P: Platform> ActiveScheduler<P> {
     pub fn run() {
+        let cell = scheduler::<P>();
         loop {
-            services().scheduler.borrow_mut().step();
+            cell.borrow_mut().step();
         }
     }
 }
 
 #[cfg(test)]
-mod wire {
-    use crate::kernel_services::services;
-    use crate::ports::driven::{ForManagingTasks, ForSwitchingTaskContext, SwitchOutcome};
-    use crate::scheduler::fifo_scheduler;
-    use crate::scheduler::SchedulerPorts;
-    use crate::task::{TaskHandle, TaskState};
-
-    pub(crate) struct TestContextSwitcher;
-    impl ForSwitchingTaskContext for TestContextSwitcher {
-        fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome { SwitchOutcome::Unchanged(handle) }
-    }
-    pub(crate) static TEST_CTX: TestContextSwitcher = TestContextSwitcher;
-
-    pub(crate) struct LiveTasks;
-    impl ForManagingTasks for LiveTasks {
-        fn get_state(&self, handle: TaskHandle) -> TaskState {
-            services().task_manager.borrow().get_state(handle)
-        }
-        fn set_state(&self, handle: TaskHandle, state: TaskState) {
-            services().task_manager.borrow_mut().set_state(handle, state)
-        }
-        fn remove_task(&self, handle: TaskHandle) {
-            services().task_manager.borrow_mut().remove_task(handle)
-        }
-    }
-    pub(crate) static LIVE_TASKS: LiveTasks = LiveTasks;
-
-    pub(crate) fn wire() {
-        services().scheduler.replace(*fifo_scheduler(SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS)));
-    }
+pub(crate) fn wire_scheduler_for_tests() {
+    scheduler::<crate::kernel::tests::TestPlatform>().replace(Scheduler::new(
+        mlfq_strategy::MlfqStrategy::new(),
+        crate::kernel_ports::ProductionWiring::new(),
+    ));
 }
-
-#[cfg(test)]
-pub(crate) use wire::wire as wire_scheduler_for_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::wire::{LIVE_TASKS, TEST_CTX};
-    use super::{fifo_scheduler, mfq_scheduler, SchedulerPorts};
+    use super::{Scheduler, SchedulerWiring, SchedulingAlgorithm};
     use crate::handle::FutureHandle;
     use crate::kernel_services::{init, services};
+    use crate::kernel_ports::ProductionWiring;
     use crate::ports::driven::{ForCompletingExpiredTimers, ForExpiringTimers, ForManagingTasks, ForReadingSystemTime, ForSwitchingTaskContext, SwitchOutcome};
     use crate::task::{Task, TaskHandle, TaskState};
     use std::sync::{Mutex, Once};
@@ -82,11 +68,9 @@ mod tests {
         INIT.call_once(|| init());
     }
 
-    #[test]
-    fn fifo_scheduler_factory_produces_functional_scheduler() {
-        setup();
-        let mut scheduler = *fifo_scheduler(SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS));
-
+    fn wake_a_blocked_task<A: SchedulingAlgorithm>(
+        mut scheduler: Scheduler<A, ProductionWiring<crate::kernel::tests::TestPlatform>>,
+    ) {
         let task = Task::new("T", 0x1000, 0);
         let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
         services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
@@ -96,23 +80,15 @@ mod tests {
     }
 
     #[test]
-    fn mfq_scheduler_factory_produces_functional_scheduler() {
+    fn a_fifo_scheduler_over_the_production_wiring_wakes_blocked_tasks() {
         setup();
-        let mut scheduler = *mfq_scheduler(SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS));
-
-        let task = Task::new("T", 0x1000, 0);
-        let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
-        services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
-
-        scheduler.wake_tasks(alloc::vec![handle]);
-        assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);
+        wake_a_blocked_task(Scheduler::new(super::fifo_strategy::FifoStrategy::new(), ProductionWiring::new()));
     }
 
     #[test]
-    fn services_expose_timer_handler() {
+    fn an_mlfq_scheduler_over_the_production_wiring_wakes_blocked_tasks() {
         setup();
-        let handler = services().timer_handler;
-        let _ = &*handler;
+        wake_a_blocked_task(Scheduler::new(super::mlfq_strategy::MlfqStrategy::new(), ProductionWiring::new()));
     }
 
     struct RecordingContextSwitcher {
@@ -178,8 +154,30 @@ mod tests {
         }
     }
 
+    struct GivenWiring {
+        ctx: &'static RecordingContextSwitcher,
+        timer: &'static RecordingTimerHandler,
+        time: &'static RecordingTimeSource,
+        expiry: &'static RecordingExpiry,
+        tasks: &'static RecordingTasks,
+    }
+
+    impl SchedulerWiring for GivenWiring {
+        type ContextSwitcher = RecordingContextSwitcher;
+        type TimerHandler = RecordingTimerHandler;
+        type TimeSource = RecordingTimeSource;
+        type TimerExpiry = RecordingExpiry;
+        type Tasks = RecordingTasks;
+
+        fn context_switcher(&self) -> &Self::ContextSwitcher { self.ctx }
+        fn timer_handler(&self) -> &Self::TimerHandler { self.timer }
+        fn time_source(&self) -> &Self::TimeSource { self.time }
+        fn timer_expiry(&self) -> &Self::TimerExpiry { self.expiry }
+        fn tasks(&self) -> &Self::Tasks { self.tasks }
+    }
+
     #[test]
-    fn the_factory_runs_the_scheduler_against_exactly_the_ports_it_receives() {
+    fn the_scheduler_runs_against_exactly_the_wiring_it_receives() {
         setup();
         let idle = TaskHandle::new(9, 0);
         let ctx = Box::leak(Box::new(RecordingContextSwitcher { calls: Mutex::new(Vec::new()) }));
@@ -189,7 +187,10 @@ mod tests {
         let tasks = Box::leak(Box::new(RecordingTasks { calls: Mutex::new(Vec::new()), states: Mutex::new(std::collections::BTreeMap::new()) }));
         tasks.seed(idle, TaskState::Running);
 
-        let mut scheduler = *mfq_scheduler(SchedulerPorts::new(ctx, timer, time, expiry, tasks));
+        let mut scheduler = Scheduler::new(
+            super::mlfq_strategy::MlfqStrategy::new(),
+            GivenWiring { ctx, timer, time, expiry, tasks },
+        );
         scheduler.set_idle_task(idle).unwrap();
         scheduler.step();
 

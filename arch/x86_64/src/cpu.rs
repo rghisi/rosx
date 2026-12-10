@@ -7,6 +7,7 @@ use x86_64::registers::model_specific::{Efer, EferFlags, LStar, SFMask, Star};
 use x86_64::structures::gdt::SegmentSelector;
 use x86_64::VirtAddr;
 
+#[derive(Default)]
 pub struct X86_64 {}
 
 impl X86_64 {
@@ -150,7 +151,7 @@ unsafe extern "C" {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
-    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3);
-    kernel().maybe_resched();
+    let result = kernel::syscall::handle_syscall::<crate::X8664Platform>(num, arg1, arg2, arg3);
+    kernel::<crate::X8664Platform>().maybe_resched();
     result
 }

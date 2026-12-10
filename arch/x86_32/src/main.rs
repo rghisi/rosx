@@ -8,22 +8,22 @@ mod cpu;
 mod elf_arch;
 mod interrupts;
 
-pub static CPU: cpu::X86_32 = cpu::X86_32::new();
-pub static ELF_ARCH: elf_arch::X86_32ElfArch = elf_arch::X86_32ElfArch;
-pub static PORT_IO: x86_generic::port::X86PortIo = x86_generic::port::X86PortIo;
-
-static KCONFIG: kernel::kconfig::KConfig = kernel::kconfig::KConfig {
-    cpu: &CPU,
-    elf_arch: &ELF_ARCH,
-    port_io: &PORT_IO,
-    port_pool: x86_generic::port::X86_PORT_POOL,
-    scheduler_factory: kernel::scheduler::mfq_scheduler,
-};
-
 use core::panic::PanicInfo;
 use kernel::platform::output::MultiplexOutput;
+use kernel::platform::platform::Platform;
 use kernel::memory::{MemoryBlock, MemoryBlocks};
 use kernel::panic::handle_panic;
+
+pub struct X8632Platform;
+
+impl Platform for X8632Platform {
+    type Cpu = cpu::X86_32;
+    type ElfArch = elf_arch::X86_32ElfArch;
+    type PortIo = x86_generic::port::X86PortIo;
+    type Algorithm = kernel::scheduler::mlfq_strategy::MlfqStrategy;
+
+    const PORT_POOL: &'static [kernel::platform::portio::PortRange] = x86_generic::port::X86_PORT_POOL;
+}
 
 core::arch::global_asm!(include_str!("boot.S"));
 
@@ -49,7 +49,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kernel::kprintln!("[KERNEL] Initializing");
 
-    let mut kernel = kernel::kernel::Kernel::new(&KCONFIG);
+    let mut kernel = kernel::kernel::Kernel::<X8632Platform>::new();
     kernel.setup();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)
@@ -61,7 +61,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
         files
     );
     kernel::rom::init(initrd);
-    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, kernel::future::FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main::<X8632Platform>, kernel::future::FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     let boot_plan = system::boot_plan::BootPlan::new()
         .service("rom:atad", ata_protocol::wire::SERVICE_NAME)
