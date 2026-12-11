@@ -174,7 +174,27 @@ Evidence (all x86_64, TCG + `-icount shift=0,sleep=off`, kernel `target/rosx/rel
 
 Records: the six icount records (two direct-experiment, four judge-proof) moved to `target/m4-icount/`; the two-run table lives in the decision record, the rest here.
 
-Commit: `0fb41e8` — "Make icount the determinism authority beside the real-timing floor", pushed to `claude/optimistic-davinci-c31pdi`.
+Commit: `0fb41e8` — "Make icount the determinism authority beside the real-timing floor", pushed to `claude/optimistic-davinci-c31pdi` (SHA also recorded in `5554c5f`).
+
+### M5 — x86_32 under KVM
+
+Edits: none in code — the milestone is an experiment plus its record.
+
+- `docs/todo/x86-32-kvm-bench-clock-nonuniform.md`: the failure record with the symptom, the suspected cause and the proven workaround.
+- Records in `target/m5-32/`: two KVM A/A boots (`run-1.txt`, `run-2.txt`) and one TCG sanity boot (`tcg-sanity.txt`). Note their filenames carry the `bench-x86_64-` prefix (`RECORD_PREFIX` is hard-coded in `bench_history.rs` and the record header carries no arch field; the arch is visible only through `qemu_cmdline`) — they live in `target/`, never in `benchmarks/`, so no x86_64 baseline can pick them up.
+
+Result: **x86_32 boots and benches under KVM, but the measurement is unusable; x86_32 benchmarking uses TCG (optionally with M4's icount).**
+
+Evidence (x86_32, 486-floor kernel `target/rosx-i486/release/rosx-x86_32`, `cargo xtask build x86_32` first):
+
+- Two KVM boots (`ROSX_QEMU_ACCEL=kvm`, `qemu-system-i386 -cpu 486 -accel kvm`): exit 0 each (2 min 54 s, 2 min 56 s); KVM accepts the 32-bit guest; 46 rows recorded per boot.
+- The A/A comparison is the failure: 33 of 46 rows differ by more than 3 % between the two boots, the worst by 11900 % (`alloc size=2048`: 7 680 000 vs 64 000 ops/s); the pure-user controls drift up to 650 % (`alloc_cached size=2048`: 16 384 000 vs 122 880 000) — the judge's control check would declare both windows invalid.
+- The mechanism is the guest clock, not the host: `Syscall::now()` jumps by hundreds of milliseconds between adjacent reads. Run 2's calibration returned 64 iterations for `alloc size=24` (first window ≥ 800 ms) while the identical batch measured 0 ms in all three measurement reps; run 1's 7680-iteration batches measured 0/10/420/430/440 ms across reps. Suspected cause: non-uniform tick delivery on the x86_32 non-APIC PIT path (`docs/rationale/pit-lapic-calibration.md`); unverified, and the fix is out of this plan's scope — hence the todo.
+- TCG sanity boot (`ROSX_QEMU_ACCEL=tcg`): exit 0 in 4 min 4 s; no `elapsed_ms=0` row, windows ~1000 ms, plausible rates (120 K–124 K ops/s on the alloc rows), header `accel=tcg`. The workaround the plan names ("use TCG or icount for x86_32 in later plans") is proven, not assumed.
+- `cargo xtask check` → PASS (re-run after the todo and doc edits; the pre-commit hook runs it again).
+- No new `unsafe` tokens; one new file (`docs/todo/x86-32-kvm-bench-clock-nonuniform.md`); no baseline change.
+
+Decision recorded for later plans: `cargo xtask bench-ab` stays x86_64-only; an x86_32 A/B judge, if ever built, runs `ROSX_QEMU_ACCEL=tcg` and must not trust KVM timings on the 32-bit port until the todo is closed.
 
 ## V — merge evidence
 
