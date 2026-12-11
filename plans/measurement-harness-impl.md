@@ -8,6 +8,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 - M0: the characterization tests live in the existing `#[cfg(test)]` module of `tests-integration/src/bench_history.rs` (test scaffolding stays with the unit under test, per `AGENTS.md`). No production code changed.
 - M0: `cargo xtask check` runs `cargo test --workspace --exclude tests-integration` (`xtask/src/main.rs` `check_command`), so the new tests are proven by a separate `cargo test -p tests-integration --lib` run in addition to the gate.
+- M1: the knob lives in `tests-integration` (`spawn_capturing` is the one choke point); `arch/x86-runner` and `cargo xtask run` stay untouched.
+- M2: the protocol change is `MAX_ITERATIONS` 4M → 32M and nothing else; `MIN_WINDOW_MS=200`, `TARGET_WINDOW_MS=500` and best-of-3 stay (the plan allows a change only for a named source, and the iteration cap is the only named source that a protocol change removes).
+- M2: the M2 measurement records stay out of `benchmarks/` (they move to `target/m2-aa/`): they are A/A noise samples, not curated history, and `latest_record` would otherwise pose one as the baseline. `benchmarks/` keeps the three committed v3 records until a later milestone records a fresh baseline on this host.
+- M2: lengthening `TARGET_WINDOW_MS` (a shorter quantization floor at run-time cost) is deferred to M3: the judge's ≥3 alternating rounds and median absorb the residual 2–6% floor, and the plan's verdict vocabulary already names `inconclusive` for effects below the floor. If M3 shows the controls cannot hold, the window length is the next lever.
 
 ## Milestones
 
@@ -69,6 +73,37 @@ Gate:
 - No new `unsafe` tokens; the new file `tests-integration/src/accel.rs` was `git add`ed before the gate so `check-style` surveyed it; no baseline change.
 
 Commit: `ab560f5` — "Add the ROSX_QEMU_ACCEL knob and state the accelerator in every record", pushed to `claude/optimistic-davinci-c31pdi`.
+
+### M2 — find the noise floor and its source
+
+A/A runs on the unchanged `main` kernel (the branch carries no committed change to `kernel/`, `system/`, `protocol/`, `arch/`, `usrlib/`, `apps/`; the A/A protocol was the original one): 5 boots under KVM and 5 under TCG, x86_64, each recording a v4 record. Per-row spread = (max−min)/min over the five values. Plus one raw capture per accelerator (`BENCH_RAW=1`, `--nocapture`) for the `iterations=`/`elapsed_ms=` detail the records do not keep.
+
+A/A result (46 rows): **KVM 40/46 rows above 3 %** (worst 16.7 %: `alloc_cached size=4097` and `size=262144`); **TCG 13/46 above 3 %** (worst 5.1 %).
+
+Named sources, from measurements:
+
+1. **Iteration cap (KVM only) — the plan's example source, confirmed.** The raw KVM capture shows 12 rows (`alloc_cached` size ≤ 4096 and `alloc_churn`) calibrating to exactly `iterations=4000000` at `elapsed_ms=80`: the cap binds before the window reaches 200 ms, so these pure-user rows (~50 M ops/s) run on an 80 ms window where the clock grid is 12.5 % per step. Within-boot reps prove the grid (`[80, 90, 80]`), and best-of-3 picking 80 or 90 ms is exactly the 50 000 000 ↔ 44 444 444 jump in the records — PR #216's ±12 % floor, reproduced. The plan's suspicion was right that a 1 ms quantization claim does not fit: see source 2 for the real grid.
+2. **Millisecond quantization — the clock is a 10 ms tick, not 1 ms.** `Syscall::now()` returns `SYSTEM_TIME_MS` (`kernel/src/syscall/hosts.rs` → `cpu.rs`), updated by the timer at `TICK_RATE_HZ = 100` (`arch/x86_64/src/interrupts.rs`, `arch/x86_32/src/interrupts.rs`). Empirically every one of the 92 captured windows is a multiple of 10 ms. The per-window floor is 10/window_ms: 12.5 % at the capped 80 ms, 4.5 % at a 220 ms window, ≤2 % at ≥500 ms. Boot-to-boot spread on uncapped rows is the grid landing of each boot's best-of-3 (one to two steps), which explains every uncapped row at ≤10 %.
+3. **Boot-to-boot host execution variance (KVM, large `alloc_cached`).** Six rows (`alloc_cached` 8192…4194304) showed 12.2–16.7 % in the A/A — more than any grid-step account allows on ≥200 ms windows; the guest simply ran those rows slower on one boot. Not separable from host frequency scaling on this host (no cpufreq sysfs; `/proc/cpuinfo` constant at 3.0 GHz), so it is named at the plan's "boot-to-boot placement" level and no further. It did not recur in the three verification boots (all six rows ≤3.7 % there).
+
+Protocol change, only for source 1: `MAX_ITERATIONS` 4 000 000 → 32 000 000 in `apps/bench/src/windows.rs`. At the fastest observed rate (~50 M ops/s) the calibration now reaches a 270–450 ms window instead of stopping capped at 80 ms; TCG rows (≤5.9 M ops/s) never approach the cap, so the TCG protocol is unchanged in effect. Also added: `BENCH_RAW=1` prints the captured bench output in `bench_baseline.rs` (test file only) — the records keep `ops_per_sec` alone, and naming a source needs `iterations=`/`elapsed_ms=`.
+
+Verification under the chosen settings (MIN 200 / TARGET 500 / cap 32M / best-of-3):
+
+- TCG: new baseline recorded (`m2-new-tcg-baseline` PASS, 100 s), then the gate run compared against it (`m2-new-tcg-gate` **PASS**, 99 s) — the gate item "the bench suite still passes under TCG".
+- KVM: three boots recorded and captured raw. The twelve formerly-capped rows now run 13.1–21.0 M iterations at 270–450 ms; the 12.5 % cap step is gone. Spread over the three boots: control rows (`alloc_cached` ≤ 2048, the M3 window controls) 2.3–4.7 %; worst row 6.4 % (`alloc_cached size=4097`, a calibration-landing difference: 819 200 iter @ 230 ms vs 1 572 864 @ 460–470 ms on the same ~3.4 M ops/s rate). Run walls 171–180 s against ~155 s before (the longer windows cost ~15 %).
+- Measured floor of the chosen settings: **KVM worst row 6.4 %, controls ≤ 4.7 %; TCG worst row 5.1 %** (TCG path unchanged, from the five-boot A/A). M3 takes its floor from its own A/A runs of this protocol.
+
+Chosen settings: `MIN_WINDOW_MS=200`, `TARGET_WINDOW_MS=500`, `MAX_ITERATIONS=32_000_000`, `MEASURE_REPS=3`, best-of-3, `Syscall::now()` (10 ms tick).
+
+Records: the fifteen M2 records moved from `benchmarks/` to `target/m2-aa/` (ten A/A, one raw-KVM proof, one new TCG baseline, three KVM verification); their numbers live here.
+
+Gate:
+
+- `cargo xtask apps x86_64` rebuilt the user ELFs; `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` → `PASS check exit=0 head=17803d0c2bd1 seconds=15`.
+- `m2-new-tcg-baseline` PASS (100 s) and `m2-new-tcg-gate` PASS (99 s) from `target/suite-logs/`.
+- Three KVM verification boots rc=0 (171.7 s, 173.6 s, 179.7 s).
+- No new `unsafe` tokens; no new files; no baseline change.
 
 ## V — merge evidence
 

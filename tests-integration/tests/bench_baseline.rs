@@ -26,6 +26,12 @@ fn bench_history_gate() {
         content.chars().rev().take(2000).collect::<String>().chars().rev().collect::<String>()
     );
 
+    if raw_requested() {
+        println!("--- raw bench output (BENCH_RAW=1) ---");
+        print!("{content}");
+        println!("--- end raw bench output ---");
+    }
+
     if record_requested() {
         let context = Context {
             qemu_cmdline: session.qemu_cmdline().to_string(),
@@ -78,6 +84,10 @@ fn bench_history_gate() {
 
 fn record_requested() -> bool {
     matches!(std::env::var("BENCH_RECORD").as_deref(), Ok("1") | Ok("true"))
+}
+
+fn raw_requested() -> bool {
+    matches!(std::env::var("BENCH_RAW").as_deref(), Ok("1") | Ok("true"))
 }
 
 fn pull_request_tag() -> Option<String> {
