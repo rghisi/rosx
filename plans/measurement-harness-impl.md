@@ -264,11 +264,14 @@ PASS verify exit=0 head=fc3d2ebd2a6e seconds=336
 - Re-verified after the review fixes (review round 3, required finding): `cargo xtask verify` on the clean tree at `33acd35` (the todo-newline commit; `ea1a2c2`, `bef8337` and `e3d7b32` all sit under it), no STALE-HEAD and no DIRTY-TREE; the log again confirms gate, build, integration on every arch (stage2-64 and stage2-32 chains) and `boot-test: 26 checkpoints, 0 failures, 0 skipped`:
 
 PASS verify exit=0 head=33acd35c37ab seconds=337
+- Round 4 moved real code again (`08fa231`, `a37db80`), so the verdict was re-run a third time on the clean tree at `a37db80` (the final code head), no STALE-HEAD and no DIRTY-TREE, log again confirming gate + build + both arches + boot-test 26/26:
+
+PASS verify exit=0 head=a37db80a03b6 seconds=337
 - This is the merge evidence for the whole plan: the commit that records this verdict touches only this file, so no code commit moves HEAD after it.
 
 Commit: `5ea90fc` — "Write the merge-evidence verdict into the impl log", pushed to `claude/optimistic-davinci-c31pdi`.
 
-## Review responses — rounds 1 to 3
+## Review responses — rounds 1 to 4
 
 All review-round runs executed on head `bef8337` (clean tree for `kernel/`; the docs edits above were in the tree but touch nothing the benches load). QEMU was the only workload on the host during every run.
 
@@ -299,6 +302,15 @@ All review-round runs executed on head `bef8337` (clean tree for `kernel/`; the 
 1. **Stale merge evidence (required)** — fixed: `cargo xtask verify` re-run on the clean tree at `33acd35` (after the review-fix commits), `PASS verify exit=0 head=33acd35c37ab seconds=337`, log confirms gate + build + both arches + boot-test 26/26; the V section above records it and states plainly that the `fc3d2eb` verdict is superseded. The commit writing this verdict touches only this file.
 2. **The body's "addressed in full" claim** — corrected in the PR body: the review-rounds section now states which head the evidence ran on and that the round-3 finding (fresh verify) is addressed by the re-run, not asserted.
 3. **Todo file newline** — fixed in `33acd35`.
+
+### Round 4
+
+The two first-review findings, carried in the inline comments on `xtask/src/bench_ab.rs` and restated by rounds 3 and 4 because earlier rounds were answered from the summary only (friction log). Both are now fixed in code:
+
+1. **`bench-ab` left its records in `benchmarks/`** (inline comment at `bench_ab.rs:422`, open since the first review): `run_bench_round` ran `bench_baseline` with `BENCH_RECORD=1`, which wrote every record into `benchmarks/`, and `latest_record` picks the baseline by file name only — after a judge run, a slowed kernel's records became the newest baseline of the gate. The M2–M5 logs show the records were moved out by hand every time; the tool now does it itself. Fix (`08fa231`): `BENCH_RECORD_DIR` redirects the record write (`bench_history::record_directory`, default unchanged), and `bench-ab` points it at `target/bench-ab-records/`; the harness doc line is updated in the same commit, as asked. **End-to-end proof:** a `bench-ab --rounds 2` A/A run (head `9ee18e8` + this change in the tree, 17:36–17:58 UTC) left `benchmarks/` byte-identical (the three v3 records — `diff` of the before/after listings empty) and wrote its four records under `target/bench-ab-records/`, verdicts unchanged: 46/46 `within floor`, controls drift 0.8 %. New unit test pins the fallback (`the_record_directory_follows_bench_record_dir_and_falls_back_to_benchmarks`).
+2. **A row without a valid window got the smallest floor** (inline comments at `bench_ab.rs:34` and `:244`, open since the first review, `bef8337` partial): a missing raw row became `elapsed_ms = 0`, `quantization_pct(0)` returned `0.0`, and `grid_step_pct` ignored zero samples — so an all-zero/missing side got a grid term of `0.0` and the floor of the least reliable row was the spread alone. M5 shows `elapsed_ms = 0` happens; an identity mismatch removes the raw row. Fix (`a37db80`), taking the review's infinite-floor option: `quantization_pct(0)` is `inf` (`1000/0`), and a side with no positive window contributes an infinite grid term — such a row can never print `above floor`, and under `--expect` reads `inconclusive` because the infinite floor exceeds any asked effect. The three tests pin the new results; a side with at least one positive window keeps its finite floor (the mixed case still gives 2.0). The alternative (invalid window, exit 1) was not taken: a 20–35-minute multi-boot run should not die at the end over one suspect row, and the infinite floor keeps the accusation direction safe while the table shows `inf` in the floor column.
+
+Merge evidence after these fixes: `cargo xtask verify` on the clean tree at `a37db80` (the final code head), `PASS verify exit=0 head=a37db80a03b6 seconds=337`, log confirms gate + build + both arches + boot-test 26/26. The commit recording this section touches only this file.
 
 ## Reproducibility — the throwaway spin kernels
 
@@ -368,3 +380,4 @@ M3 | the first judge design (floor = max within-kernel spread) failed its own A/
 M4 | the icount A/A judge run was not bit-identical (12 of 46 rows off by 0.1-0.5%: the tick-grid phase against host input timing) while the direct two-boot experiment was exact, so the decision record needed the residual bounded across six boots instead of one perfect experiment | TASK | medium
 M5 | the failure todo first used priority medium, which the records validator rejects (PRIORITIES is high/normal/low); one gate cycle lost to a vocabulary guess | ENV-TRAP | low
 review-r2 | run F2 launched with the clean kernel never rebuilt after the rt15 build, so side A was the spin kernel too and the 20-minute run was an accidental spin-vs-spin A/A; the per-record bit-stability exposed it, and its absolute values still calibrated rt15 (~5-6% vs clean) because the host is provably stable across the day | TASK | medium
+review-r4 | the two first-review inline findings (bench-ab records left in benchmarks/, and the floor of a row without a valid window) stayed open through three rounds because each round was answered from the review summary without reading the inline comments on the code; the fourth review had to restate them | TASK | high
