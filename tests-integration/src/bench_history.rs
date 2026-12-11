@@ -24,6 +24,7 @@ pub type Measurements = BTreeMap<String, u64>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Context {
     pub recorded_at_utc: String,
+    pub arch: String,
     pub host: String,
     pub host_cpus: usize,
     pub cpu_model: String,
@@ -46,6 +47,7 @@ impl Context {
             .unwrap_or(0);
         Context {
             recorded_at_utc: format_utc(seconds),
+            arch: crate::arch::Arch::current().name().to_string(),
             host: detect_host(),
             host_cpus: detect_host_cpus(),
             cpu_model: detect_cpu_model(),
@@ -63,8 +65,9 @@ impl Context {
 
     pub fn header(&self) -> String {
         format!(
-            "# rosx-bench-record v5\n\
+            "# rosx-bench-record v6\n\
              # recorded_at_utc={}\n\
+             # arch={}\n\
              # host={}\n\
              # host_cpus={}\n\
              # cpu_model={}\n\
@@ -78,6 +81,7 @@ impl Context {
              # qemu={}\n\
              # git_commit={}\n",
             self.recorded_at_utc,
+            self.arch,
             self.host,
             self.host_cpus,
             self.cpu_model,
@@ -95,6 +99,7 @@ impl Context {
 
     fn comparable(&self) -> Vec<(&'static str, String)> {
         vec![
+            ("arch", self.arch.clone()),
             ("host", self.host.clone()),
             ("host_cpus", self.host_cpus.to_string()),
             ("cpu_model", self.cpu_model.clone()),
@@ -468,6 +473,7 @@ mod tests {
     fn sample_context() -> Context {
         Context {
             recorded_at_utc: "2026-11-01T12:00:00Z".to_string(),
+            arch: "x86_64".to_string(),
             host: "testhost".to_string(),
             host_cpus: 8,
             cpu_model: "Test CPU @ 3.00GHz".to_string(),
@@ -614,6 +620,7 @@ mod tests {
         };
         let mut header = BTreeMap::new();
         header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
         header.insert("host_cpus".to_string(), "8".to_string());
         header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
         header.insert("mem_total_kb".to_string(), "33554432".to_string());
@@ -636,6 +643,7 @@ mod tests {
         };
         let mut header = BTreeMap::new();
         header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
         header.insert("host_cpus".to_string(), "8".to_string());
         header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
         header.insert("mem_total_kb".to_string(), "33554432".to_string());
@@ -658,6 +666,7 @@ mod tests {
         };
         let mut header = BTreeMap::new();
         header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
         header.insert("host_cpus".to_string(), "8".to_string());
         header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
         header.insert("mem_total_kb".to_string(), "33554432".to_string());
@@ -680,8 +689,31 @@ mod tests {
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
-        assert_eq!(mismatches.len(), 7);
+        assert_eq!(mismatches.len(), 8);
         assert!(mismatches.iter().all(|problem| problem.contains("differs")));
+    }
+
+    #[test]
+    fn records_of_a_different_arch_are_refused_as_mismatches() {
+        let context = Context {
+            arch: "x86_32".to_string(),
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        let mismatches = context_mismatches(&context, &header);
+        assert_eq!(mismatches.len(), 1);
+        assert!(mismatches[0].contains("arch differs"));
     }
 
     #[test]
@@ -720,6 +752,7 @@ mod tests {
         header.insert("recorded_at_utc".to_string(), "2026-11-01T12:00:00Z".to_string());
         header.insert("git_commit".to_string(), "abc1234".to_string());
         header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
         header.insert("host_cpus".to_string(), "8".to_string());
         header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
         header.insert("mem_total_kb".to_string(), "33554432".to_string());
