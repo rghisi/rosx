@@ -8,12 +8,12 @@ disable-model-invocation: true
 
 Input: a PR number. Optional: the plan and impl paths, and `dry-run`. Say what you understood as your input, in one line, before you start.
 
-The user starts this skill by name. That authorizes one posted review on the PR it names. It authorizes nothing else. The review event is always `COMMENT`. Never approve, request changes, resolve a thread or merge. Work inline. Do not start subagents.
+The user starts this skill by name. That authorizes posted reviews on the PR it names, including a further round on a head that already has one. It authorizes nothing else. The review event is always `COMMENT`. Never approve, request changes, resolve a thread or merge. Work inline. Do not start subagents.
 
 ## 1. Collect the context
 
 1. Run `bash .claude/skills/pr-review/scripts/pr-context.sh <PR> target/pr-review/<PR>`. It prints the PR, its commits, its files, the plan and impl files, the PR body against the template, the CI runs and any earlier review. It writes the head SHA to the review directory. If the directory holds files for another head, the script moves it aside, so old findings never reach a new review.
-2. If it prints `already reviewed`, stop and tell the user.
+2. If it prints `already reviewed`, read the earlier review and post only what it lacks.
 3. Read the code at the head without a checkout: `git fetch origin <head ref>`, then `git show <sha>:<path>` and `git diff <merge-base>..<sha>`. For a fork PR, read the diff through the API.
 4. Read the plan and the impl log in full. Read `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem the diff touches.
 
@@ -44,6 +44,6 @@ Record each check as passed, failed or not checked. Raise a finding only for a f
 
 1. Run `bash .claude/skills/pr-review/scripts/post-review.sh <PR> target/pr-review/<PR> --footer-file .claude/skills/pr-review/references/footer-claude-code.md`. In another harness, give that harness's footer file, or no footer. Add `--dry-run` when the user asks for it.
 2. The script lints every comment against STE. On exit 1, rewrite the comments the script names and run it again.
-3. Exit 3 means the PR head moved. Start again from step 1. Exit 4 means this head already has a review. Do not post a second one.
+3. Exit 3 means the PR head moved. Start again from step 1.
 4. A comment on a line outside the diff moves into the summary. The script does this itself.
 5. Report to the user: the PR URL, the number of findings by label, the checks that passed and the checks you did not run.
