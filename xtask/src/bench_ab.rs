@@ -32,9 +32,6 @@ pub struct Sample {
 }
 
 pub fn quantization_pct(elapsed_ms: u64) -> f64 {
-    if elapsed_ms == 0 {
-        return 0.0;
-    }
     1000.0 / elapsed_ms as f64
 }
 
@@ -66,7 +63,7 @@ fn grid_step_pct(samples: &[Sample]) -> f64 {
         .map(|sample| sample.elapsed_ms)
         .min()
         .map(quantization_pct)
-        .unwrap_or(0.0)
+        .unwrap_or(f64::INFINITY)
 }
 
 pub fn parse_raw_best_row(line: &str) -> Option<(String, u64, u64)> {
@@ -512,7 +509,7 @@ mod tests {
     fn quantization_is_one_tick_step_of_the_window() {
         assert_eq!(quantization_pct(1000), 1.0);
         assert_eq!(quantization_pct(500), 2.0);
-        assert_eq!(quantization_pct(0), 0.0);
+        assert!(quantization_pct(0).is_infinite());
     }
 
     #[test]
@@ -521,7 +518,7 @@ mod tests {
         let a = vec![sample(100, 500), sample(102, 500)];
         let b = vec![sample(100, 500), sample(110, 500)];
         assert_eq!(floor_pct(&a, &b), 14.0);
-        assert_eq!(floor_pct(&[], &[]), 0.0);
+        assert!(floor_pct(&[], &[]).is_infinite());
         let tight = vec![sample(100, 1000)];
         assert_eq!(floor_pct(&tight, &tight), 2.0);
     }
@@ -586,15 +583,17 @@ mod tests {
     }
 
     #[test]
-    fn zero_elapsed_samples_do_not_shrink_the_floor() {
+    fn a_side_without_a_positive_window_gets_an_infinite_floor() {
         let sample = |ops: u64, elapsed_ms: u64| Sample { ops, elapsed_ms };
         let a = vec![sample(100, 0), sample(100, 1000)];
         let b = vec![sample(100, 1000), sample(100, 1000)];
         assert_eq!(floor_pct(&a, &b), 2.0);
         let zeros = vec![sample(100, 0)];
-        assert_eq!(floor_pct(&zeros, &zeros), 0.0);
+        assert!(floor_pct(&zeros, &zeros).is_infinite());
         let zero_spread = vec![sample(100, 0), sample(110, 0)];
-        assert_eq!(floor_pct(&zero_spread, &zero_spread), 10.0);
+        assert!(floor_pct(&zero_spread, &zero_spread).is_infinite());
+        assert_eq!(verdict(20.0, f64::INFINITY, None), "within floor");
+        assert_eq!(verdict(20.0, f64::INFINITY, Some(5.0)), "inconclusive");
     }
 
     #[test]
