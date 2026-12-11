@@ -65,11 +65,6 @@ if [ "${reviewed_head}" != "${current_head}" ]; then
 fi
 
 marker="<!-- pr-review:${current_head} -->"
-if gh api --paginate "repos/${repo}/pulls/${pr}/reviews?per_page=100" --jq '.[].body' | grep -qF "${marker}"; then
-  echo "post-review: this head already has a review with the marker. Nothing was posted." >&2
-  exit 4
-fi
-
 gh api --paginate "repos/${repo}/pulls/${pr}/files?per_page=100" \
   --jq '.[] | select(.patch != null) | "FILE\t\(.filename)", .patch' \
   | awk '

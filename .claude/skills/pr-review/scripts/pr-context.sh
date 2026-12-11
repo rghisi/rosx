@@ -76,7 +76,7 @@ echo
 echo "## earlier reviews of this head"
 marker="<!-- pr-review:${head_sha} -->"
 if gh api --paginate "repos/${repo}/pulls/${pr}/reviews?per_page=100" --jq '.[].body' | grep -qF "${marker}"; then
-  echo "already reviewed: a review with the marker for this head exists; stop unless the user asks again"
+  echo "already reviewed: a review with the marker for this head exists; read it and post only what it lacks"
 else
   echo "none for this head"
 fi
