@@ -174,6 +174,8 @@ Evidence (all x86_64, TCG + `-icount shift=0,sleep=off`, kernel `target/rosx/rel
 
 Records: the six icount records (two direct-experiment, four judge-proof) moved to `target/m4-icount/`; the two-run table lives in the decision record, the rest here.
 
+Commit: `0fb41e8` — "Make icount the determinism authority beside the real-timing floor", pushed to `claude/optimistic-davinci-c31pdi`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -185,3 +187,4 @@ M0 | M0 gate names cargo xtask check, but check excludes tests-integration, so p
 M1 | the hidden-/dev/kvm abort proof needs root on this host (sudo wants a password, unprivileged user namespaces are blocked); proved it with an LD_PRELOAD shim that fails open/open64/openat/openat64 on /dev/kvm | ENV-TRAP | medium
 M2 | cargo test captures the test's stdout unless --nocapture, so the BENCH_RAW rows and the record path never reached the suite logs; the raw captures needed a --nocapture rerun (and BENCH_RECORD=1, because the fresh accel refusal blocks the compare stage) | ENV-TRAP | medium
 M3 | the first judge design (floor = max within-kernel spread) failed its own A/A gate after a full 6-boot run: medians sat two tick-grid steps apart with tight spreads, so the floor needed the grid term and the windows needed lengthening before the tool could pass | TASK | medium
+M4 | the icount A/A judge run was not bit-identical (12 of 46 rows off by 0.1-0.5%: the tick-grid phase against host input timing) while the direct two-boot experiment was exact, so the decision record needed the residual bounded across six boots instead of one perfect experiment | TASK | medium
