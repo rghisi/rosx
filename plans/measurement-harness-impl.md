@@ -141,6 +141,8 @@ Gate runs (all under KVM, x86_64):
 
 Records: the eighteen bench-ab gate-run records (six failed-first-run, six green main-main, six slowed-kernel) moved to `target/m3-ab/`; their numbers live here.
 
+Commit: `3c1ccc5` — "Add the bench-ab judge with a grid-aware noise floor", pushed to `claude/optimistic-davinci-c31pdi`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -151,3 +153,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | M0 gate names cargo xtask check, but check excludes tests-integration, so proving the new characterization tests needs the separate cargo test -p tests-integration --lib run | ENV-TRAP | low
 M1 | the hidden-/dev/kvm abort proof needs root on this host (sudo wants a password, unprivileged user namespaces are blocked); proved it with an LD_PRELOAD shim that fails open/open64/openat/openat64 on /dev/kvm | ENV-TRAP | medium
 M2 | cargo test captures the test's stdout unless --nocapture, so the BENCH_RAW rows and the record path never reached the suite logs; the raw captures needed a --nocapture rerun (and BENCH_RECORD=1, because the fresh accel refusal blocks the compare stage) | ENV-TRAP | medium
+M3 | the first judge design (floor = max within-kernel spread) failed its own A/A gate after a full 6-boot run: medians sat two tick-grid steps apart with tight spreads, so the floor needed the grid term and the windows needed lengthening before the tool could pass | TASK | medium
