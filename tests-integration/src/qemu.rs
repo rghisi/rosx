@@ -137,6 +137,16 @@ impl QemuSession {
         if let Some(value) = requested {
             command.arg("-accel").arg(value.as_str());
         }
+        if accel::icount_requested() {
+            if requested != Some(accel::Accel::Tcg) {
+                panic!(
+                    "{} is set but {} is not tcg; icount is a TCG execution mode and the run refuses to guess",
+                    accel::ICOUNT_ENV,
+                    accel::ACCEL_ENV
+                );
+            }
+            command.arg(accel::ICOUNT_ARGS[0]).arg(accel::ICOUNT_ARGS[1]);
+        }
         let monitor_socket = temp_dir.path().join("monitor.sock");
         let mut child = command
             .arg("-monitor")

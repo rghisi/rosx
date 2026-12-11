@@ -31,6 +31,7 @@ pub struct Context {
     pub virtualization: String,
     pub kvm_available: bool,
     pub accel: String,
+    pub icount: bool,
     pub qemu_cmdline: String,
     pub kernel_profile: String,
     pub qemu_version: String,
@@ -52,6 +53,7 @@ impl Context {
             virtualization: detect_virtualization(),
             kvm_available: detect_kvm_available(),
             accel: accel::effective(accel::requested()).as_str().to_string(),
+            icount: accel::icount_requested(),
             qemu_cmdline: String::new(),
             kernel_profile: detect_kernel_profile(),
             qemu_version: detect_qemu_version(),
@@ -61,7 +63,7 @@ impl Context {
 
     pub fn header(&self) -> String {
         format!(
-            "# rosx-bench-record v4\n\
+            "# rosx-bench-record v5\n\
              # recorded_at_utc={}\n\
              # host={}\n\
              # host_cpus={}\n\
@@ -70,6 +72,7 @@ impl Context {
              # virtualization={}\n\
              # kvm_available={}\n\
              # accel={}\n\
+             # icount={}\n\
              # qemu_cmdline={}\n\
              # kernel_profile={}\n\
              # qemu={}\n\
@@ -82,6 +85,7 @@ impl Context {
             self.virtualization,
             yes_no(self.kvm_available),
             self.accel,
+            yes_no(self.icount),
             self.qemu_cmdline,
             self.kernel_profile,
             self.qemu_version,
@@ -98,6 +102,7 @@ impl Context {
             ("virtualization", self.virtualization.clone()),
             ("kvm_available", yes_no(self.kvm_available).to_string()),
             ("accel", self.accel.clone()),
+            ("icount", yes_no(self.icount).to_string()),
             ("kernel_profile", self.kernel_profile.clone()),
             ("qemu", self.qemu_version.clone()),
         ]
@@ -470,6 +475,7 @@ mod tests {
             virtualization: "kvm".to_string(),
             kvm_available: false,
             accel: "tcg".to_string(),
+            icount: false,
             qemu_cmdline: "qemu-system-x86_64 -accel tcg".to_string(),
             kernel_profile: "dev".to_string(),
             qemu_version: "QEMU emulator version 9.2.0".to_string(),
@@ -614,6 +620,7 @@ mod tests {
         header.insert("virtualization".to_string(), "kvm".to_string());
         header.insert("kvm_available".to_string(), "no".to_string());
         header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
@@ -635,11 +642,34 @@ mod tests {
         header.insert("virtualization".to_string(), "kvm".to_string());
         header.insert("kvm_available".to_string(), "no".to_string());
         header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
         assert_eq!(mismatches.len(), 1);
         assert!(mismatches[0].contains("accel differs"));
+    }
+
+    #[test]
+    fn icount_and_non_icount_records_are_refused_as_mismatches() {
+        let context = Context {
+            icount: true,
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        let mismatches = context_mismatches(&context, &header);
+        assert_eq!(mismatches.len(), 1);
+        assert!(mismatches[0].contains("icount differs"));
     }
 
     #[test]
@@ -650,7 +680,7 @@ mod tests {
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
-        assert_eq!(mismatches.len(), 6);
+        assert_eq!(mismatches.len(), 7);
         assert!(mismatches.iter().all(|problem| problem.contains("differs")));
     }
 
@@ -696,6 +726,7 @@ mod tests {
         header.insert("virtualization".to_string(), "kvm".to_string());
         header.insert("kvm_available".to_string(), "no".to_string());
         header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         assert!(context_mismatches(&context, &header).is_empty());

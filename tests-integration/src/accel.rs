@@ -17,6 +17,25 @@ impl Accel {
 }
 
 pub const ACCEL_ENV: &str = "ROSX_QEMU_ACCEL";
+pub const ICOUNT_ENV: &str = "ROSX_QEMU_ICOUNT";
+pub const ICOUNT_ARGS: [&str; 2] = ["-icount", "shift=0,sleep=off"];
+
+pub fn icount_requested() -> bool {
+    match env::var(ICOUNT_ENV) {
+        Ok(value) => icount_from(&value),
+        Err(_) => false,
+    }
+}
+
+pub fn icount_from(value: &str) -> bool {
+    match value {
+        "" | "0" | "false" => false,
+        "1" | "true" => true,
+        other => panic!(
+            "{ICOUNT_ENV} must be 0, 1, false or true, got {other:?}; the run refuses to guess"
+        ),
+    }
+}
 
 pub fn requested() -> Option<Accel> {
     match env::var(ACCEL_ENV) {
@@ -62,6 +81,21 @@ pub fn effective(requested: Option<Accel>) -> Accel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icount_words_map_to_a_flag_and_garbage_is_refused() {
+        assert!(!icount_from(""));
+        assert!(!icount_from("0"));
+        assert!(!icount_from("false"));
+        assert!(icount_from("1"));
+        assert!(icount_from("true"));
+    }
+
+    #[test]
+    #[should_panic(expected = "refuses to guess")]
+    fn icount_refuses_any_other_word() {
+        icount_from("maybe");
+    }
 
     #[test]
     fn accel_names_map_to_the_qemu_accelerator_words() {

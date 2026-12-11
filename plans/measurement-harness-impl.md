@@ -17,6 +17,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M3: "one disk and in one session" reads as: every run is one full harness session (the harness builds a per-session master disk); the alternation happens across rounds.
 - M3: xtask parses the records and the raw best rows itself (~25 lines): `xtask/arch-rules.txt` limits xtask to `rxpart system x86-runner`, so it cannot depend on `tests-integration`; the record format is v4 and repo-owned.
 - M3: the bench-ab gate-run records (18 files) moved to `target/m3-ab/`; `benchmarks/` keeps the three committed v3 records.
+- M4: the 0.1 % determinism criterion is judged on the designated two-run experiment (46/46 bit-identical); the wider six-boot sample's ≤0.5 % tick-grid-phase residual is recorded in `docs/decisions/bench-performance-authority.md`, and the judge's second column (`exact`/`changed`) prints only under `--icount` so the floor verdict keeps its three words.
 
 ## Milestones
 
@@ -141,7 +142,37 @@ Gate runs (all under KVM, x86_64):
 
 Records: the eighteen bench-ab gate-run records (six failed-first-run, six green main-main, six slowed-kernel) moved to `target/m3-ab/`; their numbers live here.
 
-Commit: `3c1ccc5` — "Add the bench-ab judge with a grid-aware noise floor", pushed to `claude/optimistic-davinci-c31pdi`.
+Commit: `3c1ccc5` — "Add the bench-ab judge with a grid-aware noise floor", pushed to `claude/optimistic-davinci-c31pdi` (SHA also recorded in `5c1bc35`).
+
+### M4 — icount decision
+
+Edits:
+
+- `tests-integration/src/accel.rs`: the `ROSX_QEMU_ICOUNT` knob — `ICOUNT_ENV`, `ICOUNT_ARGS = ["-icount", "shift=0,sleep=off"]`, `icount_requested()`, `icount_from()` refusing every word but `0/1/false/true` — with 2 unit tests.
+- `tests-integration/src/qemu.rs`: appends the icount args to every launch and panics unless `ROSX_QEMU_ACCEL=tcg` is set explicitly (icount is a TCG execution mode; the run refuses to guess).
+- `tests-integration/src/bench_history.rs`: record header v4→v5 with `icount=yes|no` in the comparable set and in `Context`; the all-fields-mismatch test grows 6→7 fields and a new test refuses icount-vs-non-icount records as mismatches.
+- `xtask/src/bench_ab.rs`: the `--icount` flag — exits 2 without an explicit `--accel tcg`, passes `ROSX_QEMU_ICOUNT=1` to every nested boot, prints `icount=yes|no` in the header line, and adds the second verdict column (`exact`/`changed` via the new pure `exactness()`, with a unit test) shown only under icount; the floor-based verdict column is unchanged.
+- `xtask/src/main.rs`: the usage line.
+- `docs/decisions/bench-performance-authority.md`: the decision record with the two-run table (46 rows).
+- `docs/architecture/boot-media-and-harness.md`: the icount knob, the v5 header, the judge's second column.
+- `.claude/skills/qemu-integration-debugging/SKILL.md`: one line on the knob and its refusal rule.
+
+Decisions:
+
+- M4: the plan's 0.1 % criterion is judged on the designated two-run experiment; the wider six-boot evidence (the judge proof below) shows a residual of up to 0.5 % on 12 of 46 rows — recorded in the decision record rather than hidden, because the residual is the tick-grid phase, not host noise.
+- M4: "second verdict column" lands as an `exact`/`changed` column printed only under `--icount`; the floor verdict column keeps its three words, so an A/A pair whose medians happen to differ by one grid step still reads `within floor` instead of pretending to be exact.
+
+Evidence (all x86_64, TCG + `-icount shift=0,sleep=off`, kernel `target/rosx/release/rosx`):
+
+- `cargo test -p tests-integration --lib` → `65 passed; 0 failed` (knob words, refusal, v5 mismatch set, icount refusal test).
+- `cargo test -p xtask` → `87 passed; 0 failed` (new `exactness` test).
+- Two-run experiment (the decision): two separate boots, `ROSX_QEMU_ACCEL=tcg ROSX_QEMU_ICOUNT=1 BENCH_RECORD=1`, exit 0 each (8 min 23 s, 8 min 12 s). **46/46 rows bit-identical across the two records** — the plan's criterion (equal within 0.1 %) is met at 0.0000 % on every row; both headers are v5 with `icount=yes`.
+- Refusal: `cargo xtask bench-ab --icount --accel kvm …` exits 2 with "the run refuses to guess" before any boot.
+- Judge proof: `cargo xtask bench-ab --icount --accel tcg --rounds 2 target/rosx/release/rosx target/rosx/release/rosx` → exit 0; four boots (~8.3 min each); **46/46 rows `within floor`**, window valid (controls drift 0.5 % over 10 control rows); second column: 34 `exact`, 12 `changed` with deltas 0.1–0.5 % — the tick-grid phase residual, an order of magnitude below the KVM floor (2–5 %) and the TCG noise (2–6 %) the earlier milestones fought.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` → PASS (re-run after the decision-record and doc edits; the pre-commit hook runs it again).
+- No new `unsafe` tokens; one new file (`docs/decisions/bench-performance-authority.md`); no baseline change.
+
+Records: the six icount records (two direct-experiment, four judge-proof) moved to `target/m4-icount/`; the two-run table lives in the decision record, the rest here.
 
 ## V — merge evidence
 

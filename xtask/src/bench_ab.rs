@@ -118,6 +118,14 @@ pub fn is_control_row(identity: &str) -> bool {
     size <= CONTROL_MAX_SIZE
 }
 
+pub fn exactness(med_a: u64, med_b: u64) -> &'static str {
+    if med_a == med_b {
+        "exact"
+    } else {
+        "changed"
+    }
+}
+
 pub fn parse_record(text: &str) -> BTreeMap<String, u64> {
     let mut measurements = BTreeMap::new();
     for line in text.lines() {
@@ -145,6 +153,7 @@ pub fn bench_ab_command(extras: &[String]) {
     let mut rounds = DEFAULT_ROUNDS;
     let mut accel: Option<String> = None;
     let mut expect_pct: Option<f64> = None;
+    let mut icount = false;
     let mut elfs: Vec<String> = Vec::new();
 
     let mut index = 0;
@@ -175,6 +184,8 @@ pub fn bench_ab_command(extras: &[String]) {
                     }));
                 }
             }
+        } else if arg == "--icount" {
+            icount = true;
         } else if arg.starts_with('-') {
             eprintln!("unknown flag: {arg}");
             process::exit(2);
@@ -195,10 +206,17 @@ pub fn bench_ab_command(extras: &[String]) {
     check_prerequisites(&root);
 
     let accel = resolve_accel(accel.as_deref());
+    if icount && accel != "tcg" {
+        eprintln!("--icount is a TCG execution mode; it needs --accel tcg (the run refuses to guess)");
+        process::exit(2);
+    }
 
     println!("==> bench-ab: A = {}", elf_a.display());
     println!("==> bench-ab: B = {}", elf_b.display());
-    println!("==> bench-ab: accel={accel} rounds={rounds}");
+    println!(
+        "==> bench-ab: accel={accel} icount={} rounds={rounds}",
+        if icount { "yes" } else { "no" }
+    );
 
     let mut samples_a: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
     let mut samples_b: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
@@ -221,7 +239,7 @@ pub fn bench_ab_command(extras: &[String]) {
             order[0].0, order[1].0
         );
         for (label, elf, samples) in order {
-            let round_result = run_bench_round(&root, elf, &accel, label);
+            let round_result = run_bench_round(&root, elf, &accel, icount, label);
             for (identity, value) in round_result.measurements {
                 let elapsed = round_result.elapsed_ms.get(&identity).copied().unwrap_or(0);
                 samples
@@ -257,10 +275,17 @@ pub fn bench_ab_command(extras: &[String]) {
 
     let mut control_drift = 0.0_f64;
     let mut control_rows = 0_usize;
-    println!(
-        "{:<46} {:>10} {:>10} {:>7} {:>7}  verdict",
-        "row", "A median", "B median", "delta%", "floor%"
-    );
+    if icount {
+        println!(
+            "{:<46} {:>10} {:>10} {:>7} {:>7}  {:<12} icount",
+            "row", "A median", "B median", "delta%", "floor%", "verdict"
+        );
+    } else {
+        println!(
+            "{:<46} {:>10} {:>10} {:>7} {:>7}  verdict",
+            "row", "A median", "B median", "delta%", "floor%"
+        );
+    }
     for identity in &identities {
         let vals_a = &samples_a[identity];
         let vals_b = &samples_b[identity];
@@ -275,9 +300,16 @@ pub fn bench_ab_command(extras: &[String]) {
             control_rows += 1;
             control_drift = control_drift.max(delta.abs());
         }
-        println!(
-            "{identity:<46} {med_a:>10} {med_b:>10} {delta:>7.1} {floor:>7.1}  {word}"
-        );
+        if icount {
+            println!(
+                "{identity:<46} {med_a:>10} {med_b:>10} {delta:>7.1} {floor:>7.1}  {word:<12} {}",
+                exactness(med_a, med_b)
+            );
+        } else {
+            println!(
+                "{identity:<46} {med_a:>10} {med_b:>10} {delta:>7.1} {floor:>7.1}  {word}"
+            );
+        }
     }
 
     if control_rows == 0 {
@@ -385,7 +417,7 @@ struct RoundResult {
     path: PathBuf,
 }
 
-fn run_bench_round(root: &Path, elf: &Path, accel: &str, label: &str) -> RoundResult {
+fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &str) -> RoundResult {
     let records_dir = root.join("benchmarks");
     let before = record_names(&records_dir);
 
@@ -405,8 +437,12 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, label: &str) -> RoundRe
         .env("ROSX_QEMU_ACCEL", accel)
         .env("BENCH_RECORD", "1")
         .env("BENCH_RAW", "1");
+    if icount {
+        cmd.env("ROSX_QEMU_ICOUNT", "1");
+    }
 
-    println!("==> bench-ab: kernel {label}: booting and benching (~5 min)");
+    let minutes = if icount { "~9 min" } else { "~5 min" };
+    println!("==> bench-ab: kernel {label}: booting and benching ({minutes})");
     let output = cmd.output().expect("failed to spawn cargo test");
     if !output.status.success() {
         eprintln!(
@@ -524,6 +560,13 @@ mod tests {
         assert!(!is_control_row("alloc_cached size=4096 align=8"));
         assert!(!is_control_row("alloc size=16 align=8"));
         assert!(!is_control_row("alloc_cached shape=mixed"));
+    }
+
+    #[test]
+    fn exactness_names_bit_identical_medians_exact_and_anything_else_changed() {
+        assert_eq!(exactness(47_005_131, 47_005_131), "exact");
+        assert_eq!(exactness(47_005_131, 46_951_164), "changed");
+        assert_eq!(exactness(0, 0), "exact");
     }
 
     #[test]
