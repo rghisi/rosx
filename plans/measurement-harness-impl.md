@@ -202,6 +202,11 @@ Commit: `5cca3ba` — "Record the x86_32 KVM bench failure and its proven TCG wo
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `verify` — `PASS verify exit=0 head=fc3d2ebd2a6e seconds=336`, run on the clean tree at `fc3d2eb` (the M5 SHA-recording commit) with no STALE-HEAD and no DIRTY-TREE; the log confirms gate, build, integration on every arch (stage2-64 and stage2-32 chains) and `boot-test: 26 checkpoints, 0 failures, 0 skipped`.
+- This is the merge evidence for the whole plan: M0–M5 all sit under `fc3d2eb`, and no commit after the verdict moves HEAD.
+
+Commit: recorded in the next commit on this branch.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
