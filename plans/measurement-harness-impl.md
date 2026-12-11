@@ -196,6 +196,8 @@ Evidence (x86_32, 486-floor kernel `target/rosx-i486/release/rosx-x86_32`, `carg
 
 Decision recorded for later plans: `cargo xtask bench-ab` stays x86_64-only; an x86_32 A/B judge, if ever built, runs `ROSX_QEMU_ACCEL=tcg` and must not trust KVM timings on the 32-bit port until the todo is closed.
 
+Commit: `5cca3ba` — "Record the x86_32 KVM bench failure and its proven TCG workaround", pushed to `claude/optimistic-davinci-c31pdi`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -208,3 +210,4 @@ M1 | the hidden-/dev/kvm abort proof needs root on this host (sudo wants a passw
 M2 | cargo test captures the test's stdout unless --nocapture, so the BENCH_RAW rows and the record path never reached the suite logs; the raw captures needed a --nocapture rerun (and BENCH_RECORD=1, because the fresh accel refusal blocks the compare stage) | ENV-TRAP | medium
 M3 | the first judge design (floor = max within-kernel spread) failed its own A/A gate after a full 6-boot run: medians sat two tick-grid steps apart with tight spreads, so the floor needed the grid term and the windows needed lengthening before the tool could pass | TASK | medium
 M4 | the icount A/A judge run was not bit-identical (12 of 46 rows off by 0.1-0.5%: the tick-grid phase against host input timing) while the direct two-boot experiment was exact, so the decision record needed the residual bounded across six boots instead of one perfect experiment | TASK | medium
+M5 | the failure todo first used priority medium, which the records validator rejects (PRIORITIES is high/normal/low); one gate cycle lost to a vocabulary guess | ENV-TRAP | low
