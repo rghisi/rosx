@@ -260,11 +260,15 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 - `verify` — run on the clean tree at `fc3d2eb` (the M5 SHA-recording commit) with no STALE-HEAD and no DIRTY-TREE; the log confirms gate, build, integration on every arch (stage2-64 and stage2-32 chains) and `boot-test: 26 checkpoints, 0 failures, 0 skipped`:
 
 PASS verify exit=0 head=fc3d2ebd2a6e seconds=336
-- This is the merge evidence for the whole plan: M0–M5 all sit under `fc3d2eb`, and no commit after the verdict moves HEAD.
+- This was the merge evidence when the plan finished; review round 3 correctly flagged it stale — `ea1a2c2` and `bef8337` moved real code after it, and a verdict belongs to the head it ran on. The re-verification below supersedes it.
+- Re-verified after the review fixes (review round 3, required finding): `cargo xtask verify` on the clean tree at `33acd35` (the todo-newline commit; `ea1a2c2`, `bef8337` and `e3d7b32` all sit under it), no STALE-HEAD and no DIRTY-TREE; the log again confirms gate, build, integration on every arch (stage2-64 and stage2-32 chains) and `boot-test: 26 checkpoints, 0 failures, 0 skipped`:
+
+PASS verify exit=0 head=33acd35c37ab seconds=337
+- This is the merge evidence for the whole plan: the commit that records this verdict touches only this file, so no code commit moves HEAD after it.
 
 Commit: `5ea90fc` — "Write the merge-evidence verdict into the impl log", pushed to `claude/optimistic-davinci-c31pdi`.
 
-## Review responses — rounds 1 and 2
+## Review responses — rounds 1 to 3
 
 All review-round runs executed on head `bef8337` (clean tree for `kernel/`; the docs edits above were in the tree but touch nothing the benches load). QEMU was the only workload on the host during every run.
 
@@ -289,6 +293,12 @@ All review-round runs executed on head `bef8337` (clean tree for `kernel/`; the 
 3. **Reproducibility** — the reproducibility appendix above carries the exact patch (both variants), the spin counts, the build/copy/revert/rebuild commands, the byte-identical rebuild of the M3 ELF (`cmp` exit 0) and the host-side folding check. The patch never entered a commit: `git diff kernel/` empty before every commit of this round.
 4. **Final-head reruns** — run A (`bench-ab main main`, KVM, head `bef8337`): exit 0, **46/46 `within floor`**, worst delta 0.8 %, controls drift 0.7 %. Run D (300-iter spin, KVM, same head): exit 0, **34/46 `above floor` (12.3–32.0 %)** — all 22 `alloc` rows plus the syscall-serving `alloc_cached` rows and `yield` — **12 `within floor`** (the 10 slab-only controls, `alloc_churn`, and `yield`-adjacent rows within their floors), controls drift 0.7 %. Both reproduce M3's proofs on the final head.
 5. **Two unit tests** (commit `bef8337`) — `a_row_whose_delta_exceeds_its_floor_prints_above_floor` (synthetic 20 % delta vs 2 % floor → `above floor`, with and without `--expect`) and `zero_elapsed_samples_do_not_shrink_the_floor`. The second exposed a real shrink — the grid term took the minimum `elapsed_ms` including zeros, so one 0 ms sample zeroed that side's whole grid term; the grid step now takes the minimum **positive** elapsed and the floor never drops below the spread. `cargo test -p xtask` → 89 passed; `cargo test -p tests-integration --lib` → 66 passed.
+
+### Round 3
+
+1. **Stale merge evidence (required)** — fixed: `cargo xtask verify` re-run on the clean tree at `33acd35` (after the review-fix commits), `PASS verify exit=0 head=33acd35c37ab seconds=337`, log confirms gate + build + both arches + boot-test 26/26; the V section above records it and states plainly that the `fc3d2eb` verdict is superseded. The commit writing this verdict touches only this file.
+2. **The body's "addressed in full" claim** — corrected in the PR body: the review-rounds section now states which head the evidence ran on and that the round-3 finding (fresh verify) is addressed by the re-run, not asserted.
+3. **Todo file newline** — fixed in `33acd35`.
 
 ## Reproducibility — the throwaway spin kernels
 
