@@ -84,13 +84,68 @@ Commit: `ab560f5` — "Add the ROSX_QEMU_ACCEL knob and state the accelerator in
 
 A/A runs on the unchanged `main` kernel (the branch carries no committed change to `kernel/`, `system/`, `protocol/`, `arch/`, `usrlib/`, `apps/`; the A/A protocol was the original one): 5 boots under KVM and 5 under TCG, x86_64, each recording a v4 record. Per-row spread = (max−min)/min over the five values. Plus one raw capture per accelerator (`BENCH_RAW=1`, `--nocapture`) for the `iterations=`/`elapsed_ms=` detail the records do not keep.
 
-A/A result (46 rows): **KVM 40/46 rows above 3 %** (worst 16.7 %: `alloc_cached size=4097` and `size=262144`); **TCG 13/46 above 3 %** (worst 5.1 %).
+A/A result (46 rows): **KVM 37/46 rows above 3 %** (worst 16.7 %: `alloc_cached size=4097`); **TCG 20/46 above 3 %** (worst 5.1 %: `alloc size=262144`).
+
+> Count correction (review round 1): the prose first written at this milestone said KVM 40/46 and TCG 13/46. Recomputing from the ten A/A records under `(max−min)/min` — and under every alternative metric tried (range/max, range/median, max-dev-from-median, any-vs-first, a six-boot KVM set) — does not reproduce those counts; the recomputed counts are 37/46 and 20/46. The worst-row values quoted in the original prose (16.7 % and 5.1 %) do match the records exactly, so the record set is the right one and the counts were the error. The per-row table below, computed directly from the records, is authoritative.
 
 Named sources, from measurements:
 
 1. **Iteration cap (KVM only) — the plan's example source, confirmed.** The raw KVM capture shows 12 rows (`alloc_cached` size ≤ 4096 and `alloc_churn`) calibrating to exactly `iterations=4000000` at `elapsed_ms=80`: the cap binds before the window reaches 200 ms, so these pure-user rows (~50 M ops/s) run on an 80 ms window where the clock grid is 12.5 % per step. Within-boot reps prove the grid (`[80, 90, 80]`), and best-of-3 picking 80 or 90 ms is exactly the 50 000 000 ↔ 44 444 444 jump in the records — PR #216's ±12 % floor, reproduced. The plan's suspicion was right that a 1 ms quantization claim does not fit: see source 2 for the real grid.
 2. **Millisecond quantization — the clock is a 10 ms tick, not 1 ms.** `Syscall::now()` returns `SYSTEM_TIME_MS` (`kernel/src/syscall/hosts.rs` → `cpu.rs`), updated by the timer at `TICK_RATE_HZ = 100` (`arch/x86_64/src/interrupts.rs`, `arch/x86_32/src/interrupts.rs`). Empirically every one of the 92 captured windows is a multiple of 10 ms. The per-window floor is 10/window_ms: 12.5 % at the capped 80 ms, 4.5 % at a 220 ms window, ≤2 % at ≥500 ms. Boot-to-boot spread on uncapped rows is the grid landing of each boot's best-of-3 (one to two steps), which explains every uncapped row at ≤10 %.
 3. **Boot-to-boot host execution variance (KVM, large `alloc_cached`).** Six rows (`alloc_cached` 8192…4194304) showed 12.2–16.7 % in the A/A — more than any grid-step account allows on ≥200 ms windows; the guest simply ran those rows slower on one boot. Not separable from host frequency scaling on this host (no cpufreq sysfs; `/proc/cpuinfo` constant at 3.0 GHz), so it is named at the plan's "boot-to-boot placement" level and no further. It did not recur in the three verification boots (all six rows ≤3.7 % there).
+
+Per-row A/A table (review round 1; computed from the ten records in `target/m2-aa/`, spread = (max−min)/min over the five values of each side). Every row above 3 % carries a named source or `inconclusive`.
+
+| row | KVM spread % | KVM source | TCG spread % | TCG source |
+|---|---|---|---|---|
+| `alloc size=1000 align=8` | 4.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.8 |  |
+| `alloc size=1024 align=8` | 4.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.2 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=1048576 align=8` | 6.2 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.1 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=128 align=8` | 4.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.2 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=131072 align=8` | 0.9 |  | 3.8 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=16 align=8` | 9.6 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.1 |  |
+| `alloc size=16384 align=8` | 4.1 | source 2 (best-of-3 grid landing, 1-2 steps) | 3.8 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=2048 align=8` | 4.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.1 |  |
+| `alloc size=2097152 align=8` | 2.7 |  | 4.6 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=24 align=8` | 4.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.1 |  |
+| `alloc size=256 align=8` | 4.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.2 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=262144 align=8` | 2.0 |  | 5.1 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=32 align=8` | 2.4 |  | 2.4 |  |
+| `alloc size=32768 align=8` | 4.8 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.4 |  |
+| `alloc size=4096 align=8` | 7.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.8 |  |
+| `alloc size=4097 align=8` | 7.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.0 |  |
+| `alloc size=4194304 align=8` | 5.4 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.8 |  |
+| `alloc size=512 align=8` | 4.5 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.4 |  |
+| `alloc size=524288 align=8` | 4.2 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.1 |  |
+| `alloc size=64 align=8` | 6.3 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.0 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc size=65536 align=8` | 5.1 | source 2 (best-of-3 grid landing, 1-2 steps) | 2.6 |  |
+| `alloc size=8192 align=8` | 9.7 | source 2 (best-of-3 grid landing, 1-2 steps) | 3.9 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=1000 align=8` | 12.5 | source 1 (4M cap → 80 ms window, 12.5 % grid step) | 0.3 |  |
+| `alloc_cached size=1024 align=8` | 12.5 | source 1 (4M cap → 80 ms window, 12.5 % grid step) | 2.7 |  |
+| `alloc_cached size=1048576 align=8` | 14.0 | source 3 (boot-to-boot variance; above any grid landing on a >=200 ms window) | 3.2 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=128 align=8` | 0.0 |  | 2.2 |  |
+| `alloc_cached size=131072 align=8` | 6.8 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.7 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=16 align=8` | 0.0 |  | 2.2 |  |
+| `alloc_cached size=16384 align=8` | 4.2 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.2 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=2048 align=8` | 0.0 |  | 0.4 |  |
+| `alloc_cached size=2097152 align=8` | 14.7 | source 3 (boot-to-boot variance; above any grid landing on a >=200 ms window) | 2.2 |  |
+| `alloc_cached size=24 align=8` | 0.0 |  | 2.2 |  |
+| `alloc_cached size=256 align=8` | 12.5 | source 1 (4M cap → 80 ms window, 12.5 % grid step) | 0.3 |  |
+| `alloc_cached size=262144 align=8` | 16.6 | source 3 (boot-to-boot variance; above any grid landing on a >=200 ms window) | 3.4 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=32 align=8` | 12.5 | source 1 (4M cap → 80 ms window, 12.5 % grid step) | 0.3 |  |
+| `alloc_cached size=32768 align=8` | 8.3 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.5 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=4096 align=8` | 12.5 | source 1 (4M cap → 80 ms window, 12.5 % grid step) | 2.2 |  |
+| `alloc_cached size=4097 align=8` | 16.7 | calibration landing (named in verification: 819 200 iter @ 230 ms vs 1 572 864 @ 460-470 ms) | 3.1 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=4194304 align=8` | 14.7 | source 3 (boot-to-boot variance; above any grid landing on a >=200 ms window) | 3.0 |  |
+| `alloc_cached size=512 align=8` | 12.5 | source 1 (4M cap → 80 ms window, 12.5 % grid step) | 2.2 |  |
+| `alloc_cached size=524288 align=8` | 14.0 | source 3 (boot-to-boot variance; above any grid landing on a >=200 ms window) | 3.6 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=64 align=8` | 12.5 | source 1 (4M cap → 80 ms window, 12.5 % grid step) | 2.7 |  |
+| `alloc_cached size=65536 align=8` | 4.2 | source 2 (best-of-3 grid landing, 1-2 steps) | 4.9 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_cached size=8192 align=8` | 12.2 | source 3 (boot-to-boot variance; above any grid landing on a >=200 ms window) | 4.7 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+| `alloc_churn shape=mixed align=8 band=256-1024` | 0.0 |  | 0.1 |  |
+| `yield shape=voluntary` | 3.8 | source 2 (best-of-3 grid landing, 1-2 steps) | 3.6 | source 2 (grid landing on >=200 ms windows; TCG never near the cap) |
+
+KVM over 3%: 37/46 (inconclusive: 0); TCG over 3%: 20/46 (inconclusive: 0)
 
 Protocol change, only for source 1: `MAX_ITERATIONS` 4 000 000 → 32 000 000 in `apps/bench/src/windows.rs`. At the fastest observed rate (~50 M ops/s) the calibration now reaches a 270–450 ms window instead of stopping capped at 80 ms; TCG rows (≤5.9 M ops/s) never approach the cap, so the TCG protocol is unchanged in effect. Also added: `BENCH_RAW=1` prints the captured bench output in `bench_baseline.rs` (test file only) — the records keep `ops_per_sec` alone, and naming a source needs `iterations=`/`elapsed_ms=`.
 
@@ -209,6 +264,90 @@ PASS verify exit=0 head=fc3d2ebd2a6e seconds=336
 
 Commit: `5ea90fc` — "Write the merge-evidence verdict into the impl log", pushed to `claude/optimistic-davinci-c31pdi`.
 
+## Review responses — rounds 1 and 2
+
+All review-round runs executed on head `bef8337` (clean tree for `kernel/`; the docs edits above were in the tree but touch nothing the benches load). QEMU was the only workload on the host during every run.
+
+### Round 1
+
+1. **M2 per-row A/A table** — added to the M2 section above: all 46 rows, KVM and TCG spreads, every row above 3 % carries a named source or `inconclusive` (zero `inconclusive`). The original prose counts (KVM 40/46, TCG 13/46) did not reproduce from the records under any metric tested and are corrected openly to 37/46 and 20/46; the worst-row values (16.7 %, 5.1 %) match the records exactly.
+2. **v3-record refusal follow-up** — `docs/todo/bench-gate-refuses-v3-records.md` (commit `ea1a2c2`): names the trigger (first `bench_baseline` gate run after v6), why it is by design, and the resolution (record one fresh baseline per host).
+3. **x86_32 cost of the protocol change** — stated in the PR body: the x86_32 TCG bench boot (the proven path) goes from ~2:55 to ~4:04 under the new windows; the KVM x86_32 boot is faster but its numbers are unusable regardless; an old-protocol x86_32 TCG baseline was never measured, so the delta is quoted against the M5 TCG run.
+4. **`arch` in the record header** — implemented rather than deferred (commit `ea1a2c2`): header v6 with `arch` detected from `ROSX_ARCH`, in the comparable set, pinned by `records_of_a_different_arch_are_refused_as_mismatches`; docs and the decision record updated.
+
+### Round 2
+
+1. **Second throwaway spin at ~3–5 %, and one `--expect` run showing `inconclusive`.**
+   - Run B (`rosx-slow-small`, zero-seeded N = 60, KVM, `--expect 2`): exit 0; **36/46 rows `inconclusive`** (floors 2.1–3.3 % exceed the asked 2 %), 10 `within floor`, controls drift 0.1 % — the `inconclusive` mechanism works. But deltas were 0.0–2.2 %: the zero-seeded loop is constant-folded away by LLVM (disassembly-confirmed), so run B measured no spin at all.
+   - Run E (`rosx-slow-seed40`, runtime-seeded *affine* N = 40, KVM): exit 0; all 46 rows `within floor` (max delta 2.7 %, controls drift 0.7 %) — LLVM solved the affine recurrence in closed form (one `imul` + one `add`, no loop; disassembly-confirmed), so this variant also measured no spin.
+   - Both failures are recorded in the reproducibility appendix with the disassembly evidence, and motivated the working variant: a runtime-dependent increment (`wrapping_add(num & i)`) that admits neither folding nor closed form.
+   - The working spin's N was calibrated deterministically before any judge run: single TCG+icount bench boots (~8 min each, bit-reproducible) measured against the M4 main-kernel icount record — N = 10 → 9.4–10.8 %, N = 5 → 4.2–5.7 %, **N = 4 → every row above 3 % inside the 3–5 % band (3.25–4.81 %), controls ≤0.93 %**.
+   - Run F (`rosx-slow-rt4`, N = 4, KVM, head `bef8337`, 3 rounds): exit 0; 41/46 `within floor`, 5 `above floor` — all five at exactly 9.6 % and all `alloc_cached` ≥ 262144. The per-record data shows why: the spin's real-time KVM cost is only ~3 ns per syscall (alloc rows: 3683014 → 3640888, +3.2 ns/op ≈ 1 %), below the floor — the icount probe's 3.3–4.8 % does **not** transfer, because icount charges one virtual nanosecond per *instruction* while KVM charges wall time, and the unrolled chain retires at high IPC (~0.75 ns per stage measured, vs ~2.6 ns per stage in virtual time). The five 9.6 % rows are the M2 source-3 mode-jump on the large `alloc_cached` rows (12–16 % boot-to-boot variance in the A/A; run D shows the same uniform 20.0 % on the same rows under the 300-iter spin) — a calibration-landing artifact, not the spin.
+   - Run F2 (`rosx-slow-rt15`, N = 15, `--rounds 2`, KVM): exit 0 — but the launch was mis-staged: the clean kernel had not been rebuilt after the rt15 build, so side A was also rt15. The run is an accidental **rt15-vs-rt15 A/A**: 46/46 `within floor` (max delta 0.9 %, controls drift 0.3 %), all four boots bit-stable per row. Its absolute values still calibrate the spin, because the host is provably stable across the day (run A's clean-kernel values at 08:13 and run F's A-side values at 11:47 agree within one grid step): rt15 sits **5.1–6.3 % below** the clean kernel on the `alloc` rows (alloc-16: 3449263 vs 3683014; alloc-1024: 3419269 vs 3607486; alloc-4096: 3332338 vs 3510857) and ~2 % on `yield` — just above the band. Anchoring rt4 at ~1 % and rt15 at ~5.5 % gives N = 12 ≈ 4.4 %.
+   - Run F3 (`rosx-slow-rt12`, N = 12, `--rounds 2`, KVM, clean kernel rebuilt and verified first this time): exit 0; **24/46 rows `above floor`, deltas 3.1–5.5 % — the review's band** — every syscall-path row that clears its floor (13 `alloc` rows 3.1–5.0 %, 11 `alloc_cached` rows ≥4097 B 4.6–5.5 %); **22 `within floor`**: all 10 pure-slab controls (drift 0.4 %), `yield` (2.4 % vs floor 2.9 %), and the small `alloc` rows whose ~2 % share lands under the floor. The judge discriminates a near-floor effect exactly as designed: rows the spin touches and the floor allows are caught, rows below the floor stay quiet. Records in `target/r2/r2-f3-rt12-kvm-*`.
+2. **`bench-ab --icount --accel tcg` against a slowed kernel** — run C (`--icount --accel tcg --rounds 2`, main vs the 300-iter spin ELF): exit 0; **34/46 rows `above floor` (delta 23.0–46.0 %), 12 `within floor`; the icount column marks 44 rows `changed` and the 2 unaffected pure-slab control rows (`alloc_cached` 64, 256) `exact`**; controls drift 0.9 %. The `changed` column discriminates exactly the syscall-path rows the spin touches, under determinism — and this closes the PR body's "unverified: `bench-ab --icount` on two different kernels" gap.
+3. **Reproducibility** — the reproducibility appendix above carries the exact patch (both variants), the spin counts, the build/copy/revert/rebuild commands, the byte-identical rebuild of the M3 ELF (`cmp` exit 0) and the host-side folding check. The patch never entered a commit: `git diff kernel/` empty before every commit of this round.
+4. **Final-head reruns** — run A (`bench-ab main main`, KVM, head `bef8337`): exit 0, **46/46 `within floor`**, worst delta 0.8 %, controls drift 0.7 %. Run D (300-iter spin, KVM, same head): exit 0, **34/46 `above floor` (12.3–32.0 %)** — all 22 `alloc` rows plus the syscall-serving `alloc_cached` rows and `yield` — **12 `within floor`** (the 10 slab-only controls, `alloc_churn`, and `yield`-adjacent rows within their floors), controls drift 0.7 %. Both reproduce M3's proofs on the final head.
+5. **Two unit tests** (commit `bef8337`) — `a_row_whose_delta_exceeds_its_floor_prints_above_floor` (synthetic 20 % delta vs 2 % floor → `above floor`, with and without `--expect`) and `zero_elapsed_samples_do_not_shrink_the_floor`. The second exposed a real shrink — the grid term took the minimum `elapsed_ms` including zeros, so one 0 ms sample zeroed that side's whole grid term; the grid step now takes the minimum **positive** elapsed and the floor never drops below the spread. `cargo test -p xtask` → 89 passed; `cargo test -p tests-integration --lib` → 66 passed.
+
+## Reproducibility — the throwaway spin kernels
+
+Review round 2 requires the throwaway proofs to be exactly reproducible, and the patch must stay out of every commit. The complete recipe:
+
+**Patch site:** `kernel/src/syscall/mod.rs`, `pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize` — four lines inserted at the top of the function body, before `let user = KernelUserMemory;`:
+
+```rust
+    let mut spin = 0usize;
+    for i in 0..N {
+        spin = spin.wrapping_mul(31).wrapping_add(i);
+    }
+    core::hint::black_box(spin);
+```
+
+**Spin counts:** `N = 300` (the M3 proof and the round-2 icount/KVM reruns: 300 iterations ≈ 40 ns per syscall, measured effect yield ≈ 12 %, alloc ≈ 30 %) and a small-effect variant targeting the ~3–5 % band — see the folding finding below for why the first attempt at that band failed and what the working variant is. The loop is pure integer work with no syscalls of its own, so it costs every syscall the same fixed delta.
+
+**The folding finding (round 2, runs B and E):** the first two small-effect attempts produced no measurable spin, for two different compiler reasons, both confirmed by disassembling the built kernels:
+
+1. **Constant folding (run B, zero-seeded N = 60):** with `spin` seeded to 0 the loop's value depends on no runtime input, so at N = 60 the whole computation folds to a constant — the built `handle_syscall` contains `movabs $0xec216395e92acc1e` and nothing else. Run B measured noise (deltas 0.0–2.2 %, many medians bit-identical to the unslowed kernel).
+2. **Closed-form solving (run E, runtime-seeded affine N = 40):** seeding from the syscall number (`let mut spin = num;`) blocks folding, but the recurrence `s' = 31·s + i` is *affine*, and LLVM solved it in closed form: the built `handle_syscall` computes `spin = num·0x694faa2c8ca02b01 + 0x2ad50afd60ef814` — one `imul`, one `add`, no loop. Run E likewise measured noise (all 46 rows `within floor`, max delta 2.7 % with the pattern inverted from any per-syscall cost).
+
+The zero-seeded N = 300 loop survives only because its folded expression exceeds LLVM's size threshold (the built kernel keeps a real counted loop, 6× unrolled). Any N small enough to land in the 3–5 % band is therefore either folded or closed-form-solved when the body is affine.
+
+**The working small-effect variant makes the increment runtime-dependent**, which admits neither folding nor closed form at any N:
+
+```rust
+    let mut spin = num;
+    for i in 0..N {
+        spin = spin.wrapping_mul(31).wrapping_add(num & i);
+    }
+    core::hint::black_box(spin);
+```
+
+Verified in the built kernel (N = 10): `handle_syscall` keeps a ten-stage dependent chain — `imul $0x3c1` (two ×31 merged), then per stage `and`/`add`/`shl`/`sub`, all chained — no loop left to remove, no closed form possible.
+
+**Calibration by icount probe (deterministic, noise-free):** instead of spending a 35-minute KVM judge on an unverified N, each candidate N was measured with a single TCG+icount bench boot (~8 min) and compared row-for-row against the M4 main-kernel icount record — icount execution is bit-deterministic, so the delta is exact. Probe 1 (N = 10, record `target/r2/probe-bench-x86_64-20261211-112230.txt`): all 22 `alloc` rows 9.4–10.8 % slower, every pure-slab control 0.0 % — the spin works and costs ≈ 25 ns per syscall (≈ 2.5 ns per iteration, 2× the chain-latency estimate). Scaling linearly, N = 5 targets ≈ 4.9 %, the middle of the review's 3–5 % band; probe 2 measured that candidate the same way (record `target/r2/probe2-bench-x86_64-20261211-*.txt`): alloc rows 4.2–5.7 % (18/46 inside the 3–5 % band, max slightly above it), controls ≤0.62 %. The measured cost runs ~15 % above the linear prediction, so probe 3 measured N = 4 (record `target/r2/probe3-bench-x86_64-20261211-*.txt`): **every row above 3 % is inside the 3–5 % band (3.25–4.81 %), 21/46 rows over 3 %, none above 5 %, controls ≤0.93 %.**
+
+**But icount percentages do not transfer to KVM (run F):** the same N = 4 kernel measured ~1 % on the `alloc` rows under KVM — icount charges one virtual nanosecond per instruction, KVM charges wall time, and the chain retires at high IPC (~0.75 ns per stage in wall time vs ~2.6 ns per stage in virtual time). The small-effect spin therefore has to be calibrated against the KVM wall clock itself. The anchors: N = 4 → ~1 % and N = 15 → ~5.5 % on the `alloc` rows (the latter from run F2's accidental spin-vs-spin A/A, valid because the host is provably stable across the day), giving **N = 12 ≈ 4 %** — the spin run F3 judged. The icount probes remain the record of how the runtime-dependent body was found; the KVM runs are the evidence.
+
+**Commands, per variant:**
+
+```bash
+# 1. apply the edit to kernel/src/syscall/mod.rs (N as above)
+# 2. build the kernel ELF
+cargo xtask build x86_64
+# 3. set it aside under a distinct name
+cp target/rosx/release/rosx /tmp/opencode/rosx-slow-300     # or rosx-slow-small
+# 4. revert the edit (git checkout -- kernel/ or the inverse edit)
+# 5. rebuild the clean kernel so ROSX_KERNEL_ELF points at it again
+cargo xtask build x86_64
+```
+
+**Reproducibility evidence:** rebuilding the `N = 300` variant on 2026-12-11 from a clean tree at `bef8337` produced a byte-identical ELF to M3's original `/tmp/opencode/rosx-slow` (`cmp` exit 0) — same toolchain, same inputs, same bytes.
+
+**Folding check (host-side, no QEMU):** the loop variants were compiled with `rustc -O --crate-type lib --emit asm` and inspected: zero-seeded N = 60 → a bare `movabs` of the folded constant; zero-seeded N = 300 → a counted loop; runtime-seeded *affine* N = 40 → one `imul` by 31⁴⁰ plus one `add` (closed form); runtime-increment N = 10 → the full unrolled dependent chain. The ground truth is the built kernel's own disassembly (`objdump` of `handle_syscall` in each ELF), quoted above.
+
+**The patch never lands in a commit:** after every revert, `git diff -- kernel/` is empty and `git status --short` shows no kernel file; this was checked before each commit of the review-round work. The clean tree at `bef8337` rebuilt to a kernel that differs from both spin ELFs.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -218,3 +357,4 @@ M2 | cargo test captures the test's stdout unless --nocapture, so the BENCH_RAW 
 M3 | the first judge design (floor = max within-kernel spread) failed its own A/A gate after a full 6-boot run: medians sat two tick-grid steps apart with tight spreads, so the floor needed the grid term and the windows needed lengthening before the tool could pass | TASK | medium
 M4 | the icount A/A judge run was not bit-identical (12 of 46 rows off by 0.1-0.5%: the tick-grid phase against host input timing) while the direct two-boot experiment was exact, so the decision record needed the residual bounded across six boots instead of one perfect experiment | TASK | medium
 M5 | the failure todo first used priority medium, which the records validator rejects (PRIORITIES is high/normal/low); one gate cycle lost to a vocabulary guess | ENV-TRAP | low
+review-r2 | run F2 launched with the clean kernel never rebuilt after the rt15 build, so side A was the spin kernel too and the 20-minute run was an accidental spin-vs-spin A/A; the per-record bit-stability exposed it, and its absolute values still calibrated rt15 (~5-6% vs clean) because the host is provably stable across the day | TASK | medium
