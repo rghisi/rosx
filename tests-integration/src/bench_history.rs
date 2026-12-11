@@ -276,6 +276,20 @@ pub fn history_directory() -> PathBuf {
     repo_root().join(HISTORY_DIRECTORY)
 }
 
+pub fn record_directory() -> PathBuf {
+    record_directory_from(
+        env::var("BENCH_RECORD_DIR").ok().as_deref(),
+        &history_directory(),
+    )
+}
+
+fn record_directory_from(requested: Option<&str>, default: &Path) -> PathBuf {
+    match requested {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => default.to_path_buf(),
+    }
+}
+
 pub fn append_record(
     directory: &Path,
     context: &Context,
@@ -726,6 +740,23 @@ mod tests {
         assert!(tagged.contains("-pr42.txt"));
         assert!(tagged < plain);
         assert!(plain < later);
+    }
+
+    #[test]
+    fn the_record_directory_follows_bench_record_dir_and_falls_back_to_benchmarks() {
+        let default = Path::new("/repo/benchmarks");
+        assert_eq!(
+            record_directory_from(None, default),
+            PathBuf::from("/repo/benchmarks")
+        );
+        assert_eq!(
+            record_directory_from(Some(""), default),
+            PathBuf::from("/repo/benchmarks")
+        );
+        assert_eq!(
+            record_directory_from(Some("/tmp/opencode/records"), default),
+            PathBuf::from("/tmp/opencode/records")
+        );
     }
 
     #[test]

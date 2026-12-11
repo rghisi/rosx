@@ -418,7 +418,7 @@ struct RoundResult {
 }
 
 fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &str) -> RoundResult {
-    let records_dir = root.join("benchmarks");
+    let records_dir = root.join("target").join("bench-ab-records");
     let before = record_names(&records_dir);
 
     let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
@@ -436,7 +436,8 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
         .env("ROSX_KERNEL_ELF", elf)
         .env("ROSX_QEMU_ACCEL", accel)
         .env("BENCH_RECORD", "1")
-        .env("BENCH_RAW", "1");
+        .env("BENCH_RAW", "1")
+        .env("BENCH_RECORD_DIR", &records_dir);
     if icount {
         cmd.env("ROSX_QEMU_ICOUNT", "1");
     }

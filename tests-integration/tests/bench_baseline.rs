@@ -38,7 +38,7 @@ fn bench_history_gate() {
             ..Context::detect_now()
         };
         let path = bench_history::append_record(
-            &bench_history::history_directory(),
+            &bench_history::record_directory(),
             &context,
             &measurements,
             pull_request_tag().as_deref(),
