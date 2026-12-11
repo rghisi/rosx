@@ -54,19 +54,19 @@ pub fn floor_pct(samples_a: &[Sample], samples_b: &[Sample]) -> f64 {
     let ops_a: Vec<u64> = samples_a.iter().map(|sample| sample.ops).collect();
     let ops_b: Vec<u64> = samples_b.iter().map(|sample| sample.ops).collect();
     let spread = spread_pct(&ops_a).max(spread_pct(&ops_b));
-    let grid_a = samples_a
-        .iter()
-        .map(|sample| sample.elapsed_ms)
-        .min()
-        .map(quantization_pct)
-        .unwrap_or(0.0);
-    let grid_b = samples_b
-        .iter()
-        .map(|sample| sample.elapsed_ms)
-        .min()
-        .map(quantization_pct)
-        .unwrap_or(0.0);
+    let grid_a = grid_step_pct(samples_a);
+    let grid_b = grid_step_pct(samples_b);
     spread + grid_a + grid_b
+}
+
+fn grid_step_pct(samples: &[Sample]) -> f64 {
+    samples
+        .iter()
+        .filter(|sample| sample.elapsed_ms > 0)
+        .map(|sample| sample.elapsed_ms)
+        .min()
+        .map(quantization_pct)
+        .unwrap_or(0.0)
 }
 
 pub fn parse_raw_best_row(line: &str) -> Option<(String, u64, u64)> {
@@ -567,6 +567,33 @@ mod tests {
         assert_eq!(exactness(47_005_131, 47_005_131), "exact");
         assert_eq!(exactness(47_005_131, 46_951_164), "changed");
         assert_eq!(exactness(0, 0), "exact");
+    }
+
+    #[test]
+    fn a_row_whose_delta_exceeds_its_floor_prints_above_floor() {
+        let sample = |ops: u64, elapsed_ms: u64| Sample { ops, elapsed_ms };
+        let a = vec![sample(1000, 1000); 3];
+        let b = vec![sample(800, 1000); 3];
+        let ops_a: Vec<u64> = a.iter().map(|s| s.ops).collect();
+        let ops_b: Vec<u64> = b.iter().map(|s| s.ops).collect();
+        let delta = delta_pct(median(&ops_a), median(&ops_b));
+        let floor = floor_pct(&a, &b);
+        assert_eq!(delta, 20.0);
+        assert_eq!(floor, 2.0);
+        assert_eq!(verdict(delta, floor, None), "above floor");
+        assert_eq!(verdict(delta, floor, Some(50.0)), "above floor");
+    }
+
+    #[test]
+    fn zero_elapsed_samples_do_not_shrink_the_floor() {
+        let sample = |ops: u64, elapsed_ms: u64| Sample { ops, elapsed_ms };
+        let a = vec![sample(100, 0), sample(100, 1000)];
+        let b = vec![sample(100, 1000), sample(100, 1000)];
+        assert_eq!(floor_pct(&a, &b), 2.0);
+        let zeros = vec![sample(100, 0)];
+        assert_eq!(floor_pct(&zeros, &zeros), 0.0);
+        let zero_spread = vec![sample(100, 0), sample(110, 0)];
+        assert_eq!(floor_pct(&zero_spread, &zero_spread), 10.0);
     }
 
     #[test]
