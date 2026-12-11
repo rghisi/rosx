@@ -12,6 +12,11 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2: the protocol change is `MAX_ITERATIONS` 4M → 32M and nothing else; `MIN_WINDOW_MS=200`, `TARGET_WINDOW_MS=500` and best-of-3 stay (the plan allows a change only for a named source, and the iteration cap is the only named source that a protocol change removes).
 - M2: the M2 measurement records stay out of `benchmarks/` (they move to `target/m2-aa/`): they are A/A noise samples, not curated history, and `latest_record` would otherwise pose one as the baseline. `benchmarks/` keeps the three committed v3 records until a later milestone records a fresh baseline on this host.
 - M2: lengthening `TARGET_WINDOW_MS` (a shorter quantization floor at run-time cost) is deferred to M3: the judge's ≥3 alternating rounds and median absorb the residual 2–6% floor, and the plan's verdict vocabulary already names `inconclusive` for effects below the floor. If M3 shows the controls cannot hold, the window length is the next lever.
+- M3: the judge takes exactly two ELFs (`bench-ab <elf-a> <elf-b>`); the plan's `<elf>...` narrows to the pairwise case, baseline = the first ELF, one verdict per row.
+- M3: `--expect <pct>` completes the verdict vocabulary: a row whose floor exceeds the effect asked about prints `inconclusive` instead of `within floor`; without the flag the vocabulary is `above floor` / `within floor` only.
+- M3: "one disk and in one session" reads as: every run is one full harness session (the harness builds a per-session master disk); the alternation happens across rounds.
+- M3: xtask parses the records and the raw best rows itself (~25 lines): `xtask/arch-rules.txt` limits xtask to `rxpart system x86-runner`, so it cannot depend on `tests-integration`; the record format is v4 and repo-owned.
+- M3: the bench-ab gate-run records (18 files) moved to `target/m3-ab/`; `benchmarks/` keeps the three committed v3 records.
 
 ## Milestones
 
@@ -106,6 +111,35 @@ Gate:
 - No new `unsafe` tokens; no new files; no baseline change.
 
 Commit: `976a108` — "Raise the bench iteration cap so the fast rows keep a real window", pushed to `claude/optimistic-davinci-c31pdi`.
+
+### M3 — `cargo xtask bench-ab`
+
+Edits:
+
+- New `xtask/src/bench_ab.rs`: the pure functions (`median`, `Sample { ops, elapsed_ms }`, `quantization_pct`, `spread_pct`, `floor_pct`, `delta_pct`, `verdict`, `is_control_row`, `parse_record`, `parse_raw_best_row`, `new_record_names`) with 10 unit tests, and thin orchestration: flag parsing (`--rounds`, `--accel`, `--expect`), ELF resolution, boot-chain/app prerequisite check, accelerator resolution with the harness's refusal rule (kvm without usable `/dev/kvm` exits 2), ≥3 rounds with the kernel order flipped each round, one full harness session per boot (`BENCH_RECORD=1 BENCH_RAW=1 --nocapture`), record selection by name-set difference (never mtime), the verdict table, and the control check.
+- `xtask/src/main.rs`: the `bench-ab` subcommand and its usage line.
+- `apps/bench/src/windows.rs`: `MIN_WINDOW_MS` 200→800, `TARGET_WINDOW_MS` 500→1200, `MAX_ITERATIONS` 32M→64M — the protocol change the first gate run forced (below).
+- `docs/architecture/boot-media-and-harness.md`: one paragraph — the judge, the verdict vocabulary, the floor definition, the controls, the protocol constants.
+
+The first gate run failed, and the failure is the measurement that shaped the tool:
+
+- First `bench-ab main main` (old protocol 200/500/32M, floor = max within-kernel spread): exit 1. Window INVALID — controls drift 4.0% over the 3% limit — and one row `above floor`: `alloc_cached size=128`, delta 4.0% against a 1.9% floor. The samples name the source: A = [47 662 545, 48 545 185, 48 545 185] (best windows 440/430/430 ms), B = [46 603 377, 46 603 377, 46 811 428] (450/450/280 ms at 13.1M iterations). Both kernels' medians sat two 10 ms grid steps apart while each kernel's own spread stayed tight — the per-kernel spread underestimates the between-kernel median noise because the guest clock steps at `TICK_RATE_HZ = 100` and every measured window is a grid rounding of the true rate.
+
+Two changes followed, both for that named source:
+
+1. **Protocol — the window length lever M2 deferred.** `MIN_WINDOW_MS` 200→800, `TARGET_WINDOW_MS` 500→1200, `MAX_ITERATIONS` 32M→64M. The fastest rows (~50M ops/s) now run 800–1200 ms windows instead of 430–450 ms; the grid step drops from ~2.3% to ≤1.25%, and the controls hold inside the plan's 3% limit.
+2. **Floor — grid-aware.** Each kernel's ops value underestimates the true rate by at most one grid step of its best window, so the delta of two medians is bounded by the sum of the two grid steps: `floor = max(spreadA, spreadB) + 10/elapsedA + 10/elapsedB` (percent, elapsed from the raw best rows via `BENCH_RAW=1`). The bound is principled, not a fudge factor: for an A/A pair `delta ≤ floor` holds by construction.
+
+Gate runs (all under KVM, x86_64):
+
+- `cargo test -p xtask` → `86 passed; 0 failed` (10 new bench_ab tests).
+- Green `bench-ab main main`: `cargo xtask bench-ab target/rosx/release/rosx target/rosx/release/rosx` → exit 0; **46/46 rows `within floor`** (worst delta 1.7%, floors 2.1–4.5%); window valid, controls drift 1.0% over the 10 control rows; 6 boots ≈ 4.7 min each. The plan's falsifier ("or the tool is wrong") is answered: the tool prints `within floor` everywhere on an A/A pair.
+- Slowed-kernel proof: a throwaway 300-iteration wrapping mul-add spin with `black_box` at the top of `handle_syscall`, built, copied to `/tmp/opencode/rosx-slow`, then reverted (`git diff kernel/` empty) and the normal kernel rebuilt and proven to differ from it. `bench-ab target/rosx/release/rosx /tmp/opencode/rosx-slow` → exit 0: all 22 `alloc` rows `above floor` (23.1–32.7%), `yield` `above floor` (12.3%), window valid (controls drift 0.9%), and **all 10 controls (`alloc_cached` ≤ 2048 B) `within floor`** (≤ 1.0%).
+- The slowed run also put the `alloc_cached` rows above 2048 B `above floor` (20.0–31.0%) and left `alloc_churn` (band 256–1024) `within floor` (−0.6%). That is the allocator's own structure, not a tool fault: `usrlib`'s `UsrAllocator` serves the small bin classes from a user-space slab, but every allocation beyond them — and every slab refill — goes through `Syscall::alloc`/`Syscall::dealloc` per operation (`usrlib/src/allocator/mod.rs`). Those rows are kernel-entry rows; the plan's control set (≤ 2048 B) matches the pure-user slab path exactly, and the churn band (256–1024) is all small classes.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` → `PASS check exit=0 head=0bccae4c05fc seconds=20`; `DIRTY-TREE` expected — the gate ran against the uncommitted M3 tree. (Re-run after the doc edit before the commit; the pre-commit hook runs it again.)
+- No new `unsafe` tokens; one new file (`xtask/src/bench_ab.rs`); no baseline change.
+
+Records: the eighteen bench-ab gate-run records (six failed-first-run, six green main-main, six slowed-kernel) moved to `target/m3-ab/`; their numbers live here.
 
 ## V — merge evidence
 

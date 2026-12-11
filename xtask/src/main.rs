@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
 mod arch;
+mod bench_ab;
 mod boot_disk;
 mod boot_image;
 mod boot_test;
@@ -359,7 +360,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32] [--debug] | run [x86_64|x86_32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32]>"
+        "usage: cargo xtask <build [x86_64|x86_32] [--debug] | run [x86_64|x86_32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n>] [--accel kvm|tcg] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
@@ -500,6 +501,7 @@ fn main() {
             require_no_extras(rest);
             boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(spec.boot));
         }
+        "bench-ab" => bench_ab::bench_ab_command(extras),
         "help" | "--help" | "-h" => usage(),
         other => {
             eprintln!("unknown subcommand: {other}");
