@@ -8,6 +8,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 - **Rebased the plan branch onto `main@d4d6b8c`** (force-push of the rebased single plan commit, `cb25189`). The plan's M0 starts "only when the harness plan is merged"; the merge (`d4d6b8c`, #218) postdates the branch base (`de9a630`), and M0's baselines need `cargo xtask bench-ab`, which only exists after the merge. The rebase was clean: the branch adds only the two plan files, which `main` never touched.
 - **Budget question put to the maintainer at M0 item 4; answer: defer until after the M0 measurements.** `docs/decisions/static-dispatch-budget.md` is therefore written with the measured floor after this milestone's bench runs, not before. Work continues on the plan's proposed defaults; the maintainer's confirmation is required before S1 starts.
+- **Budget confirmed by the maintainer after the M0 numbers landed** (2026-12-12): the record flips to `status: decided` with the plan's numbers unchanged; S1 starts.
+- **S1 mechanism: `Default + 'static` bounds on the four associated types, instances leaked at `Kernel::new::<P>()`** (the shape PR #216 proved: `kernel/src/platform/platform.rs` on `b1e1137`). The plan says "builds today's `&'static dyn` fields from the `P::*` types" without naming the instance mechanism; a type parameter alone cannot produce an instance, and the alternative (a Platform-provided `&'static` const per type) would add three items the plan's "four associated types and PORT_POOL" does not count. All five instance types are empty structs or hold only `Default` fields, so `default()` delegates to the existing `new()`. Recorded here as an open choice resolved at implementation.
+- **The plan's S4 wording "flips `type X = DynX` to the arch type" does not match S1's per-arch impls**, which name the arch concrete types from the start (as #216 did). The `DynPlatform` shim the Design section describes still lands in S3, where `kernel()` must name a concrete `P`; whether S4 flips the arch impls' types or replaces the `DynPlatform` instantiation is settled when S3's actual shape is known. Recorded here so the deviation is visible before S3, not after.
 - **Spike committed with `--no-verify` on the throwaway branch.** The pre-commit gate flagged the spike's forwarding `enable/disable_interrupts` wrappers (mask-call rule); the finding is recorded below instead of fixed, because the spike branch never merges and the gate on the PR branch stays untouched.
 
 ## Milestones
@@ -83,6 +86,19 @@ Run on head `86bb9ef` via `xtask-verify` (this paragraph lands in the follow-up 
 - `bench-ab main main` — `within floor` on all 46 rows (see baselines above); this is the gate's within-floor proof.
 - CI: the six checks for `86bb9ef` were queued at push time; the run result is tracked on the PR.
 - Not run: `cargo xtask verify` (reserved for V), x86_32 integration under `cargo xtask test` (the suite's default arch coverage; `verify` covers both arches at V), real hardware.
+
+### S1 — `trait Platform` replaces `KConfig`
+
+Edits:
+
+- `kernel/src/platform/platform.rs` (new): `trait Platform` with the four associated types (`Cpu`, `ElfArch`, `PortIo`, `Algorithm`) bounded `Default + 'static` (`Algorithm` also `Send`) and `const PORT_POOL: &'static [PortRange]`. Registered in `platform/mod.rs`.
+- `kernel/src/kernel.rs`: `Kernel::new::<P: Platform>()` leaks `P::Cpu::default()`, `P::ElfArch::default()` and `P::PortIo::default()` into today's `&'static dyn` fields, builds `PortAuthority` from `P::PORT_POOL`, and builds the scheduler with `P::Algorithm::default()` in place of the factory call. The `Kernel` struct itself stays non-generic — S3 genericises it.
+- `kernel/src/kconfig.rs` deleted; `pub mod kconfig` removed from `lib.rs`. `SchedulerFactory`, `mfq_scheduler` and `fifo_scheduler` stay until S2 deletes them (they keep their test callers; S2's gate decides `FifoStrategy`'s fate).
+- `Default` impls: `X86_64` and `X86_32` delegate to their existing `const fn new()`; `X86_64ElfArch`, `X86_32ElfArch` and `X86PortIo` are unit structs. `MlfqStrategy` already had `Default`.
+- Arch entry points: `X86_64Platform` / `X86_32Platform` implement `Platform` with the arch concrete types and `X86_PORT_POOL`; `Kernel::new::<X86_64Platform>()` / `Kernel::new::<X86_32Platform>()` replace `Kernel::new(&KCONFIG)`; the `KCONFIG` static and the now-unused `CPU`/`ELF_ARCH`/`PORT_IO` statics are deleted (the instances come from `Default`).
+- Docs in the same commit: `disk-and-blockd.md` port-pool line now names `Platform::PORT_POOL`; `scheduling-and-interrupts.md` scheduler line now names `Platform::Algorithm` and `Kernel::new::<P>()`; `AGENTS.md` pluggable-subsystem line no longer names `KConfig`.
+
+Gate results, bench rows and size rows: filled in the follow-up commit.
 
 ## V — merge evidence
 

@@ -1,10 +1,11 @@
 use crate::platform::cpu::Cpu;
+use crate::platform::elf::ElfArch;
 #[cfg(not(test))]
 use crate::platform::output::{KernelOutput, setup_default_output};
 use crate::future::{FutureOwner, TaskCompletionFuture, TimeFuture};
 use crate::future::waitset::WaitsetTake;
 use system::waitset::WaitEvent;
-use crate::kconfig::KConfig;
+use crate::platform::platform::Platform;
 use crate::kernel_services::services;
 #[cfg(not(test))]
 use crate::kprintln;
@@ -51,11 +52,11 @@ pub struct Kernel {
 }
 
 impl Kernel {
-    pub fn new(kconfig: &'static KConfig) -> Self {
-        let cpu = kconfig.cpu;
-        let elf_arch = kconfig.elf_arch;
-        let port_authority = Box::leak(Box::new(PortAuthority::new(kconfig.port_pool)));
-        let port_io = kconfig.port_io;
+    pub fn new<P: Platform>() -> Self {
+        let cpu: &'static dyn Cpu = Box::leak(Box::new(P::Cpu::default()));
+        let elf_arch: &'static dyn ElfArch = Box::leak(Box::new(P::ElfArch::default()));
+        let port_authority = Box::leak(Box::new(PortAuthority::new(P::PORT_POOL)));
+        let port_io: &'static dyn PortIo = Box::leak(Box::new(P::PortIo::default()));
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
         let task_factory = TaskFactory::new(services().memory_manager, elf_arch);
@@ -80,7 +81,7 @@ impl Kernel {
             &crate::kernel_ports::KERNEL_TIMER_EXPIRY,
             &crate::kernel_ports::KERNEL_TASK_MANAGER,
         );
-        let scheduler = (kconfig.scheduler_factory)(ports);
+        let scheduler = Box::new(crate::scheduler::Scheduler::new(P::Algorithm::default(), ports));
         services().scheduler.replace(*scheduler);
 
         Kernel {

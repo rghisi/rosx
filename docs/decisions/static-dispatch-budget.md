@@ -1,7 +1,7 @@
 ---
-status: open
+status: decided
 date: 2026-12-12
-revisit-when: a step's bench-ab verdict misses the budget, or the maintainer reopens the numbers before S1 starts
+revisit-when: a step's bench-ab verdict misses the budget, or the maintainer reopens the numbers
 ---
 
 # Performance budget for the static dispatch refactor
@@ -12,7 +12,7 @@ revisit-when: a step's bench-ab verdict misses the budget, or the maintainer reo
 
 ## Chosen
 
-The plan's Budget, as written (proposed defaults; the maintainer deferred confirmation until after the M0 measurements):
+The maintainer confirmed the plan's Budget unchanged on 2026-12-12, after the M0 measurements below; S1 starts on that confirmation. The numbers:
 
 - Per step: no kernel-entry row (`yield`, `alloc`, `alloc_cached` ≥ 4097) worse than `max(A/A floor, 3 %)`; release `.text` growth ≤ 1.5 % on either arch.
 - Cumulative at V: kernel-entry rows ≤ 5 % worse than the M0 baseline; `.text` ≤ +5 % on either arch.
@@ -28,7 +28,7 @@ Measurement authority (settled by `plans/measurement-harness.md`, decision `benc
 - **All 46 rows `within floor`**, window valid (controls drift 0.1 % across 10 control rows), exit 0.
 - Per-row floors 2.4–4.6 %; the kernel-entry rows sit at 2.6–4.6 % (`yield` 3.5 %). The effective per-step limit is therefore `max(floor, 3 %)` ≈ 3–4.6 % per row on this host.
 
-The maintainer was asked at M0 and chose to defer confirmation until after these measurements; the numbers above are the plan's proposal, unchanged, and **S1 does not start until the maintainer confirms or changes them**.
+The maintainer was asked at M0, deferred confirmation until these measurements existed, then confirmed the numbers unchanged on 2026-12-12; S1 starts on that confirmation.
 
 ## Alternatives
 

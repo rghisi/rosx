@@ -4,6 +4,12 @@ const R_X86_64_RELATIVE: u64 = 8;
 
 pub struct X86_64ElfArch;
 
+impl Default for X86_64ElfArch {
+    fn default() -> Self {
+        X86_64ElfArch
+    }
+}
+
 impl ElfArch for X86_64ElfArch {
     fn apply_relocation(&self, base: usize, offset: usize, info: u64, addend: i64) {
         if info & 0xffffffff == R_X86_64_RELATIVE {

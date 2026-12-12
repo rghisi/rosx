@@ -9,6 +9,12 @@ use x86_64::VirtAddr;
 
 pub struct X86_64 {}
 
+impl Default for X86_64 {
+    fn default() -> Self {
+        X86_64::new()
+    }
+}
+
 impl X86_64 {
     pub const fn new() -> Self {
         X86_64 {}

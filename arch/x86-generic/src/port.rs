@@ -11,6 +11,12 @@ pub const X86_PORT_POOL: &[PortRange] = &[
 
 pub struct X86PortIo;
 
+impl Default for X86PortIo {
+    fn default() -> Self {
+        X86PortIo
+    }
+}
+
 impl PortIo for X86PortIo {
     fn read(&self, port: u16, width: PortWidth) -> u32 {
         match width {
