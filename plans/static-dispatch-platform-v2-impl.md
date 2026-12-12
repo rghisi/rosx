@@ -93,3 +93,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 
 M0 | quiet-host.sh printed `awk: fatal: cannot use gawk builtin 'load' as variable name` before still emitting its verdict line; the script works but the error text invites doubt about the verdict | ENV-TRAP | low
+M0 | first check-style run failed on the new budget decision: the section header must be the exact literal '## Chosen', my annotated variant was rejected | ENV-TRAP | low
+M0 | first gate suite run came back DIRTY-TREE because the milestone docs were uncommitted; verdicts belong to a committed head, so commit first and run the gate after | ENV-TRAP | low
