@@ -1,3 +1,4 @@
+pub mod accel;
 pub mod arch;
 pub mod bench_history;
 pub mod fat_disk;

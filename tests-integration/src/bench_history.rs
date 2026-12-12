@@ -1,3 +1,4 @@
+use crate::accel;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -23,12 +24,16 @@ pub type Measurements = BTreeMap<String, u64>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Context {
     pub recorded_at_utc: String,
+    pub arch: String,
     pub host: String,
     pub host_cpus: usize,
     pub cpu_model: String,
     pub mem_total_kb: u64,
     pub virtualization: String,
     pub kvm_available: bool,
+    pub accel: String,
+    pub icount: bool,
+    pub qemu_cmdline: String,
     pub kernel_profile: String,
     pub qemu_version: String,
     pub git_commit: String,
@@ -42,12 +47,16 @@ impl Context {
             .unwrap_or(0);
         Context {
             recorded_at_utc: format_utc(seconds),
+            arch: crate::arch::Arch::current().name().to_string(),
             host: detect_host(),
             host_cpus: detect_host_cpus(),
             cpu_model: detect_cpu_model(),
             mem_total_kb: detect_mem_total_kb(),
             virtualization: detect_virtualization(),
             kvm_available: detect_kvm_available(),
+            accel: accel::effective(accel::requested()).as_str().to_string(),
+            icount: accel::icount_requested(),
+            qemu_cmdline: String::new(),
             kernel_profile: detect_kernel_profile(),
             qemu_version: detect_qemu_version(),
             git_commit: detect_git_commit(),
@@ -56,24 +65,32 @@ impl Context {
 
     pub fn header(&self) -> String {
         format!(
-            "# rosx-bench-record v3\n\
+            "# rosx-bench-record v6\n\
              # recorded_at_utc={}\n\
+             # arch={}\n\
              # host={}\n\
              # host_cpus={}\n\
              # cpu_model={}\n\
              # mem_total_kb={}\n\
              # virtualization={}\n\
              # kvm_available={}\n\
+             # accel={}\n\
+             # icount={}\n\
+             # qemu_cmdline={}\n\
              # kernel_profile={}\n\
              # qemu={}\n\
              # git_commit={}\n",
             self.recorded_at_utc,
+            self.arch,
             self.host,
             self.host_cpus,
             self.cpu_model,
             self.mem_total_kb,
             self.virtualization,
             yes_no(self.kvm_available),
+            self.accel,
+            yes_no(self.icount),
+            self.qemu_cmdline,
             self.kernel_profile,
             self.qemu_version,
             self.git_commit
@@ -82,12 +99,15 @@ impl Context {
 
     fn comparable(&self) -> Vec<(&'static str, String)> {
         vec![
+            ("arch", self.arch.clone()),
             ("host", self.host.clone()),
             ("host_cpus", self.host_cpus.to_string()),
             ("cpu_model", self.cpu_model.clone()),
             ("mem_total_kb", self.mem_total_kb.to_string()),
             ("virtualization", self.virtualization.clone()),
             ("kvm_available", yes_no(self.kvm_available).to_string()),
+            ("accel", self.accel.clone()),
+            ("icount", yes_no(self.icount).to_string()),
             ("kernel_profile", self.kernel_profile.clone()),
             ("qemu", self.qemu_version.clone()),
         ]
@@ -254,6 +274,20 @@ pub fn record_filename(seconds: u64, pull_request: Option<&str>) -> String {
 
 pub fn history_directory() -> PathBuf {
     repo_root().join(HISTORY_DIRECTORY)
+}
+
+pub fn record_directory() -> PathBuf {
+    record_directory_from(
+        env::var("BENCH_RECORD_DIR").ok().as_deref(),
+        &history_directory(),
+    )
+}
+
+fn record_directory_from(requested: Option<&str>, default: &Path) -> PathBuf {
+    match requested {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => default.to_path_buf(),
+    }
 }
 
 pub fn append_record(
@@ -453,12 +487,16 @@ mod tests {
     fn sample_context() -> Context {
         Context {
             recorded_at_utc: "2026-11-01T12:00:00Z".to_string(),
+            arch: "x86_64".to_string(),
             host: "testhost".to_string(),
             host_cpus: 8,
             cpu_model: "Test CPU @ 3.00GHz".to_string(),
             mem_total_kb: 33_554_432,
             virtualization: "kvm".to_string(),
             kvm_available: false,
+            accel: "tcg".to_string(),
+            icount: false,
+            qemu_cmdline: "qemu-system-x86_64 -accel tcg".to_string(),
             kernel_profile: "dev".to_string(),
             qemu_version: "QEMU emulator version 9.2.0".to_string(),
             git_commit: "abc1234".to_string(),
@@ -491,6 +529,8 @@ mod tests {
         assert_eq!(header["mem_total_kb"], "33554432");
         assert_eq!(header["virtualization"], "kvm");
         assert_eq!(header["kvm_available"], "no");
+        assert_eq!(header["accel"], "tcg");
+        assert_eq!(header["qemu_cmdline"], "qemu-system-x86_64 -accel tcg");
         assert_eq!(header["kernel_profile"], "dev");
         assert_eq!(parsed, measurements);
     }
@@ -511,6 +551,60 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("alloc size=64"));
         assert!(problems[0].contains("-50%"));
+    }
+
+    #[test]
+    fn compare_flags_only_drops_strictly_beyond_tolerance_pct() {
+        let mut baseline = Measurements::new();
+        baseline.insert("alloc size=64 align=8".to_string(), 100);
+
+        let mut at_edge = Measurements::new();
+        at_edge.insert("alloc size=64 align=8".to_string(), 80);
+        assert!(
+            compare(&baseline, &at_edge, 20).is_empty(),
+            "a drop of exactly tolerance_pct is not a regression"
+        );
+
+        let mut past_edge = Measurements::new();
+        past_edge.insert("alloc size=64 align=8".to_string(), 79);
+        let problems = compare(&baseline, &past_edge, 20);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("alloc size=64"));
+        assert!(problems[0].contains("-21%"));
+    }
+
+    #[test]
+    fn compare_tolerances_of_100_and_above_never_flag() {
+        let mut baseline = Measurements::new();
+        baseline.insert("yield shape=voluntary".to_string(), 100);
+        let mut current = Measurements::new();
+        current.insert("yield shape=voluntary".to_string(), 1);
+        assert!(compare(&baseline, &current, 100).is_empty());
+        assert!(compare(&baseline, &current, 150).is_empty());
+    }
+
+    #[test]
+    fn round_trip_preserves_identities_with_spaces_and_equals() {
+        let mut measurements = Measurements::new();
+        measurements.insert("alloc size=64 align=8".to_string(), 52244);
+        measurements.insert("exotic name=7 tail".to_string(), 1);
+        let context = sample_context();
+        let rendered = render_record(&context, &measurements);
+        let (header, parsed) = parse_record(&rendered);
+        assert_eq!(header["recorded_at_utc"], "2026-11-01T12:00:00Z");
+        assert_eq!(parsed, measurements);
+    }
+
+    #[test]
+    fn parse_record_skips_rows_whose_value_is_not_a_number() {
+        let record = "# rosx-bench-record v3\n\
+                      # host=testhost\n\
+                      bad row ops_per_sec=abc\n\
+                      good row ops_per_sec=42\n";
+        let (header, parsed) = parse_record(record);
+        assert_eq!(header["host"], "testhost");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed["good row"], 42);
     }
 
     #[test]
@@ -540,16 +634,65 @@ mod tests {
         };
         let mut header = BTreeMap::new();
         header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
         header.insert("host_cpus".to_string(), "8".to_string());
         header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
         header.insert("mem_total_kb".to_string(), "33554432".to_string());
         header.insert("virtualization".to_string(), "kvm".to_string());
         header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
         assert_eq!(mismatches.len(), 1);
         assert!(mismatches[0].contains("kernel_profile"));
+    }
+
+    #[test]
+    fn cross_accelerator_records_are_refused_as_mismatches() {
+        let context = Context {
+            accel: "kvm".to_string(),
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        let mismatches = context_mismatches(&context, &header);
+        assert_eq!(mismatches.len(), 1);
+        assert!(mismatches[0].contains("accel differs"));
+    }
+
+    #[test]
+    fn icount_and_non_icount_records_are_refused_as_mismatches() {
+        let context = Context {
+            icount: true,
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        let mismatches = context_mismatches(&context, &header);
+        assert_eq!(mismatches.len(), 1);
+        assert!(mismatches[0].contains("icount differs"));
     }
 
     #[test]
@@ -560,8 +703,31 @@ mod tests {
         header.insert("kernel_profile".to_string(), "dev".to_string());
         header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
         let mismatches = context_mismatches(&context, &header);
-        assert_eq!(mismatches.len(), 5);
+        assert_eq!(mismatches.len(), 8);
         assert!(mismatches.iter().all(|problem| problem.contains("differs")));
+    }
+
+    #[test]
+    fn records_of_a_different_arch_are_refused_as_mismatches() {
+        let context = Context {
+            arch: "x86_32".to_string(),
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        let mismatches = context_mismatches(&context, &header);
+        assert_eq!(mismatches.len(), 1);
+        assert!(mismatches[0].contains("arch differs"));
     }
 
     #[test]
@@ -577,6 +743,23 @@ mod tests {
     }
 
     #[test]
+    fn the_record_directory_follows_bench_record_dir_and_falls_back_to_benchmarks() {
+        let default = Path::new("/repo/benchmarks");
+        assert_eq!(
+            record_directory_from(None, default),
+            PathBuf::from("/repo/benchmarks")
+        );
+        assert_eq!(
+            record_directory_from(Some(""), default),
+            PathBuf::from("/repo/benchmarks")
+        );
+        assert_eq!(
+            record_directory_from(Some("/tmp/opencode/records"), default),
+            PathBuf::from("/tmp/opencode/records")
+        );
+    }
+
+    #[test]
     fn latest_record_picks_lexicographic_last() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("bench-x86_64-20260101-000000.txt"), "").unwrap();
@@ -586,6 +769,62 @@ mod tests {
         assert_eq!(
             latest.file_name().unwrap().to_str().unwrap(),
             "bench-x86_64-20261231-235959.txt"
+        );
+    }
+
+    #[test]
+    fn non_comparable_context_fields_never_report_mismatches() {
+        let context = Context {
+            recorded_at_utc: "2027-01-01T00:00:00Z".to_string(),
+            git_commit: "deadbeef".to_string(),
+            ..sample_context()
+        };
+        let mut header = BTreeMap::new();
+        header.insert("recorded_at_utc".to_string(), "2026-11-01T12:00:00Z".to_string());
+        header.insert("git_commit".to_string(), "abc1234".to_string());
+        header.insert("host".to_string(), "testhost".to_string());
+        header.insert("arch".to_string(), "x86_64".to_string());
+        header.insert("host_cpus".to_string(), "8".to_string());
+        header.insert("cpu_model".to_string(), "Test CPU @ 3.00GHz".to_string());
+        header.insert("mem_total_kb".to_string(), "33554432".to_string());
+        header.insert("virtualization".to_string(), "kvm".to_string());
+        header.insert("kvm_available".to_string(), "no".to_string());
+        header.insert("accel".to_string(), "tcg".to_string());
+        header.insert("icount".to_string(), "no".to_string());
+        header.insert("kernel_profile".to_string(), "dev".to_string());
+        header.insert("qemu".to_string(), "QEMU emulator version 9.2.0".to_string());
+        assert!(context_mismatches(&context, &header).is_empty());
+    }
+
+    #[test]
+    fn latest_record_selects_by_filename_without_reading_the_record() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join("bench-x86_64-20260101-000000.txt"),
+            "not a record at all",
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("bench-x86_64-20260601-000000.txt"),
+            "# garbage header\n",
+        )
+        .unwrap();
+        let latest = latest_record(directory.path()).unwrap();
+        assert_eq!(
+            latest.file_name().unwrap().to_str().unwrap(),
+            "bench-x86_64-20260601-000000.txt"
+        );
+    }
+
+    #[test]
+    fn latest_record_never_selects_another_arch_record() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("bench-x86_64-20260101-000000.txt"), "").unwrap();
+        fs::write(directory.path().join("bench-x86_32-20260601-000000.txt"), "").unwrap();
+        let latest = latest_record(directory.path()).unwrap();
+        assert_eq!(
+            latest.file_name().unwrap().to_str().unwrap(),
+            "bench-x86_64-20260101-000000.txt"
         );
     }
 

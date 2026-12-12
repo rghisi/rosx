@@ -1,9 +1,9 @@
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
-const MIN_WINDOW_MS: u64 = 200;
-const TARGET_WINDOW_MS: u64 = 500;
-const MAX_ITERATIONS: u64 = 4_000_000;
+const MIN_WINDOW_MS: u64 = 800;
+const TARGET_WINDOW_MS: u64 = 1200;
+const MAX_ITERATIONS: u64 = 64_000_000;
 const MEASURE_REPS: usize = 3;
 
 pub(crate) fn run_phase(phase: &str, detail: &str, operation: &mut dyn FnMut() -> bool) {

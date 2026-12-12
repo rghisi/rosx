@@ -13,6 +13,7 @@ Each rule below comes from a friction-log entry in `plans/`. The harness facts a
 2. `ROSX_KERNEL_ELF` must be an absolute path. The harness canonicalizes it against the test process directory, so a relative path fails at once.
 3. The kernel directory is not the package name. The x86_32 kernel is `target/rosx-i486/release/rosx-x86_32`. Take the path from the script. Do not write it by hand.
 4. Run the suite with `ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<path> cargo test -p tests-integration -- --test-threads=1`.
+5. The accelerator knob is `ROSX_QEMU_ACCEL=kvm|tcg`. Unset, QEMU picks kvm silently when `/dev/kvm` is usable. `kvm` aborts the run at once when `/dev/kvm` is not usable. Which accelerator ran is stated in the bench record header (`accel`). The icount knob is `ROSX_QEMU_ICOUNT=1`: it appends `-icount shift=0,sleep=off` and panics unless `ROSX_QEMU_ACCEL=tcg` is set explicitly; `icount` is in the record header's comparable set.
 
 ## Which arch a command covers
 
