@@ -127,3 +127,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | quiet-host.sh printed `awk: fatal: cannot use gawk builtin 'load' as variable name` before still emitting its verdict line; the script works but the error text invites doubt about the verdict | ENV-TRAP | low
 M0 | first check-style run failed on the new budget decision: the section header must be the exact literal '## Chosen', my annotated variant was rejected | ENV-TRAP | low
 M0 | first gate suite run came back DIRTY-TREE because the milestone docs were uncommitted; verdicts belong to a committed head, so commit first and run the gate after | ENV-TRAP | low
+S1 | plan-status.sh only recognises the M0 and V headings, so S1's commits land in 'commits that name no plan step' and it prints NEXT: V; the plan's own milestone order is the authority here | ENV-TRAP | low
+S1 | the S1 gate needed a baseline kernel ELF that target/ had already overwritten; rebuilt it in a throwaway worktree at the M0 head (cold build, ~15 min) - keeping each step's baseline ELF aside at build time would have saved it | TASK | low
