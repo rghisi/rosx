@@ -1,15 +1,16 @@
 use crate::handle::FutureHandle;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
+use crate::ports::driven::ForCompletingExpiredTimers;
 use crate::ports::driven::ForExpiringTimers;
 use crate::ports::driven::ForManagingTasks;
 use crate::ports::driven::ForReadingSystemTime;
 use crate::ports::driven::ForSwitchingTaskContext;
 use crate::ports::driven::SwitchOutcome;
+use crate::scheduler::SchedulerWiring;
 use crate::task::{TaskHandle, TaskState, YieldReason};
 
 pub(crate) struct KernelContextSwitcher;
-pub(crate) static KERNEL_CONTEXT_SWITCHER: KernelContextSwitcher = KernelContextSwitcher;
 
 impl ForSwitchingTaskContext for KernelContextSwitcher {
     fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome {
@@ -31,7 +32,6 @@ impl ForSwitchingTaskContext for KernelContextSwitcher {
 }
 
 pub(crate) struct KernelTimeSource;
-pub(crate) static KERNEL_TIME_SOURCE: KernelTimeSource = KernelTimeSource;
 
 impl ForReadingSystemTime for KernelTimeSource {
     fn now(&self) -> u64 {
@@ -40,7 +40,6 @@ impl ForReadingSystemTime for KernelTimeSource {
 }
 
 pub(crate) struct KernelTimerExpiry;
-pub(crate) static KERNEL_TIMER_EXPIRY: KernelTimerExpiry = KernelTimerExpiry;
 
 impl ForExpiringTimers for KernelTimerExpiry {
     fn pop_expired(&self, now: u64) -> Option<alloc::vec::Vec<FutureHandle>> {
@@ -49,7 +48,48 @@ impl ForExpiringTimers for KernelTimerExpiry {
 }
 
 pub(crate) struct KernelTaskManager;
-pub(crate) static KERNEL_TASK_MANAGER: KernelTaskManager = KernelTaskManager;
+
+pub(crate) struct KernelTimerCompletion;
+
+impl ForCompletingExpiredTimers for KernelTimerCompletion {
+    fn complete_timer_future(&self, handle: FutureHandle) {
+        services().timer_handler.complete_timer_future(handle);
+    }
+}
+
+pub(crate) struct ProductionWiring {
+    context_switcher: KernelContextSwitcher,
+    timer_handler: KernelTimerCompletion,
+    time_source: KernelTimeSource,
+    timer_expiry: KernelTimerExpiry,
+    tasks: KernelTaskManager,
+}
+
+impl ProductionWiring {
+    pub(crate) const fn new() -> Self {
+        ProductionWiring {
+            context_switcher: KernelContextSwitcher,
+            timer_handler: KernelTimerCompletion,
+            time_source: KernelTimeSource,
+            timer_expiry: KernelTimerExpiry,
+            tasks: KernelTaskManager,
+        }
+    }
+}
+
+impl SchedulerWiring for ProductionWiring {
+    type ContextSwitcher = KernelContextSwitcher;
+    type TimerHandler = KernelTimerCompletion;
+    type TimeSource = KernelTimeSource;
+    type TimerExpiry = KernelTimerExpiry;
+    type Tasks = KernelTaskManager;
+
+    fn context_switcher(&self) -> &Self::ContextSwitcher { &self.context_switcher }
+    fn timer_handler(&self) -> &Self::TimerHandler { &self.timer_handler }
+    fn time_source(&self) -> &Self::TimeSource { &self.time_source }
+    fn timer_expiry(&self) -> &Self::TimerExpiry { &self.timer_expiry }
+    fn tasks(&self) -> &Self::Tasks { &self.tasks }
+}
 
 impl ForManagingTasks for KernelTaskManager {
     fn get_state(&self, handle: TaskHandle) -> TaskState {

@@ -74,16 +74,6 @@ impl Kernel {
             .unwrap()
             .prepare_entry(cpu);
 
-        let ports = crate::scheduler::SchedulerPorts::new(
-            &crate::kernel_ports::KERNEL_CONTEXT_SWITCHER,
-            services().timer_handler,
-            &crate::kernel_ports::KERNEL_TIME_SOURCE,
-            &crate::kernel_ports::KERNEL_TIMER_EXPIRY,
-            &crate::kernel_ports::KERNEL_TASK_MANAGER,
-        );
-        let scheduler = Box::new(crate::scheduler::Scheduler::new(P::Algorithm::default(), ports));
-        services().scheduler.replace(*scheduler);
-
         Kernel {
             cpu,
             task_factory,
@@ -415,21 +405,12 @@ pub(crate) mod tests {
         services().task_manager.borrow().get_yield_reason(handle)
     }
 
-    struct NoPreemptAlgorithm;
-
-    impl crate::scheduler::SchedulingAlgorithm for NoPreemptAlgorithm {
-        fn pick_next(&mut self) -> Option<TaskHandle> { None }
-        fn record_yield(&mut self, _handle: TaskHandle, _reason: YieldReason) {}
-        fn requeue_after_run(&mut self, _handle: TaskHandle) {}
-        fn push_ready(&mut self, _handle: TaskHandle) {}
-        fn should_preempt(&mut self) -> bool { false }
-        fn on_task_start(&mut self, _handle: TaskHandle) {}
-    }
-
     fn install_never_preempting_scheduler() {
         services()
             .scheduler
-            .replace(crate::scheduler::Scheduler::new(NoPreemptAlgorithm, crate::scheduler::SchedulerPorts::noop()));
+            .borrow_mut()
+            .algorithm_mut()
+            .set_remaining_quantum(usize::MAX);
     }
 
     #[test]
@@ -1209,7 +1190,7 @@ pub fn bootstrap(
 }
 
 extern "C" fn main_thread_run() -> ! {
-    crate::scheduler::Scheduler::run();
+    crate::scheduler::ActiveScheduler::run();
 
     panic!("Kernel main thread returned");
 }

@@ -34,6 +34,11 @@ impl MlfqStrategy {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_remaining_quantum(&mut self, quantum: usize) {
+        self.remaining_quantum = quantum;
+    }
+
     fn next_priority(current: usize, yield_reason: Option<YieldReason>) -> usize {
         match yield_reason {
             None => 0,
