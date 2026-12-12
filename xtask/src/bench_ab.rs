@@ -91,6 +91,9 @@ pub fn delta_pct(base: u64, other: u64) -> f64 {
 }
 
 pub fn verdict(delta: f64, floor: f64, expect_pct: Option<f64>) -> &'static str {
+    if floor.is_infinite() {
+        return "inconclusive";
+    }
     if delta.abs() > floor {
         "above floor"
     } else if let Some(expect) = expect_pct {
@@ -592,7 +595,7 @@ mod tests {
         assert!(floor_pct(&zeros, &zeros).is_infinite());
         let zero_spread = vec![sample(100, 0), sample(110, 0)];
         assert!(floor_pct(&zero_spread, &zero_spread).is_infinite());
-        assert_eq!(verdict(20.0, f64::INFINITY, None), "within floor");
+        assert_eq!(verdict(20.0, f64::INFINITY, None), "inconclusive");
         assert_eq!(verdict(20.0, f64::INFINITY, Some(5.0)), "inconclusive");
     }
 
