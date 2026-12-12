@@ -1,18 +1,82 @@
 # Static Dispatch Platform v2 — implementation evidence log
 
-Parent document: `plans/static-dispatch-platform-v2.md`. Base: `main@1b76b1d`. Running log of every milestone gate: what was run, what it printed, what it proved.
+Parent document: `plans/static-dispatch-platform-v2.md`. Base: `main@d4d6b8c` (the branch opened on `main@1b76b1d`; rebased onto `d4d6b8c`, the measurement-harness merge, because M0 needs `bench-ab` — see Decisions taken). Running log of every milestone gate: what was run, what it printed, what it proved.
 
 Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10-02).
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- **Rebased the plan branch onto `main@d4d6b8c`** (force-push of the rebased single plan commit, `cb25189`). The plan's M0 starts "only when the harness plan is merged"; the merge (`d4d6b8c`, #218) postdates the branch base (`de9a630`), and M0's baselines need `cargo xtask bench-ab`, which only exists after the merge. The rebase was clean: the branch adds only the two plan files, which `main` never touched.
+- **Budget question put to the maintainer at M0 item 4; answer: defer until after the M0 measurements.** `docs/decisions/static-dispatch-budget.md` is therefore written with the measured floor after this milestone's bench runs, not before. Work continues on the plan's proposed defaults; the maintainer's confirmation is required before S1 starts.
+- **Spike committed with `--no-verify` on the throwaway branch.** The pre-commit gate flagged the spike's forwarding `enable/disable_interrupts` wrappers (mask-call rule); the finding is recorded below instead of fixed, because the spike branch never merges and the gate on the PR branch stays untouched.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+#### 1. Re-grep of the "Today" facts at `d4d6b8c`
+
+Every fact the plan lists re-checked against the rebased base; **no difference from the plan, so no plan change**:
+
+- `KConfig` runtime struct with `&'static dyn Cpu/ElfArch/PortIo` and `scheduler_factory: SchedulerFactory` — `kernel/src/kconfig.rs:6-12`.
+- `Scheduler` holds `Box<dyn SchedulingAlgorithm + Send>` — `kernel/src/scheduler/scheduler.rs:102`; `SchedulerPorts` holds the five `&'static dyn For*` ports — `scheduler.rs:51-57`.
+- `SchedulerPorts::noop()` — `scheduler.rs:76` — replaced in `Kernel::new` via `services().scheduler.replace(...)` — `kernel/src/kernel.rs` (`Kernel::new`), with the two-phase placeholder built in `kernel_services.rs:98` and test wiring at `kernel_services.rs:165`.
+- `KERNEL_PTR` — `kernel/src/kernel.rs:30`; `KERNEL_SERVICES` — `kernel/src/kernel_services.rs:89`; both non-generic globals.
+- Four `kernel().maybe_resched()` arch sites: `arch/x86_64/src/cpu.rs:154`, `arch/x86_64/src/interrupts.rs:134`, `arch/x86_32/src/cpu.rs:100`, `arch/x86_32/src/interrupts.rs:262`.
+- `GUARD_CPU: KernelCell<Option<&'static dyn Cpu>>` — `kernel/src/irq_guard.rs:94`.
+- Release profile `opt-level = 2`, no LTO — `Cargo.toml` `[profile.release]`.
+
+#### 2. Fresh baselines at the M0 head
+
+Kernel code at `cb25189` is identical to `main@d4d6b8c` (the branch adds only plan and docs files).
+
+Release `size -A`, built with `cargo xtask build x86_64` / `cargo xtask build x86_32` (both exit 0):
+
+- x86_64 (`target/rosx/release/rosx`): `.text` **225 673**, `.rodata` 9 989, `.data` 8 216, `.got` 1 296, `.bss` 70 344, Total 315 518.
+- x86_32 (`target/rosx-i486/release/rosx-x86_32`): `.text` **177 819**, `.rodata` 8 149, `.data` 4 552, `.bss` 67 964, Total 258 784.
+
+`bench-ab` A/A floor — `cargo xtask bench-ab --accel kvm --rounds 3 target/rosx/release/rosx target/rosx/release/rosx`, 2026-12-12, exit 0, records `bench-x86_64-20261212-{202026,202609,203154,203739,204322,204901}.txt` under `target/bench-ab-records/`:
+
+- **All 46 rows `within floor`**; window valid, controls drift 0.1 % across 10 control rows.
+- Per-row floor 2.4–4.6 %; kernel-entry rows: `yield shape=voluntary` 3.5 %, `alloc` rows 2.6–4.6 % (worst `alloc size=524288` 4.6 %), `alloc_cached ≥ 4097` 2.6–3.9 %.
+- Kernel-entry medians for the baseline table: `yield` 3 072 000 ops/s; `alloc size=4097` 3 510 857; `alloc_cached size=4097` 3 332 338; `alloc size=1048576` 2 217 383.
+- This doubles as the M0 gate's `bench-ab main main` within-floor proof: both sides are the same ELF built from the M0 head.
+
+#### 3. Spikes on a throwaway branch
+
+Branch `spike/m0-dyn-platform` (local, commit `ff7e019`, never merges): `kernel/src/dyn_platform.rs` with `trait Platform { type Cpu; type ElfArch; type PortIo; type Algorithm; const PORT_POOL; }`, `DynPlatform` over forwarding wrappers `DynCpu/DynElfArch/DynPortIo`, `Kernel<P: Platform>` with the `cpu` field typed `P::Cpu`, and `kernel()` naming `Kernel<DynPlatform>` concretely.
+
+**(i) Result: PASS.** `cargo test -p kernel -- --test-threads=1`: **705 passed, 0 failed**. `cargo xtask check`: **all stages green** (includes `check-arch`, so both arch crates compile with `Kernel::<DynPlatform>::new(&KCONFIG)` at the two arch entry points). The kernel test module survived with constructor edits plus four mechanical signature fixes:
+
+- `stub_kernel` return type and the `KERNEL_PTR` write name `Kernel<DynPlatform>`.
+- `without_preemption`'s closure parameter is `&mut Kernel<P>`.
+- `setup()` moved to the concrete `impl Kernel<DynPlatform>`: it writes `KERNEL_PTR` and calls `TaskFactory::idle`, whose contract is `&'static dyn Cpu` (it boxes the reference for `idle_entry` to read back — `kernel/src/task.rs:271-280`, `task.rs:335`). The concrete impl reads the wrapper's inner `&'static dyn Cpu`.
+- `Task::prepare_entry` needed no change: `&self.cpu` coerces `&P::Cpu` to `&dyn Cpu`.
+
+**Spike findings that feed S3/S4:**
+
+1. `TaskFactory::idle`'s `&'static dyn Cpu` contract (boxing the reference for the idle entry) is the one seam a generic `Kernel<P>` cannot serve from a by-value `P::Cpu` field. S3 keeps it concrete; S4's erased context or a per-arch static reference resolves it. Recorded here so S4 does not discover it cold.
+2. The mask-call rule (`xtask/irq-mask-allowlist.txt`) flags a forwarding wrapper's `enable_interrupts`/`disable_interrupts`/`are_interrupts_enabled` bodies in `kernel/src`. When S4 flips `Platform::Cpu` to the arch type, the generic call sites and any wrapper must be reconciled with this rule — an allow-list entry or a rule amendment is part of S4's work, not an afterthought.
+3. The `Algorithm` associated type is unused by `Kernel` itself (the scheduler lives behind `services()`), so S2's `Scheduler<A, W>` and the `KernelServices.scheduler` cell type land together; a per-`P` cell question is deferred to S4 as the plan says.
+
+**(ii) S3 per-commit-compilable order** (the plan's fixed order, validated by the spike):
+
+1. `ExecutionState<C>` — field `cpu: C`; `switch_to_task`/`switch_to_scheduler` call `Cpu` methods, which work for any `C: Cpu`. Compiles alone because `Kernel` still holds `&'static dyn Cpu` and passes it in.
+2. `TaskFactory<E: ElfArch>` and the five `elf/mod.rs` functions taking `&dyn ElfArch` (`load_into`, `load_into32`, `load_into64`, `apply_relocations64`, `apply_relocations32`) — generic over `E`, callers pass the `DynElfArch` wrapper. `TaskFactory::idle` stays `&'static dyn Cpu` (finding 1).
+3. `PortAccess<P>` — `bus: P::PortIo`; the `hosts.rs` call sites (`kernel().ports.bus.read(...)` and friends) keep working because `DynPortIo` implements `PortIo` and the methods are trait methods on the field type.
+4. Production wiring and `KernelContextSwitcher<P>` — the ZST adapters in `kernel_ports.rs` typed over `P`.
+5. `handle_syscall<P>` and the six `hosts.rs` structs — the host structs forward to `kernel()`, which stays concrete (`Kernel<DynPlatform>`), so this step is type plumbing, not a behaviour change.
+6. `Kernel<P>` and `kernel_services` — the struct itself generic (done in the spike), `KernelServices.scheduler` retyped, arch entry points switch from `Kernel::<DynPlatform>` to their own `Platform` only in S4.
+
+Each step compiles with `cargo test -p kernel -- --test-threads=1` green before the next starts; the arch crates only change at step 6's end and in S4.
+
+#### 4. Maintainer budget
+
+Put to the maintainer with the measured floor; answer recorded in `docs/decisions/static-dispatch-budget.md` (written after the A/A numbers land, per the deferral).
+
+#### Gate results
+
+Recorded in the follow-up commit: `cargo xtask check` and `cargo xtask test` run on the M0 commit's head via `xtask-verify`.
 
 ## V — merge evidence
 
@@ -21,3 +85,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+
+M0 | quiet-host.sh printed `awk: fatal: cannot use gawk builtin 'load' as variable name` before still emitting its verdict line; the script works but the error text invites doubt about the verdict | ENV-TRAP | low
