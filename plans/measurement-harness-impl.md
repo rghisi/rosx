@@ -267,11 +267,14 @@ PASS verify exit=0 head=33acd35c37ab seconds=337
 - Round 4 moved real code again (`08fa231`, `a37db80`), so the verdict was re-run a third time on the clean tree at `a37db80` (the final code head), no STALE-HEAD and no DIRTY-TREE, log again confirming gate + build + both arches + boot-test 26/26:
 
 PASS verify exit=0 head=a37db80a03b6 seconds=337
-- This is the merge evidence for the whole plan: the commit that records this verdict touches only this file, so no code commit moves HEAD after it.
+- Round 5 moved real code again (`37bff9c`, the verdict fix — a commit in `xtask/` invalidates an earlier verdict, since verify runs the gate itself), so the verdict was re-run a fourth time on the clean tree at `37bff9c` (the final code head), no STALE-HEAD and no DIRTY-TREE. The first attempt failed on a first-boot timeout in `fat_partition_flow` (60 s, empty captures — the `xtask-verify` skill's first-boot-after-rebuild trap); the single-target rerun passed in 9 s (`PASS verify-rerun-fat_partition_flow-x86_64 exit=0 head=37bff9cc9595`), and the full verify then passed on the same head, log confirming gate + build + both arches + boot-test 26/26:
+
+PASS verify exit=0 head=37bff9cc9595 seconds=334
+- This is the merge evidence for the whole plan: the commit that records this verdict touches only this file, so no code commit moves HEAD after it. It supersedes the `a37db80` verdict above, which was the merge evidence for round 4.
 
 Commit: `5ea90fc` — "Write the merge-evidence verdict into the impl log", pushed to `claude/optimistic-davinci-c31pdi`.
 
-## Review responses — rounds 1 to 4
+## Review responses — rounds 1 to 5
 
 All review-round runs executed on head `bef8337` (clean tree for `kernel/`; the docs edits above were in the tree but touch nothing the benches load). QEMU was the only workload on the host during every run.
 
@@ -311,6 +314,13 @@ The two first-review findings, carried in the inline comments on `xtask/src/benc
 2. **A row without a valid window got the smallest floor** (inline comments at `bench_ab.rs:34` and `:244`, open since the first review, `bef8337` partial): a missing raw row became `elapsed_ms = 0`, `quantization_pct(0)` returned `0.0`, and `grid_step_pct` ignored zero samples — so an all-zero/missing side got a grid term of `0.0` and the floor of the least reliable row was the spread alone. M5 shows `elapsed_ms = 0` happens; an identity mismatch removes the raw row. Fix (`a37db80`), taking the review's infinite-floor option: `quantization_pct(0)` is `inf` (`1000/0`), and a side with no positive window contributes an infinite grid term — such a row can never print `above floor`, and under `--expect` reads `inconclusive` because the infinite floor exceeds any asked effect. The three tests pin the new results; a side with at least one positive window keeps its finite floor (the mixed case still gives 2.0). The alternative (invalid window, exit 1) was not taken: a 20–35-minute multi-boot run should not die at the end over one suspect row, and the infinite floor keeps the accusation direction safe while the table shows `inf` in the floor column.
 
 Merge evidence after these fixes: `cargo xtask verify` on the clean tree at `a37db80` (the final code head), `PASS verify exit=0 head=a37db80a03b6 seconds=337`, log confirms gate + build + both arches + boot-test 26/26. The commit recording this section touches only this file.
+
+### Round 5
+
+1. **Verdict of a row with an infinite floor (required)** — fixed in `37bff9c` (inline comment at `bench_ab.rs:103`): without `--expect` such a row printed `within floor`, which states the delta is small — a statement no measurement supports; a reader of only the verdict column could miss the `inf` in the floor column. `verdict()` now returns `inconclusive` for every infinite floor, with or without `--expect` (early return, before the delta comparison). The test pins both calls (`None` and `Some(5.0)` → `inconclusive`); the harness doc describes the verdict words in the same commit, including the reason. `cargo test -p xtask`: 89 passed.
+2. **PR description (required)** — the Commits table now lists `4789ca6` ("Let pr-review post a further round on a head that already has a review") with the explicit statement that it is outside `plans/measurement-harness.md`: it changes the `pr-review` skill only, landed by the maintainer session on top of the review work. The body was updated again after the verdict fix, as the review instructed, with `37bff9c` and the verification below; the update went through `gh api` per the `pr-description` skill.
+
+Merge evidence after these fixes: the first verify at `37bff9c` failed on a first-boot timeout in `fat_partition_flow` (60 s, empty captures — the first-boot-after-rebuild trap of the `xtask-verify` skill); the single-target rerun passed in 9 s (`PASS verify-rerun-fat_partition_flow-x86_64 exit=0 head=37bff9cc9595`), so the first failure was the flake, and the full verify then passed on the same clean head: `PASS verify exit=0 head=37bff9cc9595 seconds=334`, log confirming gate + build + both arches + boot-test 26/26. The commit recording this section touches only this file.
 
 ## Reproducibility — the throwaway spin kernels
 
