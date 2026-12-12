@@ -103,6 +103,19 @@ Gate results, bench rows and the remaining evidence: filled in the follow-up com
 - x86_64 `.text`: 226 889 vs the M0 baseline 225 673 → **+1 216 B, +0.54 %** (limit ≤ 1.5 %).
 - x86_32 `.text`: 179 115 vs the M0 baseline 177 819 → **+1 296 B, +0.73 %** (limit ≤ 1.5 %).
 
+Gate runs on the S1 head (`1eba182`, the committed S1 plus its size rows; docs-only delta from `5712a12`):
+
+- `cargo xtask check` — green in the pre-commit hook of `5712a12` and of `1eba182`; the kernel `unsafe` ratchet **dropped** 382 → 381 with `KConfig`'s `unsafe impl Sync`, baselined in the same commit.
+- `cargo xtask test` — suite `s1-test`: **PASS**, exit 0, 178 s, head `1eba182f9cc0`, clean tree.
+- CI on `1eba182`: builds, unit tests, bootloader green; integration tests tracked on the PR.
+
+`bench-ab` main vs S1 — `cargo xtask bench-ab --accel kvm --rounds 3 /tmp/opencode/rosx-main /tmp/opencode/rosx-s1`, 2026-12-12, exit 0, six records `bench-x86_64-20261212-{215304,215843,220425,221009,221552,222133}.txt` (A = main@d5bd4fd kernel, B = S1 kernel); window valid, controls drift 1.0 %:
+
+- **No kernel-entry row is worse than `max(floor, 3 %)` — the budget holds.** The worst regression-direction delta anywhere is +2.8 % (`alloc_cached size≥2 M` rows, floors 6.7 %), and `yield shape=voluntary` is −0.9 % (floor 2.7 %).
+- Four `alloc` rows read `above floor` in the **gain** direction: `alloc size=128` −7.5 %, `size=1024` −6.6 %, `size=2048` −6.0 %, `size=1000` −5.6 % (floors 5.4–6.9 %). A gain above floor is recorded, not required. S1 touches no allocator code — the boot seam only — and this run's floors (5.4–10.5 %) are wider than the M0 A/A's (2.4–4.6 %), so the gain is attributed to run conditions, not to the change; the verdict words above are what the tool printed, nothing more.
+- Every other row `within floor`; kernel-entry medians moved ≤ 1 % in either direction except the four gain rows.
+- `FifoStrategy` keeps its production caller (the `kernel_services` placeholder), which S2's gate then decides.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
