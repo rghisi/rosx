@@ -98,7 +98,10 @@ Edits:
 - Arch entry points: `X86_64Platform` / `X86_32Platform` implement `Platform` with the arch concrete types and `X86_PORT_POOL`; `Kernel::new::<X86_64Platform>()` / `Kernel::new::<X86_32Platform>()` replace `Kernel::new(&KCONFIG)`; the `KCONFIG` static and the now-unused `CPU`/`ELF_ARCH`/`PORT_IO` statics are deleted (the instances come from `Default`).
 - Docs in the same commit: `disk-and-blockd.md` port-pool line now names `Platform::PORT_POOL`; `scheduling-and-interrupts.md` scheduler line now names `Platform::Algorithm` and `Kernel::new::<P>()`; `AGENTS.md` pluggable-subsystem line no longer names `KConfig`.
 
-Gate results, bench rows and size rows: filled in the follow-up commit.
+Gate results, bench rows and the remaining evidence: filled in the follow-up commit. Size rows at `5712a12` (release, `cargo xtask build` both arches):
+
+- x86_64 `.text`: 226 889 vs the M0 baseline 225 673 → **+1 216 B, +0.54 %** (limit ≤ 1.5 %).
+- x86_32 `.text`: 179 115 vs the M0 baseline 177 819 → **+1 296 B, +0.73 %** (limit ≤ 1.5 %).
 
 ## V — merge evidence
 
