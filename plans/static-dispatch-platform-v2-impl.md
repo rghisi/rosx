@@ -76,7 +76,13 @@ Put to the maintainer with the measured floor; answer recorded in `docs/decision
 
 #### Gate results
 
-Recorded in the follow-up commit: `cargo xtask check` and `cargo xtask test` run on the M0 commit's head via `xtask-verify`.
+Run on head `86bb9ef` via `xtask-verify` (this paragraph lands in the follow-up docs commit, which changes no code):
+
+- `cargo xtask check` — suite `m0-check3`: **PASS**, exit 0, 16 s, head `86bb9ef784c8`, clean tree. Proves the gate (style, arch rules, ISA audit, build surfaces, unit tests) is green on the M0 head.
+- `cargo xtask test` — suite `m0-test`: **PASS**, exit 0, 181 s, head `86bb9ef784c8`, clean tree. Unit suites (705 kernel tests included) plus the x86_64 integration targets plus the boot-test (26 checkpoints, 0 failures). Proves the M0 head boots and behaves unchanged.
+- `bench-ab main main` — `within floor` on all 46 rows (see baselines above); this is the gate's within-floor proof.
+- CI: the six checks for `86bb9ef` were queued at push time; the run result is tracked on the PR.
+- Not run: `cargo xtask verify` (reserved for V), x86_32 integration under `cargo xtask test` (the suite's default arch coverage; `verify` covers both arches at V), real hardware.
 
 ## V — merge evidence
 
