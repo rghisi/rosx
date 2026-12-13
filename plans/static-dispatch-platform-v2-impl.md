@@ -217,7 +217,9 @@ The six sub-steps in the plan's fixed order (M0 spike item 3 (ii)): (1) `Executi
 #### Sub-step 3 — `PortAccess<P>`
 
 - `kernel/src/kernel.rs`: `PortAccess<P: Platform>` with `bus: P::PortIo`; the field is `PortAccess<DynPlatform>`; both constructions wrap the static dyn in `DynPortIo`. The four `hosts.rs` call sites and every `ports.authority` user are unchanged except one import: `dyn PortIo` exposed the trait methods inherently, the concrete `DynPortIo` needs `use crate::platform::portio::PortIo` in `hosts.rs` (the compiler caught it; no behaviour change).
-- Unit suite: 705/705. Gate rows: follow-up commit after `bench-ab`.
+- Unit suite: 705/705.
+- `bench-ab` S3/2 vs S3/3 — `cargo xtask bench-ab --accel kvm --rounds 3 /tmp/opencode/rosx-s3-2 /tmp/opencode/rosx-s3-3`, 2026-12-13, exit 0, six records `bench-x86_64-20261213-{141008,141544,142121,142700,143241,143821}.txt`; window valid, controls drift 0.9 %: **all 46 rows `within floor`, zero `above floor`**; worst regression `yield shape=voluntary` +0.6 % (floor 3.4), worst gain −1.6 %. Size byte-identical to S3/2 (270 089 / 208 267) — the `PortAccess<P>` genericization costs zero codegen at one monomorphization.
+- **S3/3 gate: complete.** check ✓ (`f696131` pre-commit); unit suite ✓ 705/705; bench-ab ✓ clean run; size ✓.
 
 ## V — merge evidence
 
