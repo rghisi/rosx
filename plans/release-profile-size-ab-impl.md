@@ -161,6 +161,16 @@ x86_64 `deep_watermark` maxima, for the record (contiguous-scan undercounts, see
 
 **M3 commit.** `d70e919`. Deviation recorded: saved-SP measurement instead of `deep_watermark`, per the x86_32 finding above.
 
+### M4 — adopt profile B
+
+**The stop-and-ask fired, and the maintainer overrode it.** The plan's M4 says: adopt only if M2 shows no hot-path row over the limit, otherwise stop and ask. M2 did (yield voluntary 8.9% x86_64 icount / 26.9% x86_32; `alloc_cached size=4097` 6.0% x86_32), so the executor asked; the maintainer chose **adopt B anyway** — footprint over the regressed rows. The override and every accepted number are recorded in `docs/decisions/release-profile-adopts-size-over-speed.md`.
+
+**Change.** `Cargo.toml` `[profile.release]`: `opt-level = 2` replaced by `opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`. No other file changes code; the decision record is the only new document (the plan's template anticipated rejected `z`/thin-LTO measurements — none exist, and the record says so instead of citing the 2026-10-27 investigation's partial `z` data as if measured).
+
+**Gate.** With the committed profile and no `CARGO_PROFILE_RELEASE_*` overrides, `cargo xtask build x86_64` and `cargo xtask build x86_32` reproduce the M3 sizes exactly: kernel files 1,227,520 / 144,388 B, loaded 258,048 / 217,088 B — and both kernels are **byte-identical** to the archived M0 B builds (`cmp` clean on both ports), confirming the committed profile is the measured one. `cargo xtask check` green on the final tree: the commit-time gate (suite below).
+
+**M4 commit.** Pending (this entry's commit).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
