@@ -55,7 +55,9 @@ x86_64, tcg + icount, `--rounds 2`, A vs a byte-identical copy of A (`cargo xtas
 
 KVM variant (`--accel kvm --rounds 2`, exit 0; records `bench-x86_64-20261213-{185353,185933,190520,191104}.txt`): window valid, controls drift **0.4%** across 10 control rows; 46 rows judged, all **within floor**, largest |delta| 0.6%, floors **1.6%–2.9%**. No row above floor on either accelerator, so the A-against-A noise floor is 0% regressions — the M2 comparison reads against a clean baseline.
 
-**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → `PASS exit=0 head=507cea2d18f3 seconds=34` (first run `DIRTY-TREE` for the uncommitted audit fix; the commit-time gate ran the same suite green before `3747047` landed). Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
+**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → `PASS exit=0 head=507cea2d18f3 seconds=34` (first run `DIRTY-TREE` for the uncommitted audit fix; the commit-time gate ran the same suite green before `3747047` landed).
+
+**M0 commits.** Audit fix `3747047`; this evidence entry `a9b8595`. Friction and lessons are reported in the commit that follows. Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
 
 ## V — merge evidence
 
@@ -64,3 +66,6 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | check-isa x86_32 failed on the first run against the stripped B kernel: bare 'stos' from 'rep stos' was not in the 486 allow list | UNGUARDED | fixed at the cause in 3747047; the audit now admits scas/stos/lods with a unit test
+M0 | size script's awk used strtonum (gawk-only) under mawk and silently reported loaded=0 for every ELF | ENV-TRAP | one rewrite of the throwaway script; caught by cross-checking against the plan's table
+M0 | first m0-check gate run reported DIRTY-TREE because the audit fix was committed after the gate ran | PLAN-DEFECT | the plan orders the audit fix inside M0 but its gate says 'unchanged tree'; ran the gate after the commit instead
