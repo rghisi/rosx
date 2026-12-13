@@ -8,6 +8,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 - **Size-measurement method (all numbers below).** File bytes: `stat -c %s`. Stripped bytes: `llvm-strip --strip-all` to a copy, then `stat -c %s`. Loaded bytes: sum over `PT_LOAD` of `align_up(p_memsz, 4096)`, parsed from `readelf -lW` with gawk. Section sizes: `llvm-size -A` from the rustup llvm-tools bin. The plan's sweep used an unnamed method; its kernel-loaded column reproduces exactly for x86_64 (331,776 for A, 258,048 for B) and differs by one page for x86_32 profile A (274,432 here, 270,336 in the plan) and by ~40 KB in the apps-stripped column. The A-vs-B comparison in this log is internally consistent: every number here is measured one way.
 - **The M0 gate ran with the ISA-audit fix in the tree.** The plan's gate says `cargo xtask check` green on the *unchanged* tree, but M0 step 3's audit failure had to be fixed at its cause before the gate could run against a stripped build. The fix (commit `3747047`) only widens the 486 allow list; profile-A binaries contain no unsuffixed string ops, so it cannot change the A result. The gate was run against the A build with the fix present: PASS.
+- **M1: an unset `--accel` on `--arch x86_32` defaults to tcg instead of refusing.** The plan says x86_32 "refuses any accelerator but `tcg`". An *explicit* `--accel kvm` is refused (exit 2, names the clock-defect todo). An *unset* accelerator would otherwise resolve to kvm on a KVM-capable host; since TCG is the documented working path for x86_32 (`docs/todo/x86-32-kvm-bench-clock-nonuniform.md`), the default resolves to tcg rather than guessing kvm. The run still never executes x86_32 under KVM.
+- **M1: the record-file name stays `bench-x86_64-*` for x86_32 runs.** `tests-integration`'s `RECORD_PREFIX` is hardcoded to `bench-x86_64-` regardless of the `arch` header inside the record, so bench-ab's name-set-difference detection keeps working unchanged. Renaming the prefix is outside M1's file list; recorded in `docs/todo/bench-record-file-name-ignores-arch.md`.
 - **`stos` finding (M0 step 3).** `opt-level = "s"` + fat LTO makes codegen emit `rep stos` (`f3 ab`), which GNU objdump prints without a size suffix; the audit stripped the `rep` prefix and refused the bare `stos`. `scas`, `stos`, `lods` are 8086-era instructions, safe on a 486 in every form. Fixed at the cause: added to `EXACT_486_MNEMONICS` in `xtask/src/check_isa.rs` with a unit test (`unsuffixed_string_operations_are_486_safe`). Before the fix, `cargo xtask check-isa x86_32` exited 1 with `stos` violations in the stripped kernel and 26 user ELFs; after, it exits 0.
 
 ## Milestones
@@ -57,7 +59,21 @@ KVM variant (`--accel kvm --rounds 2`, exit 0; records `bench-x86_64-20261213-{1
 
 **Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → `PASS exit=0 head=507cea2d18f3 seconds=34` (first run `DIRTY-TREE` for the uncommitted audit fix; the commit-time gate ran the same suite green before `3747047` landed).
 
-**M0 commits.** Audit fix `3747047`; this evidence entry `a9b8595`. Friction and lessons are reported in the commit that follows. Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
+**M0 commits.** Audit fix `3747047`; this evidence entry `a9b8595`. Friction and lessons are reported in the commit that follows.
+
+### M1 — `bench-ab --arch x86_32`
+
+**Edits.**
+- `xtask/src/bench_ab.rs`: `--arch <x86_64|x86_32>` flag (default x86_64, unknown refused, exit 2); `arch_spec`, `arch_allows_accel`, `default_accel` helpers; `resolve_accel` refuses any accelerator but tcg for x86_32 and defaults an unset accelerator to tcg there; `prerequisite_paths` derives the boot-chain and bench-app paths from `ArchSpec` and `Stage2Flavor::for_arch` (x86_32: `target/boot32/stage1.bin`, `target/boot32/stage2-32.bin`, `target/rosx-i486-user/release/bench`); `run_bench_round` sets `ROSX_ARCH` from the spec; policy checks run before ELF resolution so the refusal message wins; the not-found hint names the right arch. Unit tests: `the_default_arch_stays_x86_64`, `an_unknown_arch_is_refused`, `x86_32_refuses_every_accelerator_but_tcg`, `prerequisite_paths_follow_the_arch`.
+- `xtask/src/boot_image.rs`: `chain_dir_name` extracted from `chain_dir` (same mapping, now shared); `blob_name` made `pub`. No path knowledge duplicated in bench_ab.
+- `xtask/src/main.rs`: usage string gains `[--arch x86_64|x86_32]`.
+- `docs/todo/x86-32-kvm-bench-clock-nonuniform.md`: its last line claimed bench-ab "stays x86_64-only"; now false, updated in this commit.
+
+**Gate.**
+- `cargo test -p xtask`: 94 passed, 0 failed (4 new tests above).
+- `cargo xtask bench-ab --arch x86_32 --accel kvm a b` → exit 2: "--arch x86_32 runs on tcg only: the KVM guest clock is non-uniform (docs/todo/x86-32-kvm-bench-clock-nonuniform.md); the run refuses to guess".
+- `cargo xtask bench-ab --arch x86_32 --accel tcg /no/such.elf …` → passes the policy checks and fails at ELF resolution with the x86_32 build hint, proving the flag path is wired.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → `PASS exit=0 head=e443c89448b5 seconds=15` (DIRTY-TREE for the uncommitted M1 edits; the commit-time gate re-runs the suite green). Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
 
 ## V — merge evidence
 
