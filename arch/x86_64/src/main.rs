@@ -62,7 +62,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     };
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kprintln!("[KERNEL] Initializing");
-    let mut kernel = Kernel::<kernel::platform::dyn_platform::DynPlatform>::new::<X86_64Platform>();
+    let mut kernel = Kernel::<X86_64Platform>::new();
     kernel.setup();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)
@@ -74,7 +74,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
         files
     );
     kernel::rom::init(initrd);
-    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main::<kernel::platform::dyn_platform::DynPlatform>, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main::<X86_64Platform>, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     let boot_plan = BootPlan::new()
         .service("rom:atad", ata_protocol::wire::SERVICE_NAME)

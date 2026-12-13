@@ -35,17 +35,17 @@ impl ForRequestingResched for ReschedFlag {
     }
 }
 
-pub struct ExecutionState<C: Cpu> {
+pub struct ExecutionState<C: Cpu + 'static> {
     pub(crate) scheduler: TaskHandle,
     pub(crate) current_task: Option<TaskHandle>,
     preemption_enabled: bool,
     pub(crate) resched: &'static ReschedFlag,
     pub(crate) execution_context: ExecutionContext,
-    pub(crate) cpu: C,
+    pub(crate) cpu: &'static C,
 }
 
-impl<C: Cpu> ExecutionState<C> {
-    pub(crate) fn new(scheduler: TaskHandle, cpu: C) -> Self {
+impl<C: Cpu + 'static> ExecutionState<C> {
+    pub(crate) fn new(scheduler: TaskHandle, cpu: &'static C) -> Self {
         ExecutionState {
             scheduler,
             current_task: None,

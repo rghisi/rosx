@@ -22,3 +22,7 @@ S3's `DynPlatform` wraps `&'static dyn Cpu` in a type that implements `Cpu` so t
 ## Consequences
 
 The boundaries sentence in `docs/architecture/scheduling-and-interrupts.md` gains the wrapper clause. The allow-list carries one `kernel/src` file whose mask calls are forwards. When S4 removes the wrapper, the entry and this record's consequences close together.
+
+## Amendment (2026-12-13, the S4d flip)
+
+The revisit trigger fired: S4d flips the production `Kernel` from `DynPlatform` to the arch `Platform` types, and `DynCpu` has no production caller left. The expected closure did **not** happen in that commit, and cannot: the mask rule scans test code too, and `dyn_platform.rs` stays as the kernel test platform — the kernel-crate tests name `DynPlatform` (the arch types are unreachable from the kernel crate), so the wrapper and its forwarding bodies stay in the tree. The allow-list entry therefore stays with the file; it leaves only if the wrapper file itself leaves, which no plan step calls for. The wrapper is off the production path in the stronger sense that matters: no production code names it, and the three interrupt-state doors in `docs/architecture/scheduling-and-interrupts.md` are exercised by arch code alone at runtime.

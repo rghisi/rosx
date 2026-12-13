@@ -1,5 +1,4 @@
 use crate::platform::cpu::Cpu;
-use crate::platform::elf::ElfArch;
 #[cfg(not(test))]
 use crate::platform::output::{KernelOutput, setup_default_output};
 use crate::future::{FutureOwner, TaskCompletionFuture, TimeFuture};
@@ -10,13 +9,11 @@ use crate::kernel_services::services;
 #[cfg(not(test))]
 use crate::kprintln;
 use crate::port_authority::PortAuthority;
-use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::ports::driven::ForRequestingResched;
 use crate::scheduler::active_scheduler;
 use crate::state::ExecutionState;
-use crate::platform::dyn_platform::{DynCpu, DynElfArch, DynPortIo, DynPlatform};
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -46,29 +43,29 @@ pub(crate) struct PortAccess<P: Platform> {
 }
 
 pub struct Kernel<P: Platform> {
-    cpu: P::Cpu,
+    cpu: &'static P::Cpu,
     pub(crate) task_factory: TaskFactory<P::ElfArch>,
     pub(crate) ports: PortAccess<P>,
     lifecycle: TaskLifecycle,
     pub(crate) execution_state: ExecutionState<P::Cpu>,
 }
 
-impl Kernel<DynPlatform> {
-    pub fn new<P: Platform>() -> Self
+impl<P: Platform + 'static> Kernel<P> {
+    pub fn new() -> Self
     where
         P::Cpu: Default,
         P::ElfArch: Default,
         P::PortIo: Default,
     {
-        let cpu: &'static dyn Cpu = Box::leak(Box::new(P::Cpu::default()));
-        let elf_arch: &'static dyn ElfArch = Box::leak(Box::new(P::ElfArch::default()));
+        let cpu: &'static P::Cpu = Box::leak(Box::new(P::Cpu::default()));
+        let elf_arch = P::ElfArch::default();
         let port_authority = Box::leak(Box::new(PortAuthority::new(P::PORT_POOL)));
-        let port_io: &'static dyn PortIo = Box::leak(Box::new(P::PortIo::default()));
-        crate::kernel_services::init::<DynPlatform>();
+        let port_io = P::PortIo::default();
+        crate::kernel_services::init::<P>();
         crate::irq_guard::init_cpu(cpu);
-        let task_factory = TaskFactory::new(services().memory_manager, DynElfArch(elf_arch));
+        let task_factory = TaskFactory::new(services().memory_manager, elf_arch);
         let scheduler_task =
-            task_factory.task("[K] Main Thread", main_thread_run::<DynPlatform> as *const () as usize, 0);
+            task_factory.task("[K] Main Thread", main_thread_run::<P> as *const () as usize, 0);
         let scheduler_task_handler = services()
             .task_manager
             .borrow_mut()
@@ -82,23 +79,23 @@ impl Kernel<DynPlatform> {
             .prepare_entry(cpu);
 
         Kernel {
-            cpu: DynCpu(cpu),
+            cpu,
             task_factory,
             ports: PortAccess {
                 authority: port_authority,
-                bus: DynPortIo(port_io),
+                bus: port_io,
             },
-            lifecycle: TaskLifecycle::production::<DynPlatform>(port_authority),
-            execution_state: ExecutionState::new(scheduler_task_handler, DynCpu(cpu)),
+            lifecycle: TaskLifecycle::production::<P>(port_authority),
+            execution_state: ExecutionState::new(scheduler_task_handler, cpu),
         }
     }
 
     pub fn setup(&mut self) {
-        *KERNEL_CTX.borrow_mut() = self as *mut Kernel<DynPlatform> as *mut ();
+        *KERNEL_CTX.borrow_mut() = self as *mut Kernel<P> as *mut ();
         self.execution_state.resched.clear();
-        let cpu = self.cpu.0;
-        cpu.setup();
-        let idle_task = self.task_factory.idle::<DynPlatform>(cpu);
+        self.cpu.setup();
+        let cpu: &'static dyn Cpu = self.cpu;
+        let idle_task = self.task_factory.idle::<P>(cpu);
         let task_handle = services()
             .task_manager
             .borrow_mut()
@@ -110,7 +107,7 @@ impl Kernel<DynPlatform> {
             .borrow_task_mut(task_handle)
             .unwrap()
             .prepare_entry(cpu);
-        let _ = active_scheduler::<DynPlatform>().borrow_mut().set_idle_task(task_handle);
+        let _ = active_scheduler::<P>().borrow_mut().set_idle_task(task_handle);
     }
 }
 
@@ -314,7 +311,7 @@ impl<P: Platform + 'static> Kernel<P> {
             let result = services().task_manager.borrow_mut().borrow_task_mut(task_handle);
             match result {
                 Ok(task) => {
-                    task.prepare_entry(&self.cpu);
+                    task.prepare_entry(self.cpu);
                 }
                 Err(_) => {
                     panic!("Not able to schedule task");
@@ -329,6 +326,7 @@ impl<P: Platform + 'static> Kernel<P> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::platform::dyn_platform::{DynCpu, DynElfArch, DynPlatform, DynPortIo};
     use crate::platform::elf::ElfArch;
     use crate::platform::portio::{PortIo, PortRange};
     use crate::ports::driven::ForGroupMemory;
@@ -378,16 +376,17 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel<DynPlatform> {
-        let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
+        let dyn_cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
+        let cpu: &'static DynCpu = Box::leak(Box::new(DynCpu(dyn_cpu)));
         let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
-        let mut execution_state = ExecutionState::new(scheduler, DynCpu(cpu));
+        let mut execution_state = ExecutionState::new(scheduler, cpu);
         execution_state.current_task = current_task;
         execution_state.execution_context = ExecutionContext::UserTask;
         if preemption_enabled {
             execution_state.allow_preemption();
         }
         let kernel: &'static mut Kernel<DynPlatform> = Box::leak(Box::new(Kernel {
-            cpu: DynCpu(cpu),
+            cpu,
             task_factory: TaskFactory::new(
                 services().memory_manager,
                 DynElfArch(Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch),
