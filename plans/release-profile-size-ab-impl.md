@@ -159,7 +159,7 @@ x86_64 `deep_watermark` maxima, for the record (contiguous-scan undercounts, see
 
 **Gate.** Watermark below `STACK_WORDS` on both ports with the margins written down (table above); `cargo xtask check` green on B.
 
-**M3 commit.** Pending (this entry's commit). Deviation recorded: saved-SP measurement instead of `deep_watermark`, per the x86_32 finding above.
+**M3 commit.** `d70e919`. Deviation recorded: saved-SP measurement instead of `deep_watermark`, per the x86_32 finding above.
 
 ## V — merge evidence
 
