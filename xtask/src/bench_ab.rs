@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
+use crate::arch::ArchSpec;
+
 pub const CONTROL_PREFIX: &str = "alloc_cached size=";
 pub const CONTROL_MAX_SIZE: u64 = 2048;
 pub const CONTROL_DRIFT_LIMIT_PCT: f64 = 3.0;
@@ -152,6 +154,7 @@ pub fn new_record_names(before: &[String], after: &[String]) -> Vec<String> {
 pub fn bench_ab_command(extras: &[String]) {
     let mut rounds = DEFAULT_ROUNDS;
     let mut accel: Option<String> = None;
+    let mut arch: Option<String> = None;
     let mut expect_pct: Option<f64> = None;
     let mut icount = false;
     let mut elfs: Vec<String> = Vec::new();
@@ -159,7 +162,7 @@ pub fn bench_ab_command(extras: &[String]) {
     let mut index = 0;
     while index < extras.len() {
         let arg = extras[index].as_str();
-        if arg == "--rounds" || arg == "--accel" || arg == "--expect" {
+        if arg == "--rounds" || arg == "--accel" || arg == "--arch" || arg == "--expect" {
             let value = extras.get(index + 1).cloned().unwrap_or_else(|| {
                 eprintln!("{arg} expects a value");
                 process::exit(2)
@@ -177,6 +180,7 @@ pub fn bench_ab_command(extras: &[String]) {
                     }
                 }
                 "--accel" => accel = Some(value),
+                "--arch" => arch = Some(value),
                 _ => {
                     expect_pct = Some(value.parse::<f64>().unwrap_or_else(|_| {
                         eprintln!("--expect expects a percentage, got {value:?}");
@@ -200,21 +204,26 @@ pub fn bench_ab_command(extras: &[String]) {
         process::exit(2);
     }
 
-    let root = crate::workspace_root();
-    let elf_a = resolve_elf(&root, &elfs[0]);
-    let elf_b = resolve_elf(&root, &elfs[1]);
-    check_prerequisites(&root);
-
-    let accel = resolve_accel(accel.as_deref());
+    let spec = arch_spec(arch.as_deref()).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        process::exit(2)
+    });
+    let accel = resolve_accel(spec, accel.as_deref());
     if icount && accel != "tcg" {
         eprintln!("--icount is a TCG execution mode; it needs --accel tcg (the run refuses to guess)");
         process::exit(2);
     }
 
+    let root = crate::workspace_root();
+    let elf_a = resolve_elf(&root, &elfs[0], spec.name);
+    let elf_b = resolve_elf(&root, &elfs[1], spec.name);
+    check_prerequisites(&root, spec);
+
     println!("==> bench-ab: A = {}", elf_a.display());
     println!("==> bench-ab: B = {}", elf_b.display());
     println!(
-        "==> bench-ab: accel={accel} icount={} rounds={rounds}",
+        "==> bench-ab: arch={} accel={accel} icount={} rounds={rounds}",
+        spec.name,
         if icount { "yes" } else { "no" }
     );
 
@@ -239,7 +248,7 @@ pub fn bench_ab_command(extras: &[String]) {
             order[0].0, order[1].0
         );
         for (label, elf, samples) in order {
-            let round_result = run_bench_round(&root, elf, &accel, icount, label);
+            let round_result = run_bench_round(&root, elf, &accel, icount, label, spec.name);
             for (identity, value) in round_result.measurements {
                 let elapsed = round_result.elapsed_ms.get(&identity).copied().unwrap_or(0);
                 samples
@@ -327,7 +336,15 @@ pub fn bench_ab_command(extras: &[String]) {
     );
 }
 
-fn resolve_elf(root: &Path, value: &str) -> PathBuf {
+fn arch_spec(requested: Option<&str>) -> Result<&'static ArchSpec, String> {
+    match requested {
+        None => Ok(&crate::arch::X86_64),
+        Some(value) => crate::arch::find(value)
+            .ok_or_else(|| format!("--arch expects x86_64 or x86_32, got {value:?}")),
+    }
+}
+
+fn resolve_elf(root: &Path, value: &str, arch_name: &str) -> PathBuf {
     let candidate = Path::new(value);
     let candidate = if candidate.is_absolute() {
         candidate.to_path_buf()
@@ -335,7 +352,10 @@ fn resolve_elf(root: &Path, value: &str) -> PathBuf {
         root.join(candidate)
     };
     let path = fs::canonicalize(&candidate).unwrap_or_else(|_| {
-        eprintln!("kernel ELF not found: {} (build it with `cargo xtask build x86_64`)", candidate.display());
+        eprintln!(
+            "kernel ELF not found: {} (build it with `cargo xtask build {arch_name}`)",
+            candidate.display()
+        );
         process::exit(2)
     });
     if !path.is_file() {
@@ -345,38 +365,55 @@ fn resolve_elf(root: &Path, value: &str) -> PathBuf {
     path
 }
 
-fn check_prerequisites(root: &Path) {
-    let mut missing: Vec<String> = Vec::new();
-    for relative in [
-        "target/boot64/stage1.bin",
-        "target/boot64/stage2-64.bin",
-        "target/rosx-user/release/bench",
-    ] {
-        if !root.join(relative).is_file() {
-            missing.push(relative.to_string());
-        }
-    }
+fn prerequisite_paths(root: &Path, spec: &ArchSpec) -> Vec<PathBuf> {
+    let flavor = crate::boot_image::Stage2Flavor::for_arch(spec.boot);
+    let chain = root.join("target").join(crate::boot_image::chain_dir_name(flavor));
+    vec![
+        chain.join("stage1.bin"),
+        chain.join(flavor.blob_name()),
+        root.join("target")
+            .join(spec.user_dir_name)
+            .join("release")
+            .join("bench"),
+    ]
+}
+
+fn check_prerequisites(root: &Path, spec: &ArchSpec) {
+    let missing: Vec<String> = prerequisite_paths(root, spec)
+        .into_iter()
+        .filter(|path| !path.is_file())
+        .map(|path| path.display().to_string())
+        .collect();
     if !missing.is_empty() {
         eprintln!(
-            "missing boot-chain or app artifacts: {}; run `cargo xtask build x86_64` first",
-            missing.join(", ")
+            "missing boot-chain or app artifacts: {}; run `cargo xtask build {}` first",
+            missing.join(", "),
+            spec.name
         );
         process::exit(2);
     }
 }
 
-fn resolve_accel(requested: Option<&str>) -> String {
+fn arch_allows_accel(spec: &ArchSpec, accel: &str) -> bool {
+    spec.boot != x86_runner::Arch::X86_32 || accel == "tcg"
+}
+
+fn default_accel(spec: &ArchSpec) -> String {
+    if !arch_allows_accel(spec, "kvm") {
+        "tcg".to_string()
+    } else if kvm_usable() {
+        "kvm".to_string()
+    } else {
+        "tcg".to_string()
+    }
+}
+
+fn resolve_accel(spec: &ArchSpec, requested: Option<&str>) -> String {
     let value = match requested {
         Some(value) => value.to_string(),
         None => match env::var("ROSX_QEMU_ACCEL") {
             Ok(value) if !value.is_empty() => value,
-            _ => {
-                if kvm_usable() {
-                    "kvm".to_string()
-                } else {
-                    "tcg".to_string()
-                }
-            }
+            _ => default_accel(spec),
         },
     };
     if value != "kvm" && value != "tcg" {
@@ -385,6 +422,12 @@ fn resolve_accel(requested: Option<&str>) -> String {
     }
     if value == "kvm" && !kvm_usable() {
         eprintln!("accel kvm was requested but /dev/kvm is not usable; the run aborts instead of falling back");
+        process::exit(2);
+    }
+    if !arch_allows_accel(spec, &value) {
+        eprintln!(
+            "--arch x86_32 runs on tcg only: the KVM guest clock is non-uniform (docs/todo/x86-32-kvm-bench-clock-nonuniform.md); the run refuses to guess"
+        );
         process::exit(2);
     }
     value
@@ -417,7 +460,14 @@ struct RoundResult {
     path: PathBuf,
 }
 
-fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &str) -> RoundResult {
+fn run_bench_round(
+    root: &Path,
+    elf: &Path,
+    accel: &str,
+    icount: bool,
+    label: &str,
+    arch: &str,
+) -> RoundResult {
     let records_dir = root.join("target").join("bench-ab-records");
     let before = record_names(&records_dir);
 
@@ -432,7 +482,7 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
         .arg("--ignored")
         .arg("--test-threads=1")
         .arg("--nocapture")
-        .env("ROSX_ARCH", "x86_64")
+        .env("ROSX_ARCH", arch)
         .env("ROSX_KERNEL_ELF", elf)
         .env("ROSX_QEMU_ACCEL", accel)
         .env("BENCH_RECORD", "1")
@@ -490,6 +540,46 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_arch_stays_x86_64() {
+        assert!(matches!(arch_spec(None), Ok(spec) if spec.name == "x86_64"));
+    }
+
+    #[test]
+    fn an_unknown_arch_is_refused() {
+        assert!(arch_spec(Some("mips")).is_err());
+        assert!(arch_spec(Some("")).is_err());
+    }
+
+    #[test]
+    fn x86_32_refuses_every_accelerator_but_tcg() {
+        assert!(arch_allows_accel(&crate::arch::X86_32, "tcg"));
+        assert!(!arch_allows_accel(&crate::arch::X86_32, "kvm"));
+        assert!(arch_allows_accel(&crate::arch::X86_64, "kvm"));
+        assert!(arch_allows_accel(&crate::arch::X86_64, "tcg"));
+    }
+
+    #[test]
+    fn prerequisite_paths_follow_the_arch() {
+        let root = Path::new("/work");
+        assert_eq!(
+            prerequisite_paths(root, &crate::arch::X86_64),
+            vec![
+                Path::new("/work/target/boot64/stage1.bin"),
+                Path::new("/work/target/boot64/stage2-64.bin"),
+                Path::new("/work/target/rosx-user/release/bench"),
+            ]
+        );
+        assert_eq!(
+            prerequisite_paths(root, &crate::arch::X86_32),
+            vec![
+                Path::new("/work/target/boot32/stage1.bin"),
+                Path::new("/work/target/boot32/stage2-32.bin"),
+                Path::new("/work/target/rosx-i486-user/release/bench"),
+            ]
+        );
+    }
 
     #[test]
     fn median_takes_the_middle_and_averages_even_lengths() {

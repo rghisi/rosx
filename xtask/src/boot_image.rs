@@ -58,7 +58,7 @@ impl Stage2Flavor {
         }
     }
 
-    fn blob_name(self) -> &'static str {
+    pub fn blob_name(self) -> &'static str {
         match self {
             Stage2Flavor::Flat32 => "stage2-32.bin",
             Stage2Flavor::Long64 => "stage2-64.bin",
@@ -426,12 +426,15 @@ pub(crate) fn scratch_dir() -> PathBuf {
     dir
 }
 
-pub fn chain_dir(flavor: Stage2Flavor) -> PathBuf {
-    let name = match flavor {
+pub fn chain_dir_name(flavor: Stage2Flavor) -> &'static str {
+    match flavor {
         Stage2Flavor::Flat32 => "boot32",
         Stage2Flavor::Long64 => "boot64",
-    };
-    let dir = workspace_root().join("target").join(name);
+    }
+}
+
+pub fn chain_dir(flavor: Stage2Flavor) -> PathBuf {
+    let dir = workspace_root().join("target").join(chain_dir_name(flavor));
     fs::create_dir_all(&dir).expect("cannot create the boot-chain staging directory");
     dir
 }
