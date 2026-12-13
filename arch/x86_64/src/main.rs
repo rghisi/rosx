@@ -62,7 +62,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     };
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kprintln!("[KERNEL] Initializing");
-    let mut kernel = Kernel::new::<X86_64Platform>();
+    let mut kernel = Kernel::<kernel::platform::dyn_platform::DynPlatform>::new::<X86_64Platform>();
     kernel.setup();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)

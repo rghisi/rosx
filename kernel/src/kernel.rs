@@ -29,9 +29,9 @@ use crate::memory::memory_manager::MEMORY_MANAGER;
 use crate::memory::MemoryBlocks;
 use crate::kernel_cell::KernelCell;
 
-static KERNEL_PTR: KernelCell<*mut Kernel> = KernelCell::new(null_mut());
+static KERNEL_PTR: KernelCell<*mut Kernel<DynPlatform>> = KernelCell::new(null_mut());
 
-pub fn kernel() -> &'static mut Kernel {
+pub fn kernel() -> &'static mut Kernel<DynPlatform> {
     unsafe { &mut **KERNEL_PTR.borrow() }
 }
 
@@ -44,15 +44,15 @@ pub fn request_resched() {
     services().resched.request_resched();
 }
 
-pub struct Kernel {
-    cpu: &'static dyn Cpu,
-    pub(crate) task_factory: TaskFactory<DynElfArch>,
-    pub(crate) ports: PortAccess<DynPlatform>,
+pub struct Kernel<P: Platform> {
+    cpu: P::Cpu,
+    pub(crate) task_factory: TaskFactory<P::ElfArch>,
+    pub(crate) ports: PortAccess<P>,
     lifecycle: TaskLifecycle,
-    pub(crate) execution_state: ExecutionState<DynCpu>,
+    pub(crate) execution_state: ExecutionState<P::Cpu>,
 }
 
-impl Kernel {
+impl Kernel<DynPlatform> {
     pub fn new<P: Platform>() -> Self
     where
         P::Cpu: Default,
@@ -81,7 +81,7 @@ impl Kernel {
             .prepare_entry(cpu);
 
         Kernel {
-            cpu,
+            cpu: DynCpu(cpu),
             task_factory,
             ports: PortAccess {
                 authority: port_authority,
@@ -95,8 +95,9 @@ impl Kernel {
     pub fn setup(&mut self) {
         *KERNEL_PTR.borrow_mut() = self;
         self.execution_state.resched.clear();
-        self.cpu.setup();
-        let idle_task = self.task_factory.idle(self.cpu);
+        let cpu = self.cpu.0;
+        cpu.setup();
+        let idle_task = self.task_factory.idle(cpu);
         let task_handle = services()
             .task_manager
             .borrow_mut()
@@ -107,10 +108,12 @@ impl Kernel {
             .borrow_mut()
             .borrow_task_mut(task_handle)
             .unwrap()
-            .prepare_entry(self.cpu);
+            .prepare_entry(cpu);
         let _ = services().scheduler.borrow_mut().set_idle_task(task_handle);
     }
+}
 
+impl<P: Platform> Kernel<P> {
     pub fn start(&mut self) {
         let main_thread_handle = self.execution_state.scheduler;
         let scheduler_thread_stack_pointer = services()
@@ -119,7 +122,7 @@ impl Kernel {
             .get_task_stack_pointer(main_thread_handle);
         self.cpu.enable_interrupts();
         self.execution_state.forbid_preemption();
-        let state_pointer = &mut self.execution_state as *mut ExecutionState<DynCpu> as *mut usize;
+        let state_pointer = &mut self.execution_state as *mut ExecutionState<P::Cpu> as *mut usize;
         self.cpu
             .swap_context(state_pointer, null_mut(), scheduler_thread_stack_pointer);
     }
@@ -284,7 +287,7 @@ impl Kernel {
     }
 
     #[inline]
-    fn without_preemption<R>(&mut self, run: impl FnOnce(&mut Kernel) -> R) -> R {
+    fn without_preemption<R>(&mut self, run: impl FnOnce(&mut Kernel<P>) -> R) -> R {
         let previous = self.execution_state.preemption_allowed();
         self.execution_state.forbid_preemption();
         let result = run(self);
@@ -306,7 +309,7 @@ impl Kernel {
             let result = services().task_manager.borrow_mut().borrow_task_mut(task_handle);
             match result {
                 Ok(task) => {
-                    task.prepare_entry(self.cpu);
+                    task.prepare_entry(&self.cpu);
                 }
                 Err(_) => {
                     panic!("Not able to schedule task");
@@ -369,7 +372,7 @@ pub(crate) mod tests {
         services().task_manager.borrow_mut().add_task(Task::new(name, 0x1000, 0)).unwrap()
     }
 
-    pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel {
+    pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel<DynPlatform> {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
         let mut execution_state = ExecutionState::new(scheduler, DynCpu(cpu));
@@ -378,8 +381,8 @@ pub(crate) mod tests {
         if preemption_enabled {
             execution_state.allow_preemption();
         }
-        let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
-            cpu,
+        let kernel: &'static mut Kernel<DynPlatform> = Box::leak(Box::new(Kernel {
+            cpu: DynCpu(cpu),
             task_factory: TaskFactory::new(
                 services().memory_manager,
                 DynElfArch(Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch),
@@ -400,7 +403,7 @@ pub(crate) mod tests {
             services().resched.request_resched();
         }
         let kernel = stub_kernel(scheduler, current_task, preemption_enabled);
-        *KERNEL_PTR.borrow_mut() = kernel as *mut Kernel;
+        *KERNEL_PTR.borrow_mut() = kernel as *mut Kernel<DynPlatform>;
     }
 
     pub(crate) fn uninstall_stub_kernel() {

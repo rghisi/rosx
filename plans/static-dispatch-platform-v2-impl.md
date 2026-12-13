@@ -221,6 +221,17 @@ The six sub-steps in the plan's fixed order (M0 spike item 3 (ii)): (1) `Executi
 - `bench-ab` S3/2 vs S3/3 — `cargo xtask bench-ab --accel kvm --rounds 3 /tmp/opencode/rosx-s3-2 /tmp/opencode/rosx-s3-3`, 2026-12-13, exit 0, six records `bench-x86_64-20261213-{141008,141544,142121,142700,143241,143821}.txt`; window valid, controls drift 0.9 %: **all 46 rows `within floor`, zero `above floor`**; worst regression `yield shape=voluntary` +0.6 % (floor 3.4), worst gain −1.6 %. Size byte-identical to S3/2 (270 089 / 208 267) — the `PortAccess<P>` genericization costs zero codegen at one monomorphization.
 - **S3/3 gate: complete.** check ✓ (`f696131` pre-commit); unit suite ✓ 705/705; bench-ab ✓ clean run; size ✓.
 
+#### Sub-step 6 — `Kernel<P>` and the arch entry points
+
+- `kernel/src/kernel.rs`: `pub struct Kernel<P: Platform>` with `cpu: P::Cpu`, `task_factory: TaskFactory<P::ElfArch>`, `ports: PortAccess<P>`, `execution_state: ExecutionState<P::Cpu>`; `KERNEL_PTR` and `kernel()` name `Kernel<DynPlatform>` concretely (the M0 spike's E0401 finding — a static whose type names `P` is impossible, so production monomorphization is exactly one); `new` and `setup` live on `impl Kernel<DynPlatform>` (`setup` reads `self.cpu.0` for `TaskFactory::idle`'s `&'static dyn Cpu` contract — spike finding 1), everything else on `impl<P: Platform> Kernel<P>`; `without_preemption`'s closure is `&mut Kernel<P>`; `start`'s state cast names `ExecutionState<P::Cpu>`; `schedule_task` passes `&self.cpu` (coerces to `&dyn Cpu`); the test seams (`stub_kernel`, `install_stub_kernel`) name `Kernel<DynPlatform>`.
+- `arch/x86_64/src/main.rs`, `arch/x86_32/src/main.rs`: the entry points instantiate `Kernel::<DynPlatform>::new::<ArchPlatform>()` — the source platform still leaks its defaults into the dyn instances exactly as S2 did; behaviour equals S3/3.
+- `kernel_services` needed **no** retype: the spike's file list proved it (the cell type `ActiveScheduler` is non-generic and names no `P`).
+- Unit suite: 705/705; `cargo xtask check` all stages green (check-arch compiles both arch entry points). Gate rows: follow-up commit after `bench-ab`.
+
+#### S3 milestone gate summary
+
+Filled after sub-step 6's bench-ab lands.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

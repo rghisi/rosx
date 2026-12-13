@@ -48,7 +48,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kernel::kprintln!("[KERNEL] Initializing");
 
-    let mut kernel = kernel::kernel::Kernel::new::<X86_32Platform>();
+    let mut kernel = kernel::kernel::Kernel::<kernel::platform::dyn_platform::DynPlatform>::new::<X86_32Platform>();
     kernel.setup();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)

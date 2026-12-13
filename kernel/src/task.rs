@@ -227,16 +227,16 @@ impl Task {
     }
 }
 
-pub(crate) struct TaskFactory {
+pub(crate) struct TaskFactory<E: ElfArch> {
     blocks: &'static dyn ForGroupMemory,
-    elf_arch: &'static dyn ElfArch,
+    elf_arch: E,
 }
 
-impl TaskFactory {
+impl<E: ElfArch> TaskFactory<E> {
     pub(crate) fn new(
         blocks: &'static dyn ForGroupMemory,
-        elf_arch: &'static dyn ElfArch,
-    ) -> TaskFactory {
+        elf_arch: E,
+    ) -> TaskFactory<E> {
         TaskFactory { blocks, elf_arch }
     }
 
@@ -291,7 +291,7 @@ impl TaskFactory {
         let mut block = ProgramMemory::allocate(self.blocks, group, plan.total_len, layout.align)
             .ok_or(ElfError::OutOfMemory)?;
         let image_len = layout.span;
-        let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, self.elf_arch) {
+        let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, &self.elf_arch) {
             Ok(entry) => entry,
             Err(error) => {
                 unsafe { self.blocks.sweep_group(group) };
@@ -541,9 +541,9 @@ mod tests {
         Box::leak(Box::new(crate::memory::test_blocks::CountingBlocks::new()))
     }
 
-    fn fake_factory() -> (TaskFactory, &'static crate::memory::test_blocks::CountingBlocks) {
+    fn fake_factory() -> (TaskFactory<StubElfArch>, &'static crate::memory::test_blocks::CountingBlocks) {
         let blocks = fake_blocks();
-        (TaskFactory::new(blocks, &StubElfArch), blocks)
+        (TaskFactory::new(blocks, StubElfArch), blocks)
     }
 
     #[test]
