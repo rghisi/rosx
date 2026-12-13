@@ -59,7 +59,7 @@ x86_64, tcg + icount, `--rounds 2`, A vs a byte-identical copy of A (`cargo xtas
 
 KVM variant (`--accel kvm --rounds 2`, exit 0; records `bench-x86_64-20261213-{185353,185933,190520,191104}.txt`): window valid, controls drift **0.4%** across 10 control rows; 46 rows judged, all **within floor**, largest |delta| 0.6%, floors **1.6%–2.9%**. No row above floor on either accelerator, so the A-against-A noise floor is 0% regressions — the M2 comparison reads against a clean baseline.
 
-**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → `PASS exit=0 head=507cea2d18f3 seconds=34` (first run `DIRTY-TREE` for the uncommitted audit fix; the commit-time gate ran the same suite green before `3747047` landed).
+**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → `PASS exit=0 head=507cea2d18f3 seconds=34` (first run `DIRTY-TREE` for the uncommitted audit fix; the commit-time gate ran the same suite green before `3747047` landed). Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
 
 **M0 commits.** Audit fix `3747047`; this evidence entry `a9b8595`. Friction and lessons are reported in the commit that follows.
 
@@ -122,7 +122,9 @@ Reported deltas (B apps vs A apps, kernel held at A; positive = B slower):
 
 **Step 5 — values, heads and deltas.** All M2 records carry `git_commit=8e071e6`; the kernel ELFs were built from the `507cea2` tree state (no kernel source changed between `507cea2` and `8e071e6`; the M0 rebuild proved byte-identity). Percent differences against the A/A baselines are the `delta%` columns above and in the logs `/tmp/opencode/rosx-ab/m2-{x86_64-tcg-icount,x86_64-kvm,x86_32-tcg}.log`. The WARNING lines for every row over 5% are in steps 2 and 3 above: `yield shape=voluntary` on both ports (8.9% icount x86_64, 26.9% x86_32) and `alloc_cached size=4097` on x86_32 (6.0%), plus the five large-`alloc_cached` KVM rows (6.3–7.2%) that the icount run shows to be timing artifacts.
 
-**Gate.** Records exist under `target/bench-ab-records` (12 kernel-side + 3 user-side/control). No control window is invalid: drifts were 0.9%, 1.5% and 2.6% against the 3% limit. Every kernel-side row over 5% carries its WARNING line above. Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
+**Gate.** Records exist under `target/bench-ab-records` (12 kernel-side + 3 user-side/control). No control window is invalid: drifts were 0.9%, 1.5% and 2.6% against the 3% limit. Every kernel-side row over 5% carries its WARNING line above.
+
+**M2 commit.** `fab7815`. Friction: two PLAN-DEFECT events (the icount budget overrun and the missing x86_32 A/A baseline), logged below. Lesson: none proposed — both wrinkles are plan-internal and were resolved inside the milestone; a plan-writing rule change would need approval.
 
 ## V — merge evidence
 
@@ -134,3 +136,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | check-isa x86_32 failed on the first run against the stripped B kernel: bare 'stos' from 'rep stos' was not in the 486 allow list | UNGUARDED | fixed at the cause in 3747047; the audit now admits scas/stos/lods with a unit test
 M0 | size script's awk used strtonum (gawk-only) under mawk and silently reported loaded=0 for every ELF | ENV-TRAP | one rewrite of the throwaway script; caught by cross-checking against the plan's table
 M0 | first m0-check gate run reported DIRTY-TREE because the audit fix was committed after the gate ran | PLAN-DEFECT | the plan orders the audit fix inside M0 but its gate says 'unchanged tree'; ran the gate after the commit instead
+M2 | the plan's x86_32 command (--accel tcg --icount) cannot finish: the 486 guest needs more than the harness's 600 s sweep budget, so kernel A's first boot failed; the plan's own Today section calls icount optional on x86_32 | PLAN-DEFECT | one failed ~10 min run; rerun without icount per the plan's own workaround
+M2 | the plan tells M2 step 4 to compare against 'the A/A record from M0', but M0 recorded no x86_32 baseline; the M2 run's own A-side records served as the baseline | PLAN-DEFECT | none once noticed; the A-side records are equivalent
