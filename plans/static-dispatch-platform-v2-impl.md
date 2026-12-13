@@ -253,6 +253,14 @@ The six sub-steps in the plan's fixed order (M0 spike item 3 (ii)): (1) `Executi
 - **Maintainer decision (2026-12-13): accept as a grid coin-flip** — the same family as the S3/1 accepted miss; the budget limits are unchanged; S4b proceeds. Recorded here as the acceptance of record.
 - **S4a gate: complete.** check ✓; unit suite ✓ 705/705; integration ✓; `[IRQGUARD]` ✓; bench-ab ✓ by maintainer acceptance of the one-row miss; size ✓.
 
+#### S4b — the registered adapter seam (Shape E, first of four)
+
+- `kernel/src/kernel.rs`: the `RegisteredKernel` trait (pub(crate)) with two methods — `switch_to_task(handle) -> TaskHandle` and `system_time() -> u64` — over the ZST `RegisteredKernelImpl<P: Platform + 'static>` (the `'static` bound is what the leak needs; E0310 without it), the registration cell `REGISTERED_KERNEL: KernelCell<Option<&'static dyn RegisteredKernel>>` (the `GUARD_CPU` cell shape), `pub fn register_kernel<P: Platform + 'static>()` and `pub(crate) fn registered_kernel()`, which panics on an unregistered call — a production-only path: no unit test drives the production scheduler (`main_thread_run` is the only `ActiveScheduler::run()` caller and tests never enter it; `wake_tasks` never touches the switcher; the scheduler's own tests use their Noop/Recording wiring).
+- `kernel/src/kernel_ports.rs`: `KernelContextSwitcher` and `KernelTimeSource` delegate their one `kernel()` call each to `registered_kernel()`; the `services()` halves are unchanged. The other three adapters (`KernelTimerExpiry`, `KernelTimerCompletion`, `KernelTaskManager`) are services-only and untouched — they are the reason the seam needs only two methods.
+- `arch/x86_64/src/main.rs`, `arch/x86_32/src/main.rs`: each registers `DynPlatform` right after `setup()` — before any context switch exists; S4d flips the registration to the arch `Platform`.
+- The runtime cost is one dyn call on the context-switch and system-time paths; the wiring stays compile-checked at the registration site because the arch names the type. This is the two-globals todo's fix direction ("the arch registers it once at boot"), generalized from the handlers (S4a) to the adapter seams (Shape E decision, above).
+- Unit suite: 705/705; `cargo xtask check` all stages green. Gate rows: follow-up commit after `bench-ab`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

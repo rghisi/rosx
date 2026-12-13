@@ -19,6 +19,7 @@ use crate::platform::dyn_platform::{DynCpu, DynElfArch, DynPortIo, DynPlatform};
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 use core::ptr::null_mut;
 use crate::collections::arena::Error;
 use crate::elf::ElfError;
@@ -37,6 +38,35 @@ static KERNEL_CTX: KernelCell<*mut ()> = KernelCell::new(null_mut());
 /// and evidence: docs/rationale/erased-kernel-locator.md.
 pub fn kernel<P: Platform>() -> &'static mut Kernel<P> {
     unsafe { &mut *(*KERNEL_CTX.borrow() as *mut Kernel<P>) }
+}
+
+pub(crate) trait RegisteredKernel {
+    fn switch_to_task(&self, handle: TaskHandle) -> TaskHandle;
+    fn system_time(&self) -> u64;
+}
+
+struct RegisteredKernelImpl<P: Platform>(PhantomData<P>);
+
+impl<P: Platform + 'static> RegisteredKernel for RegisteredKernelImpl<P> {
+    fn switch_to_task(&self, handle: TaskHandle) -> TaskHandle {
+        kernel::<P>().execution_state.switch_to_task(handle)
+    }
+    fn system_time(&self) -> u64 {
+        kernel::<P>().get_system_time()
+    }
+}
+
+static REGISTERED_KERNEL: KernelCell<Option<&'static dyn RegisteredKernel>> = KernelCell::new(None);
+
+pub fn register_kernel<P: Platform + 'static>() {
+    REGISTERED_KERNEL.replace(Some(Box::leak(Box::new(RegisteredKernelImpl::<P>(PhantomData)))));
+}
+
+pub(crate) fn registered_kernel() -> &'static dyn RegisteredKernel {
+    match *REGISTERED_KERNEL.borrow() {
+        Some(kernel) => kernel,
+        None => panic!("no kernel registered: the arch entry must call register_kernel before the first context switch"),
+    }
 }
 
 pub(crate) struct PortAccess<P: Platform> {

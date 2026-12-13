@@ -1,7 +1,6 @@
 use crate::handle::FutureHandle;
-use crate::kernel::kernel;
+use crate::kernel::registered_kernel;
 use crate::kernel_services::services;
-use crate::platform::dyn_platform::DynPlatform;
 use crate::ports::driven::ForCompletingExpiredTimers;
 use crate::ports::driven::ForExpiringTimers;
 use crate::ports::driven::ForManagingTasks;
@@ -15,7 +14,7 @@ pub(crate) struct KernelContextSwitcher;
 
 impl ForSwitchingTaskContext for KernelContextSwitcher {
     fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome {
-        let returned = kernel::<DynPlatform>().execution_state.switch_to_task(handle);
+        let returned = registered_kernel().switch_to_task(handle);
         services()
             .task_manager
             .borrow_mut()
@@ -36,7 +35,7 @@ pub(crate) struct KernelTimeSource;
 
 impl ForReadingSystemTime for KernelTimeSource {
     fn now(&self) -> u64 {
-        kernel::<DynPlatform>().get_system_time()
+        registered_kernel().system_time()
     }
 }
 
