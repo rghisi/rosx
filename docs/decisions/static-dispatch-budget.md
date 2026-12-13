@@ -30,6 +30,16 @@ Measurement authority (settled by `plans/measurement-harness.md`, decision `benc
 
 The maintainer was asked at M0, deferred confirmation until these measurements existed, then confirmed the numbers unchanged on 2026-12-12; S1 starts on that confirmation.
 
+## S2 footprint accepted (2026-12-13)
+
+S2 missed the `.text` limit: **+43 440 B (+19.2 %) on x86_64** and **+30 704 B (+17.3 %) on x86_32** against the M0 baseline, against the 1.5 % per-step limit. Symbol attribution showed the mechanism at ≈ 3 KB with the rest LLVM re-pricing of untouched generic instances; PR #216's P1 (the same shape) independently measured +43 216 B with the same symbol signature; both inline-policy levers measured worse. The maintainer was shown that table and chose **accept the footprint**: the S2 growth is the static-dispatch design's price.
+
+The budget is amended accordingly:
+
+- The S2 delta is a one-time, accepted cost of the design; it is not a limit for later steps.
+- The `.text` limits re-anchor at the S2 head: per step, release `.text` growth ≤ 1.5 % on either arch **measured from the S2 head's sizes**; cumulative at V, ≤ +5 % on either arch from the same anchor. A later step that monomorphizes again (S3's generic kernel is the candidate) can miss against this anchor like S2 did, and stops the same way.
+- The kernel-entry perf limits are unchanged: per step, no kernel-entry row worse than `max(A/A floor, 3 %)`; cumulative at V, ≤ 5 % worse than the M0 baseline.
+
 ## Alternatives
 
 - Looser limits (the PR #216 TCG-era ±12 % floor): rejected — the KVM floor measured here is 2.4–4.6 %, and a budget priced at the old noise would let a real regression through.
