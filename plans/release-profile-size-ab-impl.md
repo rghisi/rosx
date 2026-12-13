@@ -169,7 +169,7 @@ x86_64 `deep_watermark` maxima, for the record (contiguous-scan undercounts, see
 
 **Gate.** With the committed profile and no `CARGO_PROFILE_RELEASE_*` overrides, `cargo xtask build x86_64` and `cargo xtask build x86_32` reproduce the M3 sizes exactly: kernel files 1,227,520 / 144,388 B, loaded 258,048 / 217,088 B — and both kernels are **byte-identical** to the archived M0 B builds (`cmp` clean on both ports), confirming the committed profile is the measured one. `cargo xtask check` green on the final tree: the commit-time gate (suite below).
 
-**M4 commit.** Pending (this entry's commit).
+**M4 commit.** `799fac5`.
 
 ## V — merge evidence
 
