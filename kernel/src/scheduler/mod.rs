@@ -4,19 +4,36 @@ pub mod mlfq_strategy;
 mod scheduler;
 pub mod timer;
 
-use crate::kernel_services::services;
+use crate::kernel_cell::KernelCell;
+use crate::platform::platform::Platform;
+use core::ptr::null_mut;
 
 pub use algorithm::SchedulingAlgorithm;
 pub use scheduler::Scheduler;
 pub use scheduler::SchedulerWiring;
 pub use timer::TimerManager;
 
-pub(crate) type ActiveScheduler = Scheduler<mlfq_strategy::MlfqStrategy, crate::kernel_ports::ProductionWiring>;
+pub(crate) type ActiveScheduler<P> = Scheduler<mlfq_strategy::MlfqStrategy, crate::kernel_ports::ProductionWiring<P>>;
 
-impl ActiveScheduler {
+static ACTIVE_SCHEDULER_SLOT: KernelCell<*mut ()> = KernelCell::new(null_mut());
+
+pub(crate) fn install_active_scheduler<P: Platform + 'static>(cell: &'static KernelCell<ActiveScheduler<P>>) {
+    *ACTIVE_SCHEDULER_SLOT.borrow_mut() =
+        cell as *const KernelCell<ActiveScheduler<P>> as *mut KernelCell<ActiveScheduler<P>> as *mut ();
+}
+
+/// The one live production scheduler, typed by the caller's turbofish over the erased slot —
+/// a static naming `P` is impossible (E0401) and would be shared across monomorphizations.
+/// Invariant: exactly one live `ActiveScheduler<P>` per boot; `init::<P>()` installs it before
+/// the first `Kernel<P>` exists. Rationale and evidence: docs/rationale/erased-scheduler-cell.md.
+pub(crate) fn active_scheduler<P: Platform + 'static>() -> &'static KernelCell<ActiveScheduler<P>> {
+    unsafe { &*(*ACTIVE_SCHEDULER_SLOT.borrow() as *mut KernelCell<ActiveScheduler<P>>) }
+}
+
+impl<P: Platform + 'static> ActiveScheduler<P> {
     pub fn run() {
         loop {
-            services().scheduler.borrow_mut().step();
+            active_scheduler::<P>().borrow_mut().step();
         }
     }
 }
@@ -24,12 +41,15 @@ impl ActiveScheduler {
 #[cfg(test)]
 mod wire {
     use crate::kernel_ports::ProductionWiring;
-    use crate::kernel_services::services;
+    use crate::kernel_services::init;
+    use crate::platform::dyn_platform::DynPlatform;
     use crate::scheduler::Scheduler;
+    use crate::scheduler::active_scheduler;
     use crate::scheduler::mlfq_strategy::MlfqStrategy;
 
     pub(crate) fn wire() {
-        services().scheduler.replace(Scheduler::new(MlfqStrategy::new(), ProductionWiring::new()));
+        init::<DynPlatform>();
+        active_scheduler::<DynPlatform>().replace(Scheduler::new(MlfqStrategy::new(), ProductionWiring::<DynPlatform>::new()));
     }
 }
 
@@ -41,6 +61,7 @@ mod tests {
     use super::{Scheduler, SchedulerWiring};
     use crate::handle::FutureHandle;
     use crate::kernel_services::{init, services};
+    use crate::platform::dyn_platform::DynPlatform;
     use crate::ports::driven::{ForCompletingExpiredTimers, ForExpiringTimers, ForManagingTasks, ForReadingSystemTime, ForSwitchingTaskContext, SwitchOutcome};
     use crate::scheduler::fifo_strategy::FifoStrategy;
     use crate::scheduler::mlfq_strategy::MlfqStrategy;
@@ -50,7 +71,7 @@ mod tests {
     static INIT: Once = Once::new();
 
     fn setup() {
-        INIT.call_once(|| init());
+        INIT.call_once(|| init::<DynPlatform>());
     }
 
     struct NoopContextSwitcher;

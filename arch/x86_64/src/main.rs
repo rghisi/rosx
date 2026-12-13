@@ -64,7 +64,6 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     kprintln!("[KERNEL] Initializing");
     let mut kernel = Kernel::<kernel::platform::dyn_platform::DynPlatform>::new::<X86_64Platform>();
     kernel.setup();
-    kernel::kernel::register_kernel::<kernel::platform::dyn_platform::DynPlatform>();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)
         .unwrap_or_else(|error| panic!("initrd is not a ROM image: {error:?}"));

@@ -50,7 +50,6 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
 
     let mut kernel = kernel::kernel::Kernel::<kernel::platform::dyn_platform::DynPlatform>::new::<X86_32Platform>();
     kernel.setup();
-    kernel::kernel::register_kernel::<kernel::platform::dyn_platform::DynPlatform>();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)
         .unwrap_or_else(|error| panic!("initrd is not a ROM image: {error:?}"));

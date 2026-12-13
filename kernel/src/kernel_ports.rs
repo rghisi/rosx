@@ -1,6 +1,7 @@
 use crate::handle::FutureHandle;
-use crate::kernel::registered_kernel;
+use crate::kernel::kernel;
 use crate::kernel_services::services;
+use crate::platform::platform::Platform;
 use crate::ports::driven::ForCompletingExpiredTimers;
 use crate::ports::driven::ForExpiringTimers;
 use crate::ports::driven::ForManagingTasks;
@@ -9,12 +10,13 @@ use crate::ports::driven::ForSwitchingTaskContext;
 use crate::ports::driven::SwitchOutcome;
 use crate::scheduler::SchedulerWiring;
 use crate::task::{TaskHandle, TaskState, YieldReason};
+use core::marker::PhantomData;
 
-pub(crate) struct KernelContextSwitcher;
+pub(crate) struct KernelContextSwitcher<P: Platform>(PhantomData<fn() -> P>);
 
-impl ForSwitchingTaskContext for KernelContextSwitcher {
+impl<P: Platform + 'static> ForSwitchingTaskContext for KernelContextSwitcher<P> {
     fn switch_to_task(&self, handle: TaskHandle) -> SwitchOutcome {
-        let returned = registered_kernel().switch_to_task(handle);
+        let returned = kernel::<P>().execution_state.switch_to_task(handle);
         services()
             .task_manager
             .borrow_mut()
@@ -31,11 +33,11 @@ impl ForSwitchingTaskContext for KernelContextSwitcher {
     }
 }
 
-pub(crate) struct KernelTimeSource;
+pub(crate) struct KernelTimeSource<P: Platform>(PhantomData<fn() -> P>);
 
-impl ForReadingSystemTime for KernelTimeSource {
+impl<P: Platform + 'static> ForReadingSystemTime for KernelTimeSource<P> {
     fn now(&self) -> u64 {
-        registered_kernel().system_time()
+        kernel::<P>().get_system_time()
     }
 }
 
@@ -57,30 +59,30 @@ impl ForCompletingExpiredTimers for KernelTimerCompletion {
     }
 }
 
-pub(crate) struct ProductionWiring {
-    context_switcher: KernelContextSwitcher,
+pub(crate) struct ProductionWiring<P: Platform> {
+    context_switcher: KernelContextSwitcher<P>,
     timer_handler: KernelTimerCompletion,
-    time_source: KernelTimeSource,
+    time_source: KernelTimeSource<P>,
     timer_expiry: KernelTimerExpiry,
     tasks: KernelTaskManager,
 }
 
-impl ProductionWiring {
+impl<P: Platform> ProductionWiring<P> {
     pub(crate) const fn new() -> Self {
         ProductionWiring {
-            context_switcher: KernelContextSwitcher,
+            context_switcher: KernelContextSwitcher(PhantomData),
             timer_handler: KernelTimerCompletion,
-            time_source: KernelTimeSource,
+            time_source: KernelTimeSource(PhantomData),
             timer_expiry: KernelTimerExpiry,
             tasks: KernelTaskManager,
         }
     }
 }
 
-impl SchedulerWiring for ProductionWiring {
-    type ContextSwitcher = KernelContextSwitcher;
+impl<P: Platform + 'static> SchedulerWiring for ProductionWiring<P> {
+    type ContextSwitcher = KernelContextSwitcher<P>;
     type TimerHandler = KernelTimerCompletion;
-    type TimeSource = KernelTimeSource;
+    type TimeSource = KernelTimeSource<P>;
     type TimerExpiry = KernelTimerExpiry;
     type Tasks = KernelTaskManager;
 

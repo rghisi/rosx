@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn snapshot_request_roundtrips_through_the_ipc_manager() {
-        init_services();
+        init_services::<DynPlatform>();
         let client = TaskHandle::new(1, 1);
         let server = TaskHandle::new(2, 1);
 
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn reply_to_disconnected_client_is_dropped_without_panic() {
-        init_services();
+        init_services::<DynPlatform>();
         let client = TaskHandle::new(3, 1);
         let server = TaskHandle::new(4, 1);
         services()
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn process_table_reply_encodes_rows_and_carries_a_data_token() {
-        init_services();
+        init_services::<DynPlatform>();
         let client = TaskHandle::new(11, 1);
         let writer = TaskHandle::new(12, 1);
         services()

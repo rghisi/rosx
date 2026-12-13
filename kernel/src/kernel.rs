@@ -14,12 +14,12 @@ use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::ports::driven::ForRequestingResched;
+use crate::scheduler::active_scheduler;
 use crate::state::ExecutionState;
 use crate::platform::dyn_platform::{DynCpu, DynElfArch, DynPortIo, DynPlatform};
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 use core::ptr::null_mut;
 use crate::collections::arena::Error;
 use crate::elf::ElfError;
@@ -38,35 +38,6 @@ static KERNEL_CTX: KernelCell<*mut ()> = KernelCell::new(null_mut());
 /// and evidence: docs/rationale/erased-kernel-locator.md.
 pub fn kernel<P: Platform>() -> &'static mut Kernel<P> {
     unsafe { &mut *(*KERNEL_CTX.borrow() as *mut Kernel<P>) }
-}
-
-pub(crate) trait RegisteredKernel {
-    fn switch_to_task(&self, handle: TaskHandle) -> TaskHandle;
-    fn system_time(&self) -> u64;
-}
-
-struct RegisteredKernelImpl<P: Platform>(PhantomData<P>);
-
-impl<P: Platform + 'static> RegisteredKernel for RegisteredKernelImpl<P> {
-    fn switch_to_task(&self, handle: TaskHandle) -> TaskHandle {
-        kernel::<P>().execution_state.switch_to_task(handle)
-    }
-    fn system_time(&self) -> u64 {
-        kernel::<P>().get_system_time()
-    }
-}
-
-static REGISTERED_KERNEL: KernelCell<Option<&'static dyn RegisteredKernel>> = KernelCell::new(None);
-
-pub fn register_kernel<P: Platform + 'static>() {
-    REGISTERED_KERNEL.replace(Some(Box::leak(Box::new(RegisteredKernelImpl::<P>(PhantomData)))));
-}
-
-pub(crate) fn registered_kernel() -> &'static dyn RegisteredKernel {
-    match *REGISTERED_KERNEL.borrow() {
-        Some(kernel) => kernel,
-        None => panic!("no kernel registered: the arch entry must call register_kernel before the first context switch"),
-    }
 }
 
 pub(crate) struct PortAccess<P: Platform> {
@@ -93,11 +64,11 @@ impl Kernel<DynPlatform> {
         let elf_arch: &'static dyn ElfArch = Box::leak(Box::new(P::ElfArch::default()));
         let port_authority = Box::leak(Box::new(PortAuthority::new(P::PORT_POOL)));
         let port_io: &'static dyn PortIo = Box::leak(Box::new(P::PortIo::default()));
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         crate::irq_guard::init_cpu(cpu);
         let task_factory = TaskFactory::new(services().memory_manager, DynElfArch(elf_arch));
         let scheduler_task =
-            task_factory.task("[K] Main Thread", main_thread_run as *const () as usize, 0);
+            task_factory.task("[K] Main Thread", main_thread_run::<DynPlatform> as *const () as usize, 0);
         let scheduler_task_handler = services()
             .task_manager
             .borrow_mut()
@@ -117,7 +88,7 @@ impl Kernel<DynPlatform> {
                 authority: port_authority,
                 bus: DynPortIo(port_io),
             },
-            lifecycle: TaskLifecycle::production(port_authority),
+            lifecycle: TaskLifecycle::production::<DynPlatform>(port_authority),
             execution_state: ExecutionState::new(scheduler_task_handler, DynCpu(cpu)),
         }
     }
@@ -139,11 +110,11 @@ impl Kernel<DynPlatform> {
             .borrow_task_mut(task_handle)
             .unwrap()
             .prepare_entry(cpu);
-        let _ = services().scheduler.borrow_mut().set_idle_task(task_handle);
+        let _ = active_scheduler::<DynPlatform>().borrow_mut().set_idle_task(task_handle);
     }
 }
 
-impl<P: Platform> Kernel<P> {
+impl<P: Platform + 'static> Kernel<P> {
     pub fn start(&mut self) {
         let main_thread_handle = self.execution_state.scheduler;
         let scheduler_thread_stack_pointer = services()
@@ -288,7 +259,7 @@ impl<P: Platform> Kernel<P> {
             return;
         }
         self.execution_state.resched.clear();
-        if services().scheduler.borrow_mut().should_preempt() {
+        if active_scheduler::<P>().borrow_mut().should_preempt() {
             if let Some(task_handle) = self.execution_state.current_task {
                 services().task_manager.borrow_mut().set_yield_reason(task_handle, YieldReason::Preempted);
             }
@@ -350,7 +321,7 @@ impl<P: Platform> Kernel<P> {
                 }
             }
         }
-        services().scheduler.borrow_mut().push_task(task_handle);
+        active_scheduler::<P>().borrow_mut().push_task(task_handle);
     }
 
 }
@@ -425,7 +396,7 @@ pub(crate) mod tests {
                 authority: port_authority,
                 bus: DynPortIo(Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo),
             },
-            lifecycle: TaskLifecycle::production(port_authority),
+            lifecycle: TaskLifecycle::production::<DynPlatform>(port_authority),
             execution_state,
         }));
         kernel
@@ -449,8 +420,7 @@ pub(crate) mod tests {
     }
 
     fn install_never_preempting_scheduler() {
-        services()
-            .scheduler
+        active_scheduler::<DynPlatform>()
             .borrow_mut()
             .algorithm_mut()
             .set_remaining_quantum(usize::MAX);
@@ -458,7 +428,7 @@ pub(crate) mod tests {
 
     #[test]
     fn consult_without_intent_is_inert() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] consult-scheduler");
         let current = add_created_task("[T] consult-current");
         install_stub_kernel(scheduler, Some(current), true, false);
@@ -470,7 +440,7 @@ pub(crate) mod tests {
 
     #[test]
     fn consult_with_intent_and_enabled_preemption_clears_intent_and_stamps_preemption() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] fire-scheduler");
         let current = add_created_task("[T] fire-current");
         install_stub_kernel(scheduler, Some(current), true, true);
@@ -482,7 +452,7 @@ pub(crate) mod tests {
 
     #[test]
     fn intent_survives_disabled_window_until_next_consult() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] defer-scheduler");
         let current = add_created_task("[T] defer-current");
         install_stub_kernel(scheduler, Some(current), false, true);
@@ -498,7 +468,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_verdict_of_no_clears_the_intent_without_switching() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] quiet-scheduler");
         let current = add_created_task("[T] quiet-current");
         install_stub_kernel(scheduler, Some(current), true, true);
@@ -635,7 +605,7 @@ pub(crate) mod tests {
 
     #[test]
     fn request_resched_sets_the_intent_flag() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] mark-scheduler");
         install_stub_kernel(scheduler, None, false, false);
         kernel::<DynPlatform>().request_resched();
@@ -645,7 +615,7 @@ pub(crate) mod tests {
 
     #[test]
     fn setup_clears_an_early_resched_request() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         crate::scheduler::wire_scheduler_for_tests();
         services().resched.request_resched();
         let scheduler = add_created_task("[T] setup-scheduler");
@@ -660,7 +630,7 @@ pub(crate) mod tests {
 
     #[test]
     fn future_notify_wake_marks_resched_intent() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] wake-scheduler");
         let sleeper = add_created_task("[T] wake-sleeper");
         install_stub_kernel(scheduler, Some(sleeper), true, false);
@@ -680,7 +650,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn install_kill_stage() -> TaskHandle {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         crate::scheduler::wire_scheduler_for_tests();
         let scheduler = add_created_task("[T] kill-scheduler");
         let killer = add_created_task("[T] kill-killer");
@@ -901,7 +871,7 @@ pub(crate) mod tests {
             "the dying task's stack outlives the group sweep: its Task is still in the arena"
         );
 
-        services().scheduler.borrow_mut().handle_termination(victim);
+        active_scheduler::<DynPlatform>().borrow_mut().handle_termination(victim);
 
         assert_eq!(
             services().memory_manager.group_bytes(group),
@@ -991,7 +961,7 @@ pub(crate) mod tests {
             kernel::<DynPlatform>().terminate_with_status(system::exit::clean_status(0).unwrap())
         }));
         assert!(outcome.is_err());
-        services().scheduler.borrow_mut().handle_termination(leader);
+        active_scheduler::<DynPlatform>().borrow_mut().handle_termination(leader);
         assert!(
             services().memory_manager.group_bytes(group) > 0,
             "the image must outlive the first member while a sibling can still execute it"
@@ -1006,7 +976,7 @@ pub(crate) mod tests {
             services().memory_manager.group_bytes(group) > 0,
             "the dying member's stack outlives the sweep until the scheduler removes it"
         );
-        services().scheduler.borrow_mut().handle_termination(sibling);
+        active_scheduler::<DynPlatform>().borrow_mut().handle_termination(sibling);
         assert_eq!(services().memory_manager.group_bytes(group), 0);
         *KERNEL_CTX.borrow_mut() = null_mut();
     }
@@ -1109,7 +1079,7 @@ pub(crate) mod tests {
 
     #[test]
     fn sleep_reports_exhaustion_instead_of_panicking() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] exhausted-sleep-scheduler");
         let sleeper = add_created_task("[T] exhausted-sleeper");
         install_stub_kernel(scheduler, Some(sleeper), false, false);
@@ -1121,7 +1091,7 @@ pub(crate) mod tests {
 
     #[test]
     fn schedule_refuses_a_task_when_the_registry_is_exhausted() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] ghost-scheduler");
         install_stub_kernel(scheduler, None, false, false);
         let fillers = exhaust_future_registry();
@@ -1141,7 +1111,7 @@ pub(crate) mod tests {
 
     #[test]
     fn termination_of_the_last_group_member_reclaims_the_groups_futures() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let scheduler = add_created_task("[T] reclaim-hook-scheduler");
         let dying = add_created_task("[T] reclaim-hook-dying");
         install_stub_kernel(scheduler, Some(dying), false, false);
@@ -1232,8 +1202,8 @@ pub fn bootstrap(
     kprintln!("[KERNEL] Bootstrapped");
 }
 
-extern "C" fn main_thread_run() -> ! {
-    crate::scheduler::ActiveScheduler::run();
+extern "C" fn main_thread_run<P: Platform + 'static>() -> ! {
+    crate::scheduler::ActiveScheduler::<P>::run();
 
     panic!("Kernel main thread returned");
 }

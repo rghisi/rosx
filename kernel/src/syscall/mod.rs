@@ -114,7 +114,7 @@ mod tests {
     }
 
     fn with_stub_kernel<T>(run: impl FnOnce() -> T) -> T {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         <MemoryManager>::ensure_test_memory();
         let scheduler = add_created_task("[T] syscall-scheduler");
         let caller = add_created_task("[T] syscall-caller");

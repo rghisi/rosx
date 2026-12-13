@@ -315,7 +315,7 @@ impl<E: ElfArch> TaskFactory<E> {
 
 #[cfg(test)]
 fn test_blocks() -> &'static dyn ForGroupMemory {
-    crate::kernel_services::init();
+    crate::kernel_services::init::<DynPlatform>();
     <MemoryManager>::ensure_test_memory();
     crate::kernel_services::services().memory_manager
 }
