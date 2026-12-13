@@ -6,3 +6,4 @@
 kernel/src/irq_guard.rs
 kernel/src/kernel.rs
 kernel/src/task.rs
+kernel/src/platform/dyn_platform.rs

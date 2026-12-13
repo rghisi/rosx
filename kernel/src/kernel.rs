@@ -15,6 +15,7 @@ use crate::platform::portio::PortIo;
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::ports::driven::ForRequestingResched;
 use crate::state::ExecutionState;
+use crate::platform::dyn_platform::DynCpu;
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -48,11 +49,16 @@ pub struct Kernel {
     pub(crate) task_factory: TaskFactory,
     pub(crate) ports: PortAccess,
     lifecycle: TaskLifecycle,
-    pub(crate) execution_state: ExecutionState,
+    pub(crate) execution_state: ExecutionState<DynCpu>,
 }
 
 impl Kernel {
-    pub fn new<P: Platform>() -> Self {
+    pub fn new<P: Platform>() -> Self
+    where
+        P::Cpu: Default,
+        P::ElfArch: Default,
+        P::PortIo: Default,
+    {
         let cpu: &'static dyn Cpu = Box::leak(Box::new(P::Cpu::default()));
         let elf_arch: &'static dyn ElfArch = Box::leak(Box::new(P::ElfArch::default()));
         let port_authority = Box::leak(Box::new(PortAuthority::new(P::PORT_POOL)));
@@ -82,7 +88,7 @@ impl Kernel {
                 bus: port_io,
             },
             lifecycle: TaskLifecycle::production(port_authority),
-            execution_state: ExecutionState::new(scheduler_task_handler, cpu),
+            execution_state: ExecutionState::new(scheduler_task_handler, DynCpu(cpu)),
         }
     }
 
@@ -113,7 +119,7 @@ impl Kernel {
             .get_task_stack_pointer(main_thread_handle);
         self.cpu.enable_interrupts();
         self.execution_state.forbid_preemption();
-        let state_pointer = &mut self.execution_state as *mut ExecutionState as *mut usize;
+        let state_pointer = &mut self.execution_state as *mut ExecutionState<DynCpu> as *mut usize;
         self.cpu
             .swap_context(state_pointer, null_mut(), scheduler_thread_stack_pointer);
     }
@@ -366,7 +372,7 @@ pub(crate) mod tests {
     pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
-        let mut execution_state = ExecutionState::new(scheduler, cpu);
+        let mut execution_state = ExecutionState::new(scheduler, DynCpu(cpu));
         execution_state.current_task = current_task;
         execution_state.execution_context = ExecutionContext::UserTask;
         if preemption_enabled {
