@@ -51,7 +51,7 @@ arch/x86/x86_32         arch/x86/x86-runner      arch/x86/x86-86box
 
 - **Moves use `git mv`**, one commit per milestone, so history and blame follow (`git log --follow`).
 - **Package names do not change.** `Cargo.lock` stays byte-identical. This is why the plan stays inside M1's path edits and needs no `use` change.
-- **Principle "translation lives at the boundaries":** the only place that knows where an arch lives is its path constant. Today those constants are scattered over four files. M2 moves no logic but makes each constant derive from a single `ARCH_ROOT`-style prefix **only if** that is a smaller diff than literal edits. The default is literal edits, with no new abstraction in this plan. A shared constant is a design choice that can wait: `docs/todo/arch-registry-for-new-families.md` records it, with the default "literal edits now".
+- **Principle "translation lives at the boundaries":** the only place that knows where an arch lives is its path constant. Today those constants are scattered over four files. M2 moves no logic but makes each constant derive from a single `ARCH_ROOT`-style prefix **only if** that is a smaller diff than literal edits. The default is literal edits, with no new abstraction in this plan. A shared constant is a design choice that can wait: `plans/runner-core-and-registry.md` (PR #222) records it, with the default "literal edits now".
 - **Invariants touched:** `AGENTS.md` says "The workspace layout is `Cargo.toml` plus the directory names". That sentence gains the family level; no invariant in `docs/architecture/` changes. `kernel/` still depends only on `system`; the dependency arrows in `xtask/arch-rules.txt` do not move because they are keyed by package.
 - **Gate baselines:** `xtask/style-baseline.txt` is keyed by file path, and `check-style` keys `unsafe` counts per crate directory. The 15 `arch/x86…` entries are re-keyed to the new paths with identical counts. This is a rename, not a ratchet raise, so no `docs/decisions/` record is needed. If `--update-baseline` reports any count change, stop: it means a file was edited, not just moved. Load `record-unsafe-or-baseline-raise` before touching the file.
 - **Design-review inputs for the executor:** `docs/architecture/boot-media-and-harness.md`, `docs/architecture/486-baseline.md` (pinned target specs, `PINNED_TARGET_SPECS`), and `design-review` sections 4 and 7 for the arch paths.
@@ -107,6 +107,6 @@ Gate: the stale-path scan from M2 item 4 prints nothing; `cargo xtask check` gre
 ## Out of scope
 
 - The RISC-V port, including its `arch/riscv/` crates, target specs and boot chain.
-- Decoupling `xtask` and `tests-integration` from the crate name `x86-runner`, and a per-family runner trait: `docs/todo/arch-registry-for-new-families.md`.
+- Decoupling `xtask` and `tests-integration` from the crate name `x86-runner`, and a per-family runner trait: `plans/runner-core-and-registry.md` (PR #222).
 - Rewriting `plans/`, `docs/decisions/` or `.opencode/runs/` for the new paths. They record what was true when written.
 - Renaming any package or directory beyond the one-level nesting.
