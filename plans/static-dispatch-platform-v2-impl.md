@@ -230,7 +230,12 @@ The six sub-steps in the plan's fixed order (M0 spike item 3 (ii)): (1) `Executi
 
 #### S3 milestone gate summary
 
-Filled after sub-step 6's bench-ab lands.
+- `bench-ab` S3/3 vs S3/6 — `cargo xtask bench-ab --accel kvm --rounds 3 /tmp/opencode/rosx-s3-3 /tmp/opencode/rosx-s3-6`, 2026-12-13, exit 0, six records `bench-x86_64-20261213-{144958,145542,150123,150707,151244,151825}.txt`; window valid, controls drift 0.1 %: **budget holds**. The one `above floor` row is a **gain**: `alloc_cached size=16384` −5.2 % (floor 2.5). Every kernel-entry regression is within its floor — worst readings `alloc size=131072/16384/65536` at +5.2 % against 10.1–13.3 % floors (this run's floors are wide), `yield shape=voluntary` ≤ +3.0 % — and all 46 rows' regressions sit below `max(floor, 3 %)`.
+- Size at the S3 head (`a16f9d8`): `.text` **270 921** x86_64 / **209 547** x86_32. Vs the S2 anchor (the re-anchored budget base): **+592 B (+0.22 %) / +1 024 B (+0.49 %)** — inside the 1.5 % per-step limit with room to spare; the generic kernel over a single `DynPlatform` monomorphization is nearly codegen-neutral, exactly as the M0 spike predicted ("an erased `*mut ()` locator alone ran at the speed of the step before it"). Vs the M0 baseline the growth is the accepted S2 footprint (+20.05 % x86_64, of which S3 adds +0.26 %).
+- Sub-step bench verdicts, in order: S3/1 one-row miss accepted by the maintainer (layout coin-flip); S3/2 clean (worst +0.8); S3/3 clean (worst +0.6); S3/6 clean (the run above). S3/4–5: no-op with evidence (Decisions taken).
+- **The plan's S3 fear did not materialise**: "if the genericization is where PR #216's regression lives, it appears here at one named commit" — genericizing `Kernel`, `ExecutionState`, `TaskFactory` and `PortAccess` over one monomorphization cost +0.22 %/−176 B..+832 B per sub-step and no measurable perf movement. PR #216's +19.2 % was the scheduler's `Scheduler<A, W>` shape change (S2), not the generic kernel.
+- Cumulative tracking for V (measured at the V head, not summed): per-step worst kernel-entry regressions S1 +2.8 %, S2 +4.5 %, S3/1 +3.3 % (accepted), S3/2 +0.8 %, S3/3 +0.6 %, S3/6 +5.2 % — every one inside its per-step `max(floor, 3 %)` limit or accepted by the maintainer.
+- **S3 complete.** Gate: check ✓ every sub-step commit; unit suite ✓ 705/705 every sub-step; bench-ab ✓ per sub-step (one accepted miss); size ✓ from the S2 anchor.
 
 ## V — merge evidence
 
