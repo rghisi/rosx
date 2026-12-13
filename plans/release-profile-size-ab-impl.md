@@ -12,6 +12,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M2: an extra A/A control run on x86_32, beyond the plan's steps.** The user-side deltas were implausible enough to question the baselines, so one more record (A apps, A kernel, same command) proved the baselines reproducible within ±3% and the deltas attributable to the app build. Cost: one rebuild and one ~5 min run; it turned an unreportable anomaly into a finding.
 - **M2: the x86_32 A/B runs without icount.** The plan's M2 step 3 command (`--accel tcg --icount`) exceeded the harness's 600 s sweep budget on the 486-class guest: kernel A's first boot completed only the `alloc` family in 601.35 s and the test panicked at `expect_output_since("=== Bench Finished ===", SWEEP_BUDGET)`. The plan's own Today section calls icount *optional* on x86_32 ("the working path is TCG, optionally with `ROSX_QEMU_ICOUNT=1`"), and `docs/todo/x86-32-kvm-bench-clock-nonuniform.md` proves plain TCG benches healthily there. The rerun is `--arch x86_32 --accel tcg --rounds 2`; the bench-ab control rows still validate the window, and the A/B delta compares like with like inside one run.
 - **M1: the record-file name stays `bench-x86_64-*` for x86_32 runs.** `tests-integration`'s `RECORD_PREFIX` is hardcoded to `bench-x86_64-` regardless of the `arch` header inside the record, so bench-ab's name-set-difference detection keeps working unchanged. Renaming the prefix is outside M1's file list; recorded in `docs/todo/bench-record-file-name-ignores-arch.md`.
+- **M3: saved-SP depth replaces `deep_watermark` as the measurement method.** The plan's M3 says to measure `deep_watermark` "the same way the original sizing did", but the x86_32 scan is provably blind (the top two stack words are never written by `seed_task_frame`, so depth reads 0 forever) and even x86_64's contiguous scan undercounts gaps (vfsd: 62 vs 4,499 words). M3 records `(stack.top() − saved SP) / word size` at every switch — exact, arch-independent, and it reproduces the original ~35 KiB sizing figure on x86_64. The blind-scan bug is pre-existing (present under A), not profile-B's doing, so this PR does not fix it; `docs/todo/x86-32-stack-watermark-blind.md` carries the trigger and the fix sketch.
 - **`stos` finding (M0 step 3).** `opt-level = "s"` + fat LTO makes codegen emit `rep stos` (`f3 ab`), which GNU objdump prints without a size suffix; the audit stripped the `rep` prefix and refused the bare `stos`. `scas`, `stos`, `lods` are 8086-era instructions, safe on a 486 in every form. Fixed at the cause: added to `EXACT_486_MNEMONICS` in `xtask/src/check_isa.rs` with a unit test (`unsuffixed_string_operations_are_486_safe`). Before the fix, `cargo xtask check-isa x86_32` exited 1 with `stos` violations in the stripped kernel and 26 user ELFs; after, it exits 0.
 
 ## Milestones
@@ -126,6 +127,40 @@ Reported deltas (B apps vs A apps, kernel held at A; positive = B slower):
 
 **M2 commit.** `fab7815`. Friction: two PLAN-DEFECT events (the icount budget overrun and the missing x86_32 A/A baseline), logged below. Lesson: none proposed — both wrinkles are plan-internal and were resolved inside the milestone; a plan-writing rule change would need approval.
 
+### M3 — stack depth, layout and the ISA audit on B
+
+**Step 1 — the watermark, measured on B, both ports.** The plan says to measure `deep_watermark` "the same way the original sizing did". That method turned out to be unusable on x86_32 and demonstrably lossy on x86_64, so M3 records **saved-SP depth** instead — `(stack.top() − task.stack_pointer) / sizeof(usize)` printed at every switch observation in an instrumented throwaway build (instrumentation reverted before commit; the probe test deleted). Saved SP is the exact suspended depth, and it matches the original sizing: x86_64's 4,499 words × 8 B ≈ 35 KiB is the figure the docs have always quoted for the format chain.
+
+Method: instrumented B builds (`opt-level=s`, fat LTO, cgpu=1, **strip unset** so symbols survive for verification), archived at `/tmp/opencode/rosx-ab/B-instr2-{x86_64,x86_32}/kernel.elf`; probe = boot the stamped master disk, run the plan's chain (`mkdir /hdd` → `attach ATA` → `format ata0d1` → `mount ata0d1 /hdd` → `ls`), take per-task maxima; logs `/tmp/opencode/rosx-ab/m3-probe3-{x86_64,x86_32}.log` (both runs exit 0). Attribution: the peak occurs at the **mount of the newly formatted volume**, after `format ok` (x86_32: max-before-format 7,067 → peak 9,251 at the mount step); maxima are stable — each peak value appears twice, rising then plateauing.
+
+Peak depths in words (B profile; budget = `STACK_WORDS`):
+
+| task | x86_64 (budget 8192) | margin | x86_32 (budget 12288) | margin |
+|---|---|---|---|---|
+| vfsd | 4499 (35,992 B) | 3693 (45.1%) | 9251 (37,004 B) | 3037 (24.7%) |
+| blockd | 1306 | 6886 | 2437 | 9851 |
+| init | 1260 | 6932 | 2367 | 9921 |
+| shell | 793 | 7399 | 1403 | 10885 |
+| attach | 697 | 7495 | 1281 | 11007 |
+| atad | 203 | 7989 | 301 | 11987 |
+| mount | 155 | 8037 | 219 | 12069 |
+| mkdir | 153 | 8039 | 213 | 12075 |
+| format | 151 | 8041 | 213 | 12075 |
+
+Byte depths are nearly equal across ports (35,992 vs 37,004) — the stack is dominated by fixed-size buffers, confirming the doc claim. Deepest task is `vfsd` on both; every task is below `STACK_WORDS` with the margins written above. **Gate condition satisfied.**
+
+**Why not `deep_watermark`: a pre-existing bug on x86_32.** With the instrumented build, x86_32 printed zero depth lines while running: `observe_depth` scans down from `words()[STACK_WORDS − 1]`, which on x86_32 is never written — `seed_task_frame` (`arch/x86_32/src/cpu.rs`) lowers `top` by 8 for ABI alignment and its first write lands at `words()[STACK_WORDS − 3]`, so the top two words keep the `0xDEAD_BEEF` fill forever and the scan always stops at depth 0. Proof: with `init` running 4,632 bytes deep, the debug build printed `top1=deadbeef top2=deadbeef depth=0` (`/tmp/opencode/rosx-ab/m3-dbg2-boot-x86_32.log`). x86_64's `initialize_stack` writes `words()[STACK_WORDS − 1]`, so its scan works, but it is gap-sensitive: vfsd shows 62 contiguous words there vs 4,499 saved-SP words. Consequence: the `is_exhausted` tripwire never fires on x86_32 (only the `SpillIntoGuard` saved-SP check remains). This is unrelated to profile B — it is in the seeding layout, present under A too — so it is NOT fixed here (a kernel behaviour change needing its own evidence); recorded in `docs/todo/x86-32-stack-watermark-blind.md` and reported to the maintainer.
+
+x86_64 `deep_watermark` maxima, for the record (contiguous-scan undercounts, see above): attach 570, shell 524, mkdir 246, mount 226, format 222, atad 114, vfsd 62.
+
+**Step 2 — sizes.** Same method as M0 (Decisions taken), rebuilt clean with `CARGO_PROFILE_RELEASE_STRIP=symbols` after reverting the instrumentation; builds deterministic (M0 `cmp` check). Section-level attribution is in the M0 size files; the M3 rebuild reproduces them byte-for-byte (same source as `fab7815` plus nothing).
+
+**Step 3 — the audit and the gate on B.** `cargo xtask check-isa x86_32` against the B binaries: `kernel and 43 user ELFs are 486-clean`. Full gate on B (four `CARGO_PROFILE_RELEASE_*` env vars set): suite `m3-check`, **PASS exit=0 head=0b408f92a4e9 seconds=16**, log `target/suite-logs/m3-check.log`.
+
+**Gate.** Watermark below `STACK_WORDS` on both ports with the margins written down (table above); `cargo xtask check` green on B.
+
+**M3 commit.** Pending (this entry's commit). Deviation recorded: saved-SP measurement instead of `deep_watermark`, per the x86_32 finding above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -138,3 +173,5 @@ M0 | size script's awk used strtonum (gawk-only) under mawk and silently reporte
 M0 | first m0-check gate run reported DIRTY-TREE because the audit fix was committed after the gate ran | PLAN-DEFECT | the plan orders the audit fix inside M0 but its gate says 'unchanged tree'; ran the gate after the commit instead
 M2 | the plan's x86_32 command (--accel tcg --icount) cannot finish: the 486 guest needs more than the harness's 600 s sweep budget, so kernel A's first boot failed; the plan's own Today section calls icount optional on x86_32 | PLAN-DEFECT | one failed ~10 min run; rerun without icount per the plan's own workaround
 M2 | the plan tells M2 step 4 to compare against 'the A/A record from M0', but M0 recorded no x86_32 baseline; the M2 run's own A-side records served as the baseline | PLAN-DEFECT | none once noticed; the A-side records are equivalent
+M3 | the plan's M3 measurement method (deep_watermark 'the same way the original sizing did') is unusable on x86_32: the contiguous scan is blind there (seed frame never writes the top words) and gap-sensitive on x86_64; discovered after hours spent cross-checking stripped binaries whose strings are referenced GOT-relative, so address scans found nothing | PLAN-DEFECT | ~2 h of disassembly dead-ends plus one instrumented-rebuild cycle; settled by a runtime print, method deviation recorded in Decisions taken
+M3 | x86_32 deep-watermark tripwire is dead (pre-existing, unrelated to B): is_exhausted can never fire, only SpillIntoGuard protects | UNGUARDED | not fixed here (kernel behaviour change); docs/todo/x86-32-stack-watermark-blind.md carries the trigger and fix sketch
