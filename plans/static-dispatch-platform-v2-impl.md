@@ -139,7 +139,10 @@ Edits:
 - `docs/decisions/keep-unwired-pluggable-strategies.md` (new, `status: decided`): the maintainer's FifoStrategy decision.
 - Docs in the same commit: `scheduling-and-interrupts.md` design line now describes `Scheduler<A, W>`, the born-wired cell and the dormant `Platform::Algorithm`; the `AGENTS.md` pluggable-subsystem line names `Scheduler<A, W>` and the decision record.
 
-Gate results, bench rows and the size row: filled in the follow-up commit.
+#### The suite row
+
+- `cargo test -p kernel -- --test-threads=1`: 705/705 pass; the pre-commit gate ran green on the code commit itself.
+- `cargo xtask test` (integration, x86_64): three attempts on the same code. Attempt 1 (`s2-test`, head `878f4ee`) failed on `vfs_hdd_flow`; attempt 2 (`s2-test-rerun`, head `878f4ee`) failed on `fat_partition_flow` — both the catalogued disk-session flake family, root-caused to the harness prompt-wait race (Friction log; todo `docs/todo/harness-prompt-wait-race.md`, filed in `b42833c`). Attempt 3 (`s2-test-rerun2`, head `b42833c` — docs-only delta from `878f4ee`): **PASS**, exit 0, 190 s, 101 `test result: ok` lines, 0 failures, boot-test 26 checkpoints / 0 failures. Suite verdict: **PASS** (`verdict.sh s2-test-rerun2`).
 
 #### The size row: budget miss, +19.2 % against a 1.5 % limit
 
@@ -163,7 +166,20 @@ Inline-policy attempts (the plan's named mitigation), both measured on x86_64 an
 
 Per-function inline decisions cannot undo a whole-module re-pricing; that matches #216's conclusion ("no single symbol explains the step"). Bisecting into smaller commits cannot help either: the cell type change is atomic (the cell must change type in one commit), and the attribution above already localises the whole delta to the one shape change.
 
-`bench-ab S1 S2` was **not** run: the size miss stops the step before the perf half of the gate, and the maintainer's decision (accept the footprint, change the design, or reopen the LTO/codegen counterweight) determines whether the run is needed at all.
+`bench-ab S1 S2` was **not** run at the miss: the size rule stops the step before the perf half. After the maintainer accepted the footprint (`044a46c`), the perf half ran:
+
+#### The bench row
+
+`bench-ab` S1 vs S2 — `cargo xtask bench-ab --accel kvm --rounds 3 /tmp/opencode/rosx-s1 /tmp/opencode/rosx-s2`, 2026-12-13, exit 0, six records `bench-x86_64-20261213-{090600,091139,091724,092306,092846,093422}.txt` (A = S1 kernel, B = S2 kernel; the verdicts belong to code head `878f4ee` — every commit after it is docs-only); window valid, controls drift 0.1 % across 10 control rows:
+
+- **No kernel-entry row is worse than `max(A/A floor, 3 %)` — the budget holds.** The rows are `ops_per_sec`, so a positive delta is the regression direction. The worst regression anywhere is `alloc size=32` at +4.5 % against a 6.4 % floor; every other regression-direction row is ≤ +3.7 % and below its floor (next-worst: `alloc size=512` +3.7 %/5.2 %, `alloc size=1024` +3.5 %/5.3 %).
+- Two rows read `above floor`, both in the **gain** direction and recorded, not required: `yield shape=voluntary` −3.3 % (floor 2.3) and `alloc size=32768` −3.2 % (floor 2.2). A scheduler-shape change moving `yield` is mechanistically plausible; the floor is what judges, and the floor says within limits.
+- Every other row `within floor`; `alloc_cached` medians moved ≤ 1 % in either direction.
+- Cumulative tracking for V (≤ 5 % vs the M0 baseline, measured at the V head, not summed): per-step worst regressions so far are S1 +2.8 % and S2 +4.5 %, both inside their per-step limits.
+
+#### S2 gate summary
+
+Gate: check ✓ (pre-commit, all stages green on `878f4ee`); test ✓ (`s2-test-rerun2` PASS after two root-caused harness-race attempts); bench-ab ✓ (budget holds); size row ✗ → **maintainer accepted the footprint** (`docs/decisions/static-dispatch-budget.md`, "S2 footprint accepted", commit `044a46c`); FifoStrategy fate ✓ (stays as an experiment option, `docs/decisions/keep-unwired-pluggable-strategies.md`). **S2 complete.**
 
 ## V — merge evidence
 
