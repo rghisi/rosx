@@ -195,7 +195,9 @@ The six sub-steps in the plan's fixed order (M0 spike item 3 (ii)): (1) `Executi
 - `kernel/src/kernel.rs`: the field is `ExecutionState<DynCpu>`; `Kernel::new` and `stub_kernel` construct `DynCpu(cpu)`; `Kernel::new` gains the `Default` where-clause (Decisions taken); the `state_pointer` cast names `ExecutionState<DynCpu>`.
 - `kernel/src/platform/platform.rs`: bounds relax to `'static` (Decisions taken).
 - `xtask/irq-mask-allowlist.txt` + `docs/decisions/dyn-platform-mask-forwarding.md` + the boundaries sentence in `scheduling-and-interrupts.md` (Decisions taken).
-- Unit suite: 705/705. Gate rows: follow-up commit after `bench-ab`.
+- Unit suite: 705/705.
+- `bench-ab` S2 vs S3/1, run 1 (`cargo xtask bench-ab --accel kvm --rounds 3 /tmp/opencode/rosx-s2 /tmp/opencode/rosx-s3-1`, 2026-12-13, exit 0, six records `bench-x86_64-20261213-{095443,100024,100605,101141,101720,102301}.txt`; window valid, controls drift 0.5 %): **one kernel-entry row misses** — `alloc size=16` at +3.3 % against the limit `max(2.7 % floor, 3 %) = 3.0 %`, over by 0.3 of a point. Every other row `within floor`; the two `above floor` readings besides the miss are gains (`yield shape=voluntary` −2.5 %, `alloc size=8192` −3.0 %).
+- **Pre-committed confirmation rule** (written before run 2 was launched): re-run the same bench-ab command on the same deterministic ELFs — one independent 3-round sample. Same-binary re-runs isolate run noise from code effects: a reproduced miss is a property of the binary (a genuine miss → the step stops and the maintainer decides, per the Budget rule); a within-floor second reading is run noise. Verdict: if run 2's `alloc size=16` regression-direction delta is ≤ 3.0 %, S3/1's bench gate passes on run 2 with run 1 recorded; if run 2 also reads > 3.0 %, S3/1 stops and the table goes to the maintainer with both runs. No third run is pre-authorised.
 
 ## V — merge evidence
 
