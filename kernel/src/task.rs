@@ -1,5 +1,7 @@
 use crate::platform::cpu::Cpu;
+#[cfg(test)]
 use crate::platform::dyn_platform::DynPlatform;
+use crate::platform::platform::Platform;
 use crate::kernel::{kernel};
 use crate::task::TaskState::{Blocked, Created, Ready, Running, Terminated};
 use alloc::boxed::Box;
@@ -249,38 +251,38 @@ impl<E: ElfArch> TaskFactory<E> {
         Task::build(name, entry_point, entry_param, GroupId::allocate(), self.blocks)
     }
 
-    pub(crate) fn entrypoint(&self, entry: usize, group: GroupId) -> SharedTask {
+    pub(crate) fn entrypoint<P: Platform + 'static>(&self, entry: usize, group: GroupId) -> SharedTask {
         Task::build(
             "EPT",
-            task_wrapper as *const () as usize,
+            task_wrapper::<P> as *const () as usize,
             entry,
             group,
             self.blocks,
         )
     }
 
-    pub(crate) fn function(&self, name: &'static str, job: fn()) -> SharedTask {
+    pub(crate) fn function<P: Platform + 'static>(&self, name: &'static str, job: fn()) -> SharedTask {
         Task::build(
             name,
-            task_wrapper as *const () as usize,
+            task_wrapper::<P> as *const () as usize,
             job as usize,
             GroupId::allocate(),
             self.blocks,
         )
     }
 
-    pub(crate) fn idle(&self, cpu: &'static dyn Cpu) -> SharedTask {
+    pub(crate) fn idle<P: Platform + 'static>(&self, cpu: &'static dyn Cpu) -> SharedTask {
         let cpu_ptr = Box::into_raw(Box::new(cpu)) as usize;
         Task::build(
             "[K] Idle",
-            idle_entry as *const () as usize,
+            idle_entry::<P> as *const () as usize,
             cpu_ptr,
             GroupId::allocate(),
             self.blocks,
         )
     }
 
-    pub(crate) fn elf(
+    pub(crate) fn elf<P: Platform + 'static>(
         &self,
         name: &str,
         elf: &[u8],
@@ -305,7 +307,7 @@ impl<E: ElfArch> TaskFactory<E> {
 
         Ok(Task::build(
             name,
-            elf_task_wrapper as *const () as usize,
+            elf_task_wrapper::<P> as *const () as usize,
             base + plan.record_at,
             group,
             self.blocks,
@@ -324,15 +326,15 @@ fn test_blocks() -> &'static dyn ForGroupMemory {
 pub fn new_entrypoint_task(entrypoint: usize, group: GroupId) -> SharedTask {
     Task::build(
         "EPT",
-        task_wrapper as *const () as usize,
+        task_wrapper::<DynPlatform> as *const () as usize,
         entrypoint,
         group,
         test_blocks(),
     )
 }
 
-extern "C" fn idle_entry(cpu_ptr: usize) {
-    kernel::<DynPlatform>().execution_state.allow_preemption();
+extern "C" fn idle_entry<P: Platform + 'static>(cpu_ptr: usize) {
+    kernel::<P>().execution_state.allow_preemption();
     let cpu: &'static dyn Cpu = unsafe { *(cpu_ptr as *const &'static dyn Cpu) };
     loop {
         cpu.enable_interrupts();
@@ -426,14 +428,14 @@ pub(crate) fn write_program(
         .copy_from_slice(&(plan.argc as i32).to_ne_bytes());
 }
 
-pub(crate) extern "C" fn task_wrapper(entry_point: usize) {
+pub(crate) extern "C" fn task_wrapper<P: Platform + 'static>(entry_point: usize) {
     let task_entry_point: fn() = unsafe { core::mem::transmute(entry_point) };
 
-    kernel::<DynPlatform>().execution_state.allow_preemption();
+    kernel::<P>().execution_state.allow_preemption();
 
     task_entry_point();
 
-    kernel::<DynPlatform>().terminate_and_yield();
+    kernel::<P>().terminate_and_yield();
 }
 
 #[cfg(test)]
@@ -551,7 +553,7 @@ mod tests {
     fn new_elf_task_writes_argv_into_the_program_record() {
         let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(42);
-        let task = factory.elf("pi", &elf, b"pi\0alpha\0".to_vec()).unwrap();
+        let task = factory.elf::<DynPlatform>("pi", &elf, b"pi\0alpha\0".to_vec()).unwrap();
         assert_eq!(task.name(), "pi");
         let record = program_record(&task);
         assert_eq!(record.argc, 2);
@@ -563,7 +565,7 @@ mod tests {
         let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
         let mut blob = b"pi\0".to_vec();
-        let task = factory.elf("pi", &elf, blob.clone()).unwrap();
+        let task = factory.elf::<DynPlatform>("pi", &elf, blob.clone()).unwrap();
         blob[0] = b'x';
         assert_eq!(argv_strings(program_record(&task)), vec![b"pi".to_vec()]);
     }
@@ -572,7 +574,7 @@ mod tests {
     fn a_task_constructed_without_arguments_reports_an_empty_argv() {
         let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
-        let task = factory.elf("pi", &elf, Vec::new()).unwrap();
+        let task = factory.elf::<DynPlatform>("pi", &elf, Vec::new()).unwrap();
         let record = program_record(&task);
         assert_eq!(record.argc, 0);
         assert_eq!(peek_usize(record.argv as usize), 0);
@@ -583,7 +585,7 @@ mod tests {
         let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
         let task = factory
-            .elf("app", &elf, b"hello\0\0x86_64\0".to_vec())
+            .elf::<DynPlatform>("app", &elf, b"hello\0\0x86_64\0".to_vec())
             .unwrap();
         let record = program_record(&task);
         assert_eq!(record.argc, 3);
@@ -597,7 +599,7 @@ mod tests {
     fn with_three_arguments_the_record_table_ends_with_null() {
         let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
-        let task = factory.elf("a", &elf, b"a\0b\0c\0".to_vec()).unwrap();
+        let task = factory.elf::<DynPlatform>("a", &elf, b"a\0b\0c\0".to_vec()).unwrap();
         let record = program_record(&task);
         assert_eq!(record.argc, 3);
         assert_eq!(
@@ -706,7 +708,7 @@ mod tests {
         let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(42);
         let blob = b"pi\0alpha\0".to_vec();
-        let task = factory.elf("pi", &elf, blob.clone()).unwrap();
+        let task = factory.elf::<DynPlatform>("pi", &elf, blob.clone()).unwrap();
         let layout = inspect(&elf).expect("the fixture inspects");
         let argc = blob.iter().filter(|byte| **byte == 0).count();
         let align = core::mem::align_of::<usize>();
@@ -747,7 +749,7 @@ mod tests {
     fn a_loaded_image_is_owned_by_the_tasks_group() {
         let (factory, blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
-        let task = factory.elf("app", &elf, b"app\0".to_vec()).unwrap();
+        let task = factory.elf::<DynPlatform>("app", &elf, b"app\0".to_vec()).unwrap();
         let group_bytes = blocks.group_bytes(task.group());
         assert!(
             group_bytes >= elf.len(),
@@ -759,7 +761,7 @@ mod tests {
     fn a_load_failure_after_allocation_releases_the_group_block() {
         let (factory, blocks) = fake_factory();
         let elf = elf64_with_unreachable_reloc_fixture();
-        let result = factory.elf("app", &elf, b"app\0".to_vec());
+        let result = factory.elf::<DynPlatform>("app", &elf, b"app\0".to_vec());
         assert!(matches!(result, Err(ElfError::MalformedSegment)));
         assert_eq!(blocks.live_blocks(), 0, "a rejected program leaves no stamped block");
     }
@@ -767,7 +769,7 @@ mod tests {
     #[test]
     fn an_empty_image_is_rejected_before_any_allocation() {
         let (factory, blocks) = fake_factory();
-        let result = factory.elf("app", &[], b"app\0".to_vec());
+        let result = factory.elf::<DynPlatform>("app", &[], b"app\0".to_vec());
         assert!(matches!(result, Err(ElfError::TooSmall)));
         assert_eq!(blocks.live_blocks(), 0, "the empty image the zero cell answers with loads nothing");
     }
@@ -776,7 +778,7 @@ mod tests {
     fn the_group_holds_the_image_not_a_copy_of_the_elf_file() {
         let (factory, blocks) = fake_factory();
         let elf = elf64_file_larger_than_span_fixture(0);
-        let task = factory.elf("app", &elf, b"app\0".to_vec()).unwrap();
+        let task = factory.elf::<DynPlatform>("app", &elf, b"app\0".to_vec()).unwrap();
         let stack_bytes = crate::task_stack::STACK_WORDS * core::mem::size_of::<usize>();
         let retained = blocks.group_bytes(task.group()) - stack_bytes;
         assert!(
@@ -878,7 +880,7 @@ mod tests {
         let (factory, _blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
         let name = first_argument(b"vfsd\0").unwrap();
-        let task = factory.elf(name, &elf, b"vfsd\0".to_vec()).unwrap();
+        let task = factory.elf::<DynPlatform>(name, &elf, b"vfsd\0".to_vec()).unwrap();
         assert_eq!(task.name(), "vfsd");
         let record = program_record(&task);
         assert_eq!(record.argc, 1);
@@ -914,14 +916,14 @@ mod tests {
     }
 }
 
-pub(crate) extern "C" fn elf_task_wrapper(record: usize) {
+pub(crate) extern "C" fn elf_task_wrapper<P: Platform + 'static>(record: usize) {
     let program = unsafe { core::ptr::read_unaligned(record as *const ElfProgram) };
     let task_entry_point: extern "C" fn(i32, *const *const u8) -> i32 =
         unsafe { core::mem::transmute(program.entry) };
 
-    kernel::<DynPlatform>().execution_state.allow_preemption();
+    kernel::<P>().execution_state.allow_preemption();
 
     let return_code = task_entry_point(program.argc, program.argv);
 
-    kernel::<DynPlatform>().terminate_with_status(system::exit::encode(system::exit::EXIT_REASON_CLEAN, return_code as u32));
+    kernel::<P>().terminate_with_status(system::exit::encode(system::exit::EXIT_REASON_CLEAN, return_code as u32));
 }

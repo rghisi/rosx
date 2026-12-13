@@ -691,7 +691,7 @@ mod tests {
 
         init_services::<DynPlatform>();
         let fake = FakeUserMemory::new();
-        let value = handle(&KernelIpcHost, &fake, Request::Bind { name_ptr: UserAddr(0) });
+        let value = handle(&KernelIpcHost::<DynPlatform>(core::marker::PhantomData), &fake, Request::Bind { name_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
         {
             let manager = services().ipc_manager.borrow();

@@ -98,7 +98,7 @@ impl Kernel<DynPlatform> {
         self.execution_state.resched.clear();
         let cpu = self.cpu.0;
         cpu.setup();
-        let idle_task = self.task_factory.idle(cpu);
+        let idle_task = self.task_factory.idle::<DynPlatform>(cpu);
         let task_handle = services()
             .task_manager
             .borrow_mut()
@@ -142,7 +142,7 @@ impl<P: Platform + 'static> Kernel<P> {
         job: fn(),
         owner: FutureOwner,
     ) -> Result<FutureHandle, ()> {
-        let task = self.task_factory.function(name, job);
+        let task = self.task_factory.function::<P>(name, job);
         self.schedule(task, owner)
     }
 
@@ -181,7 +181,7 @@ impl<P: Platform + 'static> Kernel<P> {
         arguments_blob: Vec<u8>,
         owner: FutureOwner,
     ) -> Result<FutureHandle, ElfError> {
-        let task = self.task_factory.elf(name, elf, arguments_blob)?;
+        let task = self.task_factory.elf::<P>(name, elf, arguments_blob)?;
         let group = task.group();
         match self.schedule_with_task_handle(task, owner) {
             Ok((_task_handle, future_handle)) => Ok(future_handle),
@@ -199,7 +199,7 @@ impl<P: Platform + 'static> Kernel<P> {
             return Err(());
         };
         services().timer_manager.borrow_mut().add_sleep(
-            kernel::<DynPlatform>().get_system_time(),
+            self.get_system_time(),
             millis,
             handle,
         );

@@ -103,7 +103,7 @@ unsafe fn seed_task_frame(stack_pointer: usize, entry_point: usize, param1: usiz
 /// Rust half of the `int 0x80` path; interrupt-flag discipline in docs/rationale/x86_32-int80-entry.md.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
-    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3);
+    let result = kernel::syscall::handle_syscall::<DynPlatform>(num, arg1, arg2, arg3);
     kernel::<DynPlatform>().maybe_resched();
     result
 }
