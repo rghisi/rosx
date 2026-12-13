@@ -92,7 +92,8 @@ const EXACT_486_MNEMONICS: &[&str] = &[
     "movzwl", "nop", "pause",
     "popa", "popad", "popf", "popfl", "pusha", "pushad", "pushf", "pushfl", "ret", "sahf",
     "scasb", "scasd", "scasl", "scasw", "sgdt", "sgdtl", "sidt", "sidtl", "sldt", "smsw",
-    "stosb", "stosd", "stosl", "stosw", "stc", "std", "sti", "str", "verw", "wait", "xadd",
+    "scas", "stos", "lods", "stosb", "stosd", "stosl", "stosw", "stc", "std", "sti", "str",
+    "verw", "wait", "xadd",
     "xlat", "xlatb", "clts", "invd", "wbinvd", "loop", "loope", "loopz", "loopne", "loopnz",
     "jecxz", "jrcxz", "lodsb", "lodsw", "lodsl", "lodsd", "cmpsb", "cmpsw", "cmpsl", "cmpsd",
 ];
@@ -368,6 +369,21 @@ mod tests {
             ("ec", "in     $0x21,%al"),
             ("e6 21", "out    %al,$0x21"),
             ("99", "cltd"),
+        ];
+        let lines: Vec<String> = lines.iter().map(|(b, t)| objdump_line(b, t)).collect();
+        assert_eq!(audit(&lines), vec![]);
+    }
+
+    #[test]
+    fn unsuffixed_string_operations_are_486_safe() {
+        let lines = [
+            ("ae", "scas   %es:(%edi),%al"),
+            ("af", "scas   %es:(%edi),%eax"),
+            ("ab", "stos   %eax,%es:(%edi)"),
+            ("ac", "lods   %ds:(%esi),%al"),
+            ("ad", "lods   %ds:(%esi),%eax"),
+            ("f3 ab", "rep stos %eax,%es:(%edi)"),
+            ("f3 af", "repz scas %es:(%edi),%eax"),
         ];
         let lines: Vec<String> = lines.iter().map(|(b, t)| objdump_line(b, t)).collect();
         assert_eq!(audit(&lines), vec![]);
