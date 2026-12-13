@@ -9,6 +9,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **Size-measurement method (all numbers below).** File bytes: `stat -c %s`. Stripped bytes: `llvm-strip --strip-all` to a copy, then `stat -c %s`. Loaded bytes: sum over `PT_LOAD` of `align_up(p_memsz, 4096)`, parsed from `readelf -lW` with gawk. Section sizes: `llvm-size -A` from the rustup llvm-tools bin. The plan's sweep used an unnamed method; its kernel-loaded column reproduces exactly for x86_64 (331,776 for A, 258,048 for B) and differs by one page for x86_32 profile A (274,432 here, 270,336 in the plan) and by ~40 KB in the apps-stripped column. The A-vs-B comparison in this log is internally consistent: every number here is measured one way.
 - **The M0 gate ran with the ISA-audit fix in the tree.** The plan's gate says `cargo xtask check` green on the *unchanged* tree, but M0 step 3's audit failure had to be fixed at its cause before the gate could run against a stripped build. The fix (commit `3747047`) only widens the 486 allow list; profile-A binaries contain no unsuffixed string ops, so it cannot change the A result. The gate was run against the A build with the fix present: PASS.
 - **M1: an unset `--accel` on `--arch x86_32` defaults to tcg instead of refusing.** The plan says x86_32 "refuses any accelerator but `tcg`". An *explicit* `--accel kvm` is refused (exit 2, names the clock-defect todo). An *unset* accelerator would otherwise resolve to kvm on a KVM-capable host; since TCG is the documented working path for x86_32 (`docs/todo/x86-32-kvm-bench-clock-nonuniform.md`), the default resolves to tcg rather than guessing kvm. The run still never executes x86_32 under KVM.
+- **M2: an extra A/A control run on x86_32, beyond the plan's steps.** The user-side deltas were implausible enough to question the baselines, so one more record (A apps, A kernel, same command) proved the baselines reproducible within ±3% and the deltas attributable to the app build. Cost: one rebuild and one ~5 min run; it turned an unreportable anomaly into a finding.
+- **M2: the x86_32 A/B runs without icount.** The plan's M2 step 3 command (`--accel tcg --icount`) exceeded the harness's 600 s sweep budget on the 486-class guest: kernel A's first boot completed only the `alloc` family in 601.35 s and the test panicked at `expect_output_since("=== Bench Finished ===", SWEEP_BUDGET)`. The plan's own Today section calls icount *optional* on x86_32 ("the working path is TCG, optionally with `ROSX_QEMU_ICOUNT=1`"), and `docs/todo/x86-32-kvm-bench-clock-nonuniform.md` proves plain TCG benches healthily there. The rerun is `--arch x86_32 --accel tcg --rounds 2`; the bench-ab control rows still validate the window, and the A/B delta compares like with like inside one run.
 - **M1: the record-file name stays `bench-x86_64-*` for x86_32 runs.** `tests-integration`'s `RECORD_PREFIX` is hardcoded to `bench-x86_64-` regardless of the `arch` header inside the record, so bench-ab's name-set-difference detection keeps working unchanged. Renaming the prefix is outside M1's file list; recorded in `docs/todo/bench-record-file-name-ignores-arch.md`.
 - **`stos` finding (M0 step 3).** `opt-level = "s"` + fat LTO makes codegen emit `rep stos` (`f3 ab`), which GNU objdump prints without a size suffix; the audit stripped the `rep` prefix and refused the bare `stos`. `scas`, `stos`, `lods` are 8086-era instructions, safe on a 486 in every form. Fixed at the cause: added to `EXACT_486_MNEMONICS` in `xtask/src/check_isa.rs` with a unit test (`unsuffixed_string_operations_are_486_safe`). Before the fix, `cargo xtask check-isa x86_32` exited 1 with `stos` violations in the stripped kernel and 26 user ELFs; after, it exits 0.
 
@@ -75,7 +77,52 @@ KVM variant (`--accel kvm --rounds 2`, exit 0; records `bench-x86_64-20261213-{1
 - `cargo xtask bench-ab --arch x86_32 --accel tcg /no/such.elf …` → passes the policy checks and fails at ELF resolution with the x86_32 build hint, proving the flag path is wired.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → `PASS exit=0 head=e443c89448b5 seconds=15` (DIRTY-TREE for the uncommitted M1 edits; the commit-time gate re-runs the suite green).
 
-**M1 commit.** `6dd509d`. Friction: none. Lesson: none. Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
+**M1 commit.** `6dd509d`. Friction: none. Lesson: none.
+
+### M2 — run the A/B on both ports
+
+**Step 1 — the kernels.** Built and archived during M0 (head `507cea2`, deterministic: the post-M0 A rebuild was byte-identical): `/tmp/opencode/rosx-ab/{A,B}-{x86_64,x86_32}/kernel.elf`; the B kernels are the profile-stripped shipped form. `target/` held the A apps and A boot chain for every kernel-side run below, so the apps stayed constant.
+
+**Step 2 — x86_64.** `cargo xtask bench-ab --arch x86_64 --accel tcg --icount --rounds 2 <A> <B>` (exit 0; records `bench-x86_64-20261213-{192726,193534,194352,195210}.txt` — the run's four boots) and `--accel kvm --rounds 2` (exit 0; records `{195748,200331,200916,201506}.txt`). Both windows valid: control drift 0.9% (icount) and 1.5% (KVM), 10 control rows each.
+
+icount verdict column (the determinism authority), 46 rows:
+
+- 27 rows within floor, 19 above floor. Every above-floor `alloc` row sits in **2.2–3.2%** (B slower), consistently across sizes; large `alloc` (≥1 MiB) is 1.2–1.9% (within floor); `alloc_cached` small sizes are within ±1% (B slightly faster); `alloc_churn` exact.
+- `yield shape=voluntary`: **712,347 → 648,871 ops/s, 8.9% slower**, floor 2.1%.
+- `WARNING: threshold exceeded: yield shape=voluntary, x86_64, 8.9% (limit 5%)`
+
+KVM verdict column (real timing), 46 rows: small `alloc` rows 2.0–3.8% **faster** under B; `alloc_cached` ≥ 256 KiB rows **6.3–7.2% slower** under B; `yield` +43.6% with a 21.1% floor (the row is noisy on real timing — icount puts it at 8.9%):
+
+- `WARNING: threshold exceeded: alloc_cached size=262144 align=8, x86_64, 6.8% (limit 5%)`
+- `WARNING: threshold exceeded: alloc_cached size=524288 align=8, x86_64, 6.8% (limit 5%)`
+- `WARNING: threshold exceeded: alloc_cached size=1048576 align=8, x86_64, 6.3% (limit 5%)`
+- `WARNING: threshold exceeded: alloc_cached size=2097152 align=8, x86_64, 6.8% (limit 5%)`
+- `WARNING: threshold exceeded: alloc_cached size=4194304 align=8, x86_64, 7.2% (limit 5%)`
+- `WARNING: threshold exceeded: yield shape=voluntary, x86_64, 43.6% (limit 5%)`
+
+The icount run shows the large-`alloc_cached` KVM deltas are timing artifacts, not codegen: under the deterministic judge those rows are 0.9–1.8% (within floor). The yield regression is real on both judges.
+
+**Step 3 — x86_32.** The plan's `--icount` command exceeded the harness's 600 s sweep budget on the 486 guest (kernel A completed only the `alloc` family in 601.35 s; see Decisions taken). Rerun: `cargo xtask bench-ab --arch x86_32 --accel tcg --rounds 2 <A> <B>` (exit 0; records `bench-x86_64-20261213-{203105,203504,203907,204313}.txt`). Window valid: control drift 2.6% across 10 control rows.
+
+- `alloc` family: B slower by 1.1–4.6%, 10 rows above floor, all under the limit; the 486 guest shows the same shape as x86_64 icount.
+- `alloc_cached` small sizes: B ~2% faster; mid sizes (16 KiB–131 KiB) B slower 3.6–5.0%; `alloc_cached size=4097`: **6.0% slower**, floor 2.4%.
+- `yield shape=voluntary`: **298,840 → 218,492 ops/s, 26.9% slower**, floor 4.5% — the regression is larger on the 486 port and confirms the icount finding.
+- `WARNING: threshold exceeded: alloc_cached size=4097 align=8, x86_32, 6.0% (limit 5%)`
+- `WARNING: threshold exceeded: yield shape=voluntary, x86_32, 26.9% (limit 5%)`
+
+**Step 4 — the user side.** Apps rebuilt with the four B variables (A kernel held via `ROSX_KERNEL_ELF`), one record per arch: x86_64 `--accel tcg --icount` (record `bench-x86_64-20261213-205306.txt`), x86_32 `--accel tcg` (record `...-205716.txt`); both exit 0. Baselines: x86_64 against the four M0 A/A icount records; x86_32 against the two A-side records of the M2 x86_32 run (M0 recorded no x86_32 baseline).
+
+x86_32 deltas looked implausible at first (alloc rows 16–65% slower, small `alloc_cached` ~2× faster), so a **control run** settled attribution: A apps rebuilt, A kernel, same command (record `...-210948.txt`). The control reproduces the A/A baseline within **±3% on every row**, so run-to-run variance is small and the deltas belong to the app build, not the host. Calibration is not the confound either: at `alloc size=16` control and B-app both calibrated 122,880 iterations (970 ms vs 1,210 ms); at `alloc_cached size=16` the B app's per-op cost is 185 ns against the control's 356 ns.
+
+Reported deltas (B apps vs A apps, kernel held at A; positive = B slower):
+
+- x86_32: `alloc` family 16–65% slower (worst at 131072/262144: ~64%); `alloc_cached` ≥ 16 KiB 6–60% slower; `alloc_cached` ≤ 4 KiB **81–91% faster** (≈2× the cache-hit rate); `alloc_churn` 11% slower; `yield` unchanged (−1%).
+- x86_64: most rows within ±4%; `alloc_cached` ≤ 4 KiB 10–21% faster; `alloc_churn` 7% faster; one outlier `alloc size=262144` 40% slower while its neighbours (131072, 524288) are within ±4% — heap-churn state sensitivity, single sample, no x86_64 control run.
+- Reading: profile B makes the pure user-space cache-hit loop ~2× faster on x86_32 (fat LTO inlines across the module boundaries o2 pays call overhead on) and makes the syscall-heavy alloc loop slower; the plan judges the kernel side, where apps were held constant, so these numbers are reported, not judged, and carry no WARNING verdict.
+
+**Step 5 — values, heads and deltas.** All M2 records carry `git_commit=8e071e6`; the kernel ELFs were built from the `507cea2` tree state (no kernel source changed between `507cea2` and `8e071e6`; the M0 rebuild proved byte-identity). Percent differences against the A/A baselines are the `delta%` columns above and in the logs `/tmp/opencode/rosx-ab/m2-{x86_64-tcg-icount,x86_64-kvm,x86_32-tcg}.log`. The WARNING lines for every row over 5% are in steps 2 and 3 above: `yield shape=voluntary` on both ports (8.9% icount x86_64, 26.9% x86_32) and `alloc_cached size=4097` on x86_32 (6.0%), plus the five large-`alloc_cached` KVM rows (6.3–7.2%) that the icount run shows to be timing artifacts.
+
+**Gate.** Records exist under `target/bench-ab-records` (12 kernel-side + 3 user-side/control). No control window is invalid: drifts were 0.9%, 1.5% and 2.6% against the 3% limit. Every kernel-side row over 5% carries its WARNING line above. Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
 
 ## V — merge evidence
 
