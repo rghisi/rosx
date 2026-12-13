@@ -73,7 +73,9 @@ KVM variant (`--accel kvm --rounds 2`, exit 0; records `bench-x86_64-20261213-{1
 - `cargo test -p xtask`: 94 passed, 0 failed (4 new tests above).
 - `cargo xtask bench-ab --arch x86_32 --accel kvm a b` → exit 2: "--arch x86_32 runs on tcg only: the KVM guest clock is non-uniform (docs/todo/x86-32-kvm-bench-clock-nonuniform.md); the run refuses to guess".
 - `cargo xtask bench-ab --arch x86_32 --accel tcg /no/such.elf …` → passes the policy checks and fails at ELF resolution with the x86_32 build hint, proving the flag path is wired.
-- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → `PASS exit=0 head=e443c89448b5 seconds=15` (DIRTY-TREE for the uncommitted M1 edits; the commit-time gate re-runs the suite green). Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → `PASS exit=0 head=e443c89448b5 seconds=15` (DIRTY-TREE for the uncommitted M1 edits; the commit-time gate re-runs the suite green).
+
+**M1 commit.** `6dd509d`. Friction: none. Lesson: none. Every **Unverified:** item now has a recorded outcome: strip (step 2), ISA audit (step 3), run-time symbols (step 4), speed of B (M2), asm/ISA intact under LTO (M3 and V).
 
 ## V — merge evidence
 
