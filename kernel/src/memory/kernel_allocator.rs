@@ -62,7 +62,6 @@ impl KernelMemoryAllocator for KernelSlabAllocator {
     /// Requests that `small_class` covers are served from slab arenas grown
     /// out of Tier 0; every other request passes through to Tier 0 as a
     /// `BlockOwner::Kernel` block. See docs/rationale/kernel-slab-heap.md.
-    #[inline]
     fn allocate<S: BlockSupplier>(&mut self, tier0: &mut S, layout: Layout) -> *mut u8 {
         if small_class(&layout).is_none() {
             return tier0
@@ -75,7 +74,6 @@ impl KernelMemoryAllocator for KernelSlabAllocator {
     /// Free routes by the same `small_class` predicate and nothing else:
     /// covered blocks belong to the slab, everything else to the supplier.
     /// See docs/rationale/kernel-slab-heap.md.
-    #[inline]
     fn deallocate<S: BlockSupplier>(
         &mut self,
         tier0: &mut S,
