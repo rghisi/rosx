@@ -7,6 +7,7 @@ use crate::kernel_services::services;
 use crate::lifecycle::KillError;
 use crate::memory::free_list_allocator::BlockOwner;
 use crate::memory::free_list_allocator::report_null_free;
+use crate::platform::portio::PortIo;
 use crate::platform::portio::PortWidth;
 use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;

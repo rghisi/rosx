@@ -15,7 +15,7 @@ use crate::platform::portio::PortIo;
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::ports::driven::ForRequestingResched;
 use crate::state::ExecutionState;
-use crate::platform::dyn_platform::DynCpu;
+use crate::platform::dyn_platform::{DynCpu, DynElfArch, DynPortIo, DynPlatform};
 use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -35,9 +35,9 @@ pub fn kernel() -> &'static mut Kernel {
     unsafe { &mut **KERNEL_PTR.borrow() }
 }
 
-pub(crate) struct PortAccess {
+pub(crate) struct PortAccess<P: Platform> {
     pub(crate) authority: &'static PortAuthority,
-    pub(crate) bus: &'static dyn PortIo,
+    pub(crate) bus: P::PortIo,
 }
 
 pub fn request_resched() {
@@ -46,8 +46,8 @@ pub fn request_resched() {
 
 pub struct Kernel {
     cpu: &'static dyn Cpu,
-    pub(crate) task_factory: TaskFactory,
-    pub(crate) ports: PortAccess,
+    pub(crate) task_factory: TaskFactory<DynElfArch>,
+    pub(crate) ports: PortAccess<DynPlatform>,
     lifecycle: TaskLifecycle,
     pub(crate) execution_state: ExecutionState<DynCpu>,
 }
@@ -65,7 +65,7 @@ impl Kernel {
         let port_io: &'static dyn PortIo = Box::leak(Box::new(P::PortIo::default()));
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
-        let task_factory = TaskFactory::new(services().memory_manager, elf_arch);
+        let task_factory = TaskFactory::new(services().memory_manager, DynElfArch(elf_arch));
         let scheduler_task =
             task_factory.task("[K] Main Thread", main_thread_run as *const () as usize, 0);
         let scheduler_task_handler = services()
@@ -85,7 +85,7 @@ impl Kernel {
             task_factory,
             ports: PortAccess {
                 authority: port_authority,
-                bus: port_io,
+                bus: DynPortIo(port_io),
             },
             lifecycle: TaskLifecycle::production(port_authority),
             execution_state: ExecutionState::new(scheduler_task_handler, DynCpu(cpu)),
@@ -382,11 +382,11 @@ pub(crate) mod tests {
             cpu,
             task_factory: TaskFactory::new(
                 services().memory_manager,
-                Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
+                DynElfArch(Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch),
             ),
             ports: PortAccess {
                 authority: port_authority,
-                bus: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
+                bus: DynPortIo(Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo),
             },
             lifecycle: TaskLifecycle::production(port_authority),
             execution_state,

@@ -209,6 +209,13 @@ The six sub-steps in the plan's fixed order (M0 spike item 3 (ii)): (1) `Executi
 - `kernel/src/elf/mod.rs`: `load_into`, `load_into32`, `load_into64`, `apply_relocations64`, `apply_relocations32` take `elf_arch: &E` with `E: ElfArch` instead of `&dyn ElfArch`; the internal pass-throughs need no other edit.
 - `kernel/src/task.rs`: `TaskFactory<E: ElfArch>` holds `elf_arch: E` by value; `blocks` stays `&'static dyn ForGroupMemory` (the hexagonal-ports decision); `TaskFactory::idle`'s `&'static dyn Cpu` contract is untouched (M0 spike finding 1); the test helper's `StubElfArch` passes by value.
 - `kernel/src/kernel.rs`: the field is `TaskFactory<DynElfArch>`; `Kernel::new` builds `DynElfArch(elf_arch)`; `stub_kernel` wraps its `StubElfArch` dyn the same way.
+- Unit suite: 705/705.
+- `bench-ab` S3/1 vs S3/2 — `cargo xtask bench-ab --accel kvm --rounds 3 /tmp/opencode/rosx-s3-1 /tmp/opencode/rosx-s3-2`, 2026-12-13, exit 0, six records `bench-x86_64-20261213-{133347,133924,134458,135042,135623,140200}.txt`; window valid, controls drift 0.8 %: **all 46 rows `within floor`, zero `above floor`**; worst regression `yield shape=voluntary` +0.8 % (floor 3.0), worst gain −1.3 %. Size: `.text` 270 089 x86_64 (−64 B vs S3/1) / 208 267 x86_32 (−128 B).
+- **S3/2 gate: complete.** check ✓ (`3c17548` pre-commit); unit suite ✓ 705/705; bench-ab ✓ clean run; size ✓.
+
+#### Sub-step 3 — `PortAccess<P>`
+
+- `kernel/src/kernel.rs`: `PortAccess<P: Platform>` with `bus: P::PortIo`; the field is `PortAccess<DynPlatform>`; both constructions wrap the static dyn in `DynPortIo`. The four `hosts.rs` call sites and every `ports.authority` user are unchanged except one import: `dyn PortIo` exposed the trait methods inherently, the concrete `DynPortIo` needs `use crate::platform::portio::PortIo` in `hosts.rs` (the compiler caught it; no behaviour change).
 - Unit suite: 705/705. Gate rows: follow-up commit after `bench-ab`.
 
 ## V — merge evidence
