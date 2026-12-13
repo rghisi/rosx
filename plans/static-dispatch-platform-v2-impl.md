@@ -140,6 +140,30 @@ Edits:
 
 Gate results, bench rows and the size row: filled in the follow-up commit.
 
+#### The size row: budget miss, +19.2 % against a 1.5 % limit
+
+Release `.text` at the S2 head (code `878f4ee`; `cargo xtask build` both arches, ELF saved as `/tmp/opencode/rosx-s2`):
+
+- x86_64: **270 329** vs the M0 baseline 225 673 → **+43 440 B, +19.2 %** (vs S1's 226 889: +43 440 B, +19.1 %). Limit: ≤ 1.5 % per step.
+- x86_32: **208 523** vs the M0 baseline 177 819 → **+30 704 B, +17.3 %** (vs S1's 179 115: +16.4 %). Same limit.
+
+**Budget miss. The step stops here per the plan's Budget rule; the next step does not start.**
+
+Symbol-granularity attribution (`nm -S` on both ELFs, sizes summed per symbol):
+
+- 115 symbols new in S2: 35 825 B. Shared symbols grew +15 506 B net (with ~8 KB of shrank/removed symbols offsetting).
+- The growth is **not** the scheduler mechanism: the new `Scheduler<MlfqStrategy, ProductionWiring>` symbols total ≈ 3 KB, and shared-symbol growth lands in functions S2 never touched — `GenerationalArena::add` (+839 B, three element types), `TaskResourceDiscarder::discard` (+988 B), `TaskLifecycle::production` (+683 B), `Kernel::sleep` (+338 B), `FutureRegistry::consume_inner`/`notify_inner`, `MailboxManager::pop_front_async`, the kernel allocator's `allocate`/`deallocate` — re-priced `.llvm` clones of the changed call graph. Fragment sums: alloc-collections +17.2 KB, future +4.4 KB, mlfq +2.4 KB, ipc +1.4 KB, task +1.5 KB; scheduler-other −1.4 KB, fifo −0.6 KB (FifoStrategy is dead-code-stripped from release, as the decision record anticipates).
+- **Independent corroboration:** PR #216's P1 — the same `Scheduler<A, W>` + `ProductionWiring` shape — measured **+43 216 B (+19.2 %)** on x86_64 and +29 280 B (+16.5 %) on x86_32 (`plans/static-dispatch-platform-impl.md` on `b1e1137`), with the same symbol signature down to the shared `GenerationalArena::add` +839 B. The cost is a property of the shape at `opt-level = 2`, no LTO, default codegen-units — not of this implementation's choices.
+
+Inline-policy attempts (the plan's named mitigation), both measured on x86_64 and reverted:
+
+1. `#[inline(never)]` on all nine `Scheduler<A, W>` methods: 270 489 (+160 B vs unpatched). The perturbation is not the scheduler methods' own inlining.
+2. `#[inline(never)]` on the seven `MlfqStrategy` `SchedulingAlgorithm` methods: 270 585 (+256 B). Opaque calls still leave the caller-side bodies.
+
+Per-function inline decisions cannot undo a whole-module re-pricing; that matches #216's conclusion ("no single symbol explains the step"). Bisecting into smaller commits cannot help either: the cell type change is atomic (the cell must change type in one commit), and the attribution above already localises the whole delta to the one shape change.
+
+`bench-ab S1 S2` was **not** run: the size miss stops the step before the perf half of the gate, and the maintainer's decision (accept the footprint, change the design, or reopen the LTO/codegen counterweight) determines whether the run is needed at all.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
