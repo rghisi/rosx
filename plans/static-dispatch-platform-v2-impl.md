@@ -204,6 +204,13 @@ The six sub-steps in the plan's fixed order (M0 spike item 3 (ii)): (1) `Executi
 - **Maintainer decision (2026-12-13): accept as a layout coin-flip.** The 0.3-point single-row miss is priced as a measurement artifact of a deterministic bench; the budget limits are unchanged; S3/2 proceeds. Recorded here as the acceptance of record; the budget decision document is unchanged because no limit moved.
 - **S3/1 gate: complete.** check ✓ (`e2d16dc` pre-commit); unit suite ✓ 705/705; bench-ab ✓ by maintainer acceptance of the one-row miss (runs 1–2 above); size ✓ (−176 B x86_64 / −128 B x86_32 vs S2).
 
+#### Sub-step 2 — `TaskFactory<E>` and the five `elf/mod.rs` functions
+
+- `kernel/src/elf/mod.rs`: `load_into`, `load_into32`, `load_into64`, `apply_relocations64`, `apply_relocations32` take `elf_arch: &E` with `E: ElfArch` instead of `&dyn ElfArch`; the internal pass-throughs need no other edit.
+- `kernel/src/task.rs`: `TaskFactory<E: ElfArch>` holds `elf_arch: E` by value; `blocks` stays `&'static dyn ForGroupMemory` (the hexagonal-ports decision); `TaskFactory::idle`'s `&'static dyn Cpu` contract is untouched (M0 spike finding 1); the test helper's `StubElfArch` passes by value.
+- `kernel/src/kernel.rs`: the field is `TaskFactory<DynElfArch>`; `Kernel::new` builds `DynElfArch(elf_arch)`; `stub_kernel` wraps its `StubElfArch` dyn the same way.
+- Unit suite: 705/705. Gate rows: follow-up commit after `bench-ab`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
