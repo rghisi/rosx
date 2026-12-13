@@ -221,6 +221,7 @@ impl FutureRegistry {
         self.consume_inner(handle)
     }
 
+    #[inline]
     fn consume_inner(&mut self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, Error> {
         let mut removed = self.arena.remove(handle.into())?;
         let owner = removed.future.owner();
@@ -315,6 +316,7 @@ impl FutureRegistry {
         discarded
     }
 
+    #[inline]
     fn notify_inner(&mut self, handle: FutureHandle) {
         let waiters = self.waiters.remove(&handle).unwrap_or_default();
         self.wake_controller.wake_tasks(waiters);
