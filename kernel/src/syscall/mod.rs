@@ -39,6 +39,7 @@ fn domain(num: SyscallNum) -> Domain {
     }
 }
 
+#[inline(never)]
 pub fn handle_syscall<P: Platform + 'static>(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let user = KernelUserMemory;
     match SyscallNum::try_from(num) {
