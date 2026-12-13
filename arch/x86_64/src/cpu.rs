@@ -3,6 +3,7 @@ use core::arch::asm;
 use core::sync::atomic::Ordering::Relaxed;
 use kernel::kernel::kernel;
 use kernel::platform::cpu::Cpu;
+use kernel::platform::dyn_platform::DynPlatform;
 use x86_64::registers::model_specific::{Efer, EferFlags, LStar, SFMask, Star};
 use x86_64::structures::gdt::SegmentSelector;
 use x86_64::VirtAddr;
@@ -157,6 +158,6 @@ unsafe extern "C" {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3);
-    kernel().maybe_resched();
+    kernel::<DynPlatform>().maybe_resched();
     result
 }

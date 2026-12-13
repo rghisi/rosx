@@ -2,6 +2,7 @@ use core::arch::asm;
 use core::sync::atomic::Ordering::Relaxed;
 use kernel::kernel::kernel;
 use kernel::platform::cpu::Cpu;
+use kernel::platform::dyn_platform::DynPlatform;
 
 pub struct X86_32 {}
 
@@ -103,7 +104,7 @@ unsafe fn seed_task_frame(stack_pointer: usize, entry_point: usize, param1: usiz
 #[unsafe(no_mangle)]
 unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
     let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3);
-    kernel().maybe_resched();
+    kernel::<DynPlatform>().maybe_resched();
     result
 }
 
