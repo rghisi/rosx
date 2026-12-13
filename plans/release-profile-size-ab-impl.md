@@ -175,6 +175,8 @@ x86_64 `deep_watermark` maxima, for the record (contiguous-scan undercounts, see
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+`bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet v-merge cargo xtask verify` → **`PASS v-merge exit=0 head=799fac5c3865 seconds=325`**, log `target/suite-logs/v-merge.log` (5,995 lines): 26 `PASS`, 0 `FAIL`, ending `==> verify: gate, build, integration on every arch, and boot-test all green`. The verdict belongs to head `799fac5` (the M4 adoption); the only later push is `9d65c2b`, a docs-only impl-log SHA line — the `STALE-HEAD`/`DIRTY-TREE` stamps on the verdict line are that edit landing mid-run, not a code change.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
