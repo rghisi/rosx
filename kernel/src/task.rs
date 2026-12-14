@@ -158,7 +158,7 @@ impl Task {
     }
 
     pub(crate) fn observe_stack(&mut self) -> StackObservation {
-        self.stack.observe_depth();
+        self.stack.observe_depth(self.stack_pointer);
         if self.stack.is_exhausted() {
             StackObservation::Exhausted
         } else if self.stack_pointer < self.stack.base() + STACK_GUARD_BYTES {
@@ -462,6 +462,28 @@ mod tests {
         assert_ne!(task.stack_pointer(), 0);
         assert_eq!(task.stack_pointer(), task.stack.top());
         assert!(task.stack.words().iter().all(|w| *w == STACK_WATERMARK));
+    }
+
+    #[test]
+    fn observe_stack_flags_a_deep_suspend_even_when_the_stack_was_never_written() {
+        let mut task = Task::new("t", 0, 0);
+        let base = task.stack_base();
+        task.set_stack_pointer(base);
+        assert_eq!(task.observe_stack(), StackObservation::Exhausted);
+    }
+
+    #[test]
+    fn observe_stack_flags_a_suspend_inside_the_guard() {
+        let mut task = Task::new("t", 0, 0);
+        let base = task.stack_base();
+        task.set_stack_pointer(base + STACK_GUARD_BYTES / 2);
+        assert_eq!(task.observe_stack(), StackObservation::SpillIntoGuard);
+    }
+
+    #[test]
+    fn observe_stack_passes_a_shallow_suspend() {
+        let mut task = Task::new("t", 0, 0);
+        assert_eq!(task.observe_stack(), StackObservation::WithinBudget);
     }
 
     #[test]
