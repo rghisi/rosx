@@ -151,7 +151,8 @@ Every kernel-entry row is `within floor` (the judge's own verdict) and inside `m
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+- Suite `verify`, head `071416d`, **PASS exit=0, 335 s** (`bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify`; log `target/suite-logs/verify.log`). The verdict carries no `STALE-HEAD` and no `DIRTY-TREE`. Stages: gate, build, integration x86_64, integration x86_32, boot-test (26 checkpoints, 0 failures, 0 skipped) — "all green".
+- `plans/static-dispatch-roadmap.md` moves in the same commit as this verdict: phase A `done`, its Reassessment entry written, phase B `ready`. The commit after the verdict is docs-only (the roadmap and this log entry); the verdict belongs to `071416d`, whose code is identical to the PR head's code.
 
 ## Friction log
 

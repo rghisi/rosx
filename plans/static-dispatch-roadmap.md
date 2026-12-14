@@ -32,8 +32,8 @@ Move the kernel from boot-time `dyn` injection (`KConfig`) towards compile-time 
 
 | Phase | Plan | Claim | Status |
 |---|---|---|---|
-| A | `plans/platform-trait.md` | `trait Platform` replaces `KConfig`. The kernel stays non-generic. | **planned** |
-| B | not written | The scheduler cell is born wired. No two-phase init, no `noop()` placeholder. The algorithm stays `Box<dyn SchedulingAlgorithm>` and `Scheduler` stays non-generic. | blocked on A |
+| A | `plans/platform-trait.md` | `trait Platform` replaces `KConfig`. The kernel stays non-generic. | **done** (PR #224, 2026-12-14) |
+| B | not written | The scheduler cell is born wired. No two-phase init, no `noop()` placeholder. The algorithm stays `Box<dyn SchedulingAlgorithm>` and `Scheduler` stays non-generic. | **ready** (plan not written yet) |
 | C | not written | Decision phase: the complexity and cost of a generic `Kernel<P>`, with numbers from B. Output: a record in `docs/decisions/` that says go, no-go or defer. | blocked on B |
 | D | not written | Generic leaf types one type per PR (`ExecutionState<C>`, `TaskFactory<E>`, `PortAccess<P>`, and so on), with `Dyn*` as scaffolding. May split into several plans. | blocked on a go from C |
 | E | not written | The arch crates name their own `Platform`. The erased kernel context replaces `KERNEL_PTR`. `Dyn*` leaves production code. | blocked on D |
@@ -42,7 +42,7 @@ Move the kernel from boot-time `dyn` injection (`KConfig`) towards compile-time 
 
 Each finished phase appends one entry: what changed in the facts, what changes in the next phase, and the new status of every later phase.
 
-- (empty — phase A has not run)
+- **Phase A (PR #224, 2026-12-14).** `trait Platform` (`kernel/src/platform/platform.rs`) replaced `KConfig` at the boot seam: `Kernel::new::<P>()` leaks the platform types into the existing `&'static dyn` fields and builds the scheduler from `P::Algorithm::default()`. Commits: `aee2ba2` (M0 baselines), `0023227` (the seam), `071416d` (M2 measurement), V verdict in `plans/platform-trait-impl.md`. Measured: `.text` +0.75 % (x86_64, 225 657 → 227 353 B) and +0.70 % (x86_32, 177 819 → 179 067 B); every bench-ab kernel-entry row within floor on the TCG+icount judge, largest absolute delta 1.5 % in phase A's favour; the kernel `unsafe` count dropped 381 → 380 with `KConfig`'s `unsafe impl Sync`. Answers to the A-to-B questions: (1) `Platform::Algorithm` still has a production reader — `Kernel::new::<P>()` reads `P::Algorithm::default()`; (2) `Scheduler` still boxes `Box<dyn SchedulingAlgorithm + Send>` and the two-phase init (`kernel_services.rs` seeds a `FifoStrategy` + `noop()` cell, `Kernel::new` replaces it) is untouched, so B's born-wired cell starts from exactly the facts phase A left; (3) the born-wired cell's `.text` cost is not measured here — phase A's context is that a boot-seam swap with no monomorphization cost +0.7 % `.text` and nothing on the bench. Phase B is `ready`; its plan must re-read the code, because the unsafe baseline (380), the judge (TCG+icount default) and the two-phase init are its starting facts. No later phase changes status: C stays blocked on B, D on C, E on D.
 
 ### Questions the reassessments must answer
 
