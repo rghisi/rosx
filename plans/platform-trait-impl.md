@@ -7,6 +7,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - **Unsafe baseline is 381, not 382** (plan said 382). The plan was written against `main@d4d6b8c`; main merged #223 and #225 afterwards, which moved the baseline. The plan text is corrected in the M0 commit; the M1 ratchet is 381 → 380. Maintainer approved (M0 question, 2026-12-14).
+- **M1 invariants and rules** (design-review, checklist sections 1, 4, 7): the full list with the code that keeps each true is under the M1 entry — platform-agnostic `kernel/`, boot-seam-only change, untouched IF=0 discipline, 486 floor, no new comment/`allow`/`unsafe`. No stop-and-ask trigger fired by the real change: no ABI or wire change, no new dependency, no floor widening, no invariant broken.
 - **The bench judge is the bench-ab default (TCG with icount), not `--accel kvm`** (plan said KVM). `docs/decisions/bench-ab-icount-is-the-default-judge.md` (merged in #225 after the plan was written) makes TCG+icount the default judge; KVM is the real-timing column. The plan text is corrected in the M0 commit. The budget limit (`max(A/A floor, 3 %)`) is unchanged; the A/A floor is re-measured on the default judge in M0, so the comparison stays self-consistent. Maintainer approved (M0 question, 2026-12-14).
 
 ## Milestones
@@ -59,6 +60,48 @@ A/A floor (M0 step 3), judge = bench-ab default **TCG with icount**, `cargo xtas
 Every floor is at most 2.6 %, so every M2 limit is exactly 3.0 % (`max(floor, 3 %)`). All 46 rows read `within floor` in both A/A runs; the largest deltas were 0.9 %. x86_32 performance is not measured (bench-ab is x86_64-only; the plan lists it as out of scope).
 
 What it proves: the baseline kernel is self-consistent under the default judge, the floors are tight enough that a 3 % miss in M2 is a real signal, and the M0 gate is green.
+
+### M1 — `Platform` replaces `KConfig`
+
+Commit `0023227`. Edits:
+
+- New `kernel/src/platform/platform.rs`: `trait Platform { type Cpu: Cpu + Default + 'static; type ElfArch: ElfArch + Default + 'static; type PortIo: PortIo + Default + 'static; type Algorithm: SchedulingAlgorithm + Default + Send + 'static; const PORT_POOL: &'static [PortRange]; }`, registered in `platform/mod.rs`.
+- `Kernel::new::<P: Platform>()` leaks `P::Cpu::default()`, `P::ElfArch::default()`, `P::PortIo::default()` into the existing `&'static dyn` fields, builds `PortAuthority` from `P::PORT_POOL`, and replaces the scheduler cell with `Scheduler::new(P::Algorithm::default(), ports)`. The `Kernel` struct stays non-generic; every field keeps its type.
+- `kernel/src/kconfig.rs` deleted; `pub mod kconfig;` gone from `lib.rs`. `SchedulerFactory`, `mfq_scheduler`, `fifo_scheduler` stay (test callers).
+- `arch/x86_64/src/main.rs` and `arch/x86_32/src/main.rs`: `X86_64Platform` / `X86_32Platform` replace the `CPU`/`ELF_ARCH`/`PORT_IO`/`KCONFIG` statics; `Kernel::new::<...>()` at the one call site each.
+- `Default`: `X86_64` and `X86_32` delegate to their `const fn new()`; `X86_64ElfArch`, `X86_32ElfArch`, `X86PortIo` derive it (unit structs). `MlfqStrategy` already had `Default`.
+- Docs in the same commit: `AGENTS.md` (`SchedulingAlgorithm` via `Platform::Algorithm`), `disk-and-blockd.md` (`Platform::PORT_POOL`, two places), `scheduling-and-interrupts.md` (`Kernel::new::<P>()` builds the scheduler from `P::Algorithm::default()`). No `KConfig` remains outside historical `plans/*.md`.
+- `unsafe` ratchet: `new-unsafe.sh --block` printed `added 0, removed 1`; `check-style --update-baseline` dropped `unsafe kernel` 381 → 380 in `xtask/style-baseline.txt`, in the same commit as the deletion.
+
+Invariants this change must keep true (design-review, per applicable checklist section 1, 4, 7):
+
+- `kernel/` stays platform-agnostic and depends only on `system`: `platform.rs` names only kernel HAL traits (`Cpu`, `ElfArch`, `PortIo`, `SchedulingAlgorithm`) and the `PortRange` data type; no new `use` points up or sideways (`kernel/src/platform/platform.rs`, `kernel/src/kernel.rs`).
+- Boot seam only: the `Kernel` struct is not generic and every field keeps its `&'static dyn` type; behaviour is unchanged (`kernel/src/kernel.rs`).
+- The IF=0 discipline is untouched: `Kernel::new` changes no interrupt state, and the mask-call allow-list is unchanged (`kernel/src/kernel.rs`).
+- The 486 floor: no FP, no `cpuid`, no atomics added; `check-isa` passes inside the gate (`arch/x86_32/*`).
+- No new comment, no `#[allow]`, no new `unsafe`: the gate's style rules pass (`xtask/style-baseline.txt`).
+
+Gate results:
+
+- `cargo xtask check-style` then `--update-baseline`: `unsafe: kernel dropped from 381 to 380` ratcheted; no other violation.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → PASS exit=0 (head `75135e0` + the M1 tree; DIRTY-TREE at run time, the committed head re-ran it clean below).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check-clean cargo xtask check` → **PASS exit=0 head=0023227 15 s** (clean tree).
+- `cargo test -p kernel -- --test-threads=1` → **708 passed, 0 failed**.
+- `cargo xtask build x86_64` and `cargo xtask build x86_32` → both boot disks built; `size -A`: x86_64 `.text` 227 353 B (+1 696 B, +0.75 %), x86_32 `.text` 179 067 B (+1 248 B, +0.70 %) — both inside the 1.5 % budget (M2 records the formal comparison).
+- `cargo xtask test` through xtask-verify (x86_64, the default `ROSX_ARCH`) → **PASS exit=0 head=0023227 184 s** (suite `m1-test`; QEMU integration cases booted and passed — arp, ata, and the rest; benchmark cases `ignored` by design).
+- `ROSX_ARCH=x86_32 cargo xtask test` through xtask-verify (suite `m1-test32`) → **PASS exit=0 head=0023227 180 s** (DIRTY-TREE: only this impl log was uncommitted; the code is the committed head; the log shows the x86_32 apps, ROM and kernel built and the integration cases booted and passed).
+
+Review questions (design-review checklist):
+
+1. **Does each claim in a document match the code, line by line?** Yes: the three `KConfig` doc claims moved to `Platform` in the same commit; `grep -rn KConfig` outside `plans/` is empty.
+2. **Which types does this module name from a lower layer? Is each one a trait?** `platform.rs` names `Cpu`, `ElfArch`, `PortIo`, `SchedulingAlgorithm` (traits) and `PortRange` (the HAL's data type, not a lower-layer implementation). `kernel.rs` names `Platform` (trait) plus the existing HAL traits.
+3. **Who can call the release path with the wrong route?** No release path changed. `Kernel::new` leaks one instance of each platform type per call, exactly as the `KConfig` statics lived one per binary; the call site is one per arch.
+4. **What does the create-one, release-one loop cost?** Unchanged: the boot seam allocates nothing new per loop; the leak count per boot equals the old static count.
+5. **What did I add to `system` or `protocol/*`?** Nothing.
+6. **Which numbers in the plan and in the PR description are now old?** The plan's unsafe baseline was corrected at M0 (381, ratchet to 380 — done here). M2's measurement rows are pending; the PR body is refreshed at V.
+7. **What is the x86_32 cost?** `.text` +1 248 B (+0.70 %), no `.rodata`/`.data` growth beyond that, no FP/cpuid/atomics; `check-isa` passes. x86_32 performance stays unmeasured (plan: out of scope).
+
+Not run at this entry: the QEMU integration suites (running), x86_32 performance (out of scope), real hardware (out of scope).
 
 ## V — merge evidence
 
