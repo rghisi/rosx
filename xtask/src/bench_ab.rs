@@ -450,6 +450,8 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
         .env("BENCH_RECORD_DIR", &records_dir);
     if icount {
         cmd.env("ROSX_QEMU_ICOUNT", "1");
+    } else {
+        cmd.env_remove("ROSX_QEMU_ICOUNT");
     }
 
     let minutes = if icount { "~9 min" } else { "~5 min" };
