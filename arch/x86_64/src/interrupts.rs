@@ -4,7 +4,7 @@ use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering::Relaxed;
 use kernel::once::Once;
-use kernel::platform::dyn_platform::DynPlatform;
+use crate::X86_64Platform;
 use kernel::platform::interrupt::{self, InterruptController};
 use kernel::kernel::kernel;
 use usrlib::println;
@@ -132,14 +132,14 @@ fn set_frequency_to_100hz() {
 
 extern "x86-interrupt" fn timer_interrupt_handler(_stack_frame: InterruptStackFrame) {
     interrupt::dispatch_irq(InterruptIndex::Timer.as_irq());
-    kernel::<DynPlatform>().maybe_resched();
+    kernel::<X86_64Platform>().maybe_resched();
 }
 
 const KEYBOARD_PORT: u16 = 0x60;
 
 fn timer_handler(_irq: u32) {
     SYSTEM_TIME_MS.fetch_add(MS_PER_TICK, Relaxed);
-    kernel::<DynPlatform>().request_resched();
+    kernel::<X86_64Platform>().request_resched();
 }
 
 fn keyboard_handler(_irq: u32) {
