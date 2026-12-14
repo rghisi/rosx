@@ -52,3 +52,7 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | the plan's precondition 'Execute after PR #221 has merged' was unmet at takeover; the maintainer approved rebasing onto origin/main and executing on the pre-move layout | PLAN-DEFECT | 1 question round + 1 rebase
+M0 | quiet-host.sh load check 'awk -v load=' is a fatal startup error on GNU Awk 5.3.2 (load is a gawk builtin), so the load guard never fires and every 30s wait iteration printed an awk error | ENV-TRAP | one diagnosis round; fix recorded in docs/todo/quiet-host-load-guard-is-dead-on-gawk.md
+M0 | suite.sh test64/test32 exited 4 (host busy): a foreign bench-ab baseline run from /tmp/opencode/rosx-m0-baseline occupied QEMU; waited it out with quiet-host --wait 7200, then both suites passed | TASK | ~35 min wait
+M0 | first run of the new pin tests failed to compile (Vec<String>::extend with a &str array; assert_eq! on Option<&ArchSpec> lacks Debug/PartialEq); the compiler caught both before any gate ran | TASK | 0
