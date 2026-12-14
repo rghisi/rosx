@@ -153,7 +153,8 @@ pub fn bench_ab_command(extras: &[String]) {
     let mut rounds = DEFAULT_ROUNDS;
     let mut accel: Option<String> = None;
     let mut expect_pct: Option<f64> = None;
-    let mut icount = false;
+    let mut icount_flag = false;
+    let mut no_icount = false;
     let mut elfs: Vec<String> = Vec::new();
 
     let mut index = 0;
@@ -185,7 +186,9 @@ pub fn bench_ab_command(extras: &[String]) {
                 }
             }
         } else if arg == "--icount" {
-            icount = true;
+            icount_flag = true;
+        } else if arg == "--no-icount" {
+            no_icount = true;
         } else if arg.starts_with('-') {
             eprintln!("unknown flag: {arg}");
             process::exit(2);
@@ -206,10 +209,10 @@ pub fn bench_ab_command(extras: &[String]) {
     check_prerequisites(&root);
 
     let accel = resolve_accel(accel.as_deref());
-    if icount && accel != "tcg" {
-        eprintln!("--icount is a TCG execution mode; it needs --accel tcg (the run refuses to guess)");
-        process::exit(2);
-    }
+    let icount = decide_icount(&accel, icount_flag, no_icount).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        process::exit(2)
+    });
 
     println!("==> bench-ab: A = {}", elf_a.display());
     println!("==> bench-ab: B = {}", elf_b.display());
@@ -370,13 +373,7 @@ fn resolve_accel(requested: Option<&str>) -> String {
         Some(value) => value.to_string(),
         None => match env::var("ROSX_QEMU_ACCEL") {
             Ok(value) if !value.is_empty() => value,
-            _ => {
-                if kvm_usable() {
-                    "kvm".to_string()
-                } else {
-                    "tcg".to_string()
-                }
-            }
+            _ => "tcg".to_string(),
         },
     };
     if value != "kvm" && value != "tcg" {
@@ -388,6 +385,19 @@ fn resolve_accel(requested: Option<&str>) -> String {
         process::exit(2);
     }
     value
+}
+
+fn decide_icount(accel: &str, icount_flag: bool, no_icount: bool) -> Result<bool, String> {
+    if icount_flag && no_icount {
+        return Err("--icount and --no-icount contradict each other; the run refuses to guess".to_string());
+    }
+    if accel == "kvm" {
+        if icount_flag {
+            return Err("--icount is a TCG execution mode; it needs --accel tcg (the run refuses to guess)".to_string());
+        }
+        return Ok(false);
+    }
+    Ok(!no_icount)
 }
 
 fn kvm_usable() -> bool {
@@ -440,6 +450,8 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
         .env("BENCH_RECORD_DIR", &records_dir);
     if icount {
         cmd.env("ROSX_QEMU_ICOUNT", "1");
+    } else {
+        cmd.env_remove("ROSX_QEMU_ICOUNT");
     }
 
     let minutes = if icount { "~9 min" } else { "~5 min" };
@@ -490,6 +502,26 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tcg_judges_on_icount_unless_opted_out() {
+        assert_eq!(decide_icount("tcg", false, false), Ok(true));
+        assert_eq!(decide_icount("tcg", true, false), Ok(true));
+        assert_eq!(decide_icount("tcg", false, true), Ok(false));
+    }
+
+    #[test]
+    fn kvm_is_the_real_timing_mode_and_refuses_icount() {
+        assert_eq!(decide_icount("kvm", false, false), Ok(false));
+        assert_eq!(decide_icount("kvm", false, true), Ok(false));
+        assert!(decide_icount("kvm", true, false).is_err());
+    }
+
+    #[test]
+    fn contradicting_icount_flags_are_refused() {
+        assert!(decide_icount("tcg", true, true).is_err());
+        assert!(decide_icount("kvm", true, true).is_err());
+    }
 
     #[test]
     fn median_takes_the_middle_and_averages_even_lengths() {
