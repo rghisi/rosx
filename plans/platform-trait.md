@@ -18,7 +18,7 @@ Unchanged: behaviour, the ABI, `system/`, `protocol/*`, the 486 feature floor, t
 - **Unverified:** `kernel/src/kconfig.rs` holds `KConfig { cpu, elf_arch, port_io, port_pool, scheduler_factory }` with `&'static dyn` fields and an `unsafe impl Sync`. Command: `cat kernel/src/kconfig.rs`.
 - **Unverified:** each arch `main.rs` builds one `static KCONFIG` from `static CPU`, `ELF_ARCH` and `PORT_IO`, and calls `Kernel::new(&KCONFIG)`. Command: `grep -n "KCONFIG\|Kernel::new" arch/*/src/main.rs`.
 - **Unverified:** `Kernel::new` reads the four fields, then builds the scheduler with `(kconfig.scheduler_factory)(ports)`. Command: `sed -n 50,100p kernel/src/kernel.rs`.
-- **Unverified:** the kernel `unsafe` baseline is 382. Command: `grep "unsafe kernel" xtask/style-baseline.txt`.
+- **Unverified:** the kernel `unsafe` baseline is 381. Command: `grep "unsafe kernel" xtask/style-baseline.txt`.
 - **Unverified:** the docs that name `KConfig` are `AGENTS.md`, `docs/architecture/disk-and-blockd.md` and `docs/architecture/scheduling-and-interrupts.md`. Command: `grep -rln KConfig . --include=*.md --include=*.rs`.
 - Reference numbers from PR #219 S1 (historical, not baselines): `.text` +1 216 B (+0.54 %) on x86_64 and +1 296 B (+0.73 %) on x86_32; no kernel-entry bench row worse than `max(floor, 3 %)`.
 
@@ -41,7 +41,7 @@ pub trait Platform {
 - `SchedulerFactory`, `mfq_scheduler` and `fifo_scheduler` stay. They keep their test callers. Phase B deletes them.
 - Docs move in the same commit: the `KConfig` mentions in `AGENTS.md`, `disk-and-blockd.md` and `scheduling-and-interrupts.md`.
 
-**Budget for this phase** (from the PR #219 budget, restated here): release `.text` growth at most 1.5 % on either arch; no kernel-entry bench row (`yield`, `alloc`, `alloc_cached` of 4097 bytes and more) worse than `max(A/A floor, 3 %)`. A miss ends the phase and goes to the maintainer.
+**Budget for this phase** (from the PR #219 budget, restated here): release `.text` growth at most 1.5 % on either arch; no kernel-entry bench row (`yield`, `alloc`, `alloc_cached` of 4097 bytes and more) worse than `max(A/A floor, 3 %)`. A miss ends the phase and goes to the maintainer. The judge is the bench-ab default — TCG with icount (`docs/decisions/bench-ab-icount-is-the-default-judge.md`, merged after this plan was written); PR #219 measured on the KVM judge, so the A/A floor is re-measured on the default judge in M0.
 
 **Decision to record at M0:** none. The `Default + 'static` bound is the default (a type parameter alone cannot produce an instance). If the maintainer prefers another instance mechanism, it is a choice in the impl log.
 
@@ -51,7 +51,7 @@ pub trait Platform {
 
 1. Settle every **Unverified:** claim with its command. A difference changes the plan.
 2. Record release `size -A` for both arches (`cargo xtask build x86_64`, `cargo xtask build x86_32`). Keep the baseline kernel ELFs aside in an absolute path, because the S1 gate of PR #219 lost them to a rebuild.
-3. Run `cargo xtask bench-ab --accel kvm --rounds 3 <elf> <elf>` on the baseline ELF twice over. Record the A/A floor per kernel-entry row.
+3. Run `cargo xtask bench-ab --rounds 3 <elf> <elf>` on the baseline ELF twice over (the default judge: TCG with icount). Record the A/A floor per kernel-entry row.
 
 Gate: `cargo xtask check`; the baselines, the floor and the claim results are in the impl log with commit SHAs.
 
@@ -59,7 +59,7 @@ Gate: `cargo xtask check`; the baselines, the floor and the claim results are in
 
 Files: `kernel/src/platform/platform.rs` (new), `platform/mod.rs`, `kernel/src/kernel.rs`, `kernel/src/kconfig.rs` (deleted), `kernel/src/lib.rs`, `arch/x86_64/src/{main.rs,cpu.rs,elf_arch.rs}`, `arch/x86_32/src/{main.rs,cpu.rs,elf_arch.rs}`, `arch/x86-generic/src/port.rs`, the three docs, `xtask/style-baseline.txt`.
 
-- The `unsafe` ratchet drops 382 to 381 with `KConfig`'s `unsafe impl Sync`. Load `record-unsafe-or-baseline-raise` and baseline the drop in the same commit.
+- The `unsafe` ratchet drops 381 to 380 with `KConfig`'s `unsafe impl Sync`. Load `record-unsafe-or-baseline-raise` and baseline the drop in the same commit.
 - No new comment, no `#[allow]`, no new `unsafe`.
 - Load `design-review` before the commit and answer the seven review questions in the impl log.
 
@@ -67,7 +67,7 @@ Gate: `cargo xtask check`; `cargo test -p kernel -- --test-threads=1`; `cargo xt
 
 ### M2 — measurement row
 
-Run `bench-ab` main against M1 on KVM, 3 rounds, and record `size -A` for both arches. Write the values, the SHA of each tree and the percent difference in the impl log. Add `WARNING: threshold exceeded: <row>, <arch>, <percent> (limit <n>%)` for any row over its limit.
+Run `bench-ab` main against M1 on the default judge (TCG with icount), 3 rounds, and record `size -A` for both arches. Write the values, the SHA of each tree and the percent difference in the impl log. Add `WARNING: threshold exceeded: <row>, <arch>, <percent> (limit <n>%)` for any row over its limit.
 
 Gate: every kernel-entry row is `within floor` or inside `max(floor, 3 %)`; `.text` growth at most 1.5 % on both arches.
 
