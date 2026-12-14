@@ -15,7 +15,7 @@ TCG with icount is the default. An unset `--accel` and an unset `ROSX_QEMU_ACCEL
 Reasons, all from earlier records:
 
 - icount rows are a deterministic function of the executed instructions: 46 of 46 rows bit-identical across two boots, at most 0.5% residual across six (`docs/decisions/bench-performance-authority.md`). A busy host cannot change a virtual-time row.
-- The KVM judge has floors of 2–5% and noisy rows. In `plans/release-profile-size-ab-impl.md` the KVM `yield` row read +43.6% with a 21.1% floor, while icount read 8.9%.
+- The KVM judge has floors of 2–5% and noisy rows. The M2 evidence of PR #220 (`plans/release-profile-size-ab-impl.md`, on that branch, not yet merged) shows the KVM `yield` row reading +43.6% with a 21.1% floor, while icount read 8.9%.
 - TCG wall time without icount is rejected by measurement (2–6% variance), and it can mislead through host-side layout effects (PR #216 review rounds).
 
 ## Alternatives
