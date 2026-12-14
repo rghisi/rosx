@@ -5,7 +5,7 @@
 - Kernel code runs with IF=0 except idle `hlt` and the user-return boundaries; scheduler, future-registry, mailbox-manager and kstatsd process-table mutations are `IrqGuard` sections and the allocator's windows hold a `mask_interrupts` guard, and the `[IRQGUARD]` re-entry tripwire must stay silent.
 - Level-triggered event IRQ lines stay masked after dispatch until the driver calls `IrqClear` after clearing its device's interrupt source; only edge registrations (timer, keyboard) auto-unmask.
 - `Kernel::maybe_resched()`, consulted only at the timer-IRQ tail and the syscall-exit wrapper tail, is the sole forced-context-switch decision point; wakers only raise the resched request through the `ForRequestingResched` port.
-- Task stacks are watermark-filled and verified at every switch-out; exhaustion panics with the task name.
+- Task stacks are verified at every switch-out from the saved SP against `STACK_WORDS` and the guard; exhaustion panics with the task name.
 - Every `LoadElf` request carries an argv blob whose argv0 names the task.
 
 ## Design
@@ -20,4 +20,4 @@ The scheduler is pluggable by trait at boot: `KConfig.scheduler_factory` is a `f
 
 `elf/` — loads standalone user-space ELF binaries into tasks (`TaskFactory::elf`).
 
-`task/` + `task_manager/` — task lifecycle, context switch, preemption. Task stacks are sentinel-watermark-filled and verified at every switch-out (deep-watermark scan + saved-SP-vs-guard check sized to one swap frame): exhaustion panics with the task name — a permanent tripwire, like `[IRQGUARD]`. Every `LoadElf` request carries an argv blob whose argv0 is the program's identity, and the kernel names the task from it (`TaskName`, a 32-byte inline buffer, truncated on a char boundary) — every task carries its program name.
+`task/` + `task_manager/` — task lifecycle, context switch, preemption. Task stacks are sentinel-watermark-filled (a debug poison no production code reads) and verified at every switch-out from the task's saved SP — `TaskStack::observe_depth(top − suspended_sp)` keeps the deep watermark, and a suspension inside the guard or at the base panics with the task name: a permanent tripwire, like `[IRQGUARD]`. The saved SP is the authority because a fill-scan cannot be: the x86_32 seed frame never writes the top words of a stack, and any unwritten hole between frames stops a scan early (both facts measured in PR #220's M3 evidence). Every `LoadElf` request carries an argv blob whose argv0 is the program's identity, and the kernel names the task from it (`TaskName`, a 32-byte inline buffer, truncated on a char boundary) — every task carries its program name.

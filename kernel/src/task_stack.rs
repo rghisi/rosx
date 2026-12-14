@@ -66,26 +66,22 @@ impl TaskStack {
         Self::size_bytes_static()
     }
 
-    pub(crate) fn observe_depth(&mut self) -> usize {
-        let mut depth = self.deep_watermark;
-        while depth < STACK_WORDS && self.words()[STACK_WORDS - 1 - depth] != STACK_WATERMARK {
-            depth += 1;
+    pub(crate) fn observe_depth(&mut self, suspended_sp: usize) -> usize {
+        let depth = self.top().saturating_sub(suspended_sp) / core::mem::size_of::<usize>();
+        let depth = core::cmp::min(depth, STACK_WORDS);
+        if depth > self.deep_watermark {
+            self.deep_watermark = depth;
         }
-        self.deep_watermark = depth;
-        depth
+        self.deep_watermark
     }
 
     pub(crate) fn is_exhausted(&self) -> bool {
         self.deep_watermark == STACK_WORDS
     }
 
+    #[cfg(test)]
     pub(crate) fn words(&self) -> &[usize] {
         unsafe { core::slice::from_raw_parts(self.pointer.as_ptr(), STACK_WORDS) }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_word(&mut self, index: usize, value: usize) {
-        unsafe { self.pointer.as_ptr().add(index).write(value) };
     }
 }
 
@@ -126,42 +122,35 @@ mod tests {
     #[test]
     fn fresh_stack_observes_zero_depth() {
         let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
-        assert_eq!(stack.observe_depth(), 0);
+        assert_eq!(stack.observe_depth(stack.top()), 0);
         assert!(!stack.is_exhausted());
     }
 
     #[test]
-    fn depth_counts_contiguous_frames_from_the_top() {
+    fn depth_counts_from_the_suspended_pointer() {
         let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
-        stack.set_word(STACK_WORDS - 1, 0x1);
-        stack.set_word(STACK_WORDS - 2, 0x2);
-        assert_eq!(stack.observe_depth(), 2);
+        let two_words = 2 * core::mem::size_of::<usize>();
+        assert_eq!(stack.observe_depth(stack.top() - two_words), 2);
     }
 
     #[test]
     fn depth_never_shrinks_once_observed() {
         let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
-        stack.set_word(STACK_WORDS - 1, 0x1);
-        assert_eq!(stack.observe_depth(), 1);
-        stack.set_word(STACK_WORDS - 1, STACK_WATERMARK);
-        assert_eq!(stack.observe_depth(), 1);
+        assert_eq!(stack.observe_depth(stack.top() - core::mem::size_of::<usize>()), 1);
+        assert_eq!(stack.observe_depth(stack.top()), 1);
     }
 
     #[test]
-    fn depth_stops_at_watermark_holes() {
+    fn depth_counts_past_unwritten_words() {
         let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
-        stack.set_word(STACK_WORDS - 1, 0x1);
-        stack.set_word(STACK_WORDS - 3, 0x3);
-        assert_eq!(stack.observe_depth(), 1);
+        let deep = 4096 / core::mem::size_of::<usize>();
+        assert_eq!(stack.observe_depth(stack.top() - 4096), deep);
     }
 
     #[test]
-    fn full_buffer_is_exhausted() {
+    fn suspended_at_the_base_is_exhausted() {
         let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
-        for i in 0..STACK_WORDS {
-            stack.set_word(i, i + 1);
-        }
-        assert_eq!(stack.observe_depth(), STACK_WORDS);
+        assert_eq!(stack.observe_depth(stack.base()), STACK_WORDS);
         assert!(stack.is_exhausted());
     }
 
