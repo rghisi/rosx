@@ -16,6 +16,8 @@ mod records;
 mod rust_scan;
 
 use arch::{ArchSpec, X86_64, USER_APPS};
+use runner_core::Nic;
+use runner_core::SessionSpec;
 use x86_runner::LaunchMode;
 
 const UNSTABLE: [&str; 3] = [
@@ -68,7 +70,7 @@ fn build_kernel(debug: bool, spec: &ArchSpec) {
 
 fn prepare_medium(debug: bool, spec: &ArchSpec) -> PathBuf {
     let kernel = spec.kernel_elf(if debug { "debug" } else { "release" });
-    let disk = x86_runner::run_medium(&kernel, spec.boot).unwrap_or_else(|err| {
+    let disk = x86_runner::run_medium(&kernel, spec.facts).unwrap_or_else(|err| {
         eprintln!("error: {err}");
         process::exit(1);
     });
@@ -77,9 +79,16 @@ fn prepare_medium(debug: bool, spec: &ArchSpec) -> PathBuf {
 }
 
 fn launch(disk: &Path, spec: &ArchSpec) {
-    let mut cmd = x86_runner::qemu_command(spec.boot, disk, LaunchMode::Interactive);
-    x86_runner::attach_persistent_hdd(&mut cmd);
-    x86_runner::attach_ne2k_pci(&mut cmd);
+    let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
+    let session = SessionSpec {
+        mode: LaunchMode::Interactive,
+        boot_disk: disk.to_path_buf(),
+        data_disks: x86_runner::persistent_hdd_data_disks(),
+        nic: Some(Nic::Ne2kPci),
+    };
+    let mut cmd = runner
+        .qemu_command(&session)
+        .expect("the interactive x86 session is supported");
     run(&mut cmd, &format!("boot {} in qemu", spec.name));
 }
 
@@ -311,7 +320,7 @@ fn verify_command() {
 }
 
 fn check_isa_command(spec: &ArchSpec) {
-    if spec.boot != x86_runner::Arch::X86_32 {
+    if spec.name != "x86_32" {
         eprintln!("check-isa audits the x86_32 486 baseline; {} carries no such pin", spec.name);
         process::exit(2);
     }

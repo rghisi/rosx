@@ -13,6 +13,7 @@ members = [
     "arch/x86_32",
     "arch/x86-generic",
     "arch/runner-core",
+    "arch/runner-registry",
     "arch/x86-runner",
     "arch/x86-bootloader/common",
     "arch/x86-bootloader/stage2",

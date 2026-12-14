@@ -134,7 +134,7 @@ mod tests {
                 .join(format!("{}-boot-disk.img", arch.kernel_dir_name()));
             std::fs::write(&disk, b"mbr").expect("boot disk");
             assert_eq!(
-                x86_runner::run_medium(&kernel, arch.boot()).expect("the disk now exists"),
+                x86_runner::run_medium(&kernel, arch.boot().facts()).expect("the disk now exists"),
                 disk
             );
         }

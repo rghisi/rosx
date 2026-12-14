@@ -38,6 +38,7 @@ pub static X86_32: ArchSpec = ArchSpec {
 pub static ALL: [&ArchSpec; 2] = [&X86_64, &X86_32];
 
 pub fn find(name: &str) -> Option<&'static ArchSpec> {
+    runner_registry::find(name)?;
     ALL.into_iter().find(|spec| spec.name == name)
 }
 

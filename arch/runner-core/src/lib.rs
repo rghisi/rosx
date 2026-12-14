@@ -1,5 +1,7 @@
+use std::fmt;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process::Command;
 
 pub struct PlatformFacts {
     pub name: &'static str,
@@ -16,6 +18,63 @@ impl PlatformFacts {
     pub fn boot_disk_path(&self, target_dir: &Path) -> PathBuf {
         target_dir.join(format!("{}-boot-disk.img", self.kernel_dir_name))
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LaunchMode {
+    Interactive,
+    Headless,
+}
+
+#[derive(Debug)]
+pub struct ImageError(String);
+
+impl ImageError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for ImageError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ImageError {}
+
+#[derive(Debug)]
+pub struct UnsupportedRequest(String);
+
+impl UnsupportedRequest {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for UnsupportedRequest {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedRequest {}
+
+pub enum Nic {
+    Ne2kIsa { multicast: String },
+    Ne2kPci,
+}
+
+pub struct SessionSpec {
+    pub mode: LaunchMode,
+    pub boot_disk: PathBuf,
+    pub data_disks: Vec<PathBuf>,
+    pub nic: Option<Nic>,
+}
+
+pub trait PlatformRunner: Sync {
+    fn facts(&self) -> &PlatformFacts;
+    fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest>;
 }
 
 #[cfg(test)]

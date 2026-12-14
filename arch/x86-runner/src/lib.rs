@@ -1,7 +1,13 @@
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use runner_core::Nic;
+use runner_core::PlatformRunner;
+use runner_core::SessionSpec;
+use runner_core::UnsupportedRequest;
+
+pub use runner_core::ImageError;
+pub use runner_core::LaunchMode;
 pub use runner_core::PlatformFacts;
 
 pub mod chain;
@@ -68,42 +74,25 @@ static X86_32_FACTS: PlatformFacts = PlatformFacts {
 const HDD_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 const HDD_IMAGE_NAME: &str = "rosx-hdd.img";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LaunchMode {
-    Interactive,
-    Headless,
-}
-
-#[derive(Debug)]
-pub struct ImageError(anyhow::Error);
-
-impl fmt::Display for ImageError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{:#}", self.0)
-    }
-}
-
-impl std::error::Error for ImageError {}
-
 fn boot_disk_image(kernel_elf: &Path, facts: &PlatformFacts) -> Option<PathBuf> {
     let kernel_dir = kernel_elf.parent()?.parent()?;
     let target_dir = kernel_dir.parent()?;
     Some(facts.boot_disk_path(target_dir))
 }
 
-pub fn run_medium(kernel_elf: &Path, arch: Arch) -> Result<PathBuf, ImageError> {
-    let disk = boot_disk_image(kernel_elf, arch.facts()).ok_or_else(|| {
-        ImageError(anyhow::anyhow!(
+pub fn run_medium(kernel_elf: &Path, facts: &PlatformFacts) -> Result<PathBuf, ImageError> {
+    let disk = boot_disk_image(kernel_elf, facts).ok_or_else(|| {
+        ImageError::new(format!(
             "cannot derive the unified boot disk path from {}",
             kernel_elf.display()
         ))
     })?;
     if !disk.is_file() {
-        return Err(ImageError(anyhow::anyhow!(
+        return Err(ImageError::new(format!(
             "the {} boot medium {} does not exist; run `cargo xtask build {}` first",
-            arch.name(),
+            facts.name,
             disk.display(),
-            arch.name()
+            facts.name
         )));
     }
     Ok(disk)
@@ -149,6 +138,46 @@ pub fn attach_ne2k_pci(command: &mut Command) {
     command.arg("-device").arg("ne2k_pci,netdev=rosxnet");
 }
 
+pub struct X86Runner {
+    arch: Arch,
+}
+
+pub static X86_64: X86Runner = X86Runner {
+    arch: Arch::X86_64,
+};
+
+pub static X86_32: X86Runner = X86Runner { arch: Arch::X86_32 };
+
+impl PlatformRunner for X86Runner {
+    fn facts(&self) -> &PlatformFacts {
+        self.arch.facts()
+    }
+
+    fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
+        if spec.data_disks.len() > 1 {
+            let asked: Vec<String> = spec
+                .data_disks
+                .iter()
+                .map(|disk| disk.display().to_string())
+                .collect();
+            return Err(UnsupportedRequest::new(format!(
+                "more than one data disk is not supported; asked for: {}",
+                asked.join(", ")
+            )));
+        }
+        let mut command = qemu_command(self.arch, &spec.boot_disk, spec.mode);
+        for disk in &spec.data_disks {
+            command.arg("-drive").arg(hdd_drive_arg(disk));
+        }
+        match &spec.nic {
+            Some(Nic::Ne2kIsa { multicast }) => attach_ne2k_isa(&mut command, multicast),
+            Some(Nic::Ne2kPci) => attach_ne2k_pci(&mut command),
+            None => {}
+        }
+        Ok(command)
+    }
+}
+
 fn persistent_hdd_image() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     ensure_hdd_image(&PathBuf::from(home).join("tmp"))
@@ -178,13 +207,12 @@ fn hdd_drive_arg(image: &Path) -> String {
     )
 }
 
-pub fn attach_persistent_hdd(command: &mut Command) {
+pub fn persistent_hdd_data_disks() -> Vec<PathBuf> {
     match persistent_hdd_image() {
-        Some(image) => {
-            command.arg("-drive").arg(hdd_drive_arg(&image));
-        }
+        Some(image) => vec![image],
         None => {
             eprintln!("note: persistent 50MB hard disk not attached (HOME unset or $HOME/tmp unwritable)");
+            Vec::new()
         }
     }
 }
@@ -238,7 +266,7 @@ mod tests {
                  run `cargo xtask build x86_32` first",
             ),
         ] {
-            let missing = run_medium(Path::new(kernel), arch)
+            let missing = run_medium(Path::new(kernel), arch.facts())
                 .expect_err("no disk exists under /build");
             assert_eq!(missing.to_string(), expected);
         }
@@ -246,7 +274,7 @@ mod tests {
 
     #[test]
     fn run_medium_refuses_a_kernel_path_without_a_target_directory() {
-        let missing = run_medium(Path::new("/rosx"), Arch::X86_64)
+        let missing = run_medium(Path::new("/rosx"), Arch::X86_64.facts())
             .expect_err("a one-deep path has no target directory");
         assert_eq!(
             missing.to_string(),
@@ -273,7 +301,7 @@ mod tests {
             std::fs::create_dir_all(kernel.parent().unwrap()).expect("kernel tree");
             let disk = dir.path().join(disk_relative);
             std::fs::write(&disk, b"mbr").expect("boot disk");
-            assert_eq!(run_medium(&kernel, arch).expect("the disk now exists"), disk);
+            assert_eq!(run_medium(&kernel, arch.facts()).expect("the disk now exists"), disk);
         }
     }
 
@@ -445,6 +473,150 @@ mod tests {
             args_of(&command),
             vec!["-netdev", "user,id=rosxnet", "-device", "ne2k_pci,netdev=rosxnet"]
         );
+    }
+
+    fn session_spec(
+        mode: LaunchMode,
+        boot_disk: &str,
+        data_disks: &[&str],
+        nic: Option<Nic>,
+    ) -> SessionSpec {
+        SessionSpec {
+            mode,
+            boot_disk: PathBuf::from(boot_disk),
+            data_disks: data_disks.iter().map(|disk| PathBuf::from(*disk)).collect(),
+            nic,
+        }
+    }
+
+    #[test]
+    fn trait_path_reproduces_the_pinned_vectors_for_every_arch_and_mode() {
+        for (runner, arch) in [(&X86_64, Arch::X86_64), (&X86_32, Arch::X86_32)] {
+            let disk = "/tmp/pin-rosx-boot-disk.img";
+            for (mode, tail) in [
+                (
+                    LaunchMode::Interactive,
+                    if arch == Arch::X86_32 {
+                        vec!["-no-shutdown"]
+                    } else {
+                        vec!["-no-shutdown", "-d", "cpu_reset"]
+                    },
+                ),
+                (LaunchMode::Headless, vec!["-display", "none"]),
+            ] {
+                let spec = session_spec(mode, disk, &[], None);
+                let command = runner
+                    .qemu_command(&spec)
+                    .expect("the base session is supported");
+                assert_eq!(command.get_program(), arch.qemu_binary());
+                let mut expected = Vec::new();
+                if arch == Arch::X86_32 {
+                    expected.extend(["-cpu".to_string(), "486".to_string()]);
+                }
+                expected.extend(core_launch_args(disk));
+                expected.extend(tail.into_iter().map(String::from));
+                assert_eq!(args_of(&command), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn trait_path_puts_the_first_data_disk_at_ide_index_1() {
+        let disk = "/tmp/pin-rosx-boot-disk.img";
+        let spec = session_spec(LaunchMode::Headless, disk, &["/tmp/pin-hdd.img"], None);
+        let command = X86_64.qemu_command(&spec).expect("one data disk is supported");
+        let mut expected = core_launch_args(disk);
+        expected.extend(["-display".to_string(), "none".to_string()]);
+        expected.extend([
+            "-drive".to_string(),
+            hdd_drive_arg(Path::new("/tmp/pin-hdd.img")),
+        ]);
+        assert_eq!(args_of(&command), expected);
+    }
+
+    #[test]
+    fn trait_path_attaches_both_nic_models() {
+        let disk = "/tmp/pin-rosx-boot-disk.img";
+        let mut base = core_launch_args(disk);
+        base.extend(["-display".to_string(), "none".to_string()]);
+
+        let isa = X86_64
+            .qemu_command(&session_spec(
+                LaunchMode::Headless,
+                disk,
+                &[],
+                Some(Nic::Ne2kIsa {
+                    multicast: "239.255.0.1".to_string(),
+                }),
+            ))
+            .expect("the isa nic is supported");
+        let mut expected_isa = base.clone();
+        expected_isa.extend([
+            "-netdev".to_string(),
+            "socket,id=rosxnet,mcast=239.255.0.1".to_string(),
+            "-device".to_string(),
+            "ne2k_isa,netdev=rosxnet,iobase=0x300,irq=9".to_string(),
+        ]);
+        assert_eq!(args_of(&isa), expected_isa);
+
+        let pci = X86_64
+            .qemu_command(&session_spec(
+                LaunchMode::Headless,
+                disk,
+                &[],
+                Some(Nic::Ne2kPci),
+            ))
+            .expect("the pci nic is supported");
+        let mut expected_pci = base;
+        expected_pci.extend([
+            "-netdev".to_string(),
+            "user,id=rosxnet".to_string(),
+            "-device".to_string(),
+            "ne2k_pci,netdev=rosxnet".to_string(),
+        ]);
+        assert_eq!(args_of(&pci), expected_pci);
+    }
+
+    #[test]
+    fn trait_path_refuses_a_second_data_disk_by_name() {
+        let spec = session_spec(
+            LaunchMode::Headless,
+            "/tmp/pin-rosx-boot-disk.img",
+            &["/tmp/pin-hdd-a.img", "/tmp/pin-hdd-b.img"],
+            None,
+        );
+        let err = X86_64
+            .qemu_command(&spec)
+            .expect_err("a second data disk is refused");
+        let message = err.to_string();
+        assert!(
+            message.contains("more than one data disk")
+                && message.contains("/tmp/pin-hdd-a.img")
+                && message.contains("/tmp/pin-hdd-b.img"),
+            "the refusal must name the request: {message}"
+        );
+    }
+
+    #[test]
+    fn interactive_default_matches_the_launch_sequence_exactly() {
+        for (runner, arch) in [(&X86_64, Arch::X86_64), (&X86_32, Arch::X86_32)] {
+            let disk = "/tmp/pin-rosx-boot-disk.img";
+            let hdd = "/tmp/pin-rosx-hdd.img";
+            let spec = session_spec(
+                LaunchMode::Interactive,
+                disk,
+                &[hdd],
+                Some(Nic::Ne2kPci),
+            );
+            let command = runner
+                .qemu_command(&spec)
+                .expect("the interactive default is supported");
+
+            let mut today = qemu_command(arch, Path::new(disk), LaunchMode::Interactive);
+            today.arg("-drive").arg(hdd_drive_arg(Path::new(hdd)));
+            attach_ne2k_pci(&mut today);
+            assert_eq!(args_of(&command), args_of(&today));
+        }
     }
 
     #[test]
