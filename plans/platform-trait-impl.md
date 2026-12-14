@@ -103,6 +103,52 @@ Review questions (design-review checklist):
 
 Not run at this entry: the QEMU integration suites (running), x86_32 performance (out of scope), real hardware (out of scope).
 
+### M2 — measurement row
+
+Trees: A = baseline `0ffaa4c` (ELF `/tmp/opencode/rosx-m0-baseline/kernel-x86_64`), B = M1 `0023227` (ELF `/tmp/opencode/rosx-m0-baseline/kernel-x86_64-m1`). Judge: bench-ab default, TCG with icount, 3 rounds (`/tmp/opencode/rosx-m0-baseline/m2-bench.log`).
+
+`size -A`, release, both arches:
+
+| arch | `.text` A | `.text` B | growth | limit |
+|---|---|---|---|---|
+| x86_64 | 225 657 B | 227 353 B | +1 696 B (**+0.75 %**) | 1.5 % |
+| x86_32 | 177 819 B | 179 067 B | +1 248 B (**+0.70 %**) | 1.5 % |
+
+Full files: `/tmp/opencode/rosx-m0-baseline/size-x86_64.txt`, `size-x86_64-m1.txt`, `size-x86_32.txt`, `size-x86_32-m1.txt`.
+
+Bench comparison (`/tmp/opencode/rosx-m0-baseline/m2-bench.log`, `M2-EXIT=0`, window valid, controls drift 0.6 % of the 3 % limit). Kernel-entry rows, delta % (negative = B faster) and the M2 limit `max(M0 floor, 3 %)`:
+
+| row | delta % | floor % | limit % | verdict |
+|---|---|---|---|---|
+| `yield shape=voluntary` | -0.1 | 2.2 | 3.0 | within floor |
+| `alloc size=4097` | -1.5 | 2.5 | 3.0 | within floor |
+| `alloc size=8192` | -0.8 | 1.7 | 3.0 | within floor |
+| `alloc size=16384` | -0.8 | 1.7 | 3.0 | within floor |
+| `alloc size=32768` | -0.8 | 1.7 | 3.0 | within floor |
+| `alloc size=65536` | -0.8 | 1.7 | 3.0 | within floor |
+| `alloc size=131072` | -0.8 | 1.7 | 3.0 | within floor |
+| `alloc size=262144` | -0.8 | 1.7 | 3.0 | within floor |
+| `alloc size=524288` | 0.0 | 2.2 | 3.0 | within floor |
+| `alloc size=1048576` | 0.2 | 1.7 | 3.0 | within floor |
+| `alloc size=2097152` | -0.5 | 1.7 | 3.0 | within floor |
+| `alloc size=4194304` | 0.0 | 1.9 | 3.0 | within floor |
+| `alloc_cached size=4097` | -0.9 | 1.9 | 3.0 | within floor |
+| `alloc_cached size=8192` | -1.1 | 1.8 | 3.0 | within floor |
+| `alloc_cached size=16384` | -0.7 | 2.0 | 3.0 | within floor |
+| `alloc_cached size=32768` | -1.2 | 2.3 | 3.0 | within floor |
+| `alloc_cached size=65536` | -0.8 | 2.1 | 3.0 | within floor |
+| `alloc_cached size=131072` | -0.7 | 2.3 | 3.0 | within floor |
+| `alloc_cached size=262144` | -0.9 | 1.8 | 3.0 | within floor |
+| `alloc_cached size=524288` | 0.0 | 2.2 | 3.0 | within floor |
+| `alloc_cached size=1048576` | 0.0 | 1.8 | 3.0 | within floor |
+| `alloc_cached size=2097152` | 0.0 | 1.8 | 3.0 | within floor |
+| `alloc_cached size=4194304` | 0.0 | 2.0 | 3.0 | within floor |
+| `alloc_churn shape=mixed band=256-1024` | 0.0 | 1.9 | 3.0 | within floor |
+
+Every kernel-entry row is `within floor` (the judge's own verdict) and inside `max(floor, 3 %)`; the largest absolute delta on any of the 46 rows is 1.5 %, in B's favour. No `WARNING: threshold exceeded` line. The small shifts on the sub-syscall rows are tick-grid steps of the icount judge, all inside their floors.
+
+**M2 gate: PASS.** `.text` growth +0.75 % (x86_64) and +0.70 % (x86_32), both at most 1.5 %; every kernel-entry row within floor. x86_32 performance is not measured (bench-ab is x86_64-only; the plan lists it as not verified).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
