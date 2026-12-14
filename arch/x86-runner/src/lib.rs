@@ -193,20 +193,35 @@ mod tests {
     }
 
     #[test]
-    fn run_medium_refuses_a_missing_unified_disk_naming_the_recipe() {
-        for (arch, kernel) in [
-            (Arch::X86_64, "/build/target/rosx/release/rosx"),
-            (Arch::X86_32, "/build/target/rosx-i486/release/rosx-x86_32"),
+    fn run_medium_refuses_a_missing_unified_disk_with_the_pinned_text() {
+        for (arch, kernel, expected) in [
+            (
+                Arch::X86_64,
+                "/build/target/rosx/release/rosx",
+                "the x86_64 boot medium /build/target/rosx-boot-disk.img does not exist; \
+                 run `cargo xtask build x86_64` first",
+            ),
+            (
+                Arch::X86_32,
+                "/build/target/rosx-i486/release/rosx-x86_32",
+                "the x86_32 boot medium /build/target/rosx-i486-boot-disk.img does not exist; \
+                 run `cargo xtask build x86_32` first",
+            ),
         ] {
             let missing = run_medium(Path::new(kernel), arch)
                 .expect_err("no disk exists under /build");
-            let message = missing.to_string();
-            assert!(
-                message.contains("-boot-disk.img")
-                    && message.contains(&format!("cargo xtask build {}", arch.name())),
-                "the refusal must name the artifact and the recipe: {message}"
-            );
+            assert_eq!(missing.to_string(), expected);
         }
+    }
+
+    #[test]
+    fn run_medium_refuses_a_kernel_path_without_a_target_directory() {
+        let missing = run_medium(Path::new("/rosx"), Arch::X86_64)
+            .expect_err("a one-deep path has no target directory");
+        assert_eq!(
+            missing.to_string(),
+            "cannot derive the unified boot disk path from /rosx"
+        );
     }
 
     #[test]
@@ -314,6 +329,91 @@ mod tests {
         assert_eq!(
             hdd_drive_arg(Path::new("/home/dev/tmp/rosx-hdd.img")),
             "if=ide,index=1,media=disk,format=raw,file=/home/dev/tmp/rosx-hdd.img"
+        );
+    }
+
+    fn boot_drive_arg(disk: &str) -> String {
+        format!("if=none,id=rosxboot,format=raw,file={disk}")
+    }
+
+    const BOOT_DEVICE: &str = "ide-hd,drive=rosxboot,bus=ide.0,unit=0,bootindex=1";
+
+    fn core_launch_args(disk: &str) -> Vec<String> {
+        vec![
+            "-drive".to_string(),
+            boot_drive_arg(disk),
+            "-device".to_string(),
+            BOOT_DEVICE.to_string(),
+            "-debugcon".to_string(),
+            "stdio".to_string(),
+            "-no-reboot".to_string(),
+        ]
+    }
+
+    #[test]
+    fn pinned_full_vector_interactive_x86_64() {
+        let disk = "/tmp/pin-rosx-boot-disk.img";
+        let command = qemu_command(Arch::X86_64, Path::new(disk), LaunchMode::Interactive);
+        assert_eq!(command.get_program(), "qemu-system-x86_64");
+        let mut expected = core_launch_args(disk);
+        expected.extend(["-no-shutdown", "-d", "cpu_reset"].map(String::from));
+        assert_eq!(args_of(&command), expected);
+    }
+
+    #[test]
+    fn pinned_full_vector_interactive_x86_32() {
+        let disk = "/tmp/pin-rosx-i486-boot-disk.img";
+        let command = qemu_command(Arch::X86_32, Path::new(disk), LaunchMode::Interactive);
+        assert_eq!(command.get_program(), "qemu-system-i386");
+        let mut expected = vec!["-cpu".to_string(), "486".to_string()];
+        expected.extend(core_launch_args(disk));
+        expected.push("-no-shutdown".to_string());
+        assert_eq!(args_of(&command), expected);
+    }
+
+    #[test]
+    fn pinned_full_vector_headless_x86_64() {
+        let disk = "/tmp/pin-rosx-boot-disk.img";
+        let command = qemu_command(Arch::X86_64, Path::new(disk), LaunchMode::Headless);
+        assert_eq!(command.get_program(), "qemu-system-x86_64");
+        let mut expected = core_launch_args(disk);
+        expected.extend(["-display", "none"].map(String::from));
+        assert_eq!(args_of(&command), expected);
+    }
+
+    #[test]
+    fn pinned_full_vector_headless_x86_32() {
+        let disk = "/tmp/pin-rosx-i486-boot-disk.img";
+        let command = qemu_command(Arch::X86_32, Path::new(disk), LaunchMode::Headless);
+        assert_eq!(command.get_program(), "qemu-system-i386");
+        let mut expected = vec!["-cpu".to_string(), "486".to_string()];
+        expected.extend(core_launch_args(disk));
+        expected.extend(["-display", "none"].map(String::from));
+        assert_eq!(args_of(&command), expected);
+    }
+
+    #[test]
+    fn pinned_full_vector_ne2k_isa_attach() {
+        let mut command = Command::new("qemu-system-x86_64");
+        attach_ne2k_isa(&mut command, "239.255.0.1");
+        assert_eq!(
+            args_of(&command),
+            vec![
+                "-netdev",
+                "socket,id=rosxnet,mcast=239.255.0.1",
+                "-device",
+                "ne2k_isa,netdev=rosxnet,iobase=0x300,irq=9"
+            ]
+        );
+    }
+
+    #[test]
+    fn pinned_full_vector_ne2k_pci_attach() {
+        let mut command = Command::new("qemu-system-x86_64");
+        attach_ne2k_pci(&mut command);
+        assert_eq!(
+            args_of(&command),
+            vec!["-netdev", "user,id=rosxnet", "-device", "ne2k_pci,netdev=rosxnet"]
         );
     }
 

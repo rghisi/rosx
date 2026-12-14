@@ -102,14 +102,59 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "ROSX_ARCH is set to 'mips'")]
-    fn unknown_selection_panics() {
+    #[should_panic(
+        expected = "ROSX_ARCH is set to 'mips'; valid values are: x86_64, x86_32"
+    )]
+    fn unknown_selection_panics_with_the_full_valid_values_text() {
         Arch::from_selection(Some("mips"));
+    }
+
+    #[test]
+    fn x86_64_kernel_facts_are_pinned() {
+        assert_eq!(Arch::X86_64.name(), "x86_64");
+        assert_eq!(Arch::X86_64.kernel_manifest(), "arch/x86_64/Cargo.toml");
+        assert_eq!(Arch::X86_64.kernel_target_spec(), "arch/x86_64/rosx.json");
+        assert_eq!(Arch::X86_64.kernel_dir_name(), "rosx");
+        assert_eq!(Arch::X86_64.kernel_binary(), "rosx");
+        assert_eq!(Arch::X86_64.user_dir_name(), "rosx-user");
+    }
+
+    #[test]
+    fn x86_32_kernel_facts_are_pinned() {
+        assert_eq!(Arch::X86_32.name(), "x86_32");
+        assert_eq!(Arch::X86_32.kernel_manifest(), "arch/x86_32/Cargo.toml");
+        assert_eq!(Arch::X86_32.kernel_target_spec(), "arch/x86_32/rosx-i486.json");
+        assert_eq!(Arch::X86_32.kernel_dir_name(), "rosx-i486");
+        assert_eq!(Arch::X86_32.kernel_binary(), "rosx-x86_32");
+        assert_eq!(Arch::X86_32.user_dir_name(), "rosx-i486-user");
     }
 
     #[test]
     fn selection_maps_to_the_runner_boot_arch() {
         assert_eq!(Arch::X86_64.boot(), x86_runner::Arch::X86_64);
         assert_eq!(Arch::X86_32.boot(), x86_runner::Arch::X86_32);
+    }
+
+    #[test]
+    fn the_unified_boot_disk_path_rule_agrees_with_the_runner() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for arch in [Arch::X86_64, Arch::X86_32] {
+            let kernel = dir
+                .path()
+                .join("target")
+                .join(arch.kernel_dir_name())
+                .join("release")
+                .join(arch.kernel_binary());
+            std::fs::create_dir_all(kernel.parent().unwrap()).expect("kernel tree");
+            let disk = dir
+                .path()
+                .join("target")
+                .join(format!("{}-boot-disk.img", arch.kernel_dir_name()));
+            std::fs::write(&disk, b"mbr").expect("boot disk");
+            assert_eq!(
+                x86_runner::run_medium(&kernel, arch.boot()).expect("the disk now exists"),
+                disk
+            );
+        }
     }
 }
