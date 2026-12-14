@@ -10,6 +10,7 @@
 - The initial stack pointer is aligned to 16 and then lowered by 8, so after `ret` the task sees `esp = 12 (mod 16)` as the System V i386 ABI requires at function entry.
 - cdecl arguments sit above the entry point: `param1` at `[esp+4]` after `ret`, `param2` above it. Above those sits a zero sentinel return address, so a task function that returns crashes visibly instead of executing garbage.
 - The four initial callee-saved values are zero; the last one written is the new task's initial `esp`.
+- The top 8 bytes below `stack_pointer` (the alignment pad between the 16-aligned top and the first frame write) are never written by the seed frame or by `swap_context`. Task-stack observation must therefore read the saved SP, never a top-down fill-scan: a scan starting at the top word reads the untouched watermark and reports depth 0 forever (measured in PR #220's M3 evidence).
 - `swap_context` starts with `cli` and never re-enables: resumed code runs with IF clear. No floating-point or other state is saved, which is the 486 baseline rule (no FP on any 32-bit target).
 
 ## What breaks if changed
