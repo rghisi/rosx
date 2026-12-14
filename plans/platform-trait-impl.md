@@ -112,3 +112,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | plan's unsafe baseline (382) and bench judge (--accel kvm) were stale against merged main; M0 question round needed | STALE-DOC | one user question round, ~5 min
 M0 | two A/A bench-ab runs take ~1h50m of wall clock (12 icount boots at ~9 min) | TASK | blocking evidence; no safe parallel option on a shared target/
+M1 | quiet-host.sh printed a gawk error (cannot use gawk builtin load as variable name) before its verdict; harmless but noisy | ENV-TRAP | a few seconds of doubt about the verdict
+M1 | cargo xtask test without ROSX_ARCH covers x86_64 only; the plan's gate line does not name the x86_32 run, so the agent must know to run it separately | MISSING-FACT | one extra 3-minute suite, caught by reading xtask source
