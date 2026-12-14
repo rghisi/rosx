@@ -6,11 +6,15 @@ use crate::irq_guard::IrqCell;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::memory_manager::MemoryStats;
+#[cfg(test)]
+use crate::platform::dyn_platform::DynPlatform;
+use crate::platform::platform::Platform;
 use crate::ports::driven::ForGroupMemory;
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::ProcessSnapshot;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message, encode_data_token};
 use system::kstats::{
     KSTATSD_SERVICE_NAME, KstatsRequest, MemorySnapshot, ProcessRecord, decode_request,
@@ -39,11 +43,11 @@ pub(crate) trait KstatsHost {
     fn send(&self, writer: TaskHandle, message: &Message) -> Result<(), IpcSendError>;
 }
 
-pub(crate) struct KernelKstatsHost;
+pub(crate) struct KernelKstatsHost<P: Platform + 'static>(PhantomData<P>);
 
-impl KstatsHost for KernelKstatsHost {
+impl<P: Platform + 'static> KstatsHost for KernelKstatsHost<P> {
     fn current_task(&self) -> TaskHandle {
-        kernel().execution_state.current_task()
+        kernel::<P>().execution_state.current_task()
     }
 
     fn bind(&self) -> Result<IpcBindingHandle, IpcBindingError> {
@@ -61,14 +65,14 @@ impl KstatsHost for KernelKstatsHost {
     }
 
     fn await_request(&self, accepted: FutureHandle) -> Option<Message> {
-        kernel()
+        kernel::<P>()
             .wait::<IpcMessageFuture>(accepted)?
             .result()
             .ok()
     }
 
     fn pause(&self) {
-        kernel().task_yield();
+        kernel::<P>().task_yield();
     }
 
     fn memory_stats(&self) -> MemoryStats {
@@ -76,7 +80,7 @@ impl KstatsHost for KernelKstatsHost {
     }
 
     fn uptime_ms(&self) -> u64 {
-        kernel().get_system_time()
+        kernel::<P>().get_system_time()
     }
 
     fn process_rows(&self) -> Vec<ProcessSnapshot> {
@@ -123,8 +127,8 @@ fn wire_state(state: TaskState) -> u8 {
     }
 }
 
-pub fn main() {
-    let host = KernelKstatsHost;
+pub fn main<P: Platform + 'static>() {
+    let host = KernelKstatsHost::<P>(PhantomData);
     let Ok(binding) = host.bind() else {
         return;
     };
@@ -264,7 +268,7 @@ mod tests {
 
     #[test]
     fn snapshot_request_roundtrips_through_the_ipc_manager() {
-        init_services();
+        init_services::<DynPlatform>();
         let client = TaskHandle::new(1, 1);
         let server = TaskHandle::new(2, 1);
 
@@ -321,7 +325,7 @@ mod tests {
 
     #[test]
     fn reply_to_disconnected_client_is_dropped_without_panic() {
-        init_services();
+        init_services::<DynPlatform>();
         let client = TaskHandle::new(3, 1);
         let server = TaskHandle::new(4, 1);
         services()
@@ -344,12 +348,12 @@ mod tests {
     }
 
     fn production_reply_process_table(conn: u32, writer: TaskHandle) {
-        reply_process_table(&KernelKstatsHost, conn, writer);
+        reply_process_table(&KernelKstatsHost::<DynPlatform>(PhantomData), conn, writer);
     }
 
     #[test]
     fn process_table_reply_encodes_rows_and_carries_a_data_token() {
-        init_services();
+        init_services::<DynPlatform>();
         let client = TaskHandle::new(11, 1);
         let writer = TaskHandle::new(12, 1);
         services()

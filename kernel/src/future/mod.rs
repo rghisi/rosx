@@ -375,6 +375,7 @@ mod tests {
     use crate::collections::arena::PAGE_SLOTS;
     use crate::kernel_cell::KernelCell;
     use crate::kernel_services::{init as init_services, services};
+    use crate::platform::dyn_platform::DynPlatform;
     use crate::task::Task;
     use crate::task::TaskState;
     use std::sync::Once;
@@ -383,7 +384,7 @@ mod tests {
 
     fn setup() {
         INIT.call_once(|| {
-            init_services();
+            init_services::<DynPlatform>();
             crate::scheduler::wire_scheduler_for_tests();
         });
     }

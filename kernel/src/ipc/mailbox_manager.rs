@@ -147,6 +147,7 @@ mod tests {
     };
     use crate::kernel_services::{FutureRegistryReceiver, FutureRegistryRegistrar};
     use crate::kernel_services::{init as init_services, services};
+    use crate::platform::dyn_platform::DynPlatform;
 
     fn fake_manager() -> MailboxManager {
         reset_fakes();
@@ -154,7 +155,7 @@ mod tests {
     }
 
     fn real_ports() -> MailboxPorts {
-        init_services();
+        init_services::<DynPlatform>();
         let registrar: &'static dyn ForRegisteringFutures = Box::leak(Box::new(FutureRegistryRegistrar {
             future_registry: services().future_registry,
         })) as &'static dyn ForRegisteringFutures;
@@ -326,7 +327,7 @@ mod tests {
     fn delivery_makes_the_message_visible_and_wakes_the_waiter() {
         use crate::future::Future;
         use system::ipc::MESSAGE_PAYLOAD_BYTES;
-        init_services();
+        init_services::<DynPlatform>();
         crate::scheduler::wire_scheduler_for_tests();
         let mut manager = MailboxManager::new_with_ports(real_ports());
         let handle = manager.create();

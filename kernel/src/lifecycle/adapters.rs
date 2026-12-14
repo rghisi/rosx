@@ -4,11 +4,12 @@ use crate::handle::FutureHandle;
 use crate::ipc::ipc_manager::IpcManager;
 use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
+use crate::platform::platform::Platform;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
     ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
 };
-use crate::scheduler::{Scheduler, TimerManager};
+use crate::scheduler::{ActiveScheduler, TimerManager, active_scheduler};
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::TaskManager;
 use alloc::boxed::Box;
@@ -85,18 +86,18 @@ impl ForReleasingGroupResources for GroupReleaser {
     }
 }
 
-struct SchedulerRetirer {
-    scheduler: &'static KernelCell<Scheduler>,
+struct SchedulerRetirer<P: Platform + 'static> {
+    scheduler: &'static KernelCell<ActiveScheduler<P>>,
 }
 
-impl ForRetiringTasks for SchedulerRetirer {
+impl<P: Platform + 'static> ForRetiringTasks for SchedulerRetirer<P> {
     fn retire(&self, task: TaskHandle) {
         self.scheduler.borrow_mut().handle_termination(task);
     }
 }
 
 impl TaskLifecycle {
-    pub(crate) fn production(ports: &'static dyn ForRevokingPortGrants) -> Self {
+    pub(crate) fn production<P: Platform + 'static>(ports: &'static dyn ForRevokingPortGrants) -> Self {
         let s = services();
         TaskLifecycle::new(LifecyclePorts {
             records: Box::leak(Box::new(TaskRecords {
@@ -116,7 +117,7 @@ impl TaskLifecycle {
                 blocks: s.memory_manager,
             })) as &'static dyn ForReleasingGroupResources,
             scheduler: Box::leak(Box::new(SchedulerRetirer {
-                scheduler: s.scheduler,
+                scheduler: active_scheduler::<P>(),
             })) as &'static dyn ForRetiringTasks,
         })
     }
@@ -127,6 +128,7 @@ mod tests {
     use super::*;
     use crate::future::{FutureOwner, TimeFuture};
     use crate::kernel::tests::{add_created_task, completion_status, install_kill_stage, spawn_paired, uninstall_stub_kernel};
+    use crate::platform::dyn_platform::DynPlatform;
 
     #[test]
     fn the_discard_clears_connections_futures_and_timer_entries_alike() {
@@ -192,7 +194,7 @@ mod tests {
 
     #[test]
     fn the_group_release_sweeps_the_groups_blocks_through_the_port() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         let blocks = Box::leak(Box::new(crate::memory::test_blocks::CountingBlocks::new()));
         let group = GroupId::allocate();
         let layout = core::alloc::Layout::from_size_align(128, 8).unwrap();

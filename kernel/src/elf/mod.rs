@@ -75,11 +75,11 @@ pub fn inspect(bytes: &[u8]) -> Result<ElfLayout, ElfError> {
     }
 }
 
-pub fn load_into(
+pub fn load_into<E: ElfArch>(
     bytes: &[u8],
     dst: &mut [u8],
     layout: &ElfLayout,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &E,
 ) -> Result<usize, ElfError> {
     match layout.class {
         ElfClass::Elf32 => load_into32(bytes, dst, layout, elf_arch),
@@ -206,11 +206,11 @@ fn phdr_table64(bytes: &[u8], phoff: u64, phnum: u16) -> Result<Vec<Elf64Phdr>, 
         .collect()
 }
 
-fn load_into32(
+fn load_into32<E: ElfArch>(
     bytes: &[u8],
     dst: &mut [u8],
     layout: &ElfLayout,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &E,
 ) -> Result<usize, ElfError> {
     let header: Elf32Header = read_at(bytes, 0).ok_or(ElfError::TooSmall)?;
     let phdrs = phdr_table32(bytes, header.e_phoff, header.e_phnum)?;
@@ -242,11 +242,11 @@ fn load_into32(
     Ok(base + layout.entry_offset)
 }
 
-fn load_into64(
+fn load_into64<E: ElfArch>(
     bytes: &[u8],
     dst: &mut [u8],
     layout: &ElfLayout,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &E,
 ) -> Result<usize, ElfError> {
     let header: Elf64Header = read_at(bytes, 0).ok_or(ElfError::TooSmall)?;
     let phdrs = phdr_table64(bytes, header.e_phoff, header.e_phnum)?;
@@ -278,11 +278,11 @@ fn load_into64(
     Ok(base + layout.entry_offset)
 }
 
-fn apply_relocations64(
+fn apply_relocations64<E: ElfArch>(
     image: &[u8],
     base: usize,
     dynamic_phdr: &Elf64Phdr,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &E,
 ) -> Result<(), ElfError> {
     let dyn_start = usize::try_from(dynamic_phdr.p_vaddr).map_err(|_| ElfError::MalformedSegment)?;
     let dyn_size = usize::try_from(dynamic_phdr.p_memsz).map_err(|_| ElfError::MalformedSegment)?;
@@ -329,11 +329,11 @@ fn apply_relocations64(
     Ok(())
 }
 
-fn apply_relocations32(
+fn apply_relocations32<E: ElfArch>(
     image: &[u8],
     base: usize,
     dynamic_phdr: &Elf32Phdr,
-    elf_arch: &dyn ElfArch,
+    elf_arch: &E,
 ) -> Result<(), ElfError> {
     let dyn_start = dynamic_phdr.p_vaddr as usize;
     let dyn_size = dynamic_phdr.p_memsz as usize;

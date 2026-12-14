@@ -1,7 +1,8 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use kernel::kernel::{kernel, request_resched};
+use kernel::kernel::kernel;
 use kernel::once::Once;
+use crate::X86_32Platform;
 use kernel::platform::interrupt::{
     self, InterruptController, InterruptError, Polarity, Result, TriggerMode,
 };
@@ -258,8 +259,8 @@ pub struct InterruptStackFrame {
 extern "x86-interrupt" fn timer_interrupt_handler(_frame: InterruptStackFrame) {
     SYSTEM_TIME_MS.fetch_add(MS_PER_TICK as u32, Relaxed);
     unsafe { outb(PIC_MASTER_CMD, PIC_EOI) };
-    request_resched();
-    kernel().maybe_resched();
+    kernel::<X86_32Platform>().request_resched();
+    kernel::<X86_32Platform>().maybe_resched();
 }
 
 extern "x86-interrupt" fn keyboard_interrupt_handler(_frame: InterruptStackFrame) {

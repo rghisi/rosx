@@ -1,4 +1,5 @@
 use crate::interrupts::SYSTEM_TIME_MS;
+use crate::X86_64Platform;
 use core::arch::asm;
 use core::sync::atomic::Ordering::Relaxed;
 use kernel::kernel::kernel;
@@ -8,6 +9,12 @@ use x86_64::structures::gdt::SegmentSelector;
 use x86_64::VirtAddr;
 
 pub struct X86_64 {}
+
+impl Default for X86_64 {
+    fn default() -> Self {
+        X86_64::new()
+    }
+}
 
 impl X86_64 {
     pub const fn new() -> Self {
@@ -150,7 +157,7 @@ unsafe extern "C" {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
-    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3);
-    kernel().maybe_resched();
+    let result = kernel::syscall::handle_syscall::<X86_64Platform>(num, arg1, arg2, arg3);
+    kernel::<X86_64Platform>().maybe_resched();
     result
 }

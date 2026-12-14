@@ -155,6 +155,7 @@ impl UserMemory for KernelUserMemory {
 pub(crate) mod tests {
     use super::*;
     use core::cell::{Cell, RefCell};
+    use crate::platform::dyn_platform::DynPlatform;
 
     const ARENA_BYTES: usize = 16 * 1024;
 
@@ -349,7 +350,7 @@ pub(crate) mod tests {
 
     #[test]
     fn take_boxed_on_a_zero_cell_is_reported_and_frees_nothing() {
-        crate::kernel_services::init();
+        crate::kernel_services::init::<DynPlatform>();
         <crate::memory::memory_manager::MemoryManager>::ensure_test_memory();
         let group = crate::task::GroupId::allocate();
         let bytes_before = services().memory_manager.group_bytes(group);

@@ -244,6 +244,7 @@ mod tests {
         reset_fakes, take_abandoned, take_registered,
     };
     use crate::kernel_services::init as init_services;
+    use crate::platform::dyn_platform::DynPlatform;
     use crate::kernel_services::services;
     use crate::kernel_services::{FutureRegistryReceiver, FutureRegistryRegistrar};
     use crate::ports::driven::{ForRegisteringFutures, ForSettlingReceives};
@@ -260,7 +261,7 @@ mod tests {
     }
 
     fn real_ports() -> MailboxPorts {
-        init_services();
+        init_services::<DynPlatform>();
         let registrar: &'static dyn ForRegisteringFutures = Box::leak(Box::new(FutureRegistryRegistrar {
             future_registry: services().future_registry,
         })) as &'static dyn ForRegisteringFutures;
@@ -688,9 +689,9 @@ mod tests {
         use crate::syscall::user_memory::tests::FakeUserMemory;
         use system::error::ErrorCode;
 
-        init_services();
+        init_services::<DynPlatform>();
         let fake = FakeUserMemory::new();
-        let value = handle(&KernelIpcHost, &fake, Request::Bind { name_ptr: UserAddr(0) });
+        let value = handle(&KernelIpcHost::<DynPlatform>(core::marker::PhantomData), &fake, Request::Bind { name_ptr: UserAddr(0) });
         assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
         {
             let manager = services().ipc_manager.borrow();
