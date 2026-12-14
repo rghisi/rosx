@@ -21,13 +21,6 @@ impl Arch {
         }
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Arch::X86_64 => "x86_64",
-            Arch::X86_32 => "x86_32",
-        }
-    }
-
     pub fn boot(self) -> x86_runner::Arch {
         match self {
             Arch::X86_64 => x86_runner::Arch::X86_64,
@@ -35,39 +28,28 @@ impl Arch {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        self.boot().facts().name
+    }
+
     pub fn kernel_manifest(self) -> &'static str {
-        match self {
-            Arch::X86_64 => "arch/x86_64/Cargo.toml",
-            Arch::X86_32 => "arch/x86_32/Cargo.toml",
-        }
+        self.boot().facts().kernel_manifest
     }
 
     pub fn kernel_target_spec(self) -> &'static str {
-        match self {
-            Arch::X86_64 => "arch/x86_64/rosx.json",
-            Arch::X86_32 => "arch/x86_32/rosx-i486.json",
-        }
+        self.boot().facts().kernel_target_spec
     }
 
     pub fn kernel_dir_name(self) -> &'static str {
-        match self {
-            Arch::X86_64 => "rosx",
-            Arch::X86_32 => "rosx-i486",
-        }
+        self.boot().facts().kernel_dir_name
     }
 
     pub fn kernel_binary(self) -> &'static str {
-        match self {
-            Arch::X86_64 => "rosx",
-            Arch::X86_32 => "rosx-x86_32",
-        }
+        self.boot().facts().kernel_binary
     }
 
     pub fn user_dir_name(self) -> &'static str {
-        match self {
-            Arch::X86_64 => "rosx-user",
-            Arch::X86_32 => "rosx-i486-user",
-        }
+        self.boot().facts().user_dir_name
     }
 }
 

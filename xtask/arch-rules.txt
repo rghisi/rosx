@@ -47,6 +47,7 @@ rosx: ata-protocol block-protocol bootloader_api input-protocol kernel pci-proto
 rosx-boot-common: system
 rosx-stage2: fs-core rosx-boot-common rxfat rxpart system
 rosx-x86_32: ata-protocol block-protocol input-protocol kernel pci-protocol spin system vfs-protocol volatile x86-generic
+runner-core:
 rxfat: fs-core
 rxfs: fs-core
 rxpart:
@@ -65,5 +66,5 @@ vfs-protocol: system usrlib
 vfsd: block-protocol fs-core rxfat rxfs usrlib vfs-protocol
 waitset: system usrlib
 x86-generic: kernel spin volatile
-x86-runner: anyhow bootloader rxpart tempfile
-xtask: rxpart system x86-runner
+x86-runner: anyhow bootloader runner-core rxpart tempfile
+xtask: rxpart runner-core system x86-runner

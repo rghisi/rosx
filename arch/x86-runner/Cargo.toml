@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
+runner-core = { path = "../runner-core" }
 rxpart = { path = "../../fs/partition" }
 
 [dev-dependencies]

@@ -2,6 +2,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub use runner_core::PlatformFacts;
+
 pub mod chain;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,7 +34,36 @@ impl Arch {
             Arch::X86_32 => "qemu-system-i386",
         }
     }
+
+    pub const fn facts(self) -> &'static PlatformFacts {
+        match self {
+            Arch::X86_64 => &X86_64_FACTS,
+            Arch::X86_32 => &X86_32_FACTS,
+        }
+    }
 }
+
+static X86_64_FACTS: PlatformFacts = PlatformFacts {
+    name: "x86_64",
+    kernel_package: "rosx",
+    kernel_manifest: "arch/x86_64/Cargo.toml",
+    kernel_target_spec: "arch/x86_64/rosx.json",
+    user_target_spec: "arch/x86_64/rosx-user.json",
+    kernel_dir_name: "rosx",
+    kernel_binary: "rosx",
+    user_dir_name: "rosx-user",
+};
+
+static X86_32_FACTS: PlatformFacts = PlatformFacts {
+    name: "x86_32",
+    kernel_package: "rosx-x86_32",
+    kernel_manifest: "arch/x86_32/Cargo.toml",
+    kernel_target_spec: "arch/x86_32/rosx-i486.json",
+    user_target_spec: "arch/x86_32/rosx-i486-user.json",
+    kernel_dir_name: "rosx-i486",
+    kernel_binary: "rosx-x86_32",
+    user_dir_name: "rosx-i486-user",
+};
 
 const HDD_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 const HDD_IMAGE_NAME: &str = "rosx-hdd.img";
@@ -54,15 +85,14 @@ impl fmt::Display for ImageError {
 
 impl std::error::Error for ImageError {}
 
-fn boot_disk_image(kernel_elf: &Path) -> Option<PathBuf> {
+fn boot_disk_image(kernel_elf: &Path, facts: &PlatformFacts) -> Option<PathBuf> {
     let kernel_dir = kernel_elf.parent()?.parent()?;
     let target_dir = kernel_dir.parent()?;
-    let dir_name = kernel_dir.file_name()?;
-    Some(target_dir.join(format!("{}-boot-disk.img", dir_name.to_string_lossy())))
+    Some(facts.boot_disk_path(target_dir))
 }
 
 pub fn run_medium(kernel_elf: &Path, arch: Arch) -> Result<PathBuf, ImageError> {
-    let disk = boot_disk_image(kernel_elf).ok_or_else(|| {
+    let disk = boot_disk_image(kernel_elf, arch.facts()).ok_or_else(|| {
         ImageError(anyhow::anyhow!(
             "cannot derive the unified boot disk path from {}",
             kernel_elf.display()
@@ -302,12 +332,12 @@ mod tests {
     fn boot_disk_image_lives_in_the_target_directory_beside_the_kernel_tree() {
         let kernel = Path::new("/build/target/rosx/release/rosx");
         assert_eq!(
-            boot_disk_image(kernel),
+            boot_disk_image(kernel, Arch::X86_64.facts()),
             Some(PathBuf::from("/build/target/rosx-boot-disk.img"))
         );
         let kernel32 = Path::new("/build/target/rosx-i486/release/rosx-x86_32");
         assert_eq!(
-            boot_disk_image(kernel32),
+            boot_disk_image(kernel32, Arch::X86_32.facts()),
             Some(PathBuf::from("/build/target/rosx-i486-boot-disk.img"))
         );
     }

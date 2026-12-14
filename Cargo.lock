@@ -526,6 +526,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "runner-core"
+version = "0.1.0"
+
+[[package]]
 name = "rustix"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -751,6 +755,7 @@ name = "x86-runner"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "runner-core",
  "rxpart",
  "tempfile",
 ]
@@ -772,6 +777,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "runner-core",
  "rxpart",
  "system",
  "x86-runner",

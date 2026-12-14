@@ -5,6 +5,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+runner-core = { path = "../arch/runner-core" }
 rxpart = { path = "../fs/partition" }
 system = { path = "../system" }
 x86-runner = { path = "../arch/x86-runner" }

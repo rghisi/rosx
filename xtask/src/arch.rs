@@ -1,4 +1,7 @@
+use std::ops::Deref;
 use std::path::PathBuf;
+
+use runner_core::PlatformFacts;
 
 use crate::workspace_root;
 
@@ -7,37 +10,27 @@ pub const USER_APPS: [&str; 43] = ["pi", "randomd", "echo", "bulk", "pong", "pin
 pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfsd", "inputd", "ps2d", "shell", "init"];
 
 pub struct ArchSpec {
-    pub name: &'static str,
-    pub kernel_package: &'static str,
-    pub kernel_target_spec: &'static str,
-    pub user_target_spec: &'static str,
-    pub kernel_dir_name: &'static str,
-    pub kernel_binary: &'static str,
-    pub user_dir_name: &'static str,
+    pub facts: &'static PlatformFacts,
     pub boot: x86_runner::Arch,
     pub rom_apps: &'static [&'static str],
 }
 
+impl Deref for ArchSpec {
+    type Target = PlatformFacts;
+
+    fn deref(&self) -> &PlatformFacts {
+        self.facts
+    }
+}
+
 pub static X86_64: ArchSpec = ArchSpec {
-    name: "x86_64",
-    kernel_package: "rosx",
-    kernel_target_spec: "arch/x86_64/rosx.json",
-    user_target_spec: "arch/x86_64/rosx-user.json",
-    kernel_dir_name: "rosx",
-    kernel_binary: "rosx",
-    user_dir_name: "rosx-user",
+    facts: x86_runner::Arch::X86_64.facts(),
     boot: x86_runner::Arch::X86_64,
     rom_apps: &BOOTSTRAP_APPS,
 };
 
 pub static X86_32: ArchSpec = ArchSpec {
-    name: "x86_32",
-    kernel_package: "rosx-x86_32",
-    kernel_target_spec: "arch/x86_32/rosx-i486.json",
-    user_target_spec: "arch/x86_32/rosx-i486-user.json",
-    kernel_dir_name: "rosx-i486",
-    kernel_binary: "rosx-x86_32",
-    user_dir_name: "rosx-i486-user",
+    facts: x86_runner::Arch::X86_32.facts(),
     boot: x86_runner::Arch::X86_32,
     rom_apps: &BOOTSTRAP_APPS,
 };

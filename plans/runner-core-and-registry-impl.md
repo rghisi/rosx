@@ -9,6 +9,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - The plan says "Execute after `plans/arch-family-dirs.md` (PR #221) has merged", but PR #221 is still open and `origin/main` advanced two commits past the plan base (`817d6f9`, `26fb02e`). The maintainer chose: rebase on `origin/main` and execute now on the pre-move layout. The branch was rebased cleanly onto `26fb02e`; every `arch/x86/...` path in the plan is read as the pre-move path (`arch/x86-runner`, `arch/x86_64`, `arch/x86_32`). When PR #221 lands, the paths move mechanically.
 - The plan's Registry section names an `era-image` command with a `spec.boot != x86_runner::Arch::X86_32` comparison. No `era-image` exists on this base; the only such comparison left is `check_isa_command` at `xtask/src/main.rs:314`. M2 changes that one site to a registry-name comparison.
 - M0 deviation: the complete-vector pin of `attach_persistent_hdd` is not written. Testing it requires controlling `HOME`, and `std::env::set_var` is `unsafe` in edition 2024 — the plan forbids new `unsafe`, and a test that touches the real `$HOME/tmp/rosx-hdd.img` would mutate developer state and fail on a host without a writable HOME. Its pieces are pinned instead: `hdd_drive_arg` (existing exact-string test) and `ensure_hdd_image` (existing size/never-shrink test); the remaining glue is the literal `-drive` flag pair. M2's SessionSpec tests pin the composed behaviour ("the interactive default adds the persistent disk ... exactly as `launch` does today") once the data-disk path is explicit.
+- M1 deviation: `tests-integration` gets no direct `runner-core` dependency. The plan's M1 bullet lists "tests-integration arrows updated", but the harness's `Arch` methods delegate through `x86_runner::Arch::facts()` (x86-runner re-exports `PlatformFacts`) and never name the type, so a dependency line would declare a crate no code uses. `xtask` and `x86-runner` do depend on `runner-core` directly.
+- M1 choice: `ArchSpec` holds `facts: &'static PlatformFacts` and derefs to it, so every existing `spec.<field>` call site and every M0 facts test stays textually unchanged — the plan's "M0 facts tests must pass unchanged" proof holds by construction.
+- M1 deviation: `x86-runner`'s private `boot_disk_image` now takes the facts and takes the disk file name from `facts.kernel_dir_name` instead of the kernel path's directory segment. For real layouts (the only callers) the derived path is identical; the pre-existing `boot_disk_image` unit test was updated to pass facts. All M0 pin tests are unchanged.
+
 
 ## Milestones
 
@@ -45,6 +49,29 @@ DIRTY-TREE on both: the pin tests were uncommitted at run time, per the execute-
 
 M0 settles claim 10 partially: the pinned vectors are the ones `qemu_command` builds today; M2/M3 compare the trait path against them byte for byte. Claims 11 and 12 are settled above. The M0 gate is green and the baseline is recorded.
 
+### M1 — one table of build facts
+
+Edits:
+
+- New crate `arch/runner-core` (host lib, no dependencies): `PlatformFacts` with the eight shared facts fields and `boot_disk_path(target_dir)` implementing the `<kernel_dir_name>-boot-disk.img` rule once, plus one unit test pinning the rule. Workspace member added; `runner-core:` rule added to `xtask/arch-rules.txt`; `x86-runner` and `xtask` rules gain `runner-core`.
+- `arch/x86-runner`: re-exports `PlatformFacts`; holds `X86_64_FACTS`/`X86_32_FACTS` (the values lifted verbatim from the two deleted duplicate tables); `Arch::facts()` (const) selects them; `run_medium`/`boot_disk_image` take the rule from facts.
+- `xtask::ArchSpec` keeps `boot` and `rom_apps` and holds `facts`; `Deref` to `PlatformFacts` keeps every call site and the M0 tests unchanged. `boot_disk::boot_disk_path` delegates to `facts.boot_disk_path`.
+- `tests_integration::Arch` methods delegate to `x86_runner::Arch::facts()`; the enum, `ROSX_ARCH` parsing and `boot()` stay until M3.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` → `PASS check exit=0 head=84438be seconds=18 DIRTY-TREE` (dirty: the M1 edits were uncommitted at run time). All stages held, including check-arch with the new `runner-core:` rule and the updated `x86-runner`/`xtask` arrows.
+- `cargo xtask build` and `cargo xtask build x86_32`: both green, artifact paths unchanged.
+- The plan's "the boot-disk hashes equal M0's" row is **unsatisfiable as written**: two `cargo xtask build` runs of the same code 75 s apart produced different sha256s (`c2961e8a…` then `5d3cb0d3…` for x86_64), so mtools stamps time-dependent FAT metadata and any two builds differ. Recorded as PLAN-DEFECT friction. The equivalence it was meant to prove was established instead by content comparison:
+  - A detached worktree at the M0 head (`84438be`) was built from scratch (`target/rosx-boot-disk.img` sha256 `07c72edb…` — a third distinct hash, again time).
+  - `diff -r` of the extracted FAT volumes (45 files: 43 app ELFs, `KERNEL.ELF`, `INITRD.BIN`) between the M0-code disk and the M1 disk: **identical**.
+  - `cmp` of the first 1 MiB (MBR + stage2 blob region): **identical**.
+  - Conclusion: M1 changed no boot-disk content; the M0-vs-M1 hash difference is FAT timestamp drift. The M0 hashes above stay the recorded baseline; V must compare content, not hashes.
+- x86_64 integration — suite `test64`: `PASS exit=0 head=84438be seconds=182 DIRTY-TREE`. 2174 unit tests passed (M0's 2173 plus the new `runner-core` rule test); integration: 61 passed, 6 ignored — equal to M0; boot-test: 26 checkpoints, 0 failures, 0 skipped.
+- x86_32 integration — suite `test32`: `PASS exit=0 head=84438be seconds=180 DIRTY-TREE`. 2174 unit tests passed; integration: 61 passed, 6 ignored — equal to M0 and to test64; boot-test: 26 checkpoints, 0 failures, 0 skipped.
+
+The M0 facts tests pass **unchanged** (`xtask` 96, `tests-integration --lib` 70, `x86-runner` 27): the strings did not move; only their source did.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -56,3 +83,4 @@ M0 | the plan's precondition 'Execute after PR #221 has merged' was unmet at tak
 M0 | quiet-host.sh load check 'awk -v load=' is a fatal startup error on GNU Awk 5.3.2 (load is a gawk builtin), so the load guard never fires and every 30s wait iteration printed an awk error | ENV-TRAP | one diagnosis round; fix recorded in docs/todo/quiet-host-load-guard-is-dead-on-gawk.md
 M0 | suite.sh test64/test32 exited 4 (host busy): a foreign bench-ab baseline run from /tmp/opencode/rosx-m0-baseline occupied QEMU; waited it out with quiet-host --wait 7200, then both suites passed | TASK | ~35 min wait
 M0 | first run of the new pin tests failed to compile (Vec<String>::extend with a &str array; assert_eq! on Option<&ArchSpec> lacks Debug/PartialEq); the compiler caught both before any gate ran | TASK | 0
+M1 | the M1 gate row 'the boot-disk hashes equal M0's' is unsatisfiable as written: two cargo xtask build runs of the same code 75s apart gave different sha256s (mtools stamps time-dependent FAT metadata), so hash equality cannot distinguish content change from timestamp drift | PLAN-DEFECT | one investigation round (double-build + content extraction comparison)

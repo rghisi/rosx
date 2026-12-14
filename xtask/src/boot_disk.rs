@@ -19,9 +19,8 @@ const MAX_FAT_NAME_BYTES: usize = 8;
 pub const KERNEL_VOLUME_NAME: &str = "KERNEL.ELF";
 
 pub fn boot_disk_path(spec: &ArchSpec) -> PathBuf {
-    workspace_root()
-        .join("target")
-        .join(format!("{}-boot-disk.img", spec.kernel_dir_name))
+    spec.facts
+        .boot_disk_path(&workspace_root().join("target"))
 }
 
 pub fn create_boot_disk(debug: bool, spec: &ArchSpec) -> PathBuf {
