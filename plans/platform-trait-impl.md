@@ -209,6 +209,15 @@ Results (x86_64 `.text`, both arches in `/tmp/opencode/rosx-m0-baseline/cause-ex
 
 x86_32 tells the same story: 179 067 → 210 491 (+17.6 %) at the default, 187 987 = 187 987 at cu=1, 174 403 → 192 163 at fat LTO, 187 196 = 187 196 at fat LTO + cu=1. The cause claim is pinned: the growth is entirely the 16-CGU partitioner and inliner re-pricing; the deleted code is free once the optimizer sees the whole crate. The decision record carries the experiment and the two cautions (cu=1 grows the baseline +8.5 %; stage2 must be re-budgeted before any profile change). The three text notes are fixed in the same commit: the roadmap's Commits list names `46da5e5`, the plan names `46da5e5` instead of the external `6ad51f4`, and the decision record ends with a newline.
 
+### Round 3 — PR #224 review `6362169378` (2026-12-15, head `e113cf6`)
+
+One required finding and one note; the round-2 cause question is closed.
+
+1. **Required:** the decision record and the PR body named `static-dispatch-lto` as the open record for a profile change, but no such file exists at the head — PR #219 is closed and the record lives only on its branch. Fix per the instruction: re-create `docs/decisions/static-dispatch-lto.md` with `status: open` and a `revisit-when`, citing the PR #219 source (the roadmap's own rule: "A phase that needs one re-creates it and cites the source"), updated with this round's measured facts. The PR body's `Out of scope` names the file.
+2. **Note:** the stage2 budget overflow under a profile override had no owner. Fix: `docs/todo/release-profile-change-stage2-budget.md` names the stage2 re-budget as the first step of any profile change, with the measured numbers (71 532 B against the 66 048 B budget) and the guard's location.
+
+The decision record's Alternatives line and the roadmap's reference line now point at the re-created file.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

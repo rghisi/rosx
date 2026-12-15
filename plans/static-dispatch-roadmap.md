@@ -62,4 +62,4 @@ A `Dyn*` wrapper exists only while a phase needs it. Each entry names the phase 
 ## Decisions and todos tied to this roadmap
 
 - Performance budget numbers: restated in each plan. The PR #219 record `docs/decisions/static-dispatch-budget.md` is a reference and is not on `main`.
-- Reference from PR #219 that may return in later phases: the decisions `keep-hexagonal-ports-dyn`, `keep-unwired-pluggable-strategies`, `static-dispatch-lto` and `static-dispatch-irqcell-mechanism`. A phase that needs one re-creates it and cites the source.
+- Reference from PR #219 that may return in later phases: the decisions `keep-hexagonal-ports-dyn`, `keep-unwired-pluggable-strategies`, `static-dispatch-lto` and `static-dispatch-irqcell-mechanism`. A phase that needs one re-creates it and cites the source. `static-dispatch-lto` was re-created on `main` in PR #224's review round 3 (2026-12-15), updated with the measured re-pricing facts.

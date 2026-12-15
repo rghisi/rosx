@@ -17,7 +17,7 @@ Take the deletion in PR #224 and accept the `.text` miss. The maintainer decided
 ## Alternatives
 
 - Defer the deletion to phase B via this record's escape hatch (the reviewer's own option): rejected by the maintainer, because the deletion is correct under the repository rule and phase B would pay the same re-pricing with less context.
-- Change the release profile (LTO or fewer codegen units) so deletions stop re-pricing the crate: rejected for this round — it is an architecture decision affecting every future measurement, and `static-dispatch-lto` from PR #219 stays the open record for it.
+- Change the release profile (LTO or fewer codegen units) so deletions stop re-pricing the crate: rejected for this round — it is an architecture decision affecting every future measurement, owned by the open record `docs/decisions/static-dispatch-lto.md` (re-created from PR #219 in review round 3), whose first step for any profile change is the stage2 re-budget in `docs/todo/release-profile-change-stage2-budget.md`.
 
 ## Consequences
 
