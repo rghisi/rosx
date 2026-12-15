@@ -118,7 +118,7 @@ What it proves: the docs claim exactly what the code does — the verb, the plac
 
 M4 commit: `b4c76a0`.
 
-`PASS verify exit=0 head=b4c76a0e5307 seconds=340` — `cargo xtask verify` through the `xtask-verify` skill on the final milestone head: gate, build, integration on every arch, and boot-test all green (26 checkpoints, 0 failures, 0 skipped). Log: `target/suite-logs/verify.log`. The verdict belongs to head `b4c76a0`; the commit that records it is docs-only.
+`PASS verify exit=0 head=b4c76a0e5307 seconds=340` — `cargo xtask verify` through the `xtask-verify` skill on the final milestone head: gate, build, integration on every arch, and boot-test all green (26 checkpoints, 0 failures, 0 skipped). Log: `target/suite-logs/verify.log`. The verdict belongs to head `b4c76a0`; the commit that records it is docs-only. Superseded as merge evidence by the follow-up round's `verify2` verdict on `d68adaf` (below).
 
 ## Follow-up round — x86_64 conf coverage (maintainer-directed, 2026-12-15)
 
@@ -133,7 +133,7 @@ Gate:
 
 1. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=051ee83d2bd8 seconds=16`.
 2. `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs> cargo test -p tests-integration --test disk_boot -- --test-threads=1 --nocapture` — 8 passed; the `--nocapture` run shows the four conf cases ran with no skip line while the three legacy cases still print `skipped:`. Conf execution with a real file is now proven on x86_64 too.
-3. The full `cargo xtask verify` runs on the commit that carries this change; its verdict belongs to that head and is recorded by the docs-only commit that follows.
+3. `PASS verify2 exit=0 head=d68adaf8ec69 seconds=345` — `cargo xtask verify` through the `xtask-verify` skill on the head that carries this change: gate, build, integration on every arch, and boot-test all green. Log: `target/suite-logs/verify2.log`. The x86_64 instance boots `disk_boot` 8/8 with the four conf cases really running. This verdict supersedes the `b4c76a0` one as the merge evidence; the commit recording it is docs-only.
 
 ## Friction log
 
