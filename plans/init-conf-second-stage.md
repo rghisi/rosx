@@ -1,6 +1,7 @@
-# Init conf second stage — init runs `/init.conf` from the mounted volume
+# Init conf second stage — init runs `/init.cfg` from the mounted volume
 
 > **Status:** planned (2026-12-15). Written against `main@26fb02e`. Nothing in this plan is built yet.
+> **Amended (2026-12-15, after M0, maintainer approved):** the conf file name is `/init.cfg`, not `/init.conf`. The extension `conf` is 4 bytes, past the FAT 8.3 cap of 3: the engine refuses to create the name and an mtools-staged copy hides behind an LFN entry the engine skips. M0 settled this negatively; the impl log holds the evidence. Forward-looking mentions below carry the new name; the `Today` section keeps the original question as history.
 > **Origin:** the maintainer wants to add boot commands after the fact without rebuilding the kernel: the ROM-bootstrapped plan stays, and a file on the filesystem carries further steps. The plan's argv transport is capped at 15 steps and 512 bytes, which is the other pressure.
 > **Evidence base:** `apps/init/src/main.rs`, `system/src/boot_plan.rs`, `arch/x86_64/src/main.rs` and `arch/x86_32/src/main.rs` (the plans), `protocol/vfs/src/client.rs` (`stat`, `read_whole`), `tests-integration/tests/disk_boot.rs` and `tests-integration/src/fat_disk.rs` (the disk harness), `docs/architecture/boot-plan.md`, `docs/architecture/boot-media-and-harness.md`, `docs/todo/init-program-name-as-a-kernel-parameter.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first.
@@ -11,7 +12,7 @@ A. Add a plan verb `conf <path>`: init reads the file at `<path>` from the mount
 B. A conf file may itself contain `conf` lines. Nesting is plain recursion and has no guard (`docs/decisions/init-conf-nesting-has-no-loop-guard.md`).
 C. Rename the verb `exec` to `handoff` everywhere (`system`, init, both arch plans, docs, the one test that names it). The behaviour is unchanged: the program is loaded, init ends. A `handoff` inside a conf file ends init like one in the plan.
 
-Both ports add `conf /init.conf` right after `run rom:mount ata0d0p0 /`. Not changed: `protocol/*`, the kernel ABI, `unsafe` counts, the 486 floor. The `system::boot_plan` grammar changes (a new verb, a renamed verb); the maintainer approved both.
+Both ports add `conf /init.cfg` right after `run rom:mount ata0d0p0 /`. Not changed: `protocol/*`, the kernel ABI, `unsafe` counts, the 486 floor. The `system::boot_plan` grammar changes (a new verb, a renamed verb); the maintainer approved both.
 
 ## Today
 
@@ -39,7 +40,7 @@ Both ports add `conf /init.conf` right after `run rom:mount ata0d0p0 /`. Not cha
 - Log-and-continue everywhere: a missing, oversized, non-UTF-8 or unreadable file never stops the plan. No loop guard (decision record).
 - The kernel stays out of it: init reads the file through the VFS like any program image. No new syscall, no new `unsafe`.
 
-**Plan placement** (both ports identical, `arch/*/src/main.rs`): `.run("rom:mount", &["ata0d0p0", "/"])`, then `.conf("/init.conf")`, then the `/srv/pcid`, `/srv/ne2kd` services and the `handoff` pair. A conf file can therefore start services before the shell. The plan gains one step (12 of 15).
+**Plan placement** (both ports identical, `arch/*/src/main.rs`): `.run("rom:mount", &["ata0d0p0", "/"])`, then `.conf("/init.cfg")`, then the `/srv/pcid`, `/srv/ne2kd` services and the `handoff` pair. A conf file can therefore start services before the shell. The plan gains one step (12 of 15).
 
 **Invariants kept** (`docs/architecture/boot-plan.md`): both ports boot the same plan; every program token names its source; failure policy is log-and-continue; plans stay inside the argv transport. The doc's invariant list grows by "a conf file is plan grammar read from the mounted volume, at most 4 KiB, nesting unguarded".
 
@@ -57,15 +58,15 @@ Gate: `cargo xtask check` green; `cargo test -p system boot_plan` green; `ROSX_A
 Gate: `grep -rnE "VERB_EXEC|Step::Exec|\.exec\(|\bexec (rom:|/bin)" --include=*.rs --include=*.md . | grep -v '^./plans/'` prints nothing; `cargo xtask check` green; `cargo xtask test` on both arches: the `disk_boot` cases pass.
 
 ### M2 — the `conf` verb, the conf parser and init's recursion
-`system/src/boot_plan.rs`: `VERB_CONF`, `Step::Conf`, the `parse_step` arm, `MAX_CONF_BYTES`, `conf_lines`. `apps/init/src/main.rs`: `run_steps`, `run_conf`, the logs above (the first non-test callers of the new items). `BootPlan::conf` waits for M3, which gives it its caller in the arch plans. Unit tests in `system`: `parse_step` accepts `conf /init.conf` and reports `Malformed` for a path without a leading `/`, for a bare `/` and for extra tokens; `conf_lines` skips blank and `#` lines, trims `\r`, numbers lines from 1 across skipped lines and keeps a last line without a newline; `service`, `run`, `handoff` and `conf` lines from a conf text each parse with `parse_step`. No shipped plan has a `conf` step yet, so behaviour on disk is unchanged.
+`system/src/boot_plan.rs`: `VERB_CONF`, `Step::Conf`, the `parse_step` arm, `MAX_CONF_BYTES`, `conf_lines`. `apps/init/src/main.rs`: `run_steps`, `run_conf`, the logs above (the first non-test callers of the new items). `BootPlan::conf` waits for M3, which gives it its caller in the arch plans. Unit tests in `system`: `parse_step` accepts `conf /init.cfg` and reports `Malformed` for a path without a leading `/`, for a bare `/` and for extra tokens; `conf_lines` skips blank and `#` lines, trims `\r`, numbers lines from 1 across skipped lines and keeps a last line without a newline; `service`, `run`, `handoff` and `conf` lines from a conf text each parse with `parse_step`. No shipped plan has a `conf` step yet, so behaviour on disk is unchanged.
 Gate: `cargo test -p system boot_plan`; `cargo xtask check`; `cargo xtask test` on x86_32: the `disk_boot` cases pass unchanged.
 
 ### M3 — both ports add the step, and the integration cases
-`BootPlan::conf` (with its builder round-trip unit test) and `.conf("/init.conf")` after the mount step in `arch/x86_64/src/main.rs` and `arch/x86_32/src/main.rs`. New cases in `tests-integration/tests/disk_boot.rs` (same skip rules and disk staging as the existing ones):
-1. Stage `/init.conf` with a comment, a blank line, `run /bin/mkdir /from-conf` and `conf /more.conf`, and `/more.conf` with `run /bin/mkdir /nested`; boot; expect `[INIT] running /bin/mkdir` twice before `[INIT] handing over to /bin/shell`, and `ls` listing both directories.
-2. A disk with no `/init.conf` logs `[INIT] /init.conf not available` and still reaches the shell.
+`BootPlan::conf` (with its builder round-trip unit test) and `.conf("/init.cfg")` after the mount step in `arch/x86_64/src/main.rs` and `arch/x86_32/src/main.rs`. New cases in `tests-integration/tests/disk_boot.rs` (same skip rules and disk staging as the existing ones):
+1. Stage `/init.cfg` with a comment, a blank line, `run /bin/mkdir /from-conf` and `conf /more.cfg`, and `/more.cfg` with `run /bin/mkdir /nested`; boot; expect `[INIT] running /bin/mkdir` twice before `[INIT] handing over to /bin/shell`, and `ls` listing both directories.
+2. A disk with no `/init.cfg` logs `[INIT] /init.cfg not available` and still reaches the shell.
 3. A conf `handoff /bin/shell` ends init before the plan's own handoff (exactly one `handing over`).
-4. A conf larger than `MAX_CONF_BYTES` logs `[INIT] /init.conf too large` and the plan continues.
+4. A conf larger than `MAX_CONF_BYTES` logs `[INIT] /init.cfg too large` and the plan continues.
 No loop case: nesting is unguarded by decision.
 Gate: `cargo xtask check`; `cargo xtask test` on x86_32 and x86_64: the new `disk_boot` cases pass (`xtask-verify` skill; the verdict comes from the log files); `[IRQGUARD]` stays silent.
 
@@ -78,7 +79,7 @@ Gate: `cargo xtask check`; `grep -rn "exec" docs/architecture/boot-plan.md docs/
 
 ## Out of scope
 
-- A default `/init.conf` on the shipped disk (the file is optional; `docs/todo/` file not created: no trigger yet).
+- A default `/init.cfg` on the shipped disk (the file is optional; `docs/todo/` file not created: no trigger yet).
 - Variables, conditionals, quoting or arguments with spaces in conf lines, and collapsing repeated spaces.
 - Re-reading the file after boot, or a shell command that re-runs it.
 - A loop guard: `docs/decisions/init-conf-nesting-has-no-loop-guard.md`.

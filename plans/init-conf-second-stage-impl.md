@@ -7,13 +7,15 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - M0 unit test `the_shipped_plan_encodes_within_the_budget_with_room_for_a_conf_step` asserts the slack floor (`>= "conf /init.conf".len() + 1`) instead of only recording it, so the settled 512-byte claim stays pinned by a runnable check. The wire probe strings are inlined as literals (`"ATA"`, `"BLOCKD"`, `"VFS"`, `"INPUTD"`, `"PS2KEYBOARD"`, `"PCI"`, `"NE2K"`) because `system` must not depend on `protocol/*`; the plan sanctioned "copied from the arch mains".
-- **Plan contradiction (M0, unresolved):** the FAT-name Unverified settles NEGATIVE. The extension `conf` is 4 bytes, past the 8.3 cap of 3, so `fs/fat` `fold_to_slot` refuses `/init.conf` (`InvalidName`, mapped to `Vfs(InvalidPath)` at the wire): no app can create it, and an mtools-staged `init.conf` lands as LFN + SFN `INIT~1.CON`, which the engine cannot see (LFN entries are skipped; the engine lists it as `init~1.con` and `lookup("/init.conf")` is `NotFound`). The plan's `/init.conf` and the M3 case files `/init.conf`/`/more.conf` all need an 8.3-representable rename before M1. Held for the maintainer's choice.
+- **Plan contradiction (M0), resolved by the maintainer:** the FAT-name Unverified settled NEGATIVE. The extension `conf` is 4 bytes, past the 8.3 cap of 3, so `fs/fat` `fold_to_slot` refuses `/init.conf` (`InvalidName`, mapped to `Vfs(InvalidPath)` at the wire): no app can create it, and an mtools-staged `init.conf` lands as LFN + SFN `INIT~1.CON`, which the engine cannot see (LFN entries are skipped; the engine lists it as `init~1.con` and `lookup("/init.conf")` is `NotFound`). The maintainer approved the amendment: the conf file name is `/init.cfg` (and the M3 case file `/more.cfg`). The plan carries the amendment note; its `Today` section keeps the original question as history.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits: one unit test in `system/src/boot_plan.rs` (`the_shipped_plan_encodes_within_the_budget_with_room_for_a_conf_step`) building the shipped 11-step plan with the real builder calls copied from the arch mains. No production change.
+Commit: `f707d89` (plus the amendment commit that follows it, which carries the plan rename and this log's friction lines).
+
+Edits: one unit test in `system/src/boot_plan.rs` (`the_shipped_plan_encodes_within_the_budget_with_room_for_a_conf_step`) building the shipped 11-step plan with the real builder calls copied from the arch mains. No production change. The amendment commit retargets the test's slack token to `conf /init.cfg` (same 15+1 bytes).
 
 Gate results (all on the working tree at `76235d6` plus the one test):
 
@@ -33,3 +35,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | scratch host FAT image formatted with bare mformat was refused by the engine (Unsupported); the repo's explicit FAT16 geometry flags were needed | ENV-TRAP | one scratch test rerun, ~5 min

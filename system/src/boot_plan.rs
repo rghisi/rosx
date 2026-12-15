@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(step_lines(&blob).len(), 12, "argv0 plus the eleven shipped steps");
         let slack = MAX_PLAN_BYTES - blob.len();
         assert!(
-            slack >= "conf /init.conf".len() + 1,
+            slack >= "conf /init.cfg".len() + 1,
             "the plan must keep room for one conf step: {slack} bytes free of {MAX_PLAN_BYTES}"
         );
     }
