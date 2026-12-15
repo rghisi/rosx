@@ -97,6 +97,23 @@ Gate:
 
 What it proves: a real `/init.cfg` on the FAT boot volume runs its steps in QEMU on x86_32 — including a nested `conf`, a `handoff` that ends the plan early, the missing-file and oversized refusals — and both ports boot the 12-step plan with no regression anywhere in either suite.
 
+### M4 — docs
+
+M3 commit: `6a3d8a9`.
+
+Edits:
+
+- `docs/architecture/boot-plan.md`: the invariant line the plan asked for (a conf file is plan grammar read from the mounted volume, at most 4 KiB, nesting unguarded, pointing at the decision record); the `conf <path>` verb in the grammar sentence; `conf /init.cfg` in the shared-plan enumeration with its new step count (twelve); the conf-file rules (skip and trim, same `parse_step` grammar, ROM tokens work, the 4096-byte whole-file refusal, the log-and-continue logs, the numbered malformed log, the conf `handoff` ending init); and the 8.3-fold naming fact with the reason the shipped name is `/init.cfg` — the lesson both M0 and the M3 fixture hit, now in the owning doc.
+- `docs/architecture/boot-media-and-harness.md`: the plan sentence gains `conf /init.cfg` between the mount and the services; the `disk_boot` coverage list gains the four conf cases.
+
+Gate:
+
+1. `bash .claude/skills/design-review/scripts/docs-for.sh` — the changed paths name no stop-and-ask trigger (docs only); the seven review questions answered for the series.
+2. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=6a3d8a9014b3 seconds=16`.
+3. `grep -rn "exec" docs/architecture/boot-plan.md docs/architecture/boot-media-and-harness.md` — the only hit is "execution mode" in the icount paragraph; no verb use.
+
+What it proves: the docs claim exactly what the code does — the verb, the placement, the step count, the conf rules and the naming constraint that M0 proved.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
