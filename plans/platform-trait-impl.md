@@ -154,6 +154,31 @@ Every kernel-entry row is `within floor` (the judge's own verdict) and inside `m
 - Suite `verify`, head `071416d`, **PASS exit=0, 335 s** (`bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify`; log `target/suite-logs/verify.log`). The verdict carries no `STALE-HEAD` and no `DIRTY-TREE`. Stages: gate, build, integration x86_64, integration x86_32, boot-test (26 checkpoints, 0 failures, 0 skipped) — "all green".
 - `plans/static-dispatch-roadmap.md` moves in the same commit as this verdict: phase A `done`, its Reassessment entry written, phase B `ready`. The commit after the verdict is docs-only (the roadmap and this log entry); the verdict belongs to `071416d`, whose code is identical to the PR head's code.
 
+## Review rounds
+
+### Round 1 — PR #224 review `6341962863` + `6356840900` (2026-12-15)
+
+Three findings from the maintainer's review:
+
+1. **Required:** `mfq_scheduler`, `fifo_scheduler` and `SchedulerFactory` have no production caller — only `#[cfg(test)]` code calls them. AGENTS.md deletes a production item with no caller. The instruction: delete the three items in this PR and move their tests to `Scheduler::new` with a strategy (or record the deferral in `docs/decisions/`). The plan's line "they stay; phase B deletes them" is overruled by this instruction.
+2. **Note:** `kernel/src/platform/platform.rs` ends without a final newline.
+3. **Note:** re-export `Platform` in `kernel/src/lib.rs` and write `use kernel::Platform;` in both arch `main.rs` and `kernel/src/kernel.rs`.
+
+Round 2 names commit `6ad51f4` on branch `claude/epic-keller-8ks5li` (based on this PR's head `68f3b66`) as the deletion plus the re-export, with `cargo xtask check` passing on it, and says the plan, this log and the PR body must say the factories are gone if the PR takes that commit.
+
+This round: cherry-pick `6ad51f4` (no-commit), restore the two deleted factory tests as moved tests on `Scheduler::new` — the instruction says *move*, and the commit deletes the wake-path coverage (Blocked → Ready through the real task manager) without a replacement; keep one test per strategy as the originals had one per factory. Add the missing final newline in `platform.rs` (not in `6ad51f4`). Correct the plan line that says the factories stay.
+
+**The budget measurement that changed the round.** Before committing, `size -A` on clean deterministic rebuilds (each state built twice, `cargo clean -p kernel -p rosx -p x86-generic` between) showed the deletion — dead code, no boot-path change — grows release `.text`:
+
+| arch | before (`68f3b66`) | after (deletion) | growth | budget |
+|---|---|---|---|---|
+| x86_64 | 227 353 B | 273 209 B | +45 856 B (**+20.2 %**) | 1.5 % |
+| x86_32 | 179 067 B | 210 491 B | +31 424 B (**+17.6 %**) | 1.5 % |
+
+The mechanism is the roadmap's R2 (PR #219): the release profile has no LTO and cargo's default 16 codegen units, so removing three functions re-partitions the crate and the inliner re-prices hundreds of unrelated functions. Evidence: the symbol *set* is identical in both binaries (694 symbols, same names), but many functions grew inside — `KernelSlabAllocator::reallocate` +307 B, `MlfqStrategy::on_task_terminate` +166 B, `__rust_alloc` +159 B, `Kernel::setup` +143 B, hundreds more at +10…+100 B. The reviewer's commit passed `check` but its `.text` was never measured (the review round says so). The plan's budget rule sends a miss to the maintainer; the maintainer was shown the measurement on 2026-12-15 and chose: **take the deletion, accept the miss**. The record is `docs/decisions/scheduler-factory-deletion-text-cost.md`.
+
+So the round is: the cherry-pick plus the two restored tests plus the newline plus the plan correction, the decision record, and the texts this round makes false. The M2 bench numbers stay bound to the pre-review head `071416d`; a fresh `verify` and a fresh bench comparison run on the post-review head, and their results are recorded below when they land.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
