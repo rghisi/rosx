@@ -95,7 +95,19 @@ M0's commit is `9716639`. The plan branch had two plan commits before it (`c694e
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`suite.sh verify cargo xtask verify` → **PASS verify exit=0 head=aa44abac668d seconds=342**. No STALE-HEAD, no DIRTY-TREE. Log: `target/suite-logs/verify.log`. "verify: gate, build, integration on every arch, and boot-test all green"; boot-test 26 checkpoints, 0 failures, 0 skipped.
+
+Case counts: 4428 total passed, 0 failed = 2 × 2214 (2108 unit + 106 integration per arch) — equal to the M0 per-arch counts.
+
+Size and hash table repeated after the move (commands as in M0 item 3; kernels and ROMs are the ones `verify` built):
+
+- x86_64 `target/rosx/release/rosx`: `.text 225673` (same), `.rodata 10005` (**+16** from 9989), `.data 8216` (same size, address shifted +16), `.got 1296`, `.bss 70344`, total 315534 (+16).
+- x86_32 `target/rosx-i486/release/rosx-x86_32`: `.text 177819` (same), `.rodata 8161` (**+12** from 8149), all other sections same size, total 258796 (+12).
+- Attribution: the only size delta is `.rodata`, +4 bytes per embedded `file!()`/panic-location site (the path grew by `x86/`, 4 characters: 4 sites on x86_64, 3 on x86_32). No `.text`, `.data` or `.bss` change beyond the section shift. This is exactly the difference the plan predicts for a pure relocation.
+- sha256 `target/rosx-user/rom.img` (INITRD.BIN): `1459fb3f90e675ce40b738c1f646afc467f1816acc2ae35469359016a90f556f` — **identical to M0**.
+- sha256 `target/rosx-i486-user/rom.img` (INITRD.BIN): `9e58fbde3c3b26a45f7eaef73e0007c9c22377ef2e569fbc10bb7ffb31cf8213` — **identical to M0**. The user ELFs embed no moved path.
+- Boot-disk hashes differ from M0 (`c62dddd0…`, `608cad5b…`) — expected: the FAT volume stamps every build; the plan pins the rom identity, not the disk.
+- `Cargo.lock` unchanged across the whole branch (`git diff main...HEAD -- Cargo.lock` empty); `git diff -M main...HEAD --stat`: 122 files, of which 92 arch renames, and every sub-100% rename is a file M1–M3 edited (Cargo.tomls, scripts, READMEs, one comment).
 
 ## Friction log
 
