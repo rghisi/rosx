@@ -116,7 +116,9 @@ What it proves: the docs claim exactly what the code does — the verb, the plac
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+M4 commit: `b4c76a0`.
+
+`PASS verify exit=0 head=b4c76a0e5307 seconds=340` — `cargo xtask verify` through the `xtask-verify` skill on the final milestone head: gate, build, integration on every arch, and boot-test all green (26 checkpoints, 0 failures, 0 skipped). Log: `target/suite-logs/verify.log`. The verdict belongs to head `b4c76a0`; the commit that records it is docs-only.
 
 ## Friction log
 
