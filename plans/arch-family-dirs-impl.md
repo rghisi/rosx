@@ -45,6 +45,28 @@ No file moved. Head: `e94c1666d76e` (branch `claude/nifty-johnson-cyfywx`, base 
 
 5. Baseline: `git show HEAD:xtask/style-baseline.txt | grep -c 'arch/x86'` → **15** (matches the plan). `grep -n x86 xtask/irq-mask-allowlist.txt` → no match (confirms M2 item 3; the allowlist is left alone).
 
+### M1 + M2 — the move, the constants and the gate data (one commit)
+
+M1 and M2 are one commit by the plan: the tree must not sit between them with a red gate.
+
+Edits:
+
+- `git mv arch/x86_64 arch/x86_32 arch/x86-generic arch/x86-runner arch/x86-bootloader arch/x86-86box arch/x86/` (after `mkdir arch/x86`).
+- Root `Cargo.toml`: the eight members re-keyed to `arch/x86/<dir>`.
+- `path =` deps one level deeper: `arch/x86/x86_64/Cargo.toml`, `arch/x86/x86_32/Cargo.toml`, `arch/x86/x86-generic/Cargo.toml`, `arch/x86/x86-runner/Cargo.toml` (`../../` → `../../../`) and the four bootloader crates (`../../../` → `../../../../`); sibling deps (`../x86-generic`, `../common`) untouched. `xtask/Cargo.toml` and `tests-integration/Cargo.toml`: `../arch/x86-runner` → `../arch/x86/x86-runner`.
+- Scripts: `debug-qemu.sh` and `gdb-init.gdb` (`../../target` → `../../../target`), both `run.sh` (`REPO_ROOT` up three levels; `$REPO_ROOT/arch/x86-runner/` → `$REPO_ROOT/arch/x86/x86-runner/` — a literal the M0 computed-path scan had already classified), `echo-stress.py` (workspace root three levels up). The last two are the files the plan missed (Decisions taken).
+- M2 constants: `xtask/src/arch.rs` (4), `xtask/src/boot_image.rs` (4), `xtask/src/check_arch.rs` (2 in one array), `xtask/src/check_style.rs` (`HAZARD_ROOTS` and the three test fixtures), `tests-integration/src/arch.rs` (4). Literal edits only, no new abstraction — the plan's default.
+- `xtask/style-baseline.txt`: re-keyed by hand. `cargo xtask check-style --update-baseline` **refused** the rename: it reads the new keys as fresh 0-baselines and the comments/allow ratchet refuses any rise, rename or not. The 15 entries were rewritten with the one sed the plan allows and verified a pure path rewrite: `diff <(git show HEAD:xtask/style-baseline.txt | sed -E 's#arch/x86([-_][a-z0-9]+)#arch/X\1#g') <(sed -E 's#arch/x86/x86([-_][a-z0-9]+)#arch/X\1#g' xtask/style-baseline.txt)` printed nothing; `check-style` then exited 0 with every count identical. No `docs/decisions/` record: nothing rose.
+- `xtask/irq-mask-allowlist.txt` untouched (no x86 path, confirmed at M0).
+
+Gate:
+
+- `suite.sh check-m1m2 cargo xtask check` → PASS exit=0 head=97166391ea1f seconds=19 (DIRTY-TREE: the move itself was the uncommitted delta; docs-only delta elsewhere). Green.
+- `cargo metadata --no-deps --format-version 1` OK; `git diff -- Cargo.lock` empty — no package name or version moved.
+- `cargo xtask build x86_64` and `cargo xtask build x86_32` both wrote their unified boot disks.
+- Stale-path scan `git grep -nE 'arch/x86[-_]' -- . ':!plans' ':!docs/decisions' ':!.opencode/runs'` prints only M3 files: `AGENTS.md`, the two `cpu.rs` comments (M3's authority is this scan, so the comments join the list), `DEBUG_SETUP.md`, `x86-86box/README.md`, `x86-bootloader/README.md`, `subsystem-map.tsv`, `docs-for.sh`, `docs/{app-elf-size-investigation,rules-ledger}.md`, `docs/architecture/{486-baseline,boot-media-and-harness,real-hardware-x86_32}.md`, `docs/rationale/x86_32-{context-switch,int80-entry}.md`, two `docs/todo/` files, `.claude/skills/design-review/*`, `.opencode/agent/coder.md`, `.idea/{rosx.iml,runConfigurations/Run_rosx.xml}`, `tests-integration/README.md`.
+- No new `unsafe` token: nothing for `new-unsafe.sh` to record (the move adds no code).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

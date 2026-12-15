@@ -14,11 +14,11 @@ test = false
 stage-64 = []
 
 [dependencies]
-fs-core = { path = "../../../fs/core" }
+fs-core = { path = "../../../../fs/core" }
 rosx-boot-common = { path = "../common" }
-rxpart = { path = "../../../fs/partition" }
-rxfat = { path = "../../../fs/fat" }
-system = { path = "../../../system", default-features = false }
+rxpart = { path = "../../../../fs/partition" }
+rxfat = { path = "../../../../fs/fat" }
+system = { path = "../../../../system", default-features = false }
 
 [lints]
 workspace = true

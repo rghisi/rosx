@@ -77,16 +77,16 @@ mod tests {
     fn the_registry_facts_are_pinned_per_arch() {
         let x86_64 = from_selection(Some("x86_64")).facts();
         assert_eq!(x86_64.name, "x86_64");
-        assert_eq!(x86_64.kernel_manifest, "arch/x86_64/Cargo.toml");
-        assert_eq!(x86_64.kernel_target_spec, "arch/x86_64/rosx.json");
+        assert_eq!(x86_64.kernel_manifest, "arch/x86/x86_64/Cargo.toml");
+        assert_eq!(x86_64.kernel_target_spec, "arch/x86/x86_64/rosx.json");
         assert_eq!(x86_64.kernel_dir_name, "rosx");
         assert_eq!(x86_64.kernel_binary, "rosx");
         assert_eq!(x86_64.user_dir_name, "rosx-user");
 
         let x86_32 = from_selection(Some("x86_32")).facts();
         assert_eq!(x86_32.name, "x86_32");
-        assert_eq!(x86_32.kernel_manifest, "arch/x86_32/Cargo.toml");
-        assert_eq!(x86_32.kernel_target_spec, "arch/x86_32/rosx-i486.json");
+        assert_eq!(x86_32.kernel_manifest, "arch/x86/x86_32/Cargo.toml");
+        assert_eq!(x86_32.kernel_target_spec, "arch/x86/x86_32/rosx-i486.json");
         assert_eq!(x86_32.kernel_dir_name, "rosx-i486");
         assert_eq!(x86_32.kernel_binary, "rosx-x86_32");
         assert_eq!(x86_32.user_dir_name, "rosx-i486-user");

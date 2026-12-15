@@ -87,8 +87,8 @@ mod tests {
     fn x86_64_build_facts_are_pinned() {
         assert_eq!(x86_64().name, "x86_64");
         assert_eq!(x86_64().kernel_package, "rosx");
-        assert_eq!(x86_64().kernel_target_spec, "arch/x86_64/rosx.json");
-        assert_eq!(x86_64().user_target_spec, "arch/x86_64/rosx-user.json");
+        assert_eq!(x86_64().kernel_target_spec, "arch/x86/x86_64/rosx.json");
+        assert_eq!(x86_64().user_target_spec, "arch/x86/x86_64/rosx-user.json");
         assert_eq!(x86_64().kernel_dir_name, "rosx");
         assert_eq!(x86_64().kernel_binary, "rosx");
         assert_eq!(x86_64().user_dir_name, "rosx-user");
@@ -106,8 +106,8 @@ mod tests {
     fn x86_32_build_facts_are_pinned() {
         assert_eq!(x86_32().name, "x86_32");
         assert_eq!(x86_32().kernel_package, "rosx-x86_32");
-        assert_eq!(x86_32().kernel_target_spec, "arch/x86_32/rosx-i486.json");
-        assert_eq!(x86_32().user_target_spec, "arch/x86_32/rosx-i486-user.json");
+        assert_eq!(x86_32().kernel_target_spec, "arch/x86/x86_32/rosx-i486.json");
+        assert_eq!(x86_32().user_target_spec, "arch/x86/x86_32/rosx-i486-user.json");
         assert_eq!(x86_32().kernel_dir_name, "rosx-i486");
         assert_eq!(x86_32().kernel_binary, "rosx-x86_32");
         assert_eq!(x86_32().user_dir_name, "rosx-i486-user");

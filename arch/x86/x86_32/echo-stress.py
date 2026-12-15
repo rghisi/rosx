@@ -15,7 +15,7 @@ import threading
 import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-WORKSPACE_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
+WORKSPACE_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
 DISK = os.environ.get(
     "ROSX_BOOT_DISK",
     os.path.join(WORKSPACE_ROOT, "target", "rosx-i486-boot-disk.img"),

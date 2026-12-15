@@ -5,7 +5,7 @@ use std::process::Command;
 use crate::json::{self, Json};
 
 const FEATURE_FLOOR: &str = "-mmx,-sse,-sse2,-cmov,-fxsr,-cx8";
-const PINNED_TARGET_SPECS: [&str; 2] = ["arch/x86_32/rosx-i486.json", "arch/x86_32/rosx-i486-user.json"];
+const PINNED_TARGET_SPECS: [&str; 2] = ["arch/x86/x86_32/rosx-i486.json", "arch/x86/x86_32/rosx-i486-user.json"];
 
 pub type Dependencies = BTreeMap<String, BTreeSet<String>>;
 

@@ -2,7 +2,7 @@
 
 set -e
 
-BOOT_DISK="../../target/rosx-boot-disk.img"
+BOOT_DISK="../../../target/rosx-boot-disk.img"
 
 if [ ! -f "$BOOT_DISK" ]; then
     echo "no unified boot disk at $BOOT_DISK; run 'cargo xtask build x86_64 --debug' first" >&2

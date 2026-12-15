@@ -10,7 +10,7 @@ case "${arch}" in
 esac
 
 root="$(git rev-parse --show-toplevel)"
-spec="${root}/arch/x86-runner/src/lib.rs"
+spec="${root}/arch/x86/x86-runner/src/lib.rs"
 field() {
   awk -v arch="${arch}" -v key="$1" '
     /^static / { inside = 0 }

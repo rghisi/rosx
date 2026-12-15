@@ -9,7 +9,7 @@ rxpart = { path = "../fs/partition" }
 runner-core = { path = "../arch/runner-core" }
 runner-registry = { path = "../arch/runner-registry" }
 system = { path = "../system" }
-x86-runner = { path = "../arch/x86-runner" }
+x86-runner = { path = "../arch/x86/x86-runner" }
 tempfile = "3"
 libc = "0.2"
 

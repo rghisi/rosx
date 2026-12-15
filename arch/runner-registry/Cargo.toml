@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 runner-core = { path = "../runner-core" }
-x86-runner = { path = "../x86-runner" }
+x86-runner = { path = "../x86/x86-runner" }
 
 [lints]
 workspace = true
