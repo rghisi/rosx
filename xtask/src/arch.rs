@@ -2,7 +2,7 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use runner_core::PlatformFacts;
+use runner_core::{PlatformFacts, PlatformRunner};
 
 use crate::workspace_root;
 
@@ -23,29 +23,31 @@ impl Deref for ArchSpec {
     }
 }
 
-static X86_64_SPEC: OnceLock<ArchSpec> = OnceLock::new();
-static X86_32_SPEC: OnceLock<ArchSpec> = OnceLock::new();
+static ALL_SPECS: OnceLock<Vec<ArchSpec>> = OnceLock::new();
 
-pub fn x86_64() -> &'static ArchSpec {
-    X86_64_SPEC.get_or_init(|| from_registry("x86_64"))
-}
-
-pub fn x86_32() -> &'static ArchSpec {
-    X86_32_SPEC.get_or_init(|| from_registry("x86_32"))
-}
-
-fn from_registry(name: &str) -> ArchSpec {
-    let runner = runner_registry::find(name).expect("the xtask arches are registered runners");
+fn spec_of(runner: &'static dyn PlatformRunner) -> ArchSpec {
     ArchSpec {
         facts: runner.facts(),
         rom_apps: &BOOTSTRAP_APPS,
     }
 }
 
+pub fn all_specs() -> &'static [ArchSpec] {
+    ALL_SPECS.get_or_init(|| {
+        runner_registry::all()
+            .iter()
+            .copied()
+            .map(|runner| spec_of(runner))
+            .collect()
+    })
+}
+
 pub fn find(name: &str) -> Option<&'static ArchSpec> {
-    [x86_64(), x86_32()]
-        .into_iter()
-        .find(|spec| spec.name == name)
+    all_specs().iter().find(|spec| spec.name == name)
+}
+
+pub fn x86_64() -> &'static ArchSpec {
+    find("x86_64").expect("x86_64 is a registered arch")
 }
 
 impl ArchSpec {
@@ -71,11 +73,15 @@ impl ArchSpec {
 
 #[cfg(test)]
 mod tests {
+    use super::all_specs;
     use super::find;
-    use super::x86_32;
     use super::x86_64;
     use crate::boot_disk::boot_disk_path;
     use crate::workspace_root;
+
+    fn x86_32() -> &'static super::ArchSpec {
+        find("x86_32").expect("x86_32 is a registered arch")
+    }
 
     #[test]
     fn x86_64_build_facts_are_pinned() {
@@ -135,5 +141,16 @@ mod tests {
         assert_eq!(find("x86_32").map(|spec| spec.name), Some("x86_32"));
         assert_eq!(find("m68k").map(|spec| spec.name), None);
         assert_eq!(find("").map(|spec| spec.name), None);
+    }
+
+    #[test]
+    fn all_specs_covers_every_registered_runner() {
+        let registered: Vec<&str> =
+            runner_registry::all().iter().map(|runner| runner.facts().name).collect();
+        let covered: Vec<&str> = all_specs().iter().map(|spec| spec.name).collect();
+        assert_eq!(covered, registered);
+        for name in &registered {
+            assert!(find(name).is_some());
+        }
     }
 }

@@ -293,8 +293,7 @@ fn verify_command() {
         process::exit(2);
     }
     gate_stages();
-    for name in ["x86_64", "x86_32"] {
-        let spec = arch::find(name).expect("verify archs are registered");
+    for spec in arch::all_specs() {
         println!("==> verify stage: build {}", spec.name);
         build_apps(spec);
         pack_rom(spec);
