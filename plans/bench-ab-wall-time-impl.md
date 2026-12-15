@@ -6,13 +6,90 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- The baseline wall time was measured with the test binary pre-built (`cargo test --no-run` first), so the measured seconds are boot+sweep and exclude cargo's compile step. The plan asks for "one default icount boot ... and its wall time"; the compile step is not part of a boot.
+- The concurrent runs each got their own `BENCH_RECORD_DIR` (a subdirectory per label), matching the M1 design in the plan, so the per-kernel "exactly one new record" check cannot race and same-second record filenames cannot collide.
+- The TSC spike's workload loop needed `core::hint::black_box(0)` folded into the accumulated term: a release build eliminates a pure `wrapping_mul`/`wrapping_add` series outright (mod-2^64 is a ring; LLVM closed the form — verified on the host with the same rustc). The first spike run measured the dead loop. The spike is throwaway; the fact is recorded here for M3.
+- The plan's M0 step-2 guard ("each concurrent record bit-identical with a solo run on at least 44 of 46 rows") FAILED as written (31/46 and 29/46), and its premise — that independent boots are ≥44/46 bit-identical — does not hold on this host: two solo runs agree on 33/46. The maintainer was asked and chose to keep the plan text as-is; the evidence and its reading live in this log. The M1 and M2 gates judge "within floor", not bit-identity, so nothing downstream depends on the failed wording.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+No product code changed; the only committed file is this log. Host facts from the v6 record header: Linux, host=dev, 4 cores, Intel Core i5-8500 @ 3.00GHz, 7.5 GB RAM, /dev/kvm usable (runs pinned to `ROSX_QEMU_ACCEL=tcg`), QEMU 10.2.1, toolchain nightly-2026-10-03 (rustc 1.101.0-nightly 0abfedbc7). Kernel: `target/rosx/release/rosx` from `cargo xtask build x86_64` at b408795.
+
+#### 1. Baseline: one default icount boot, solo
+
+The test binary was pre-built, then:
+
+    ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs>/target/rosx/release/rosx \
+    ROSX_QEMU_ACCEL=tcg ROSX_QEMU_ICOUNT=1 BENCH_RECORD=1 BENCH_RAW=1 \
+    BENCH_RECORD_DIR=/tmp/opencode/m0-records \
+    cargo test -p tests-integration --test bench_baseline -- --ignored --test-threads=1 --nocapture
+
+Result: exit 0, 46/46 rows, record `bench-x86_64-20261215-225016.txt`. Wall **539.23 s** (the test itself 538.61 s) = 8 min 59 s — the "~8.3 min" of `docs/decisions/bench-performance-authority.md` reproduces on this host.
+
+Per-row split of the 46 rows (reps exact from the raw `rep=` lines; warm-up and calibration derived from the `windows.rs` algorithm at each row's measured rate — estimates, flagged as such):
+
+| part | virtual ms | share of sweep |
+|---|---|---|
+| 3 timed reps (exact) | 165,860 | 65 % |
+| warm-up, iters/4 (est.) | 13,790 | 5 % |
+| calibration, simulated (est.) | 74,630 | 29 % |
+| sweep total | ~254,300 | ~4.2 min virtual |
+
+The sweep's wall/virtual ratio is ~2.1 (539 s wall against ~254 s virtual, boot included). The ratio is workload-dependent: the spike's pure arithmetic ran at ~1 G guest-instructions per wall second against the sweep's ~0.5 G. Boot+shell is ~1.4 s wall (the first, loop-eliminated spike run measured the whole test at 1.45 s). The 9 minutes is essentially all bench sweep: reps dominate at 65 %, calibration next at 29 % — the two things M3's 30–50 ms windows shrink ~25×, and M1/M2 cut the boot count.
+
+#### 2. Concurrency: two icount boots at once
+
+Two `cargo test` bench_baseline runs started simultaneously (same kernel, default icount flags, per-label record dirs), each under `/usr/bin/time`:
+
+| run | wall s | test s | exit |
+|---|---|---|---|
+| c1 | 516.30 | 516.17 | 0 |
+| c2 | 515.38 | 515.25 | 0 |
+
+- **SWEEP_BUDGET claim confirmed:** both runs are inside the 600 s budget, and neither was slower than the solo 539 s (they were slightly faster — host state, not a concurrency effect). On this 4-core host two icount TCG boots do not contend.
+- Cargo printed "Blocking waiting for file lock" lines at startup, but the waits were negligible (wall − test ≈ 0.1 s each): the two test phases ran truly concurrently. `cargo test` does not serialize the test run itself; M1 can spawn two `cargo test` children per round.
+- Determinism, pairwise on `ops_per_sec` per row (four full-sweep boots: solo, solo2, c1, c2):
+
+| pair | bit-identical | max residual |
+|---|---|---|
+| c1 vs c2 (concurrent pair) | **44/46** | −0.24 % |
+| solo vs c1 | 31/46 | +0.94 % |
+| solo vs c2 | 29/46 | +0.94 % |
+| solo vs solo2 | 33/46 | +0.94 % |
+| solo2 vs c1 | 30/46 | +0.94 % |
+| solo2 vs c2 | 32/46 | +0.94 % |
+
+- The differing rows are the documented tick-grid phase residual (`docs/decisions/bench-performance-authority.md`: at most 0.5 % across six boots; today up to 0.94 %, on 13–17 of 46 rows per pair). The residual is a per-boot lottery of the tick phase and calibration's iteration choice, not a concurrency effect: two solo runs disagree with each other (33/46) exactly as a solo run disagrees with the concurrent pair (29–31/46), and the two concurrent boots — launched simultaneously under symmetric host conditions — agree with each other on 44/46.
+- **The plan's literal guard (each concurrent record ≥44/46 bit-identical with a solo run) fails: 31 and 29.** The guard's premise is host- and day-dependent and does not hold here. The judge absorbs the observed residual with room: the floor on these windows is spread + one 10 ms tick step of each side (≥ ~2 %), every observed delta is ≤0.94 %. The maintainer chose to keep the plan text as-is; this entry is the record.
+- A second solo boot (solo2, same flags as the first) was run solely to discriminate "concurrency shifts the phase" from "host-timing lottery"; its wall time was 557.66 s, exit 0.
+
+#### 3. TSC spike (throwaway, not committed)
+
+Design: a temporary `tscspike` benchmark in the bench app (registered outside the default sweep) measuring, per attempt, `Syscall::now()` and `_rdtsc` around a 100M-iteration `wrapping_mul`/`wrapping_add` accumulation; driven by a temporary ignored integration test that boots, sends `bench tscspike` and captures the output. Both files were removed and `main.rs` restored before the gate; the tree is clean.
+
+First run: the loop was **eliminated by the release optimizer** — `tsc_delta=6`, `tick_delta_ms=0`, the printed `sink` equalled the closed-form true sum, and the host rustc reproduced the elimination in 0.001 s. Two facts came out of the failure anyway: ring-3 `rdtsc` executes without trapping, and a spike workload must be proven to run (non-zero elapsed on both clocks) before its numbers mean anything.
+
+Second design with `black_box(0)` folded into the accumulated term (loop proven live on the host first): two boots, two attempts each, every window ~1.2 G instructions:
+
+| boot | attempt | tsc_delta | tick_delta_ms | sink |
+|---|---|---|---|---|
+| 1 | 1 | 1,200,039,531 | 1200 | 12511683876411554432 |
+| 1 | 2 | 1,200,038,025 | 1200 | 12511683876411554432 |
+| 2 | 1 | 1,200,046,798 | 1200 | 12511683876411554432 |
+| 2 | 2 | 1,200,038,025 | 1200 | 12511683876411554432 |
+
+Verdicts on the Unverified claims:
+
+- **Ring-3 `rdtsc` is permitted:** confirmed — the app ran and printed in all boots, no trap.
+- **The TSC advances with the virtual clock at 1 ns per counted instruction:** confirmed — `tsc_delta / 1e6` lands within one tick step (10 ms) of `tick_delta_ms` in 4/4 windows, and the magnitude excludes both alternatives (a host-rate TSC would read ~2500× larger over the same ~2.8 s wall; a frozen TSC would read 0). The tick clock measures virtual ms, which under `-icount shift=0` is by definition the counted-instruction count, so the TSC delta equals the loop's instruction count to within the counted-instruction rules.
+- **Bit-identical across boots:** not strictly. The four deltas span 8,773 of ~1.2e9 (0.0007 %) — timer-IRQ work landing in the window at a phase-dependent count (one attempt pair is bit-identical across boots, the other differs by 7,267). The residual is four orders of magnitude below the tick clock's 0.5–0.94 %; after M3's conversion to the record's integer-ms quantity, deltas of 0.0007 % of a 30–50 ms window (≤ ~350 ns) round identically except within ~0.03 % of a rounding boundary. The M3 viability gate (44/46 rows bit-identical across boots) is the judge; this spike says it should pass with margin.
+- **`_rdtsc` safety:** settled from the pinned toolchain source, not by running — `library/stdarch/crates/core_arch/src/x86/rdtsc.rs` in nightly-2026-10-03 declares `pub unsafe fn _rdtsc() -> u64`. M3 needs one `unsafe` token, recorded per `record-unsafe-or-baseline-raise` when it lands. The plan's fallback ("phase 3 stops at M3 if it needs unsafe") is about the decision record, not about dropping the phase; the phase proceeds.
+
+#### Gate
+
+`bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → **PASS**, exit=0, head=b408795937d3, 88 s (log `target/suite-logs/m0-check.log`). The gate ran on the clean tree at b408795; the commit that carries this entry changes `plans/` only, which no check stage reads. No file other than `plans/` and `docs/` is changed by M0 — confirmed by `git status`.
 
 ## V — merge evidence
 
@@ -21,3 +98,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | TSC spike's pure wrapping-mul/add loop was eliminated by the release optimizer (closed form, mod-2^64 is a ring); the first spike run measured a dead loop and looked like a pass | ENV-TRAP | one wasted spike boot plus a host-side verification cycle (~10 min)
+M0 | the plan's 44/46-vs-solo bit-identity guard failed because boot-to-boot bit-identity does not hold on this host (solo-vs-solo 33/46); the premise came from another host's records | PLAN-DEFECT | one extra solo boot (~9 min) to discriminate plus one maintainer question
