@@ -97,6 +97,8 @@ M0's commit is `9716639`. The plan branch had two plan commits before it (`c694e
 
 `suite.sh verify cargo xtask verify` → **PASS verify exit=0 head=aa44abac668d seconds=342**. No STALE-HEAD, no DIRTY-TREE. Log: `target/suite-logs/verify.log`. "verify: gate, build, integration on every arch, and boot-test all green"; boot-test 26 checkpoints, 0 failures, 0 skipped.
 
+Note: the commit that records this verdict (`4d57199`) and the PR-body commit that follows are docs-only; no code, gate data or `xtask/` file changed after `aa44aba`, so the verdict still belongs to the tree it describes.
+
 Case counts: 4428 total passed, 0 failed = 2 × 2214 (2108 unit + 106 integration per arch) — equal to the M0 per-arch counts.
 
 Size and hash table repeated after the move (commands as in M0 item 3; kernels and ROMs are the ones `verify` built):
