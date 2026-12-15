@@ -98,7 +98,7 @@ pub fn run_medium(kernel_elf: &Path, facts: &PlatformFacts) -> Result<PathBuf, I
     Ok(disk)
 }
 
-pub fn qemu_command(arch: Arch, disk: &Path, mode: LaunchMode) -> Command {
+fn qemu_command(arch: Arch, disk: &Path, mode: LaunchMode) -> Command {
     let mut command = Command::new(arch.qemu_binary());
     if arch == Arch::X86_32 {
         command.args(["-cpu", "486"]);
@@ -124,7 +124,7 @@ pub fn qemu_command(arch: Arch, disk: &Path, mode: LaunchMode) -> Command {
     command
 }
 
-pub fn attach_ne2k_isa(command: &mut Command, multicast: &str) {
+fn attach_ne2k_isa(command: &mut Command, multicast: &str) {
     command
         .arg("-netdev")
         .arg(format!("socket,id=rosxnet,mcast={multicast}"));
@@ -133,7 +133,7 @@ pub fn attach_ne2k_isa(command: &mut Command, multicast: &str) {
     ));
 }
 
-pub fn attach_ne2k_pci(command: &mut Command) {
+fn attach_ne2k_pci(command: &mut Command) {
     command.arg("-netdev").arg("user,id=rosxnet");
     command.arg("-device").arg("ne2k_pci,netdev=rosxnet");
 }

@@ -15,10 +15,10 @@ mod json;
 mod records;
 mod rust_scan;
 
-use arch::{ArchSpec, X86_64, USER_APPS};
+use arch::{ArchSpec, USER_APPS};
+use runner_core::LaunchMode;
 use runner_core::Nic;
 use runner_core::SessionSpec;
-use x86_runner::LaunchMode;
 
 const UNSTABLE: [&str; 3] = [
     "-Zbuild-std=core,alloc,compiler_builtins",
@@ -68,22 +68,12 @@ fn build_kernel(debug: bool, spec: &ArchSpec) {
     run(&mut cmd, &format!("build {} kernel", spec.name));
 }
 
-fn prepare_medium(debug: bool, spec: &ArchSpec) -> PathBuf {
-    let kernel = spec.kernel_elf(if debug { "debug" } else { "release" });
-    let disk = x86_runner::run_medium(&kernel, spec.facts).unwrap_or_else(|err| {
-        eprintln!("error: {err}");
-        process::exit(1);
-    });
-    println!("==> boot medium: the unified disk {}", disk.display());
-    disk
-}
-
 fn launch(disk: &Path, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
     let session = SessionSpec {
         mode: LaunchMode::Interactive,
         boot_disk: disk.to_path_buf(),
-        data_disks: x86_runner::persistent_hdd_data_disks(),
+        data_disks: boot_disk::interactive_data_disks(),
         nic: Some(Nic::Ne2kPci),
     };
     let mut cmd = runner
@@ -129,7 +119,7 @@ fn integration_arch() -> &'static ArchSpec {
             eprintln!("unsupported ROSX_ARCH: {name}");
             process::exit(2);
         }),
-        Err(_) => &X86_64,
+        Err(_) => arch::x86_64(),
     }
 }
 
@@ -143,7 +133,7 @@ fn run_tests(arch: &ArchSpec, skip_integration: bool) {
         cmd.env("ROSX_KERNEL_ELF", arch.kernel_elf("release"));
     }
     if !skip_integration {
-        boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(arch.boot));
+        boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(arch));
     }
     cmd.arg("test").arg("--workspace");
     let description = if skip_integration {
@@ -291,7 +281,7 @@ fn check_skills_command() {
 fn check_command() {
     gate_stages();
     println!("==> check stage: tests");
-    run_tests(&X86_64, true);
+    run_tests(arch::x86_64(), true);
     println!("==> check: all stages green");
 }
 
@@ -310,7 +300,7 @@ fn verify_command() {
         pack_rom(spec);
         build_kernel(false, spec);
         create_boot_disk(false, spec);
-        prepare_medium(false, spec);
+        boot_disk::prepare_medium(false, spec);
         println!("==> verify stage: integration {}", spec.name);
         run_tests(spec, false);
     }
@@ -397,7 +387,7 @@ fn split_arch(extras: &[String]) -> (&'static ArchSpec, &[String]) {
                 process::exit(2);
             }
         },
-        _ => (&X86_64, extras),
+        _ => (arch::x86_64(), extras),
     }
 }
 
@@ -426,7 +416,7 @@ fn main() {
             pack_rom(spec);
             build_kernel(debug, spec);
             create_boot_disk(debug, spec);
-            prepare_medium(debug, spec);
+            boot_disk::prepare_medium(debug, spec);
         }
         "run" => {
             let (spec, rest) = split_arch(extras);
@@ -435,7 +425,7 @@ fn main() {
             pack_rom(spec);
             build_kernel(debug, spec);
             create_boot_disk(debug, spec);
-            let disk = prepare_medium(debug, spec);
+            let disk = boot_disk::prepare_medium(debug, spec);
             launch(&disk, spec);
         }
         "image" => {
@@ -508,7 +498,7 @@ fn main() {
         "boot-artifacts" => {
             let (spec, rest) = split_arch(extras);
             require_no_extras(rest);
-            boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(spec.boot));
+            boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(spec));
         }
         "bench-ab" => bench_ab::bench_ab_command(extras),
         "help" | "--help" | "-h" => usage(),

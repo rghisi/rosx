@@ -23,6 +23,20 @@ pub fn boot_disk_path(spec: &ArchSpec) -> PathBuf {
         .boot_disk_path(&workspace_root().join("target"))
 }
 
+pub fn prepare_medium(debug: bool, spec: &ArchSpec) -> PathBuf {
+    let kernel = spec.kernel_elf(if debug { "debug" } else { "release" });
+    let disk = x86_runner::run_medium(&kernel, spec.facts).unwrap_or_else(|err| {
+        eprintln!("error: {err}");
+        process::exit(1);
+    });
+    println!("==> boot medium: the unified disk {}", disk.display());
+    disk
+}
+
+pub fn interactive_data_disks() -> Vec<PathBuf> {
+    x86_runner::persistent_hdd_data_disks()
+}
+
 pub fn create_boot_disk(debug: bool, spec: &ArchSpec) -> PathBuf {
     require_fat_tools();
     require_names_fit_8_3();
@@ -65,7 +79,7 @@ fn require_names_fit_8_3() {
 }
 
 fn create_bootable_disk(debug: bool, spec: &ArchSpec, path: &Path) {
-    let flavor = boot_image::Stage2Flavor::for_arch(spec.boot);
+    let flavor = boot_image::Stage2Flavor::for_arch(spec);
     let (stage1, stage2) = boot_image::stage_chain_artifacts(flavor);
     let partition_sectors =
         (BOOT_DISK_BYTES / SECTOR_BYTES as u64) as u32 - chain::PARTITION_START_LBA;

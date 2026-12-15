@@ -18,6 +18,12 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1 deviation: `tests-integration` gets no direct `runner-core` dependency. The plan's M1 bullet lists "tests-integration arrows updated", but the harness's `Arch` methods delegate through `x86_runner::Arch::facts()` (x86-runner re-exports `PlatformFacts`) and never name the type, so a dependency line would declare a crate no code uses. `xtask` and `x86-runner` do depend on `runner-core` directly.
 - M1 choice: `ArchSpec` holds `facts: &'static PlatformFacts` and derefs to it, so every existing `spec.<field>` call site and every M0 facts test stays textually unchanged — the plan's "M0 facts tests must pass unchanged" proof holds by construction.
 - M1 deviation: `x86-runner`'s private `boot_disk_image` now takes the facts and takes the disk file name from `facts.kernel_dir_name` instead of the kernel path's directory segment. For real layouts (the only callers) the derived path is identical; the pre-existing `boot_disk_image` unit test was updated to pass facts. All M0 pin tests are unchanged.
+- M3 decision: the `xtask` `ArchSpec` statics become lazy registry-derived specs — `x86_64()`/`x86_32()` behind `OnceLock`, built by `from_registry` (panics when the name is not a registered runner); the `boot: x86_runner::Arch` field and `pub static ALL` are deleted. The M3 gate grep allows `x86_runner` only in the three residual builder files, and a `const`-initialized facts reference cannot come from anywhere but `x86-runner` itself; the design already directs `find`/`ALL` to delegate to the registry, so the specs now do. `find` keeps its semantics (its M1 test passes unchanged).
+- M3 decision: `Stage2Flavor::for_arch` takes `&ArchSpec` and matches the registry name, with a panic arm for unknown names, inside `boot_image.rs` — the design's endorsed pattern for x86-specific comparisons ("compare the registry name"). The exhaustive enum match becomes a name match; the registry gates which names can arrive.
+- M3 decision: the x86 free functions `qemu_command`, `attach_ne2k_isa`, `attach_ne2k_pci` become private, not deleted — the plan deletes them "once their last caller is gone", but `X86Runner::qemu_command`'s implementation and the M0 pinned-vector tests call them; what is gone is every caller outside the crate (harness and xtask). `run_medium` and `persistent_hdd_data_disks` stay `pub`: `xtask/src/boot_disk.rs` (an allowed residual file) wraps them for `main.rs`, and the `x86-runner` binary calls them too.
+- M3 decision: `x86_runner::Arch` stays `pub` — its last caller is the `x86-runner` binary, which selects its runner by name through `Arch::from_name`, so the plan's deletion condition is not met. (The earlier note that `Stage2Flavor::for_arch` was the residual user is superseded: `for_arch` now takes `&ArchSpec`.)
+- M3 decision: the harness spawn-failure panic names the pre-spawn `command.get_program()` instead of `Arch::current().boot().qemu_binary()`; the rendered text is unchanged and no test pins it.
+- M3 decision: two M0 harness tests are deleted — `selection_maps_to_the_runner_boot_arch` and `the_unified_boot_disk_path_rule_agrees_with_the_runner` — because their subjects (the `boot()` back-reference, the harness-side path rule) are gone by design. Coverage is kept: the facts pins carry over into `the_registry_facts_are_pinned_per_arch`, and the path rule stays pinned in `runner-core` and `xtask`. `tests-integration --lib` goes 70 → 68.
 
 
 ## Milestones
@@ -97,6 +103,31 @@ Gate:
 - Manual `cargo xtask run x86_64`: reaches the shell prompt (`rose>`) in ~6 s, through the full trait path (`launch` → `runner_registry::find` → `SessionSpec` → `X86Runner::qemu_command` with the persistent data disk and `Ne2kPci`). Run under `xvfb-run` — see Decisions taken for the display note.
 
 Unit tests: `runner-core` 1, `runner-registry` 2, `x86-runner` 32, `xtask` 96, `tests-integration --lib` 70 — all green; the M0 pin texts survive the `run_medium` facts signature.
+
+### M3 — the harness builds sessions from a `SessionSpec`
+
+Edits:
+
+- `tests-integration/src/arch.rs`: rewritten as registry selection — `current() -> &'static dyn PlatformRunner` via `runner_registry::find` with the same `ROSX_ARCH` semantics (unset/empty → x86_64; unknown panics `ROSX_ARCH is set to '<v>'; valid values are: <registry names>`); `not_ported_to_x86_32` kept; the enum, its methods and the `boot()` back-reference are gone. Unit tests carried over per Decisions taken (70 → 68 lib tests). Callers of `current().facts()` need no trait import — a `&dyn PlatformRunner` receiver resolves the method without it (the same pattern M2's `xtask::launch` already used).
+- `tests-integration/src/qemu.rs`: all eight public `QemuSession::spawn*` constructors keep their names and signatures and now build a `SessionSpec` (`LaunchMode::Headless`) through one private path — `boot_master(dir)` derives the stamped master, `headless_command(boot_disk, data_disks, nic)` calls `crate::arch::current().qemu_command(&session)`; the duplicated attach sequences and both `if=ide,index=1` strings are gone. The data disk rides `data_disks`, the NICs ride `Nic::Ne2kIsa { multicast }`/`Nic::Ne2kPci`; session-control knobs (accel, monitor, piped stdio) stay in `spawn_capturing` as the trait contract says.
+- `tests-integration/src/kernel_build.rs`, `bench_history.rs`, `fat_disk.rs`: read `crate::arch::current().facts().<field>`; `chain_bins` and the missing-file panic texts match/read the facts name.
+- `tests-integration/tests/disk_boot.rs`, `tests/rom_release.rs`: the x86_32 skip and the pinned free-KiB compare the registry name string (the design's endorsed pattern for x86-specific flows).
+- `tests-integration/Cargo.toml` + `xtask/arch-rules.txt`: `runner-core` and `runner-registry` join the `tests-integration` arrows; `x86-runner` stays for the residual builder (`chain`).
+- `arch/x86-runner/src/lib.rs`: `qemu_command`, `attach_ne2k_isa`, `attach_ne2k_pci` go private (see Decisions taken).
+- `xtask/src/arch.rs`: the statics become `x86_64()`/`x86_32()` (`OnceLock`, registry-derived); the `boot` field and `ALL` are deleted; the facts pins keep every field assert and drop the two `boot` asserts.
+- `xtask/src/main.rs`: `LaunchMode` comes from `runner_core`; `prepare_medium` and the interactive data disks go through the new `boot_disk::` wrappers; `Stage2Flavor::for_arch(arch)`/`(spec)`.
+- `xtask/src/boot_disk.rs`: `prepare_medium` and `interactive_data_disks` wrappers — the residual `x86_runner` launch calls live here now.
+- `xtask/src/boot_image.rs`: `Stage2Flavor::for_arch(&ArchSpec)` matches the registry name inside the residual file.
+
+Gate:
+
+- `git grep -n 'x86_runner' -- xtask tests-integration` prints exactly the allowed residual files: `xtask/src/boot_disk.rs` (chain, `run_medium`, `persistent_hdd_data_disks`), `xtask/src/boot_image.rs` (chain re-exports), `tests-integration/src/fat_disk.rs` (chain). `git grep -n 'if=ide' -- tests-integration` prints nothing.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` → `PASS check exit=0 head=8febc64c2474 seconds=16 DIRTY-TREE` (dirty: the M3 edits were uncommitted at run time). Every stage ran: check-style, check-arch (the new `tests-integration` arrows hold), check-skills, skill-smoke, check-isa (486-clean), workspace unit tests.
+- Unit tests: `tests-integration --lib` 68 (70 minus the two deleted tests), `xtask` 96, `x86-runner` 32, `runner-core` 1, `runner-registry` 2 — all green.
+- x86_64 integration — suite `test64`: `PASS exit=0 head=8febc64c2474 seconds=182 DIRTY-TREE` (dirty: the M3 edits were uncommitted at run time). 2179 unit tests passed (M1's 2174 plus M2's 7 new runner-registry/x86-runner trait tests, minus the 2 deleted harness tests); integration: 61 passed, 6 ignored — equal to M0/M1; boot-test: 26 checkpoints, 0 failures, 0 skipped.
+- x86_32 integration — suite `test32`: `PASS exit=0 head=8febc64c2474 seconds=180 DIRTY-TREE`. 2179 unit tests passed; integration: 61 passed, 6 ignored — equal to test64 and to the M0/M1 baselines; boot-test: 26 checkpoints, 0 failures, 0 skipped.
+
+The harness now boots every session through `runner_registry` → `PlatformRunner::qemu_command`: the integration suites are the behavioural proof that the `SessionSpec` path reproduces the old hand-built QEMU vectors (the M0 pins) for both arches.
 
 ## V — merge evidence
 

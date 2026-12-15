@@ -7,8 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use runner_core::LaunchMode;
+use runner_core::Nic;
+use runner_core::SessionSpec;
+
 use crate::accel;
-use crate::arch::Arch;
 use crate::fat_disk;
 use crate::kernel_build;
 use crate::monitor::Monitor;
@@ -75,54 +78,50 @@ impl QemuSession {
             )
         });
         fat_disk::stamp_bootable(&master, &kernel_elf);
-        let command = x86_runner::qemu_command(
-            Arch::current().boot(),
-            &master,
-            x86_runner::LaunchMode::Headless,
-        );
+        let command = headless_command(master, Vec::new(), None);
         Self::spawn_capturing(command, temp_dir)
     }
 
     pub fn spawn_with_hdd_disk(disk: &Path) -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
-        let mut command = session_command(temp_dir.path());
-        command
-            .arg("-drive")
-            .arg(format!(
-                "if=ide,index=1,media=disk,format=raw,file={}",
-                disk.display()
-            ));
+        let boot_disk = boot_master(temp_dir.path());
+        let command = headless_command(boot_disk, vec![disk.to_path_buf()], None);
         Self::spawn_capturing(command, temp_dir)
     }
 
     fn spawn_with_scratch(scratch_bytes: Option<usize>) -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
-        let mut command = session_command(temp_dir.path());
-        if let Some(bytes) = scratch_bytes {
-            let scratch = temp_dir.path().join("scratch-disk.img");
-            std::fs::write(&scratch, vec![0u8; bytes])
-                .expect("failed to create scratch disk image");
-            command
-                .arg("-drive")
-                .arg(format!(
-                    "if=ide,index=1,media=disk,format=raw,file={}",
-                    scratch.display()
-                ));
-        }
+        let boot_disk = boot_master(temp_dir.path());
+        let data_disks = match scratch_bytes {
+            Some(bytes) => {
+                let scratch = temp_dir.path().join("scratch-disk.img");
+                std::fs::write(&scratch, vec![0u8; bytes])
+                    .expect("failed to create scratch disk image");
+                vec![scratch]
+            }
+            None => Vec::new(),
+        };
+        let command = headless_command(boot_disk, data_disks, None);
         Self::spawn_capturing(command, temp_dir)
     }
 
     pub fn spawn_ne2k_isa(multicast: &str) -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
-        let mut command = session_command(temp_dir.path());
-        x86_runner::attach_ne2k_isa(&mut command, multicast);
+        let boot_disk = boot_master(temp_dir.path());
+        let command = headless_command(
+            boot_disk,
+            Vec::new(),
+            Some(Nic::Ne2kIsa {
+                multicast: multicast.to_string(),
+            }),
+        );
         Self::spawn_capturing(command, temp_dir)
     }
 
     pub fn spawn_ne2k_pci() -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
-        let mut command = session_command(temp_dir.path());
-        x86_runner::attach_ne2k_pci(&mut command);
+        let boot_disk = boot_master(temp_dir.path());
+        let command = headless_command(boot_disk, Vec::new(), Some(Nic::Ne2kPci));
         Self::spawn_capturing(command, temp_dir)
     }
 
@@ -148,6 +147,7 @@ impl QemuSession {
             command.arg(accel::ICOUNT_ARGS[0]).arg(accel::ICOUNT_ARGS[1]);
         }
         let monitor_socket = temp_dir.path().join("monitor.sock");
+        let program = command.get_program().to_string_lossy().into_owned();
         let mut child = command
             .arg("-monitor")
             .arg(format!(
@@ -164,8 +164,7 @@ impl QemuSession {
             .spawn()
             .unwrap_or_else(|err| {
                 panic!(
-                    "failed to spawn {}; install QEMU and ensure it is on the PATH: {err}",
-                    Arch::current().boot().qemu_binary()
+                    "failed to spawn {program}; install QEMU and ensure it is on the PATH: {err}"
                 )
             });
 
@@ -377,14 +376,23 @@ fn format_command_line(command: &Command) -> String {
     line
 }
 
-fn session_command(temp_dir: &Path) -> Command {
+fn boot_master(dir: &Path) -> PathBuf {
     let kernel_elf = kernel_build::kernel_elf();
-    let master = fat_disk::create_boot_master(temp_dir, &kernel_elf);
-    x86_runner::qemu_command(
-        Arch::current().boot(),
-        master.path(),
-        x86_runner::LaunchMode::Headless,
-    )
+    fat_disk::create_boot_master(dir, &kernel_elf)
+        .path()
+        .to_path_buf()
+}
+
+fn headless_command(boot_disk: PathBuf, data_disks: Vec<PathBuf>, nic: Option<Nic>) -> Command {
+    let session = SessionSpec {
+        mode: LaunchMode::Headless,
+        boot_disk,
+        data_disks,
+        nic,
+    };
+    crate::arch::current()
+        .qemu_command(&session)
+        .expect("the headless session is supported")
 }
 
 fn stamp_mbr_entry(image: &mut [u8], slot: usize, type_id: u8, start_lba: u32, sector_count: u32) {

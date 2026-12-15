@@ -1,5 +1,6 @@
 use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use runner_core::PlatformFacts;
 
@@ -11,7 +12,6 @@ pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfs
 
 pub struct ArchSpec {
     pub facts: &'static PlatformFacts,
-    pub boot: x86_runner::Arch,
     pub rom_apps: &'static [&'static str],
 }
 
@@ -23,23 +23,29 @@ impl Deref for ArchSpec {
     }
 }
 
-pub static X86_64: ArchSpec = ArchSpec {
-    facts: x86_runner::Arch::X86_64.facts(),
-    boot: x86_runner::Arch::X86_64,
-    rom_apps: &BOOTSTRAP_APPS,
-};
+static X86_64_SPEC: OnceLock<ArchSpec> = OnceLock::new();
+static X86_32_SPEC: OnceLock<ArchSpec> = OnceLock::new();
 
-pub static X86_32: ArchSpec = ArchSpec {
-    facts: x86_runner::Arch::X86_32.facts(),
-    boot: x86_runner::Arch::X86_32,
-    rom_apps: &BOOTSTRAP_APPS,
-};
+pub fn x86_64() -> &'static ArchSpec {
+    X86_64_SPEC.get_or_init(|| from_registry("x86_64"))
+}
 
-pub static ALL: [&ArchSpec; 2] = [&X86_64, &X86_32];
+pub fn x86_32() -> &'static ArchSpec {
+    X86_32_SPEC.get_or_init(|| from_registry("x86_32"))
+}
+
+fn from_registry(name: &str) -> ArchSpec {
+    let runner = runner_registry::find(name).expect("the xtask arches are registered runners");
+    ArchSpec {
+        facts: runner.facts(),
+        rom_apps: &BOOTSTRAP_APPS,
+    }
+}
 
 pub fn find(name: &str) -> Option<&'static ArchSpec> {
-    runner_registry::find(name)?;
-    ALL.into_iter().find(|spec| spec.name == name)
+    [x86_64(), x86_32()]
+        .into_iter()
+        .find(|spec| spec.name == name)
 }
 
 impl ArchSpec {
@@ -66,23 +72,22 @@ impl ArchSpec {
 #[cfg(test)]
 mod tests {
     use super::find;
-    use super::X86_32;
-    use super::X86_64;
+    use super::x86_32;
+    use super::x86_64;
     use crate::boot_disk::boot_disk_path;
     use crate::workspace_root;
 
     #[test]
     fn x86_64_build_facts_are_pinned() {
-        assert_eq!(X86_64.name, "x86_64");
-        assert_eq!(X86_64.kernel_package, "rosx");
-        assert_eq!(X86_64.kernel_target_spec, "arch/x86_64/rosx.json");
-        assert_eq!(X86_64.user_target_spec, "arch/x86_64/rosx-user.json");
-        assert_eq!(X86_64.kernel_dir_name, "rosx");
-        assert_eq!(X86_64.kernel_binary, "rosx");
-        assert_eq!(X86_64.user_dir_name, "rosx-user");
-        assert_eq!(X86_64.boot, x86_runner::Arch::X86_64);
+        assert_eq!(x86_64().name, "x86_64");
+        assert_eq!(x86_64().kernel_package, "rosx");
+        assert_eq!(x86_64().kernel_target_spec, "arch/x86_64/rosx.json");
+        assert_eq!(x86_64().user_target_spec, "arch/x86_64/rosx-user.json");
+        assert_eq!(x86_64().kernel_dir_name, "rosx");
+        assert_eq!(x86_64().kernel_binary, "rosx");
+        assert_eq!(x86_64().user_dir_name, "rosx-user");
         assert_eq!(
-            X86_64.kernel_elf("release"),
+            x86_64().kernel_elf("release"),
             workspace_root()
                 .join("target")
                 .join("rosx")
@@ -93,16 +98,15 @@ mod tests {
 
     #[test]
     fn x86_32_build_facts_are_pinned() {
-        assert_eq!(X86_32.name, "x86_32");
-        assert_eq!(X86_32.kernel_package, "rosx-x86_32");
-        assert_eq!(X86_32.kernel_target_spec, "arch/x86_32/rosx-i486.json");
-        assert_eq!(X86_32.user_target_spec, "arch/x86_32/rosx-i486-user.json");
-        assert_eq!(X86_32.kernel_dir_name, "rosx-i486");
-        assert_eq!(X86_32.kernel_binary, "rosx-x86_32");
-        assert_eq!(X86_32.user_dir_name, "rosx-i486-user");
-        assert_eq!(X86_32.boot, x86_runner::Arch::X86_32);
+        assert_eq!(x86_32().name, "x86_32");
+        assert_eq!(x86_32().kernel_package, "rosx-x86_32");
+        assert_eq!(x86_32().kernel_target_spec, "arch/x86_32/rosx-i486.json");
+        assert_eq!(x86_32().user_target_spec, "arch/x86_32/rosx-i486-user.json");
+        assert_eq!(x86_32().kernel_dir_name, "rosx-i486");
+        assert_eq!(x86_32().kernel_binary, "rosx-x86_32");
+        assert_eq!(x86_32().user_dir_name, "rosx-i486-user");
         assert_eq!(
-            X86_32.kernel_elf("release"),
+            x86_32().kernel_elf("release"),
             workspace_root()
                 .join("target")
                 .join("rosx-i486")
@@ -114,11 +118,11 @@ mod tests {
     #[test]
     fn boot_disk_path_follows_the_kernel_dir_name_rule_under_target() {
         assert_eq!(
-            boot_disk_path(&X86_64),
+            boot_disk_path(x86_64()),
             workspace_root().join("target").join("rosx-boot-disk.img")
         );
         assert_eq!(
-            boot_disk_path(&X86_32),
+            boot_disk_path(x86_32()),
             workspace_root()
                 .join("target")
                 .join("rosx-i486-boot-disk.img")

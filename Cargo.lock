@@ -649,6 +649,8 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "libc",
+ "runner-core",
+ "runner-registry",
  "rxpart",
  "system",
  "tempfile",
