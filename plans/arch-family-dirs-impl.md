@@ -7,12 +7,43 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
+- M0 finding (deviation, to fix in the M1+M2 commit): two functional files the plan's "Today" list does not name also gain one level — `arch/x86_64/gdb-init.gdb` (`symbol-file ../../target/rosx/debug/rosx`) and `arch/x86_32/echo-stress.py` (`WORKSPACE_ROOT = SCRIPT_DIR/../..`). Both compute repo-root-relative paths and break after the move; they are not caught by the M2 item 4 stale-path scan (which keys on `arch/x86[-_]` literals). Fixed alongside `debug-qemu.sh` and `run.sh` in the move commit, because a moved tool that silently points at the wrong path is worse than a stale doc.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+No file moved. Head: `e94c1666d76e` (branch `claude/nifty-johnson-cyfywx`, base `main@d4d6b8c`).
+
+1. Gate: `suite.sh check-m0 cargo xtask check` → **PASS check-m0 exit=0 head=e94c1666d76e seconds=158**. Proves the plan starts from a green head.
+
+2. Before set:
+   - `git ls-files arch | wc -l` → **94** (matches the plan; full list saved while collecting, re-derivable from this head).
+   - `cargo metadata --no-deps --format-version 1 | jq -r '.packages[].manifest_path' | sort` lists exactly these eight arch members: `arch/x86_32`, `arch/x86_64`, `arch/x86-bootloader/{common,stage2,fake-kernel-32,fake-kernel-64}`, `arch/x86-generic`, `arch/x86-runner`. `arch/x86-86box` is not a crate, as the plan says.
+
+3. Unverified claims settled:
+   - **Target specs:** `grep -rn --exclude-dir=target --exclude-dir=.git -E 'rosx(-i486)?(-user)?\.json' .` (minus `plans/`, `docs/decisions/`, `.opencode/runs/`) shows the readers are exactly the path constants `xtask/src/arch.rs:24,25,36,37`, `xtask/src/boot_image.rs:35`, `xtask/src/check_arch.rs:8` and `tests-integration/src/arch.rs:47,48`, plus the two per-arch `.cargo/config.toml` files that name the spec **bare** (`rosx.json`, `rosx-i486.json`) and move with their directory — no change. Doc mentions (`AGENTS.md`, `docs/architecture/{boot-media-and-harness,486-baseline}.md`, `tests-integration/README.md`, `arch/x86-bootloader/README.md`) are M3 text. **Settled: the four code files are the only readers M2 must change.**
+   - **Computed paths:** `grep -rnI --exclude-dir=target --exclude-dir=.git -E '\.\./|dirname|BASH_SOURCE|arch/\*' arch .githooks .claude .github xtask tests-integration` classified:
+     - Cargo `path =` deps climbing out of `arch/` (+1 level in M1): `arch/x86_64/Cargo.toml` (8 deps), `arch/x86_32/Cargo.toml` (7), `arch/x86-generic/Cargo.toml` (1), `arch/x86-runner/Cargo.toml` (1), bootloader `common`/`stage2`/`fake-kernel-32`/`fake-kernel-64` (2–5 each). Sibling deps (`../x86-generic`, `../common`) stay.
+     - `../arch/x86-runner` in `xtask/Cargo.toml` and `tests-integration/Cargo.toml` → `../arch/x86/x86-runner`.
+     - Scripts one level deeper in M1: `arch/x86_{32,64}/run.sh` (`REPO_ROOT` up three levels), `arch/x86_64/debug-qemu.sh` (`../../target`), and the two files the plan missed — `arch/x86_64/gdb-init.gdb` and `arch/x86_32/echo-stress.py` (see Decisions taken). `arch/x86_64/DEBUG_SETUP.md` mentions are M3 text.
+     - `.claude/skills/**` `dirname` uses are self-contained (resolve siblings inside the skill dir); no skill names a computed arch path. `.githooks/pre-commit` names no arch path. No `arch/*` glob reader exists. **Settled.**
+   - **Size and hash baseline** (commands: `cargo xtask build x86_64`, `cargo xtask build x86_32`, then `size -A` and `sha256sum`):
+     - x86_64 kernel `target/rosx/release/rosx`: `.text 225673`, `.rodata 9989`, `.data 8216`, `.got 1296`, `.bss 70344`, total 315518.
+     - x86_32 kernel `target/rosx-i486/release/rosx-x86_32`: `.text 177819`, `.rodata 8149`, `.eh_frame_hdr 20`, `.eh_frame 48`, `.got 72`, `.data 4552`, `.got.plt 12`, `.bss 67964`, `.comment 148`, total 258784.
+     - sha256 `target/rosx-boot-disk.img`: `bce2c2cf441e577c8894fa8c72147ca9c311dda19ee7bd63b5d157aefca13fca`
+     - sha256 `target/rosx-i486-boot-disk.img`: `d175eab4d687dea7cd18b654a423f196a261c062a695b49058d57dc319813bb7`
+     - sha256 `target/rosx-user/rom.img` (INITRD.BIN, x86_64): `1459fb3f90e675ce40b738c1f646afc467f1816acc2ae35469359016a90f556f`
+     - sha256 `target/rosx-i486-user/rom.img` (INITRD.BIN, x86_32): `9e58fbde3c3b26a45f7eaef73e0007c9c22377ef2e569fbc10bb7ffb31cf8213`
+     - Boot-disk hashes are a same-build baseline only (FAT stamps change per build); the rom.img hashes are the ones V must reproduce exactly.
+
+4. Test passes (counts for the V comparison):
+   - `suite.sh test-skip-integration-m0 cargo xtask test --skip-integration` → PASS exit=0 head=e94c1666d76e seconds=12 (DIRTY-TREE: this impl log was being edited mid-run; docs-only delta, head unchanged). **2108 unit tests passed, 0 failed** across 63 targets.
+   - First x86_64 pass (`test-full-x86_64-m0`) → FAIL exit=101 seconds=129: one case, `fat_partition_flow::fat_partition_mounts_by_autodetection_and_survives_reboot`, timed out waiting for the prompt with an empty capture. An isolated rerun failed once more; a third isolated run **passed in 8.56 s**. This is the catalogued intermittent class (`plans/integration-flakiness-assessment-2026-11-20.md`: "fat_partition_flow timed out once … passes in isolated reruns"); no code changed between runs, and no arch path was touched, so it is not a move regression. The cargo target aborted at that failure, so the counts were incomplete; the full pass was rerun.
+   - `suite.sh test-full-x86_64-m0-retry env ROSX_ARCH=x86_64 cargo xtask test` → PASS exit=0 head=e94c1666d76e seconds=177. **2214 tests passed, 0 failed** across 101 targets (2108 unit + 106 integration).
+   - `suite.sh test-full-x86_32-m0 env ROSX_ARCH=x86_32 cargo xtask test` → PASS exit=0 head=e94c1666d76e seconds=179. **2214 tests passed, 0 failed** across 101 targets.
+
+5. Baseline: `git show HEAD:xtask/style-baseline.txt | grep -c 'arch/x86'` → **15** (matches the plan). `grep -n x86 xtask/irq-mask-allowlist.txt` → no match (confirms M2 item 3; the allowlist is left alone).
 
 ## V — merge evidence
 
