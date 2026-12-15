@@ -5,11 +5,13 @@ use crate::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
 pub const VERB_SERVICE: &str = "service";
 pub const VERB_RUN: &str = "run";
 pub const VERB_HANDOFF: &str = "handoff";
+pub const VERB_CONF: &str = "conf";
 
 pub const INIT_ARGV0: &str = "init";
 
 pub const MAX_PLAN_STEPS: usize = MAX_ARGUMENT_COUNT - 1;
 pub const MAX_PLAN_BYTES: usize = MAX_ARGUMENT_BYTES;
+pub const MAX_CONF_BYTES: usize = 4096;
 
 pub const ROM_SOURCE_PREFIX: &str = "rom:";
 
@@ -130,6 +132,7 @@ pub enum Step<'a> {
     Service { name: &'a str, probe: &'a str },
     Run { name: &'a str, arguments: Vec<&'a str> },
     Handoff { name: &'a str, arguments: Vec<&'a str> },
+    Conf { path: &'a str },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -163,8 +166,27 @@ pub fn parse_step(line: &str) -> Result<Step<'_>, PlanError> {
             let (name, arguments) = parse_name_and_arguments(&mut tokens)?;
             Ok(Step::Handoff { name, arguments })
         }
+        VERB_CONF => {
+            let path = tokens.next().ok_or(PlanError::Malformed)?;
+            let rest = tokens.count();
+            if !matches!(parse_program(path), Some(Program::Vfs(_))) || rest != 0 {
+                return Err(PlanError::Malformed);
+            }
+            Ok(Step::Conf { path })
+        }
         _ => Err(PlanError::UnknownVerb),
     }
+}
+
+pub fn conf_lines(text: &str) -> impl Iterator<Item = (usize, &str)> + '_ {
+    text.lines().enumerate().filter_map(|(index, line)| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            None
+        } else {
+            Some((index + 1, trimmed))
+        }
+    })
 }
 
 fn parse_program_name<'a>(
@@ -426,5 +448,60 @@ mod tests {
     #[should_panic(expected = "must name a source")]
     fn the_builder_refuses_a_bare_slash_as_a_program() {
         BootPlan::new().handoff("/", &[]);
+    }
+
+    #[test]
+    fn parse_accepts_a_conf_step_whose_path_names_the_root() {
+        assert_eq!(parse_step("conf /init.cfg"), Ok(Step::Conf { path: "/init.cfg" }));
+    }
+
+    #[test]
+    fn parse_rejects_conf_lines_whose_path_names_no_vfs_file() {
+        assert_eq!(parse_step("conf"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("conf init.cfg"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("conf rom:shell"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("conf /"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("conf  /init.cfg"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("conf /a.cfg extra"), Err(PlanError::Malformed));
+    }
+
+    #[test]
+    fn conf_lines_skips_blank_and_comment_lines_and_numbers_across_them() {
+        let text = "# a comment\n\n  \nrun mkdir\r\n\t\nhandoff /bin/shell";
+        let lines: Vec<(usize, &str)> = conf_lines(text).collect();
+        assert_eq!(lines, vec![(4, "run mkdir"), (6, "handoff /bin/shell")]);
+    }
+
+    #[test]
+    fn conf_lines_keeps_a_last_line_without_a_newline() {
+        let lines: Vec<(usize, &str)> = conf_lines("one\ntwo").collect();
+        assert_eq!(lines, vec![(1, "one"), (2, "two")]);
+    }
+
+    #[test]
+    fn conf_text_lines_of_every_kind_parse_with_parse_step() {
+        let text = concat!(
+            "# boot additions\n",
+            "\n",
+            "service rom:ps2d PS2KEYBOARD\r\n",
+            "run /bin/mkdir /from-conf\n",
+            "handoff /bin/shell\n",
+            "conf /more.cfg",
+        );
+        let mut seen = 0;
+        for (number, line) in conf_lines(text) {
+            seen += 1;
+            assert!(
+                matches!(
+                    parse_step(line),
+                    Ok(Step::Service { .. })
+                        | Ok(Step::Run { .. })
+                        | Ok(Step::Handoff { .. })
+                        | Ok(Step::Conf { .. })
+                ),
+                "conf line {number} {line:?} must parse"
+            );
+        }
+        assert_eq!(seen, 4);
     }
 }

@@ -48,6 +48,30 @@ Gate:
 
 What it proves: the verb is `handoff` everywhere outside `plans/`, the wire grammar decodes on both ports in QEMU, and the shipped logs the plan keeps are unchanged. The `system` grammar change is the one the plan records as maintainer-approved.
 
+### M2 — the `conf` verb, the conf parser and init's recursion
+
+M1 commit: `d0d8833`.
+
+Edits:
+
+- `system/src/boot_plan.rs`: `VERB_CONF = "conf"`, `Step::Conf { path }`, the `parse_step` arm (the path must decode as `Program::Vfs` — leading `/`, names something; anything else, an empty token from a double space, or any extra token is `Malformed`), `MAX_CONF_BYTES = 4096`, and `conf_lines(text)` yielding `(line number from 1, trimmed line)` for lines that are not blank and not `#` after trimming. Five new unit tests: the accept case, the six reject forms, blank/`#`/`\r` skipping with numbering across skipped lines, a last line without a newline, and every conf line kind parsing with `parse_step`. `BootPlan::conf` waits for M3, which gives it its caller.
+- `apps/init/src/main.rs`: `run_plan` is now a thin caller of `run_steps(&rom, &steps[1..]) -> bool` (the old loop; `true` means a handoff succeeded); `run_one_step` holds the dispatch shared by the argv loop and the conf loop; `run_conf` connects `Vfs`, `stat`s, refuses a size above `MAX_CONF_BYTES`, `read_whole`s, checks UTF-8, disconnects **before** running the steps, then runs `conf_lines` with `[INIT] <path>:<number> malformed step …` logging. Log-and-continue everywhere; no loop guard (decision record).
+- Behaviour on disk is unchanged: no shipped plan carries a `conf` step yet.
+
+Choices the plan left open (all logged here, none deferred):
+
+- `run_conf` carries its own numbered loop over `conf_lines` instead of calling `run_steps` directly, because the malformed log must carry the file line number the argv loop has no source for; both loops share `run_one_step`, so the dispatch is written once.
+- A `read_whole` failure logs `[INIT] <path> cannot read: {error:?}` (the plan assigned logs to stat, size and UTF-8 but not to the read); a `Vfs::connect` failure logs `[INIT] <path> not available` like a stat error.
+- `#` is recognised after trimming, so an indented comment is skipped too.
+
+Gate:
+
+1. `cargo test -p system boot_plan` — 26 passed, 0 failed (21 before, 5 new).
+2. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=d0d88335a2d1 seconds=23`.
+3. `cargo xtask build x86_32` refreshed the prebuilt disk first (the M1 friction), then `ROSX_ARCH=x86_32 … suite.sh test32 cargo xtask test` — `PASS test32 exit=0 head=d0d88335a2d1 seconds=184`, 101 `test result: ok` lines, 0 FAILED; the `disk_boot` cases pass unchanged, proving the unchanged on-disk behaviour.
+
+What it proves: the grammar accepts and rejects the `conf` line exactly as the plan says, `conf_lines` numbers and trims as specified, and init's recursion compiles and runs without changing any shipped boot.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
