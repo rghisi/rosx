@@ -120,6 +120,21 @@ M4 commit: `b4c76a0`.
 
 `PASS verify exit=0 head=b4c76a0e5307 seconds=340` — `cargo xtask verify` through the `xtask-verify` skill on the final milestone head: gate, build, integration on every arch, and boot-test all green (26 checkpoints, 0 failures, 0 skipped). Log: `target/suite-logs/verify.log`. The verdict belongs to head `b4c76a0`; the commit that records it is docs-only.
 
+## Follow-up round — x86_64 conf coverage (maintainer-directed, 2026-12-15)
+
+The maintainer asked what proves conf execution and whether an integration test should cover x86_64 too; the answer chosen was "all four cases on both arches". The plan's M3 text already said the cases run "on every arch that the harness supports" — M0 had settled that the fat-disk harness works on x86_64 — so this applies the plan's own wording rather than widening scope.
+
+Edits:
+
+- `tests-integration/tests/disk_boot.rs`: the four conf cases use a new `conf_skip_reason()` (mtools only), like `elf_launch_failure.rs`; the legacy cases keep the x86_32-only `skip_reason()`.
+- `docs/architecture/boot-media-and-harness.md`: the `disk_boot` sentence now says the legacy cases are x86_32-only and the conf cases run on both arches wherever mtools exists.
+
+Gate:
+
+1. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=051ee83d2bd8 seconds=16`.
+2. `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs> cargo test -p tests-integration --test disk_boot -- --test-threads=1 --nocapture` — 8 passed; the `--nocapture` run shows the four conf cases ran with no skip line while the three legacy cases still print `skipped:`. Conf execution with a real file is now proven on x86_64 too.
+3. The full `cargo xtask verify` runs on the commit that carries this change; its verdict belongs to that head and is recorded by the docs-only commit that follows.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

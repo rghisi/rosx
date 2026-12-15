@@ -25,6 +25,13 @@ fn skip_reason() -> Option<&'static str> {
     None
 }
 
+fn conf_skip_reason() -> Option<&'static str> {
+    if !tools_available() {
+        return Some("mtools not installed, skipping the conf boot disk flow");
+    }
+    None
+}
+
 fn run(session: &mut QemuSession, command: &str) -> String {
     let mark = session.mark();
     session.send_line(command);
@@ -93,7 +100,7 @@ fn boot_disk_mounts_the_root_and_hands_off_the_disk_shell() {
 
 #[test]
 fn a_conf_file_runs_its_steps_and_nests_into_another_conf() {
-    if let Some(reason) = skip_reason() {
+    if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
     }
@@ -132,7 +139,7 @@ fn a_conf_file_runs_its_steps_and_nests_into_another_conf() {
 
 #[test]
 fn a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell() {
-    if let Some(reason) = skip_reason() {
+    if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
     }
@@ -147,7 +154,7 @@ fn a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell() {
 
 #[test]
 fn a_conf_handoff_ends_init_before_the_plans_own_handoff() {
-    if let Some(reason) = skip_reason() {
+    if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
     }
@@ -172,7 +179,7 @@ fn a_conf_handoff_ends_init_before_the_plans_own_handoff() {
 
 #[test]
 fn an_oversized_conf_is_refused_and_the_plan_continues() {
-    if let Some(reason) = skip_reason() {
+    if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
     }
