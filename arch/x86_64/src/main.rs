@@ -88,8 +88,8 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
         .run("rom:mount", &["ata0d0p0", "/"])
         .service("/srv/pcid", pci_protocol::wire::SERVICE_NAME)
         .service("/srv/ne2kd", "NE2K")
-        .exec("/bin/shell", &[])
-        .exec("rom:shell", &[]);
+        .handoff("/bin/shell", &[])
+        .handoff("rom:shell", &[]);
     if let Err(error) = kernel.load_elf_program("init", init_elf, boot_plan.encode(), FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");
     }

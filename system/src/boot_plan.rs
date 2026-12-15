@@ -4,7 +4,7 @@ use crate::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
 
 pub const VERB_SERVICE: &str = "service";
 pub const VERB_RUN: &str = "run";
-pub const VERB_EXEC: &str = "exec";
+pub const VERB_HANDOFF: &str = "handoff";
 
 pub const INIT_ARGV0: &str = "init";
 
@@ -71,8 +71,8 @@ impl BootPlan {
         self
     }
 
-    pub fn exec(mut self, name: &str, arguments: &[&str]) -> BootPlan {
-        self.add_step_with_arguments(VERB_EXEC, name, arguments);
+    pub fn handoff(mut self, name: &str, arguments: &[&str]) -> BootPlan {
+        self.add_step_with_arguments(VERB_HANDOFF, name, arguments);
         self
     }
 
@@ -129,7 +129,7 @@ impl BootPlan {
 pub enum Step<'a> {
     Service { name: &'a str, probe: &'a str },
     Run { name: &'a str, arguments: Vec<&'a str> },
-    Exec { name: &'a str, arguments: Vec<&'a str> },
+    Handoff { name: &'a str, arguments: Vec<&'a str> },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -159,9 +159,9 @@ pub fn parse_step(line: &str) -> Result<Step<'_>, PlanError> {
             let (name, arguments) = parse_name_and_arguments(&mut tokens)?;
             Ok(Step::Run { name, arguments })
         }
-        VERB_EXEC => {
+        VERB_HANDOFF => {
             let (name, arguments) = parse_name_and_arguments(&mut tokens)?;
-            Ok(Step::Exec { name, arguments })
+            Ok(Step::Handoff { name, arguments })
         }
         _ => Err(PlanError::UnknownVerb),
     }
@@ -205,16 +205,16 @@ mod tests {
 
     #[test]
     fn encode_leads_with_argv0_and_nul_terminates_every_step() {
-        let plan = BootPlan::new().service("vfsd", "VFS").exec("shell", &[]);
-        assert_eq!(plan.encode(), b"init\0service vfsd VFS\0exec shell\0");
+        let plan = BootPlan::new().service("vfsd", "VFS").handoff("shell", &[]);
+        assert_eq!(plan.encode(), b"init\0service vfsd VFS\0handoff shell\0");
     }
 
     #[test]
-    fn encode_appends_run_and_exec_arguments_in_order() {
+    fn encode_appends_run_and_handoff_arguments_in_order() {
         let plan = BootPlan::new()
             .run("attach", &["ATA"])
-            .exec("shell", &["--fast"]);
-        assert_eq!(plan.encode(), b"init\0run attach ATA\0exec shell --fast\0");
+            .handoff("shell", &["--fast"]);
+        assert_eq!(plan.encode(), b"init\0run attach ATA\0handoff shell --fast\0");
     }
 
     #[test]
@@ -223,7 +223,7 @@ mod tests {
             .service("vfsd", "VFS")
             .run("mount", &["hdd", "hdd"])
             .run("mkdir", &[])
-            .exec("shell", &[]);
+            .handoff("shell", &[]);
         let blob = plan.encode();
         let arguments = step_lines(&blob);
         assert_eq!(arguments[0], INIT_ARGV0);
@@ -241,7 +241,7 @@ mod tests {
         );
         assert_eq!(
             parse_step(arguments[4]),
-            Ok(Step::Exec { name: "shell", arguments: vec![] })
+            Ok(Step::Handoff { name: "shell", arguments: vec![] })
         );
     }
 
@@ -255,7 +255,7 @@ mod tests {
             .service("randomd", "RANDOM")
             .service("echo", "BULKECHO")
             .service("pong", "PING")
-            .exec("shell", &[]);
+            .handoff("shell", &[]);
         let blob = plan.encode();
         assert!(blob.len() <= MAX_PLAN_BYTES);
         assert_eq!(
@@ -291,8 +291,8 @@ mod tests {
             .run("rom:mount", &["ata0d0p0", "/"])
             .service("/srv/pcid", "PCI")
             .service("/srv/ne2kd", "NE2K")
-            .exec("/bin/shell", &[])
-            .exec("rom:shell", &[]);
+            .handoff("/bin/shell", &[])
+            .handoff("rom:shell", &[]);
         let blob = plan.encode();
         assert_eq!(step_lines(&blob).len(), 12, "argv0 plus the eleven shipped steps");
         let slack = MAX_PLAN_BYTES - blob.len();
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(parse_step("service vfsd VFS extra"), Err(PlanError::Malformed));
         assert_eq!(parse_step("service vfsd  VFS"), Err(PlanError::Malformed));
         assert_eq!(parse_step("run"), Err(PlanError::Malformed));
-        assert_eq!(parse_step("exec"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("handoff"), Err(PlanError::Malformed));
         assert_eq!(parse_step("run mount "), Err(PlanError::Malformed));
         assert_eq!(parse_step("run mount  hdd"), Err(PlanError::Malformed));
     }
@@ -384,7 +384,7 @@ mod tests {
         let plan = BootPlan::new()
             .service("rom:vfsd", "VFS")
             .run("rom:mount", &["ata0d0p0", "/"])
-            .exec("/shell", &[]);
+            .handoff("/shell", &[]);
         let blob = plan.encode();
         let arguments = step_lines(&blob);
         assert_eq!(
@@ -397,13 +397,13 @@ mod tests {
         );
         assert_eq!(
             parse_step(arguments[3]),
-            Ok(Step::Exec { name: "/shell", arguments: vec![] })
+            Ok(Step::Handoff { name: "/shell", arguments: vec![] })
         );
     }
 
     #[test]
     fn bare_names_decode_as_implicit_rom_programs() {
-        let Ok(Step::Exec { name, .. }) = parse_step("exec shell") else {
+        let Ok(Step::Handoff { name, .. }) = parse_step("handoff shell") else {
             panic!("bare names stay valid implicit-rom steps");
         };
         assert_eq!(parse_program(name), Some(Program::ImplicitRom("shell")));
@@ -413,7 +413,7 @@ mod tests {
     fn parse_rejects_a_step_whose_program_token_names_no_source() {
         assert_eq!(parse_step("run /"), Err(PlanError::Malformed));
         assert_eq!(parse_step("service rom: VFS"), Err(PlanError::Malformed));
-        assert_eq!(parse_step("exec a/b"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("handoff a/b"), Err(PlanError::Malformed));
     }
 
     #[test]
@@ -425,6 +425,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "must name a source")]
     fn the_builder_refuses_a_bare_slash_as_a_program() {
-        BootPlan::new().exec("/", &[]);
+        BootPlan::new().handoff("/", &[]);
     }
 }

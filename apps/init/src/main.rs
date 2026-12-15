@@ -55,7 +55,7 @@ fn run_plan(view: &RomView) {
             Err(error) => println!("[INIT] malformed step {line:?}: {error:?}"),
             Ok(Step::Service { name, probe }) => start_service(&rom, name, probe),
             Ok(Step::Run { name, arguments }) => run_tool(&rom, name, &arguments),
-            Ok(Step::Exec { name, arguments }) => {
+            Ok(Step::Handoff { name, arguments }) => {
                 if hand_off(&rom, name, &arguments) {
                     return;
                 }
