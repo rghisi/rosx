@@ -71,6 +71,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
         .service("rom:inputd", input_protocol::wire::SERVICE_NAME)
         .service("rom:ps2d", input_protocol::wire::SOURCE_NAME_PS2KEYBOARD)
         .run("rom:mount", &["ata0d0p0", "/"])
+        .conf("/init.cfg")
         .service("/srv/pcid", pci_protocol::wire::SERVICE_NAME)
         .service("/srv/ne2kd", "NE2K")
         .handoff("/bin/shell", &[])

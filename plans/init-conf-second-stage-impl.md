@@ -72,6 +72,31 @@ Gate:
 
 What it proves: the grammar accepts and rejects the `conf` line exactly as the plan says, `conf_lines` numbers and trims as specified, and init's recursion compiles and runs without changing any shipped boot.
 
+### M3 — both ports add the step, and the integration cases
+
+M2 commit: `dcb8241`.
+
+Edits:
+
+- `system/src/boot_plan.rs`: `BootPlan::conf(path)` (asserts like every builder call: non-empty, no spaces, `parse_program` must name a source) and its round-trip test. The M0 characterisation test became `the_shipped_plan_encodes_within_the_argument_budget`: it now builds the real 12-step shipped plan (with `.conf("/init.cfg")`), pins 13 arguments and the byte budget, and drops the now-spent slack-floor assertion.
+- `arch/x86_64/src/main.rs`, `arch/x86_32/src/main.rs`: `.conf("/init.cfg")` between the mount step and the `/srv/pcid` service, identical on both ports.
+- `tests-integration/tests/disk_boot.rs`: four new cases with the suite's skip rules and staging — nesting (`/init.cfg` with a comment, a blank line, `run /bin/mkdir /fromconf`, `conf /more.cfg`; `/more.cfg` with `run /bin/mkdir /nested`; both `[INIT] running /bin/mkdir` ordered before the hand-off; `ls` lists both), the missing file (`[INIT] /init.cfg not available` and still the shell), the conf `handoff /bin/shell` (exactly one `[INIT] handing over`, and no `[INIT] starting /srv/pcid` — the conf hand-off ends the plan), and the oversized file (`MAX_CONF_BYTES + 1` bytes of `#`, `[INIT] /init.cfg too large`, the plan continues).
+
+Deviations (both apply rules the plan or the maintainer already fixed):
+
+- The plan's fixture `/from-conf` is unrepresentable on FAT like `/init.conf` was: the engine's 8.3 fold refuses `-`. The fixture uses `/fromconf`; the plan's M3 text carries the note. Same class as the approved M0 amendment, no new decision needed.
+- The nesting case waits for `rose>` before its first `ls` (the suite's own pattern): typing `ls` before the first prompt makes the expect match the initial prompt and return an empty listing.
+
+Gate:
+
+1. `cargo test -p system boot_plan` — 27 passed, 0 failed.
+2. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=dcb824100d70 seconds=15`.
+3. Disks refreshed with `cargo xtask build` on both arches first (the M1 friction), then `ROSX_ARCH=x86_32 … suite.sh test32 cargo xtask test` — `PASS test32 exit=0 head=dcb824100d70 seconds=186`, 101 ok lines, 0 FAILED; `disk_boot` 8/8 including the four new cases.
+4. `ROSX_ARCH=x86_64 … suite.sh test64 cargo xtask test` — `PASS test64 exit=0 head=dcb824100d70 seconds=177`, 101 ok lines, 0 FAILED; the new cases skip like the rest of `disk_boot` on x86_64.
+5. `[IRQGUARD]` silent: the suites passed, and the gate's kernel checks include its assertions.
+
+What it proves: a real `/init.cfg` on the FAT boot volume runs its steps in QEMU on x86_32 — including a nested `conf`, a `handoff` that ends the plan early, the missing-file and oversized refusals — and both ports boot the 12-step plan with no regression anywhere in either suite.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -81,3 +106,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | scratch host FAT image formatted with bare mformat was refused by the engine (Unsupported); the repo's explicit FAT16 geometry flags were needed | ENV-TRAP | one scratch test rerun, ~5 min
 M1 | cargo xtask test stamped the fresh kernel onto the stale pre-built disk whose INITRD.BIN still carried the pre-rename init: the_built_boot_disk_boots_to_the_disk_shell failed twice with UnknownVerb on handoff; cargo xtask build on both arches refreshed the disks, then both suites passed | ENV-TRAP | two failed suite runs plus diagnosis, ~15 min
+M3 | plan's fixture /from-conf carries a hyphen the engine's 8.3 fold refuses — same class as M0's /init.conf; applied the approved 8.3 naming to /fromconf | PLAN-DEFECT | one extra test iteration, ~5 min

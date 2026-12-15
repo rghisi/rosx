@@ -78,6 +78,11 @@ impl BootPlan {
         self
     }
 
+    pub fn conf(mut self, path: &str) -> BootPlan {
+        self.add_step(&[VERB_CONF, path]);
+        self
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut blob = Vec::new();
         blob.extend_from_slice(INIT_ARGV0.as_bytes());
@@ -302,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_plan_encodes_within_the_budget_with_room_for_a_conf_step() {
+    fn the_shipped_plan_encodes_within_the_argument_budget() {
         let plan = BootPlan::new()
             .service("rom:atad", "ATA")
             .service("rom:blockd", "BLOCKD")
@@ -311,16 +316,26 @@ mod tests {
             .service("rom:inputd", "INPUTD")
             .service("rom:ps2d", "PS2KEYBOARD")
             .run("rom:mount", &["ata0d0p0", "/"])
+            .conf("/init.cfg")
             .service("/srv/pcid", "PCI")
             .service("/srv/ne2kd", "NE2K")
             .handoff("/bin/shell", &[])
             .handoff("rom:shell", &[]);
         let blob = plan.encode();
-        assert_eq!(step_lines(&blob).len(), 12, "argv0 plus the eleven shipped steps");
-        let slack = MAX_PLAN_BYTES - blob.len();
-        assert!(
-            slack >= "conf /init.cfg".len() + 1,
-            "the plan must keep room for one conf step: {slack} bytes free of {MAX_PLAN_BYTES}"
+        assert_eq!(step_lines(&blob).len(), 13, "argv0 plus the twelve shipped steps");
+        assert!(blob.len() <= MAX_PLAN_BYTES);
+    }
+
+    #[test]
+    fn the_conf_builder_round_trips_through_encode_and_parse() {
+        let plan = BootPlan::new().conf("/init.cfg").handoff("/bin/shell", &[]);
+        let blob = plan.encode();
+        let arguments = step_lines(&blob);
+        assert_eq!(arguments[0], INIT_ARGV0);
+        assert_eq!(parse_step(arguments[1]), Ok(Step::Conf { path: "/init.cfg" }));
+        assert_eq!(
+            parse_step(arguments[2]),
+            Ok(Step::Handoff { name: "/bin/shell", arguments: vec![] })
         );
     }
 

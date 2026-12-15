@@ -63,7 +63,7 @@ Gate: `cargo test -p system boot_plan`; `cargo xtask check`; `cargo xtask test` 
 
 ### M3 — both ports add the step, and the integration cases
 `BootPlan::conf` (with its builder round-trip unit test) and `.conf("/init.cfg")` after the mount step in `arch/x86_64/src/main.rs` and `arch/x86_32/src/main.rs`. New cases in `tests-integration/tests/disk_boot.rs` (same skip rules and disk staging as the existing ones):
-1. Stage `/init.cfg` with a comment, a blank line, `run /bin/mkdir /from-conf` and `conf /more.cfg`, and `/more.cfg` with `run /bin/mkdir /nested`; boot; expect `[INIT] running /bin/mkdir` twice before `[INIT] handing over to /bin/shell`, and `ls` listing both directories.
+1. Stage `/init.cfg` with a comment, a blank line, `run /bin/mkdir /fromconf` and `conf /more.cfg`, and `/more.cfg` with `run /bin/mkdir /nested`; boot; expect `[INIT] running /bin/mkdir` twice before `[INIT] handing over to /bin/shell`, and `ls` listing both directories. (The M3 run found `/from-conf` unrepresentable too — the engine's 8.3 fold refuses `-` — so the fixture follows the approved 8.3 naming.)
 2. A disk with no `/init.cfg` logs `[INIT] /init.cfg not available` and still reaches the shell.
 3. A conf `handoff /bin/shell` ends init before the plan's own handoff (exactly one `handing over`).
 4. A conf larger than `MAX_CONF_BYTES` logs `[INIT] /init.cfg too large` and the plan continues.
