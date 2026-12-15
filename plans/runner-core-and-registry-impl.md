@@ -129,6 +129,20 @@ Gate:
 
 The harness now boots every session through `runner_registry` → `PlatformRunner::qemu_command`: the integration suites are the behavioural proof that the `SessionSpec` path reproduces the old hand-built QEMU vectors (the M0 pins) for both arches.
 
+### M4 — docs and bookkeeping
+
+Edits:
+
+- `docs/architecture/boot-media-and-harness.md`: one invariant line (every QEMU session builds a `SessionSpec` and asks a `PlatformRunner`; one `PlatformFacts` table per platform; `runner_registry` is the name → runner mapping) and a "Platform runners" Detail paragraph — the treaty (core), the one table (facts), the implementation (x86-runner's `X86_64`/`X86_32` statics and its refusals), the registry (including why the `x86-runner` binary picks its static directly: the cycle), and the residual coupling (the three builder files, which the paragraph names as the only places outside the runner crates that reference `x86_runner` — exactly the M3 gate's result).
+- `AGENTS.md`: unchanged — no fact it states moved (the workspace-layout `arch/*` covers both new crates; the boot-media pointer still resolves).
+- `plans/platform-runner-abstraction.md`: the superseded Status line was already in the plan commit — verified, no edit.
+- `docs/todo/arch-registry-for-new-families.md`: the deletion row is moot on this branch — PR #221 has not landed, the file exists only on #221's commits (`c694ef3`, `e94c166`) and not in this tree. `docs/todo/boot-disk-builder-is-x86-specific.md` (filed by the plan commit) stays: its residual statement is accurate after M3.
+
+Gate:
+
+- `git grep -n 'x86_runner::\|tests_integration::arch' -- docs AGENTS.md` prints two hits, both accurate residual-coupling statements and neither stale: the new "Platform runners" paragraph (naming `x86_runner::chain` as the builder residual) and the todo file's own statement. No `tests_integration::arch` or deleted-`Arch` reference remains in docs.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` → `PASS check exit=0 head=96e191ed0cf0 seconds=15 DIRTY-TREE` (dirty: the docs edits were uncommitted at run time).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
