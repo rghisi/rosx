@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use crate::arch::Arch;
-
 pub fn kernel_elf() -> PathBuf {
     if let Some(from_env) = env::var_os("ROSX_KERNEL_ELF") {
         if !from_env.is_empty() {
@@ -39,9 +37,9 @@ fn build_kernel() -> PathBuf {
         .unwrap_or_else(|message| panic!("{message}"));
 
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let arch = Arch::current();
-    let manifest_path = repo_root.join(arch.kernel_manifest());
-    let target_spec = repo_root.join(arch.kernel_target_spec());
+    let facts = crate::arch::current().facts();
+    let manifest_path = repo_root.join(facts.kernel_manifest);
+    let target_spec = repo_root.join(facts.kernel_target_spec);
 
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = Command::new(&cargo);
@@ -82,9 +80,9 @@ fn build_kernel() -> PathBuf {
 
     let artifact = repo_root
         .join("target")
-        .join(arch.kernel_dir_name())
+        .join(facts.kernel_dir_name)
         .join(profile_dir)
-        .join(arch.kernel_binary());
+        .join(facts.kernel_binary);
     if !artifact.is_file() {
         panic!(
             "kernel ELF not found at '{}'; set ROSX_KERNEL_ELF to a prebuilt kernel ELF",

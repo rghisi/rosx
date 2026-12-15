@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use system::boot_disk;
 use system::boot_plan::MAX_CONF_BYTES;
-use tests_integration::arch::Arch;
+use tests_integration::arch;
 use tests_integration::fat_disk::{built_elf, create_bootable, tools_available, FatDisk};
 use tests_integration::qemu::QemuSession;
 
@@ -16,7 +16,7 @@ const CONF_MORE: &[u8] = b"run /bin/mkdir /nested\n";
 const CONF_HANDOFF: &[u8] = b"handoff /bin/shell\n";
 
 fn skip_reason() -> Option<&'static str> {
-    if Arch::current() != Arch::X86_32 {
+    if arch::current().facts().name != "x86_32" {
         return Some("the FAT boot disk flow belongs to the x86_32 port");
     }
     if !tools_available() {
@@ -204,7 +204,7 @@ fn built_boot_disk() -> Option<PathBuf> {
 
 #[test]
 fn the_built_boot_disk_boots_to_the_disk_shell() {
-    if Arch::current() != Arch::X86_32 || !tools_available() {
+    if arch::current().facts().name != "x86_32" || !tools_available() {
         eprintln!("skipped: the built boot disk belongs to the x86_32 flow with mtools");
         return;
     }
