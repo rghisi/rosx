@@ -8,7 +8,7 @@ mod cpu;
 mod elf_arch;
 mod interrupts;
 
-use kernel::platform::platform::Platform;
+use kernel::Platform;
 use kernel::platform::portio::PortRange;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 

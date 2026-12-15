@@ -6,7 +6,7 @@ use crate::future::{FutureOwner, TaskCompletionFuture, TimeFuture};
 use crate::future::waitset::WaitsetTake;
 use system::waitset::WaitEvent;
 use crate::kernel_services::services;
-use crate::platform::platform::Platform;
+use crate::Platform;
 use crate::scheduler::Scheduler;
 #[cfg(not(test))]
 use crate::kprintln;

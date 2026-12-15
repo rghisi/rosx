@@ -18,7 +18,7 @@ use crate::elf_arch::X86_64ElfArch;
 use core::panic::PanicInfo;
 use kernel::memory::{MemoryBlock, MemoryBlocks};
 use kernel::platform::output::MultiplexOutput;
-use kernel::platform::platform::Platform;
+use kernel::Platform;
 use kernel::platform::portio::PortRange;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 use kernel::future::FutureOwner;
