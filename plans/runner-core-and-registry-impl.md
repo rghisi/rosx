@@ -145,7 +145,22 @@ Gate:
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`bash .claude/skills/xtask-verify/scripts/suite.sh --wait 10800 verify cargo xtask verify` → `PASS verify exit=0 head=b2188cd5dc9a seconds=334` — the final head, clean tree. The log shows every stage ran: the gate (check-style, check-arch, check-skills, skill-smoke, check-isa 486-clean), the build + integration stages for both arches, and the boot-test.
+
+Per-arch counts extracted from `target/suite-logs/verify.log` (section-aware: unit vs integration targets), all equal to the M0/M1/M3 baselines:
+
+- x86_64 — 2179 unit tests; integration 61 passed, 6 ignored.
+- x86_32 — 2179 unit tests; integration 61 passed, 6 ignored.
+- boot-test — 26 checkpoints, 0 failures, 0 skipped.
+
+Boot disks — hashes differ from the M0 baseline, as M1 established they must (mtools stamps time-dependent FAT metadata; the row is unsatisfiable and was recorded as PLAN-DEFECT friction at M1). The fresh verify-build hashes: x86_64 `49087501fc55c85e5fff91af22fe24271e48cb86c654522b2f0b776adff72810`, x86_32 `dd8df3aef7b5af2fc25b97249142c26b9646294949272fcc1207061ea3ab728f`. Content equivalence against the M0 head (`84438be`, detached worktree `/tmp/opencode/rosx-content-cmp/m0-wt`; its x86_32 disk was rebuilt from that checkout for this comparison — no x86_32 baseline had been kept at M0) proves no content moved:
+
+- x86_64: `diff -r` of the extracted FAT volumes (45 files) — identical; `cmp` of the first 1 MiB (MBR + stage2 region) — identical.
+- x86_32: same two comparisons — both identical.
+
+The M3 arrow check still holds on the final head: `git grep -n 'x86_runner' -- xtask tests-integration` prints only `xtask/src/boot_disk.rs`, `xtask/src/boot_image.rs`, `tests-integration/src/fat_disk.rs`; `git grep -n 'if=ide' -- tests-integration` prints nothing.
+
+Findings: none. The refactor moved no boot-disk byte, no QEMU argument (the M0 pinned vectors), and no integration case outcome.
 
 ## Friction log
 
