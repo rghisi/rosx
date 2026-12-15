@@ -280,6 +280,29 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_plan_encodes_within_the_budget_with_room_for_a_conf_step() {
+        let plan = BootPlan::new()
+            .service("rom:atad", "ATA")
+            .service("rom:blockd", "BLOCKD")
+            .run("rom:attach", &["ATA"])
+            .service("rom:vfsd", "VFS")
+            .service("rom:inputd", "INPUTD")
+            .service("rom:ps2d", "PS2KEYBOARD")
+            .run("rom:mount", &["ata0d0p0", "/"])
+            .service("/srv/pcid", "PCI")
+            .service("/srv/ne2kd", "NE2K")
+            .exec("/bin/shell", &[])
+            .exec("rom:shell", &[]);
+        let blob = plan.encode();
+        assert_eq!(step_lines(&blob).len(), 12, "argv0 plus the eleven shipped steps");
+        let slack = MAX_PLAN_BYTES - blob.len();
+        assert!(
+            slack >= "conf /init.conf".len() + 1,
+            "the plan must keep room for one conf step: {slack} bytes free of {MAX_PLAN_BYTES}"
+        );
+    }
+
+    #[test]
     #[should_panic(expected = "must not exceed")]
     fn one_step_past_the_cap_panics() {
         let mut plan = BootPlan::new();

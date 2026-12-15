@@ -6,13 +6,25 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- M0 unit test `the_shipped_plan_encodes_within_the_budget_with_room_for_a_conf_step` asserts the slack floor (`>= "conf /init.conf".len() + 1`) instead of only recording it, so the settled 512-byte claim stays pinned by a runnable check. The wire probe strings are inlined as literals (`"ATA"`, `"BLOCKD"`, `"VFS"`, `"INPUTD"`, `"PS2KEYBOARD"`, `"PCI"`, `"NE2K"`) because `system` must not depend on `protocol/*`; the plan sanctioned "copied from the arch mains".
+- **Plan contradiction (M0, unresolved):** the FAT-name Unverified settles NEGATIVE. The extension `conf` is 4 bytes, past the 8.3 cap of 3, so `fs/fat` `fold_to_slot` refuses `/init.conf` (`InvalidName`, mapped to `Vfs(InvalidPath)` at the wire): no app can create it, and an mtools-staged `init.conf` lands as LFN + SFN `INIT~1.CON`, which the engine cannot see (LFN entries are skipped; the engine lists it as `init~1.con` and `lookup("/init.conf")` is `NotFound`). The plan's `/init.conf` and the M3 case files `/init.conf`/`/more.conf` all need an 8.3-representable rename before M1. Held for the maintainer's choice.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+Edits: one unit test in `system/src/boot_plan.rs` (`the_shipped_plan_encodes_within_the_budget_with_room_for_a_conf_step`) building the shipped 11-step plan with the real builder calls copied from the arch mains. No production change.
+
+Gate results (all on the working tree at `76235d6` plus the one test):
+
+1. `cargo test -p system boot_plan` — 21 passed, 0 failed. The shipped plan encodes to **249 bytes of 512** (slack 263; the M3 `conf` step costs 16 bytes), 12 NUL-terminated arguments (argv0 + 11 steps). Settles the 512-byte **Unverified**: one more step fits with room to spare.
+2. FAT-name **Unverified** — settled NEGATIVE, twice over:
+   - In guest (x86_32, harness `QemuSession`, scratch test, not committed): `ted /init.conf` typed, `^S` save failed with `cannot open /init.conf for writing: Vfs(InvalidPath)`. The shell's launcher ran ted fine; the name is what failed.
+   - Engine-side (host, `fs/fat` scratch test over a real mtools FAT16 image, not committed): `create("/init.conf")` → `Err(InvalidName)` (extension `conf` is 4 bytes > 3); an mcopy-staged `init.conf` is listed by the engine as `init~1.con` (mtools wrote LFN + SFN `INIT~1.CON`; the engine skips `ATTR_LFN` entries); `lookup("/init.conf")` → `Err(NotFound)`; `open("/INIT~1.CON")` → ok; `create("/init.cf3")` → ok.
+   - Consequence: the plan's default `/init.conf`, and the M3 case files `/init.conf` and `/more.conf`, are unrepresentable on the FAT boot volume — both by engine create and by mtools staging. A plan amendment (an 8.3 rename, e.g. `/init.cfg`) needs the maintainer's approval before M1.
+3. x86_64 harness **Unverified** — settled POSITIVE by a scratch harness test (not committed), run under `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs path from by-hand-env.sh>` after `cargo xtask build x86_64`: `create_bootable` + `write_seed` + a staged `/bin/shell` + `install_initrd`, then `QemuSession::spawn_with_master_disk` reached `mount ok device=ata0d0p0 dir=/`, `[INIT] handing over to /bin/shell` and `rose>` (1.31 s). The same scratch test passed on x86_32 earlier in the session. The x86_64 skip in `disk_boot.rs` is a convention of that suite, not a harness limitation; corroborating existing evidence: `elf_launch_failure.rs` runs `create_boot_master` + `write_seed` on both arches with no skip.
+4. `ROSX_ARCH=x86_32 ROSX_KERNEL_ELF=<abs path from by-hand-env.sh> cargo test -p tests-integration --test disk_boot -- --test-threads=1` — 4 passed, 0 failed (5.36 s), on kernel `target/rosx-i486/release/rosx-x86_32` built from this head. The strings the plan keeps (`[INIT] handing over to …`, `[INIT] hand-off … unavailable`) hold on the unchanged code.
+5. Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=76235d6447dc seconds=16`, re-run after the scratch tests were removed, on the tree this commit carries. The gate proves the new unit test compiles and the style/arch/isa rules hold with it.
 
 ## V — merge evidence
 
