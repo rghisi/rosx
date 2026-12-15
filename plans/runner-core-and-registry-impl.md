@@ -177,6 +177,18 @@ The review fix `772c1cc` touches `xtask/`, so the `b2188cd` verdict above is no 
 
 Findings: none.
 
+### V (after the rebase onto main `af42d8d`)
+
+`origin/main` advanced by PR #226 (init `/init.cfg` second stage) and the PR turned CONFLICTING. The branch was rebased onto `af42d8d` (every SHA above is superseded — `76b5614` is `f0f6c90` rebased). One conflict: `tests-integration/tests/disk_boot.rs` imports — #226 added `use system::boot_plan::MAX_CONF_BYTES`, M3 changed the harness import to `use tests_integration::arch`; resolved keeping both (the `Arch` type import is unused in the merged body, and `cargo test -p tests-integration --test disk_boot --no-run` compiles the target). The gate re-passed on the rebased head before the push: `PASS check exit=0 head=76b5614af0dc seconds=37`.
+
+`bash .claude/skills/xtask-verify/scripts/suite.sh --wait 10800 verify cargo xtask verify` → `PASS verify exit=0 head=76b5614af0dc seconds=352`, clean tree, every stage ran.
+
+- Per-arch counts (section-aware): x86_64 and x86_32 each 2187 unit tests — the pre-#226 baseline 2179, plus #226's 7 new unit tests, plus this PR's `all_specs_covers_every_registered_runner` pin — and integration 65 passed / 6 ignored (the 61 baseline plus #226's four `disk_boot` conf cases, which run on both arches); boot-test 26 checkpoints, 0 failures, 0 skipped.
+- Boot-disk content: `git diff --name-only origin/main..HEAD` lists no file that feeds the disk — no `apps/`, `kernel/`, `system/`, bootloader or stage2 crate — so the disks this verify built carry main's bytes (modulo the mtools timestamp drift M1 recorded), and the 26 boot-test checkpoints boot them. The M0 content comparison above applies to the pre-rebase head; post-rebase the invariant is equality with main's disk, which the file-level diff pins.
+- Arrow check on the rebased head: `git grep -n 'x86_runner' -- xtask tests-integration` prints only the three residual builder files; `git grep -n 'if=ide' -- tests-integration` prints nothing.
+
+Findings: none.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
