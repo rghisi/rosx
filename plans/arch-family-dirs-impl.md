@@ -47,7 +47,7 @@ No file moved. Head: `e94c1666d76e` (branch `claude/nifty-johnson-cyfywx`, base 
 
 ### M1 + M2 — the move, the constants and the gate data (one commit)
 
-M1 and M2 are one commit by the plan: the tree must not sit between them with a red gate.
+M1 and M2 are one commit by the plan: the tree must not sit between them with a red gate. Commit: `0528f9d`.
 
 Edits:
 
@@ -85,6 +85,14 @@ Gate:
 - `docs-for.sh` runs (synthetic one-file commits against the branch head, via a scratch index — no branch moved): a diff touching `arch/x86/x86_32/src/cpu.rs` lists `486-baseline.md`, `real-hardware-x86_32.md`, `scheduling-and-interrupts.md` and fires the 486-floor trigger; a diff touching `arch/x86/x86-bootloader/stage2/src/entry.rs` additionally lists `boot-media-and-harness.md`. Same docs as before the move: the re-keyed map keys match the same files.
 - `suite.sh check-m3 cargo xtask check` → PASS exit=0 head=0528f9d2f4ce seconds=17 (DIRTY-TREE: the M3 edits themselves). Green.
 
+Commit: `55d5c8e`.
+
+M0's commit is `9716639`. The plan branch had two plan commits before it (`c694ef3`, `e94c166`).
+
+**Friction:** see the Friction log below (six events: the catalogued `fat_partition_flow` flake, two plan-inventory gaps caught by the M0 scans, the `--update-baseline` rename refusal, the usrlib scan false positive, and a host DNS failure that deferred every push until connectivity returned).
+
+**Lesson:** none applied yet. Candidate for the `record-unsafe-or-baseline-raise` skill: `check-style --update-baseline` cannot re-key a pure path rename (new keys read as fresh 0-baselines and the comments/allow ratchet refuses any rise); a rename needs the manual sed plus the plan's equivalence diff. One occurrence, so a proposal only.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -92,3 +100,9 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | fat_partition_flow timed out on the first full x86_64 pass and one isolated rerun; third isolated run passed in 8.56 s (catalogued intermittent class) | ENV-TRAP | two rerun cycles, ~4 min
+M1 | plan path inventory missed gdb-init.gdb and echo-stress.py; the M0 computed-path scan caught both before the move | PLAN-DEFECT | none after M0 scan
+M2 | check-style --update-baseline refuses a pure rename: new keys read as fresh 0-baselines and the comments/allow ratchet refuses any rise; re-keyed by hand with the plan's equivalence diff | PLAN-DEFECT | one failed command, manual re-key
+M3 | stale-path scan false-positives on usrlib/src/arch/x86_32.rs, which did not move; refined scan excludes it | PLAN-DEFECT | none, deviation recorded
+M1-M3 | github.com DNS resolution failed on the host; all pushes blocked, commits local | ENV-TRAP | pushes deferred
+M0 | quiet-host.sh prints 'awk: fatal: cannot use gawk builtin load' before its verdict; cosmetic, verdict still correct | ENV-TRAP | noise only
