@@ -194,3 +194,5 @@ M0 | plan's unsafe baseline (382) and bench judge (--accel kvm) were stale again
 M0 | two A/A bench-ab runs take ~1h50m of wall clock (12 icount boots at ~9 min) | TASK | blocking evidence; no safe parallel option on a shared target/
 M1 | quiet-host.sh printed a gawk error (cannot use gawk builtin load as variable name) before its verdict; harmless but noisy | ENV-TRAP | a few seconds of doubt about the verdict
 M1 | cargo xtask test without ROSX_ARCH covers x86_64 only; the plan's gate line does not name the x86_32 run, so the agent must know to run it separately | MISSING-FACT | one extra 3-minute suite, caught by reading xtask source
+review-1 | the review-required factory deletion had no .text measurement; it broke the phase budget (+20.2 % / +17.6 %) and needed a measurement-and-escalation round with the maintainer | MISSING-FACT | one escalation question round; the size gate caught it before commit
+review-1 | verify2 failed on the known slow-first-boot flake (fat_partition_flow, 60 s prompt timeout after a rebuild); single-target rerun passed in 9 s | ENV-TRAP | one rerun, 9 s
