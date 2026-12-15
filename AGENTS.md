@@ -7,10 +7,12 @@
 **RosX** is a learning/hobby OS in Rust (edition 2024, nightly, minimal assembly), aiming at diverse hardware and a multi-purpose OS that can eventually run network applications. Scope today: scheduling, interrupts, IPC, ELF user space, block/VFS/filesystem stack, an Ethernet/ARP/IP stack.
 
 - **x86_64** — bootstrap platform, complete.
-- **x86_32** — complete (custom BIOS chain on the unified boot disk, `arch/x86_32/`); 486-class hardware is a maintained baseline.
+- **x86_32** — complete (custom BIOS chain on the unified boot disk, `arch/x86/x86_32/`); 486-class hardware is a maintained baseline.
 - **ARM, RISC-V, m68k** — future; no `arch/` directories yet.
 
-x86_64 is the starting point due to tooling, not the focus: keep `kernel/` portable. The workspace layout is `Cargo.toml` plus the directory names (`kernel`, `system`, `usrlib`, `protocol/*`, `fs/*`, `arch/*`, `apps/*`).
+x86_64 is the starting point due to tooling, not the focus: keep `kernel/` portable. The workspace layout is `Cargo.toml` plus the directory names (`kernel`, `system`, `usrlib`, `protocol/*`, `fs/*`, `arch/<family>/*`, `apps/*`).
+
+`arch/` holds one directory per architecture family: every port of a family lives under `arch/<family>/` (all x86 ports under `arch/x86/` today), and the family-shared crate — the code that is not bit-width-specific — is named `<family>-generic` (`arch/x86/x86-generic/`). A new family follows the same shape: its code, target specs and boot chain go under `arch/<family>/`, its shared crate is `<family>-generic`.
 
 ## Commands
 
@@ -63,7 +65,7 @@ Each line links the file holding the detail; every file starts with its own inva
 ## Code style (judgement-based)
 
 - Prefer safe Rust; `unsafe` only when unavoidable (hardware access, inline assembly), in the smallest possible blocks behind safe wrappers.
-- Hardware abstraction: platform code goes in `arch/<platform>/`; x86-family code that is not bit-width-specific goes in `arch/x86-generic/`; use traits (`Cpu` is the reference).
+- Hardware abstraction: platform code goes in `arch/<family>/<platform>/`; family-shared code that is not bit-width-specific goes in the family's `<family>-generic` crate (`arch/x86/x86-generic/`); use traits (`Cpu` is the reference).
 - No test-only production surface: every production item has a non-test caller; test scaffolding lives in the `#[cfg(test)]` module of the unit under test; production API with no caller is deleted.
 - Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory is not pluggable yet (low-priority goal).
 - Write unit tests for every kernel module (`kernel/src/scheduler/mlfq_strategy.rs` is the model); verify behaviour in QEMU where a unit test cannot.
@@ -99,8 +101,8 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Toolchain notes
 
-- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86_64/` (`rosx.json`, `rosx-user.json`) and `arch/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`).
-- No bootimage and no carrier: both arches chain-boot the unified disk that `arch/x86-runner` packs from `arch/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`.
+- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`) and `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`).
+- No bootimage and no carrier: both arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`.
 - `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
 - A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.
 - Taking over a PR starts with `new-plan-step`'s `resume.sh <PR>`: the session worktree can open on a stale detached HEAD where the plan file does not exist.

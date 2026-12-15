@@ -4,14 +4,14 @@
     <content url="file://$MODULE_DIR$">
       <sourceFolder url="file://$MODULE_DIR$/kernel/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/arch/x86_64/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/arch/x86/x86_64/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/apps/dummy/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/apps/shell/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/system/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/usrlib/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/apps/test_suite/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/collections/src" isTestSource="false" />
-      <sourceFolder url="file://$MODULE_DIR$/arch/x86_32/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/arch/x86/x86_32/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/apps/conway/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/apps/hello_elf/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/apps/random_gen_server/src" isTestSource="false" />

@@ -2,7 +2,7 @@
   <configuration default="false" name="Run rosx" type="CargoCommandRunConfiguration" factoryName="Cargo Command">
     <option name="buildProfileId" value="release" />
     <option name="command" value="run --package rosx --bin rosx" />
-    <option name="workingDirectory" value="file://$PROJECT_DIR$/arch/x86_64" />
+    <option name="workingDirectory" value="file://$PROJECT_DIR$/arch/x86/x86_64" />
     <envs />
     <option name="emulateTerminal" value="true" />
     <option name="channel" value="DEFAULT" />

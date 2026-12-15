@@ -1,4 +1,4 @@
-# arch/x86-bootloader — custom x86 BIOS bootloader
+# arch/x86/x86-bootloader — custom x86 BIOS bootloader
 
 The ROSX-native boot chain for both x86 ports: a BIOS MBR boot sector
 (`stage1`) that loads a protected-mode loader (`stage2`) from raw LBAs, a
@@ -43,7 +43,7 @@ fake-kernel-64/ ELF64 smoke kernel, linked at 0xFFFF800000100000
 scripts/       harness_stub.s — the harness self-test stubs (pass/fail/crash/hang)
 rosx-boot-i486.json   custom target: 486 floor, features pin
                -mmx,-sse,-sse2,-cmov,-fxsr,-cx8 (same floor as the x86_32 port)
-               (the 64-bit target spec is the kernel's own arch/x86_64/rosx.json:
+               (the 64-bit target spec is the kernel's own arch/x86/x86_64/rosx.json:
                large code model, -mmx,-sse,+soft-float — fake-kernel-64 and the
                production kernel link the same shape)
 ```
@@ -176,7 +176,7 @@ The human stream is era-proven on the 86Box `b32` VM ([SiS 496] ASUS
 PVI-486SP3, i486SX, Award 4.51, S3 Trio64): a `screen_text` reading records
 stage1's banner, stage2's thunk-teletype banners and the honest `[ERR]`
 verdict rendered by the era BIOS itself (run protocol and recorded run
-directories: `arch/x86-86box/`; emulator evidence never marks hardware items
+directories: `arch/x86/x86-86box/`; emulator evidence never marks hardware items
 green). Known era limitation, recorded in that run's `facts.md`: INT 13h
 issued through the unreal-mode thunk returns garbage geometry on this Award
 BIOS — the handler executes `sti` at entry, so IRQs land on the thunk's

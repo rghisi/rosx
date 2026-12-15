@@ -17,7 +17,7 @@ Implement the plan step by step, in order.
 
 - Follow the plan exactly. If a step is ambiguous or wrong, note the deviation in your final report instead of re-planning.
 - When satisfying an acceptance gate would require work beyond your mandate — rewriting landed commits, adding an unlicensed one — do not self-fix: route it to the orchestrator/reviewer with attribution and a concrete minimal patch offer, then apply the fix only where and how they prescribe.
-- After implementing, run the build and test commands from the plan's acceptance criteria via bash, each in the working directory the plan or the baseline's recorded invocation names — for a cwd-sensitive build (e.g. `cargo build -p rosx-x86` requires `arch/x86_32/`) the directory is part of the command, not a detail.
+- After implementing, run the build and test commands from the plan's acceptance criteria via bash, each in the working directory the plan or the baseline's recorded invocation names — for a cwd-sensitive build (e.g. `cargo build -p rosx-x86` requires `arch/x86/x86_32/`) the directory is part of the command, not a detail.
 - Run `cargo fmt --check` on every touched Rust file and scope any formatting fix to touched files only.
 - When a touched file already fails `cargo fmt --check` on the untouched baseline, follow the surrounding house style instead of reformatting, report the baseline failure, and never inject formatting churn into a behavior-preserving diff.
 - Exercise every edge case the plan names, plus the failure-shaped inputs of the changed interface: no arguments, invalid flags, empty input.

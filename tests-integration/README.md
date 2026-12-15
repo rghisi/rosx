@@ -15,8 +15,8 @@ Requirements:
 
 - `qemu-system-x86_64` on the `PATH` (`qemu-system-i386` when `ROSX_ARCH=x86_32`)
 - nightly toolchain with the `rust-src` component (pinned by `rust-toolchain.toml`; the kernel is
-  built with `-Z build-std` against the port's target spec, `arch/x86_64/rosx.json` or
-  `arch/x86_32/rosx-i486.json`)
+  built with `-Z build-std` against the port's target spec, `arch/x86/x86_64/rosx.json` or
+  `arch/x86/x86_32/rosx-i486.json`)
 - No KVM flag is passed, so tests run under pure TCG and are slow; boot
   assertions use generous 60 s timeouts
 - Recommended: `cargo test -p tests-integration -- --test-threads=1` to avoid

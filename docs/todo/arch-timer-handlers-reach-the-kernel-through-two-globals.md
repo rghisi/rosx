@@ -10,8 +10,8 @@ trigger: the plan that removes the Kernel singleton or KERNEL_PTR (the locator i
 
 The timer paths of both arches reach the kernel through two global lookups:
 
-- `arch/x86_64/src/interrupts.rs`: `timer_handler` calls `request_resched()`, and `timer_interrupt_handler` calls `kernel().maybe_resched()`.
-- `arch/x86_32/src/interrupts.rs`: the timer interrupt service routine calls `request_resched()` and then `kernel().maybe_resched()`.
+- `arch/x86/x86_64/src/interrupts.rs`: `timer_handler` calls `request_resched()`, and `timer_interrupt_handler` calls `kernel().maybe_resched()`.
+- `arch/x86/x86_32/src/interrupts.rs`: the timer interrupt service routine calls `request_resched()` and then `kernel().maybe_resched()`.
 - `kernel::kernel::request_resched` in `kernel/src/kernel.rs`, which calls `services().resched.request_resched()`.
 - `KERNEL_PTR`, which `kernel()` reads.
 
@@ -35,6 +35,6 @@ The locator plan must give the arch handlers one registered context. That contex
 
 ## Not in scope here
 
-The other users of `kernel()` and `services()` in the arch crates are not covered by this todo: the `syscall_handler` in `arch/x86_64/src/cpu.rs` and in `arch/x86_32/src/cpu.rs` (the syscall-exit `kernel().maybe_resched()`). This todo covers only the timer handlers.
+The other users of `kernel()` and `services()` in the arch crates are not covered by this todo: the `syscall_handler` in `arch/x86/x86_64/src/cpu.rs` and in `arch/x86/x86_32/src/cpu.rs` (the syscall-exit `kernel().maybe_resched()`). This todo covers only the timer handlers.
 
 When the locator plan lands, it must delete this file in the commit that completes the work.

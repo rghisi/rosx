@@ -28,7 +28,7 @@ If you prefer to control QEMU manually:
 
 1. **Start QEMU in debug mode:**
    ```bash
-   cd arch/x86_64
+   cd arch/x86/x86_64
    ./debug-qemu.sh
    ```
 
@@ -40,13 +40,13 @@ If you prefer to control QEMU manually:
 
 1. **Start QEMU in debug mode:**
    ```bash
-   cd arch/x86_64
+   cd arch/x86/x86_64
    ./debug-qemu.sh
    ```
 
 2. **In another terminal, launch GDB:**
    ```bash
-   cd arch/x86_64
+   cd arch/x86/x86_64
    gdb -x gdb-init.gdb
    ```
 
@@ -166,6 +166,6 @@ x/10xg 0x100000
 
 The machine halts at reset (`-S`), so you can single-step the whole chain:
 SeaBIOS, then the RosX stage1 MBR and stage2-64 (flat assembly under
-`arch/x86-bootloader/`, no ELF symbols — follow the `0xE9` console lines on
+`arch/x86/x86-bootloader/`, no ELF symbols — follow the `0xE9` console lines on
 stdio), then the jump to the kernel's higher-half `_start` at
 `0xFFFF800000100000`, where the loaded symbol file takes over.

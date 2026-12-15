@@ -38,7 +38,7 @@ impl Cpu for X86_64 {
             LStar::write(VirtAddr::new(syscall_handler_entry as *const () as u64));
 
             // Configure segments in STAR
-            // The kernel's own GDT (arch/x86_64/src/boot.S) keeps the frozen
+            // The kernel's own GDT (arch/x86/x86_64/src/boot.S) keeps the frozen
             // chain layout (plans/bootloader/00-boot-abi.md §4):
             // 0: Null
             // 1: Kernel Code (0x08)

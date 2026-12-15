@@ -1,7 +1,7 @@
 # x86_32 context switch and the initial task frame
 
 ## Why this is hard
-`swap_context` saves nothing but callee-saved general registers and the stack pointer, and a new task must look, on its first `ret`, exactly like a suspended one. The initial frame (`seed_task_frame` in `arch/x86_32/src/cpu.rs`) and the assembly (`swap_context` in the same file) are two halves of one contract.
+`swap_context` saves nothing but callee-saved general registers and the stack pointer, and a new task must look, on its first `ret`, exactly like a suspended one. The initial frame (`seed_task_frame` in `arch/x86/x86_32/src/cpu.rs`) and the assembly (`swap_context` in the same file) are two halves of one contract.
 
 ## Invariants relied on
 - Arguments are read from `[esp+4]` (store pointer, may be null) and `[esp+8]` (load value) before any push, so offsets stay fixed.

@@ -67,6 +67,24 @@ Gate:
 - Stale-path scan `git grep -nE 'arch/x86[-_]' -- . ':!plans' ':!docs/decisions' ':!.opencode/runs'` prints only M3 files: `AGENTS.md`, the two `cpu.rs` comments (M3's authority is this scan, so the comments join the list), `DEBUG_SETUP.md`, `x86-86box/README.md`, `x86-bootloader/README.md`, `subsystem-map.tsv`, `docs-for.sh`, `docs/{app-elf-size-investigation,rules-ledger}.md`, `docs/architecture/{486-baseline,boot-media-and-harness,real-hardware-x86_32}.md`, `docs/rationale/x86_32-{context-switch,int80-entry}.md`, two `docs/todo/` files, `.claude/skills/design-review/*`, `.opencode/agent/coder.md`, `.idea/{rosx.iml,runConfigurations/Run_rosx.xml}`, `tests-integration/README.md`.
 - No new `unsafe` token: nothing for `new-unsafe.sh` to record (the move adds no code).
 
+### M3 — live docs, skills and tooling text
+
+Edits: every file the M2 item 4 scan printed, path literals re-keyed with the same one sed (`arch/x86<dir>` → `arch/x86/x86<dir>`):
+
+- `AGENTS.md`: the four scanned lines, the workspace-layout sentence (`arch/<family>/*`), the hardware-abstraction bullet, and the new family paragraph (code, target specs and boot chain under `arch/<family>/`; family-shared crate `<family>-generic`).
+- `docs/architecture/boot-media-and-harness.md`: the two scanned lines and the same family paragraph.
+- `docs/architecture/{486-baseline,real-hardware-x86_32}.md`, `docs/rationale/x86_32-context-switch.md`, `docs/app-elf-size-investigation.md`, `docs/rules-ledger.md` (the live path cell only; the dated rule text untouched), the two `docs/todo/` files, `tests-integration/README.md`.
+- Moved-directory text: `arch/x86/x86-86box/README.md`, `arch/x86/x86-bootloader/README.md`, `arch/x86/x86_64/DEBUG_SETUP.md`, and the stale-path comment in `arch/x86/x86_64/src/cpu.rs`.
+- Tooling: `.claude/skills/design-review/references/subsystem-map.tsv` (5 rows) and `scripts/docs-for.sh` (the two trigger regexes), `.opencode/agent/coder.md`, `.idea/rosx.iml`, `.idea/runConfigurations/Run_rosx.xml`.
+
+**Deviation (usrlib false positive):** two remaining scan hits are *not* arch-directory references and were left as they are: `arch/x86/x86_32/src/cpu.rs:144` and `docs/rationale/x86_32-int80-entry.md:7` both name `usrlib/src/arch/x86_32.rs`, a path that did not move and is correct. Rewriting them would create a false reference. The scan's literal "prints nothing" is therefore met modulo `usrlib/src/arch/…`: the refined check `git grep -nE 'arch/x86[-_]' -- . ':!plans' ':!docs/decisions' ':!.opencode/runs' | grep -v 'usrlib/src/arch/'` prints nothing.
+
+Gate:
+
+- Refined stale-path scan: prints nothing (only the two usrlib lines above remain, by design).
+- `docs-for.sh` runs (synthetic one-file commits against the branch head, via a scratch index — no branch moved): a diff touching `arch/x86/x86_32/src/cpu.rs` lists `486-baseline.md`, `real-hardware-x86_32.md`, `scheduling-and-interrupts.md` and fires the 486-floor trigger; a diff touching `arch/x86/x86-bootloader/stage2/src/entry.rs` additionally lists `boot-media-and-harness.md`. Same docs as before the move: the re-keyed map keys match the same files.
+- `suite.sh check-m3 cargo xtask check` → PASS exit=0 head=0528f9d2f4ce seconds=17 (DIRTY-TREE: the M3 edits themselves). Green.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

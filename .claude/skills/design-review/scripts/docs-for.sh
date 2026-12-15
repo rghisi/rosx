@@ -69,8 +69,8 @@ trigger() { echo "- $1"; fired=1; }
 grep -qE '^(system|protocol)/' <<<"${changed}" && trigger "system/ or protocol/ changed: an ABI or wire change needs the maintainer's approval first"
 grep -qE '(^|/)Cargo\.toml$' <<<"${changed}" && trigger "a Cargo.toml changed: a new third-party dependency needs approval, and a new crate arrow must pass check-arch"
 grep -qE '^xtask/arch-rules\.txt$' <<<"${changed}" && trigger "xtask/arch-rules.txt changed: a dependency-arrow change is a design change"
-grep -qE '^(arch/x86_32/|arch/x86-bootloader/)' <<<"${changed}" && trigger "x86_32 or bootloader path changed: keep the 486 floor (no FP, no cpuid, atomics up to 32 bits) and run check-isa"
-grep -qE '^arch/x86_32/rosx-i486.*\.json$' <<<"${changed}" && trigger "an x86_32 target spec changed: widening the feature floor needs approval"
+grep -qE '^(arch/x86/x86_32/|arch/x86/x86-bootloader/)' <<<"${changed}" && trigger "x86_32 or bootloader path changed: keep the 486 floor (no FP, no cpuid, atomics up to 32 bits) and run check-isa"
+grep -qE '^arch/x86/x86_32/rosx-i486.*\.json$' <<<"${changed}" && trigger "an x86_32 target spec changed: widening the feature floor needs approval"
 [ "${fired}" -eq 0 ] && echo "none by path"
 
 if [ -n "${unmatched}" ]; then

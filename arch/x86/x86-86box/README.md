@@ -1,4 +1,4 @@
-# arch/x86-86box — era-hardware verification for x86_32
+# arch/x86/x86-86box — era-hardware verification for x86_32
 
 Data directory (no crate, no cargo membership): everything needed
 to verify the x86_32 port on modeled 1990s hardware — a real Award BIOS, the
@@ -94,7 +94,7 @@ Multiboot path are tagged `last-multiboot-kernel`
 
 1. Clean strays first: `docker ps` + `ps | grep guard.py` (docs/gotchas.md).
 2. `vm_create(vm_dir=<path under $HOME or /tmp>,
-   config=<repo>/arch/x86-86box/configs/486sx-pvi486sp3.cfg)` — the server
+   config=<repo>/arch/x86/x86-86box/configs/486sx-pvi486sp3.cfg)` — the server
    applies its primed CMOS NVR for `486sp3c`, so first boot needs no SETUP.
 3. Copy the built unified disk into the VM directory under the name the
    cfg's `hdd_01_fn` expects, or use `cdrom_insert`/`floppy_insert` for
