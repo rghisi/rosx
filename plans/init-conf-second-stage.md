@@ -1,6 +1,6 @@
 # Init conf second stage — init runs `/init.cfg` from the mounted volume
 
-> **Status:** planned (2026-12-15). Written against `main@26fb02e`. Nothing in this plan is built yet.
+> **Status:** executed (2026-12-15). Written against `main@26fb02e`; every milestone carries its commit and gate in the impl log, and a maintainer-directed follow-up round runs the conf cases on both arches.
 > **Amended (2026-12-15, after M0, maintainer approved):** the conf file name is `/init.cfg`, not `/init.conf`. The extension `conf` is 4 bytes, past the FAT 8.3 cap of 3: the engine refuses to create the name and an mtools-staged copy hides behind an LFN entry the engine skips. M0 settled this negatively; the impl log holds the evidence. Forward-looking mentions below carry the new name; the `Today` section keeps the original question as history.
 > **Origin:** the maintainer wants to add boot commands after the fact without rebuilding the kernel: the ROM-bootstrapped plan stays, and a file on the filesystem carries further steps. The plan's argv transport is capped at 15 steps and 512 bytes, which is the other pressure.
 > **Evidence base:** `apps/init/src/main.rs`, `system/src/boot_plan.rs`, `arch/x86_64/src/main.rs` and `arch/x86_32/src/main.rs` (the plans), `protocol/vfs/src/client.rs` (`stat`, `read_whole`), `tests-integration/tests/disk_boot.rs` and `tests-integration/src/fat_disk.rs` (the disk harness), `docs/architecture/boot-plan.md`, `docs/architecture/boot-media-and-harness.md`, `docs/todo/init-program-name-as-a-kernel-parameter.md`.

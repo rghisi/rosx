@@ -135,9 +135,23 @@ Gate:
 2. `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs> cargo test -p tests-integration --test disk_boot -- --test-threads=1 --nocapture` — 8 passed; the `--nocapture` run shows the four conf cases ran with no skip line while the three legacy cases still print `skipped:`. Conf execution with a real file is now proven on x86_64 too.
 3. `PASS verify2 exit=0 head=d68adaf8ec69 seconds=345` — `cargo xtask verify` through the `xtask-verify` skill on the head that carries this change: gate, build, integration on every arch, and boot-test all green. Log: `target/suite-logs/verify2.log`. The x86_64 instance boots `disk_boot` 8/8 with the four conf cases really running. This verdict supersedes the `b4c76a0` one as the merge evidence; the commit recording it is docs-only.
 
+## Review round 1 (PR #226 comments, 2026-12-15)
+
+Two notes from `rghisi`'s review, neither blocking; both applied in one commit.
+
+- **Note 1 — the plan's Status line** (`plans/init-conf-second-stage.md` L3): it still said "planned … Nothing in this plan is built yet". Fixed: the line now reads "executed", naming the impl log and the follow-up round.
+- **Note 2 — the conf loop repeats `run_steps`' dispatch loop** (`apps/init/src/main.rs` L115): took the reviewer's first option, one shared function. `run_steps` now takes `origin: Option<&str>` and an `impl Iterator<Item = (usize, &'a str)>`: `run_plan` feeds it the argv lines numbered from 1 with `origin` set to `None`, so the malformed log keeps its unprefixed form; `run_conf` feeds it `conf_lines(text)` with `origin` set to `Some(path)`, so the malformed log keeps the `{path}:{number}` form. The copy is gone; `run_one_step` remains the single dispatch. This supersedes the M2 entry's "run_conf carries its own numbered loop" choice, which existed only because the plan prescribed `run_steps(rom, lines)` for the argv shape.
+
+Gate:
+
+1. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=1039b03f2ca4 seconds=16` (first run failed at the cause: an anonymous lifetime in the `impl Trait` position; fixed with a named `'a`).
+2. ROM and disks refreshed with `cargo xtask build` on both arches (the init binary changed), then `disk_boot` by hand on both arches — 8/8 on x86_32 (10.28 s) and 8/8 on x86_64 (5.56 s): the refactor changes no behaviour.
+3. The full `cargo xtask verify` runs on the commit carrying this fix; its verdict is recorded by the docs-only commit that follows.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | scratch host FAT image formatted with bare mformat was refused by the engine (Unsupported); the repo's explicit FAT16 geometry flags were needed | ENV-TRAP | one scratch test rerun, ~5 min
 M1 | cargo xtask test stamped the fresh kernel onto the stale pre-built disk whose INITRD.BIN still carried the pre-rename init: the_built_boot_disk_boots_to_the_disk_shell failed twice with UnknownVerb on handoff; cargo xtask build on both arches refreshed the disks, then both suites passed | ENV-TRAP | two failed suite runs plus diagnosis, ~15 min
 M3 | plan's fixture /from-conf carries a hyphen the engine's 8.3 fold refuses — same class as M0's /init.conf; applied the approved 8.3 naming to /fromconf | PLAN-DEFECT | one extra test iteration, ~5 min
+review-round-1 | first gate run failed at the cause: anonymous lifetime in the impl Trait position of run_steps | TASK | one fix iteration, ~2 min

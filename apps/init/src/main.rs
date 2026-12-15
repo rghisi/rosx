@@ -50,15 +50,26 @@ fn run_plan(view: &RomView) {
         return;
     }
     println!("[INIT] boot plan of {} steps", steps.len() - 1);
-    if !run_steps(&rom, &steps[1..]) {
+    let numbered = steps[1..]
+        .iter()
+        .enumerate()
+        .map(|(index, line)| (index + 1, *line));
+    if !run_steps(&rom, None, numbered) {
         println!("[INIT] plan exhausted without a successful hand-off");
     }
 }
 
-fn run_steps(rom: &RomImage<'_>, lines: &[&str]) -> bool {
-    for line in lines {
+fn run_steps<'a>(
+    rom: &RomImage<'_>,
+    origin: Option<&str>,
+    steps: impl Iterator<Item = (usize, &'a str)>,
+) -> bool {
+    for (number, line) in steps {
         match parse_step(line) {
-            Err(error) => println!("[INIT] malformed step {line:?}: {error:?}"),
+            Err(error) => match origin {
+                Some(path) => println!("[INIT] {path}:{number} malformed step {line:?}: {error:?}"),
+                None => println!("[INIT] malformed step {line:?}: {error:?}"),
+            },
             Ok(step) => {
                 if run_one_step(rom, &step) {
                     return true;
@@ -112,17 +123,7 @@ fn run_conf(rom: &RomImage<'_>, path: &str) -> bool {
         println!("[INIT] {path} is not text");
         return false;
     };
-    for (number, line) in conf_lines(text) {
-        match parse_step(line) {
-            Err(error) => println!("[INIT] {path}:{number} malformed step {line:?}: {error:?}"),
-            Ok(step) => {
-                if run_one_step(rom, &step) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    run_steps(rom, Some(path), conf_lines(text))
 }
 
 fn program_image<'a>(rom: &RomImage<'a>, token: &str) -> Option<Image<'a>> {
