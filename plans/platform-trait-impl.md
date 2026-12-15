@@ -187,6 +187,28 @@ Evidence on `46da5e5`:
 - `cargo xtask verify` (suite `verify2`): **FAIL exit=101, 128 s** — one case, `fat_partition_mounts_by_autodetection_and_survives_reboot`, timed out waiting for the prompt 60 s after the rebuild, the known slow-first-boot shape. The skill's rerun of the single failed target against the same prebuilt kernel: **PASS exit=0, 9 s** (suite `verify2-rerun-fat_partition_flow-x86_64`). Per the xtask-verify skill a first slow boot is not rerun as a whole verify; the case is proven by the rerun. The stages before the failure — gate, build x86_64, and every integration case up `fat_partition_flow` — passed in `verify2`; the x86_32 integration and boot-test stages never ran, because the suite stops at the first failing stage. A final clean `verify` on this head follows the bench run, so the merge evidence is one PASS verdict that covers every stage.
 - Fresh bench comparison (baseline `0ffaa4c` ELF vs `46da5e5` ELF, TCG+icount, 3 rounds; `/tmp/opencode/rosx-m0-baseline/review-bench.log`, exit 0, window valid, controls drift 0.9 % of the 3 % limit): 45 of 46 rows `within floor`. The one exception is `alloc size=4097` at **-1.5 %** — B faster, with this run's floor narrowed to 1.5 %, so the judge prints `above floor`; the plan's gate forbids rows *worse* than `max(floor, 3 %)`, and a 1.5 % improvement is not worse. Kernel-entry deltas run from -1.5 % to +0.2 %, all inside the limits; no `WARNING: threshold exceeded` line. The `.text` growth of this head over the M0 baseline is the accepted miss: +21.1 % x86_64 (225 657 → 273 209 B) and +18.4 % x86_32 (177 819 → 210 491 B), recorded in `docs/decisions/scheduler-factory-deletion-text-cost.md`.
 
+### Round 2 — PR #224 review `6361435022` (2026-12-15, head `d368cc6`)
+
+Zero required findings; round 1 closed. Four inline items:
+
+1. **Question** (decision record): which check pins the *cause* claim — that the release profile (no LTO, 16 codegen units) causes the +20.2 % growth? The symbol evidence shows the effect, not the cause.
+2. **Note** (roadmap): the phase A `Commits:` list omits `46da5e5`.
+3. **Note** (plan): the plan names `6ad51f4`, an external branch commit; name the PR commit `46da5e5` because a branch can disappear.
+4. **Note** (decision record): no final newline.
+
+This round: run the cause experiment the question asks for — rebuild both heads (baseline `68f3b66` code and deleted `46da5e5` code) with `codegen-units=1` and with LTO, and record whether the growth disappears. Then fix the three text notes and put the measurement into the decision record so the cause claim has a pinning check.
+
+Results (x86_64 `.text`, both arches in `/tmp/opencode/rosx-m0-baseline/cause-experiment.txt`; each `cargo xtask build` under a profile override panics in xtask's stage2 budget guard *after* the kernel link — stage2 outgrows its 66 048 B budget — so the kernel ELFs are valid and complete):
+
+| profile | baseline `.text` | deleted `.text` | growth |
+|---|---|---|---|
+| default (16 cu, no LTO) | 227 353 | 273 209 | +20.2 % |
+| `codegen-units=1` | 246 773 | 246 773 | **0 % — binaries byte-identical (`cmp` clean)** |
+| `lto=fat` (16 cu) | 224 990 | 246 830 | +9.7 % |
+| `lto=fat` + `codegen-units=1` | 243 109 | 243 109 | **0 % — byte-identical** |
+
+x86_32 tells the same story: 179 067 → 210 491 (+17.6 %) at the default, 187 987 = 187 987 at cu=1, 174 403 → 192 163 at fat LTO, 187 196 = 187 196 at fat LTO + cu=1. The cause claim is pinned: the growth is entirely the 16-CGU partitioner and inliner re-pricing; the deleted code is free once the optimizer sees the whole crate. The decision record carries the experiment and the two cautions (cu=1 grows the baseline +8.5 %; stage2 must be re-budgeted before any profile change). The three text notes are fixed in the same commit: the roadmap's Commits list names `46da5e5`, the plan names `46da5e5` instead of the external `6ad51f4`, and the decision record ends with a newline.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
