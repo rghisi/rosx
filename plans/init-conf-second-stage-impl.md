@@ -118,7 +118,7 @@ What it proves: the docs claim exactly what the code does — the verb, the plac
 
 M4 commit: `b4c76a0`.
 
-`PASS verify exit=0 head=b4c76a0e5307 seconds=340` — `cargo xtask verify` through the `xtask-verify` skill on the final milestone head: gate, build, integration on every arch, and boot-test all green (26 checkpoints, 0 failures, 0 skipped). Log: `target/suite-logs/verify.log`. The verdict belongs to head `b4c76a0`; the commit that records it is docs-only. Superseded as merge evidence by the follow-up round's `verify2` verdict on `d68adaf` (below).
+`PASS verify exit=0 head=b4c76a0e5307 seconds=340` — `cargo xtask verify` through the `xtask-verify` skill on the final milestone head: gate, build, integration on every arch, and boot-test all green (26 checkpoints, 0 failures, 0 skipped). Log: `target/suite-logs/verify.log`. The verdict belongs to head `b4c76a0`; the commit that records it is docs-only. Superseded as merge evidence by the follow-up round's `verify2` verdict on `d68adaf`, and then by review round 1's `verify3` verdict on `c7a7b69` (below).
 
 ## Follow-up round — x86_64 conf coverage (maintainer-directed, 2026-12-15)
 
@@ -146,7 +146,7 @@ Gate:
 
 1. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=1039b03f2ca4 seconds=16` (first run failed at the cause: an anonymous lifetime in the `impl Trait` position; fixed with a named `'a`).
 2. ROM and disks refreshed with `cargo xtask build` on both arches (the init binary changed), then `disk_boot` by hand on both arches — 8/8 on x86_32 (10.28 s) and 8/8 on x86_64 (5.56 s): the refactor changes no behaviour.
-3. The full `cargo xtask verify` runs on the commit carrying this fix; its verdict is recorded by the docs-only commit that follows.
+3. `PASS verify3 exit=0 head=c7a7b696ab58 seconds=348` — `cargo xtask verify` through the `xtask-verify` skill on the head carrying the review fixes: gate, build, integration on every arch, and boot-test all green. Log: `target/suite-logs/verify3.log`. This verdict supersedes the `d68adaf` one as the merge evidence; the commit recording it is docs-only.
 
 ## Friction log
 
