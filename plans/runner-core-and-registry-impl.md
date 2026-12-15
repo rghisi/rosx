@@ -163,6 +163,19 @@ The M3 arrow check still holds on the final head: `git grep -n 'x86_runner' -- x
 
 Findings: none. The refactor moved no boot-disk byte, no QEMU argument (the M0 pinned vectors), and no integration case outcome.
 
+### V (final head, after the review fix)
+
+The review fix `772c1cc` touches `xtask/`, so the `b2188cd` verdict above is no longer merge evidence. First run on the fix head FAILED at the x86_64 integration stage: `vfs_hdd_flow` timed out waiting for `rose>` after mark 3898 with an empty captured tail — the slow-first-boot-after-rebuild signature the xtask-verify skill names. The targeted rerun (`rerun-failed.sh verify --arch x86_64`) passed in 13 s, so the first failure was not real; but that run died before the x86_32 and boot-test stages, so a fresh full verify ran on the final head:
+
+`bash .claude/skills/xtask-verify/scripts/suite.sh --wait 10800 verify cargo xtask verify` → `PASS verify exit=0 head=79b12669882e seconds=334`, clean tree, every stage ran.
+
+- Per-arch counts (section-aware): x86_64 and x86_32 each 2180 unit tests — the 2179 baseline plus the review fix's `all_specs_covers_every_registered_runner` pin — and integration 61 passed / 6 ignored; boot-test 26 checkpoints, 0 failures, 0 skipped.
+- Boot-disk content vs the M0 head extractions (`/tmp/opencode/rosx-v-cmp/m0-64`, `m0-32`): `diff -r` of the extracted FAT volumes (45 files each) — identical on both arches. The first-1-MiB `cmp` is not repeatable here (the M0 worktree's raw `.img` files were cleaned up), but `git diff b2188cd..79b1266` shows the review fix changed no disk-builder file (`xtask/src/arch.rs`, `xtask/src/main.rs`, one skill script, plans), so the `b2188cd` first-1-MiB identity carries over, and the 26 boot-test checkpoints boot the chain from these very disks.
+- Arrow check on the final head: `git grep -n 'x86_runner' -- xtask tests-integration` prints only `xtask/src/boot_disk.rs`, `xtask/src/boot_image.rs`, `tests-integration/src/fat_disk.rs`; `git grep -n 'if=ide' -- tests-integration` prints nothing.
+- The rerun exposed a tooling gap the M3 refactor left behind: `by-hand-env.sh` parsed the facts table from `xtask/src/arch.rs`, which no longer has one. `79b1266` points it at `arch/x86-runner/src/lib.rs`, the single source of truth; both arches resolve.
+
+Findings: none.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
