@@ -91,13 +91,13 @@ M0's commit is `9716639`. The plan branch had two plan commits before it (`c694e
 
 **Friction:** see the Friction log below (six events: the catalogued `fat_partition_flow` flake, two plan-inventory gaps caught by the M0 scans, the `--update-baseline` rename refusal, the usrlib scan false positive, and a host DNS failure that deferred every push until connectivity returned).
 
-**Lesson:** none applied yet. Candidate for the `record-unsafe-or-baseline-raise` skill: `check-style --update-baseline` cannot re-key a pure path rename (new keys read as fresh 0-baselines and the comments/allow ratchet refuses any rise); a rename needs the manual sed plus the plan's equivalence diff. One occurrence, so a proposal only.
+**Lesson:** applied on the maintainer's approval of 2026-12-15 ("Add the lesson"): the `record-unsafe-or-baseline-raise` skill gained a "Re-key a baseline for a path rename" section — `check-style --update-baseline` cannot re-key a pure path rename (new keys read as fresh 0-baselines and the comments/allow ratchet refuses any rise); a rename needs the manual sed plus the equivalence diff — and a `docs/rules-ledger.md` row. Landed in its own commit, separate from the move.
 
 ## V — merge evidence
 
 `suite.sh verify cargo xtask verify` → **PASS verify exit=0 head=aa44abac668d seconds=342**. No STALE-HEAD, no DIRTY-TREE. Log: `target/suite-logs/verify.log`. "verify: gate, build, integration on every arch, and boot-test all green"; boot-test 26 checkpoints, 0 failures, 0 skipped.
 
-Note: the commit that records this verdict (`4d57199`) and the PR-body commit that follows are docs-only; no code, gate data or `xtask/` file changed after `aa44aba`, so the verdict still belongs to the tree it describes.
+Note: the commits after this verdict (`4d57199`, the PR-body note commit, and the approved-lesson commit) are docs-only; no code, gate data or `xtask/` file changed after `aa44aba`, so the verdict still belongs to the tree it describes.
 
 Case counts: 4428 total passed, 0 failed = 2 × 2214 (2108 unit + 106 integration per arch) — equal to the M0 per-arch counts.
 
