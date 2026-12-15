@@ -4,7 +4,7 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use system::boot_plan::{parse_program, parse_step, Program, Step};
+use system::boot_plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF_BYTES};
 use system::rom::RomImage;
 use usrlib::handle::UserFutureHandle;
 use usrlib::println;
@@ -50,19 +50,80 @@ fn run_plan(view: &RomView) {
         return;
     }
     println!("[INIT] boot plan of {} steps", steps.len() - 1);
-    for line in &steps[1..] {
+    let numbered = steps[1..]
+        .iter()
+        .enumerate()
+        .map(|(index, line)| (index + 1, *line));
+    if !run_steps(&rom, None, numbered) {
+        println!("[INIT] plan exhausted without a successful hand-off");
+    }
+}
+
+fn run_steps<'a>(
+    rom: &RomImage<'_>,
+    origin: Option<&str>,
+    steps: impl Iterator<Item = (usize, &'a str)>,
+) -> bool {
+    for (number, line) in steps {
         match parse_step(line) {
-            Err(error) => println!("[INIT] malformed step {line:?}: {error:?}"),
-            Ok(Step::Service { name, probe }) => start_service(&rom, name, probe),
-            Ok(Step::Run { name, arguments }) => run_tool(&rom, name, &arguments),
-            Ok(Step::Exec { name, arguments }) => {
-                if hand_off(&rom, name, &arguments) {
-                    return;
+            Err(error) => match origin {
+                Some(path) => println!("[INIT] {path}:{number} malformed step {line:?}: {error:?}"),
+                None => println!("[INIT] malformed step {line:?}: {error:?}"),
+            },
+            Ok(step) => {
+                if run_one_step(rom, &step) {
+                    return true;
                 }
             }
         }
     }
-    println!("[INIT] plan exhausted without a successful hand-off");
+    false
+}
+
+fn run_one_step(rom: &RomImage<'_>, step: &Step<'_>) -> bool {
+    match step {
+        Step::Service { name, probe } => {
+            start_service(rom, name, probe);
+            false
+        }
+        Step::Run { name, arguments } => {
+            run_tool(rom, name, arguments);
+            false
+        }
+        Step::Conf { path } => run_conf(rom, path),
+        Step::Handoff { name, arguments } => hand_off(rom, name, arguments),
+    }
+}
+
+fn run_conf(rom: &RomImage<'_>, path: &str) -> bool {
+    let Ok(vfs) = Vfs::connect() else {
+        println!("[INIT] {path} not available");
+        return false;
+    };
+    let Ok(entity) = vfs.stat(path) else {
+        println!("[INIT] {path} not available");
+        vfs.disconnect();
+        return false;
+    };
+    if entity.size > MAX_CONF_BYTES as u64 {
+        println!("[INIT] {path} too large");
+        vfs.disconnect();
+        return false;
+    }
+    let bytes = match vfs.read_whole(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            println!("[INIT] {path} cannot read: {error:?}");
+            vfs.disconnect();
+            return false;
+        }
+    };
+    vfs.disconnect();
+    let Ok(text) = core::str::from_utf8(&bytes) else {
+        println!("[INIT] {path} is not text");
+        return false;
+    };
+    run_steps(rom, Some(path), conf_lines(text))
 }
 
 fn program_image<'a>(rom: &RomImage<'a>, token: &str) -> Option<Image<'a>> {
