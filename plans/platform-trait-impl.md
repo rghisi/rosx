@@ -218,6 +218,10 @@ One required finding and one note; the round-2 cause question is closed.
 
 The decision record's Alternatives line and the roadmap's reference line now point at the re-created file.
 
+### Round 4 — PR #224 review `6377756150` (2026-12-16, head `d0f8560`)
+
+Zero required findings; the round-3 findings are closed. One note: `docs/decisions/static-dispatch-lto.md` and `docs/todo/release-profile-change-stage2-budget.md` end without a final newline — the third occurrence of this defect in the PR (after `platform.rs` in round 1 and the deletion record in round 2). Both files were created with the write tool, which dropped the trailing newline; every file edited with the edit tool kept its. Fixed in this commit; a scan of every file this PR touches confirms no other file carries the defect.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -228,3 +232,4 @@ M1 | cargo xtask test without ROSX_ARCH covers x86_64 only; the plan's gate line
 review-1 | the review-required factory deletion had no .text measurement; it broke the phase budget (+20.2 % / +17.6 %) and needed a measurement-and-escalation round with the maintainer | MISSING-FACT | one escalation question round; the size gate caught it before commit
 review-1 | verify2 failed on the known slow-first-boot flake (fat_partition_flow, 60 s prompt timeout after a rebuild); single-target rerun passed in 9 s | ENV-TRAP | one rerun, 9 s
 review-3 | cited static-dispatch-lto as an open record that exists only on closed PR #219's branch; the roadmap's re-create-and-cite rule was not applied, costing a review round | MISSING-FACT | one review round; the fix re-created the record per the rule
+review-4 | write-tool-created files lost their trailing newline three times (platform.rs, deletion record, lto record + todo); each caught by a review round instead of by a gate | ENV-TRAP | three review rounds carrying the same note
