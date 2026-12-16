@@ -47,7 +47,7 @@ impl Context {
             .unwrap_or(0);
         Context {
             recorded_at_utc: format_utc(seconds),
-            arch: crate::arch::Arch::current().name().to_string(),
+            arch: crate::arch::current().facts().name.to_string(),
             host: detect_host(),
             host_cpus: detect_host_cpus(),
             cpu_model: detect_cpu_model(),

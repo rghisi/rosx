@@ -1,5 +1,5 @@
 use std::time::Duration;
-use tests_integration::arch::Arch;
+use tests_integration::arch;
 use tests_integration::qemu::QemuSession;
 
 const BOOT_BUDGET: Duration = Duration::from_secs(120);
@@ -104,9 +104,10 @@ fn rom_is_released_once_after_the_boot_plan() {
     assert!(!boot.contains("[IRQGUARD]"), "the IRQ guard stayed silent");
 
     let free = free_kib(&mut session);
-    let pinned_free = match Arch::current() {
-        Arch::X86_64 => 127848u64,
-        Arch::X86_32 => 128134,
+    let pinned_free = match arch::current().facts().name {
+        "x86_64" => 127848u64,
+        "x86_32" => 128134,
+        other => panic!("no pinned free-page count for the arch '{other}'"),
     };
     println!("free {free} KiB, released {} KiB", release_bytes / 1024);
     assert!(
