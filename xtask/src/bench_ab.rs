@@ -53,8 +53,19 @@ pub struct Sample {
     pub elapsed_ms: u64,
 }
 
-pub fn quantization_pct(elapsed_ms: u64) -> f64 {
-    1000.0 / elapsed_ms as f64
+pub const TICK_GRID_MS: u64 = 10;
+pub const TSC_GRID_MS: u64 = 1;
+
+pub fn record_grid_ms(icount: bool) -> u64 {
+    if icount {
+        TSC_GRID_MS
+    } else {
+        TICK_GRID_MS
+    }
+}
+
+pub fn quantization_pct(elapsed_ms: u64, grid_ms: u64) -> f64 {
+    (grid_ms * 100) as f64 / elapsed_ms as f64
 }
 
 pub fn spread_pct(values: &[u64]) -> f64 {
@@ -69,22 +80,22 @@ pub fn spread_pct(values: &[u64]) -> f64 {
     (high - low) as f64 / low as f64 * 100.0
 }
 
-pub fn floor_pct(samples_a: &[Sample], samples_b: &[Sample]) -> f64 {
+pub fn floor_pct(samples_a: &[Sample], samples_b: &[Sample], grid_ms: u64) -> f64 {
     let ops_a: Vec<u64> = samples_a.iter().map(|sample| sample.ops).collect();
     let ops_b: Vec<u64> = samples_b.iter().map(|sample| sample.ops).collect();
     let spread = spread_pct(&ops_a).max(spread_pct(&ops_b));
-    let grid_a = grid_step_pct(samples_a);
-    let grid_b = grid_step_pct(samples_b);
+    let grid_a = grid_step_pct(samples_a, grid_ms);
+    let grid_b = grid_step_pct(samples_b, grid_ms);
     spread + grid_a + grid_b
 }
 
-fn grid_step_pct(samples: &[Sample]) -> f64 {
+fn grid_step_pct(samples: &[Sample], grid_ms: u64) -> f64 {
     samples
         .iter()
         .filter(|sample| sample.elapsed_ms > 0)
         .map(|sample| sample.elapsed_ms)
         .min()
-        .map(quantization_pct)
+        .map(|elapsed_ms| quantization_pct(elapsed_ms, grid_ms))
         .unwrap_or(f64::INFINITY)
 }
 
@@ -250,7 +261,7 @@ pub fn bench_ab_command(extras: &[String]) {
     for round in 1..=rounds {
         if icount {
             println!(
-                "==> bench-ab: round {round}/{rounds}: A and B concurrently (each boots once and records; ~9 min per round)"
+                "==> bench-ab: round {round}/{rounds}: A and B concurrently (each boots once and records; ~2 min per round)"
             );
             let round_a = spawn_bench_round(&root, elf_a.as_path(), &accel, true, "A");
             let mut round_b = spawn_bench_round(&root, elf_b.as_path(), &accel, true, "B");
@@ -301,6 +312,7 @@ pub fn bench_ab_command(extras: &[String]) {
         println!("==> bench-ab: rows missing on one side, not judged: {}", names.join(", "));
     }
 
+    let grid_ms = record_grid_ms(icount);
     let mut control_drift = 0.0_f64;
     let mut control_rows = 0_usize;
     if icount {
@@ -322,7 +334,7 @@ pub fn bench_ab_command(extras: &[String]) {
         let med_a = median(&ops_a);
         let med_b = median(&ops_b);
         let delta = delta_pct(med_a, med_b);
-        let floor = floor_pct(vals_a, vals_b);
+        let floor = floor_pct(vals_a, vals_b, grid_ms);
         let word = verdict(delta, floor, expect_pct);
         if is_control_row(identity) {
             control_rows += 1;
@@ -634,10 +646,13 @@ mod tests {
     }
 
     #[test]
-    fn quantization_is_one_tick_step_of_the_window() {
-        assert_eq!(quantization_pct(1000), 1.0);
-        assert_eq!(quantization_pct(500), 2.0);
-        assert!(quantization_pct(0).is_infinite());
+    fn quantization_is_one_grid_step_of_the_window() {
+        assert_eq!(quantization_pct(1000, TICK_GRID_MS), 1.0);
+        assert_eq!(quantization_pct(500, TICK_GRID_MS), 2.0);
+        assert!(quantization_pct(0, TICK_GRID_MS).is_infinite());
+        assert_eq!(quantization_pct(40, TSC_GRID_MS), 2.5);
+        assert_eq!(record_grid_ms(true), TSC_GRID_MS);
+        assert_eq!(record_grid_ms(false), TICK_GRID_MS);
     }
 
     #[test]
@@ -645,10 +660,12 @@ mod tests {
         let sample = |ops: u64, elapsed_ms: u64| Sample { ops, elapsed_ms };
         let a = vec![sample(100, 500), sample(102, 500)];
         let b = vec![sample(100, 500), sample(110, 500)];
-        assert_eq!(floor_pct(&a, &b), 14.0);
-        assert!(floor_pct(&[], &[]).is_infinite());
+        assert_eq!(floor_pct(&a, &b, TICK_GRID_MS), 14.0);
+        assert!(floor_pct(&[], &[], TICK_GRID_MS).is_infinite());
         let tight = vec![sample(100, 1000)];
-        assert_eq!(floor_pct(&tight, &tight), 2.0);
+        assert_eq!(floor_pct(&tight, &tight, TICK_GRID_MS), 2.0);
+        let short = vec![sample(100, 40), sample(100, 40)];
+        assert_eq!(floor_pct(&short, &short, TSC_GRID_MS), 5.0);
     }
 
     #[test]
@@ -703,7 +720,7 @@ mod tests {
         let ops_a: Vec<u64> = a.iter().map(|s| s.ops).collect();
         let ops_b: Vec<u64> = b.iter().map(|s| s.ops).collect();
         let delta = delta_pct(median(&ops_a), median(&ops_b));
-        let floor = floor_pct(&a, &b);
+        let floor = floor_pct(&a, &b, TICK_GRID_MS);
         assert_eq!(delta, 20.0);
         assert_eq!(floor, 2.0);
         assert_eq!(verdict(delta, floor, None), "above floor");
@@ -715,11 +732,11 @@ mod tests {
         let sample = |ops: u64, elapsed_ms: u64| Sample { ops, elapsed_ms };
         let a = vec![sample(100, 0), sample(100, 1000)];
         let b = vec![sample(100, 1000), sample(100, 1000)];
-        assert_eq!(floor_pct(&a, &b), 2.0);
+        assert_eq!(floor_pct(&a, &b, TICK_GRID_MS), 2.0);
         let zeros = vec![sample(100, 0)];
-        assert!(floor_pct(&zeros, &zeros).is_infinite());
+        assert!(floor_pct(&zeros, &zeros, TICK_GRID_MS).is_infinite());
         let zero_spread = vec![sample(100, 0), sample(110, 0)];
-        assert!(floor_pct(&zero_spread, &zero_spread).is_infinite());
+        assert!(floor_pct(&zero_spread, &zero_spread, TICK_GRID_MS).is_infinite());
         assert_eq!(verdict(20.0, f64::INFINITY, None), "inconclusive");
         assert_eq!(verdict(20.0, f64::INFINITY, Some(5.0)), "inconclusive");
     }

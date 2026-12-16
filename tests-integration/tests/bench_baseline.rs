@@ -1,5 +1,6 @@
 use std::fs;
 use std::time::Duration;
+use tests_integration::accel;
 use tests_integration::bench_history::{self, Context};
 use tests_integration::qemu::QemuSession;
 
@@ -14,7 +15,11 @@ fn bench_history_gate() {
     session.expect_output("rose>", BOOT_BUDGET);
 
     let mark = session.mark();
-    session.send_line("bench");
+    if accel::icount_requested() {
+        session.send_line("bench --clock tsc");
+    } else {
+        session.send_line("bench");
+    }
     session.expect_output_since(mark, "bench.start suite=alloc", BOOT_BUDGET);
     session.expect_output_since(mark, "=== Bench Finished ===", SWEEP_BUDGET);
 

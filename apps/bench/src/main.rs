@@ -44,16 +44,34 @@ const BENCHMARKS: &[Benchmark] = &[
 
 fn main() {
     let arguments = usrlib::args();
-    let requested: &[&str] = if arguments.is_empty() {
+    let words: &[&str] = if arguments.is_empty() {
         &[]
     } else {
         &arguments[1..]
     };
 
-    if requested.first().copied() == Some("list") {
+    if words.first().copied() == Some("list") {
         println!("Available benchmarks: {}", available_names());
         return;
     }
+
+    let (clock, requested_words) = split_clock_flag(words);
+    let tsc = match clock {
+        None => false,
+        Some("tsc") => {
+            if !windows::tsc_supported() {
+                println!("bench: --clock tsc is not available on this architecture");
+                return;
+            }
+            true
+        }
+        Some(other) => {
+            println!("Unknown clock: {other} (available: tick, tsc)");
+            return;
+        }
+    };
+    windows::set_clock_tsc(tsc);
+    let requested: &[&str] = &requested_words;
 
     let selected = match select(requested) {
         Ok(benchmarks) => benchmarks,
@@ -73,6 +91,22 @@ fn main() {
     }
 
     println!("=== Bench Finished ===");
+}
+
+fn split_clock_flag<'a>(words: &'a [&'a str]) -> (Option<&'a str>, Vec<&'a str>) {
+    let mut clock = None;
+    let mut rest = Vec::new();
+    let mut index = 0;
+    while index < words.len() {
+        if words[index] == "--clock" {
+            clock = Some(words.get(index + 1).copied().unwrap_or("<missing>"));
+            index += 2;
+        } else {
+            rest.push(words[index]);
+            index += 1;
+        }
+    }
+    (clock, rest)
 }
 
 fn select<'a>(requested: &[&'a str]) -> Result<Vec<&'static Benchmark>, &'a str> {
