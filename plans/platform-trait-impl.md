@@ -220,7 +220,7 @@ The decision record's Alternatives line and the roadmap's reference line now poi
 
 ### Round 4 — PR #224 review `6377756150` (2026-12-16, head `d0f8560`)
 
-Zero required findings; the round-3 findings are closed. One note: `docs/decisions/static-dispatch-lto.md` and `docs/todo/release-profile-change-stage2-budget.md` end without a final newline — the third occurrence of this defect in the PR (after `platform.rs` in round 1 and the deletion record in round 2). Both files were created with the write tool, which dropped the trailing newline; every file edited with the edit tool kept its. Fixed in this commit; a scan of every file this PR touches confirms no other file carries the defect.
+Zero required findings; the round-3 findings are closed. One note: `docs/decisions/static-dispatch-lto.md` and `docs/todo/release-profile-change-stage2-budget.md` end without a final newline — the third occurrence of this defect in the PR (after `platform.rs` in round 1 and the deletion record in round 2). Both files were created with the write tool, which dropped the trailing newline; every file edited with the edit tool kept its. Fixed in this commit; a scan of every file this PR touches confirms no other file carries the defect. The lesson proposed in the reply — a `check-style` gate rule failing any tracked text file without a final newline — was approved by the maintainer the same day ("Go ahead with the lesson") and lands in its own commit: the rule in `xtask/src/check_style.rs`, the 27 repo-wide violations fixed at the cause (binary fixtures exempt via git's NUL sniff), the rule documented in `AGENTS.md` and `docs/rules-ledger.md` (status: automated).
 
 ## Friction log
 
