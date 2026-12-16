@@ -10,6 +10,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - The concurrent runs each got their own `BENCH_RECORD_DIR` (a subdirectory per label), matching the M1 design in the plan, so the per-kernel "exactly one new record" check cannot race and same-second record filenames cannot collide.
 - The TSC spike's workload loop needed `core::hint::black_box(0)` folded into the accumulated term: a release build eliminates a pure `wrapping_mul`/`wrapping_add` series outright (mod-2^64 is a ring; LLVM closed the form — verified on the host with the same rustc). The first spike run measured the dead loop. The spike is throwaway; the fact is recorded here for M3.
 - The plan's M0 step-2 guard ("each concurrent record bit-identical with a solo run on at least 44 of 46 rows") FAILED as written (31/46 and 29/46), and its premise — that independent boots are ≥44/46 bit-identical — does not hold on this host: two solo runs agree on 33/46. The maintainer was asked and chose to keep the plan text as-is; the evidence and its reading live in this log. The M1 and M2 gates judge "within floor", not bit-identity, so nothing downstream depends on the failed wording.
+- The plan's M2 gate sub-condition "the two unaffected pure-slab control rows read `exact`" FAILED as written: `alloc_cached` 64 and 256 read `within floor changed` — a 0.3 % shift, one tick-grid step against 1.6–1.9 % floors — the same boot-phase lottery as M0's guard. The maintainer was asked and chose record-and-proceed (the M0 precedent); the plan text stays. The gate's substance passed on its own terms and is recorded below.
 
 ## Milestones
 
@@ -116,6 +117,31 @@ The first spawn/collect version used `cmd.spawn()` without `Stdio::piped()`; `wa
 
 Two icount boots run concurrently on this 4-core host inside the sweep budget, without degrading the verdicts (46/46 within floor, controls drift 0.8 %), at less than half the sequential wall time. The judge, not host load, still decides every verdict.
 
+### M2 — phase 2: one round under icount
+
+#### Edits
+
+- `xtask/src/bench_ab.rs`: `DEFAULT_ROUNDS` replaced by `rounds_policy(icount) -> (default, minimum)` — `(1, 1)` under icount, `(3, 2)` under KVM and non-icount TCG — and `resolve_rounds(requested, icount)`, which applies the default when `--rounds` is absent and refuses `--rounds 1` outside icount (message names the alternating order) and any value below the mode's minimum. `bench_ab_command` parses `--rounds` as an option and resolves it after the accelerator and icount decision. Two unit tests pin the defaults and the minimum (20 bench_ab tests pass in the gate). The single-sample floor needed no change: `spread_pct` returns 0.0 below two samples and the existing `floor_adds_both_knife_quantization_terms_to_the_wider_spread` test pins the one-sample floor at the two quantization terms.
+- `xtask/src/main.rs`: the usage text states the rounds default and minimum.
+- `docs/architecture/boot-media-and-harness.md`: the judge paragraph states the per-mode rounds default and points at the new decision record.
+- `docs/decisions/bench-ab-icount-is-the-default-judge.md`: the "about 9 minutes" consequence now describes the default run's shape (one concurrent round, ~9 min total) and points at the new record.
+- `docs/decisions/bench-ab-icount-runs-one-round.md`: new decision record, status `decided` (its gate passed; see the deviation below for the one sub-condition that failed as written), with the reason, the alternatives and the revisit trigger.
+
+#### Spin-kernel proof (throwaway, per plans/measurement-harness-impl.md)
+
+- Patch: the 300-iteration zero-seeded wrapping mul-add spin with `black_box`, four lines at the top of `handle_syscall` in `kernel/src/syscall/mod.rs`; built, copied to `/tmp/opencode/rosx-slow-300`, reverted (`git status` shows no kernel file), clean kernel rebuilt; the two ELFs differ. The built spin ELF's `handle_syscall` disassembly keeps a counted loop with a backward branch — the loop was not folded (the M0 lesson applied before spending judge time).
+
+#### Gate
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` → **PASS m2-check exit=0 head=784be47b63b9 seconds=20**, DIRTY-TREE (the standard pre-commit pattern: the suite runs before its own commit; the commit carries exactly that tree).
+- A/A run, default flags (= one icount round): `cargo xtask bench-ab target/rosx/release/rosx target/rosx/release/rosx` → **exit 0, wall 525.72 s (8 min 46 s)**, `rounds=1`, A and B concurrent, **46/46 `within floor`**, no `above floor` or `inconclusive`, window valid (controls drift 0.9 % within the 3 % limit across 10 control rows), 30 `exact` / 16 `changed`. Matches the plan's "~8 min" target; M1's two-round run cost 1050.94 s, so the round saved ~9 min as designed. Records: `target/bench-ab-records/A/bench-x86_64-20261216-003136.txt`, `…/B/bench-x86_64-20261216-003156.txt`.
+- Spin run, same flags (`cargo xtask bench-ab target/rosx/release/rosx /tmp/opencode/rosx-slow-300`) → **exit 0, wall 514.32 s (8 min 34 s)**, **34 `above floor`** — exactly the 34 rows run C flagged with two rounds: all 22 `alloc` rows (deltas 28.1–46.2 %), the 11 `alloc_cached` rows ≥ 8192 B (26.3–42.9 %), and `yield` (22.5 %, the minimum). The other 12 rows read `within floor` at −0.3…0.9 % against 1.6–1.9 % floors: 4 `exact` (`alloc_cached` 512/1000/4096, `alloc_churn`) and 8 `changed` at one tick step. Window valid (controls drift 0.9 %). Records: `…/A/bench-x86_64-20261216-004041.txt`, `…/B/bench-x86_64-20261216-003853.txt`.
+- **The gate's `exact`-control sub-condition failed as written and is recorded, not waived**: the plan names the two unaffected pure-slab control rows (`alloc_cached` 64 and 256); they read `within floor changed` at 0.3 %, one tick-grid step against 1.6–1.9 % floors — the same per-boot tick-phase lottery that broke M0's bit-identity guard (M0 measured solo-vs-solo at 33/46 bit-identical; this run reached 43/46, and 3 of the 4 pure-slab controls plus `alloc_churn` read `exact`). The maintainer was asked and chose record-and-proceed per the M0 precedent; the plan text stays as-is. The substance the sub-condition guards — untouched rows stay inside the floor while the spin shows — passed with 12× margin at the weakest spin row.
+
+#### What it proves
+
+One icount round of two concurrent boots (~8.8 min) keeps the judge's discriminating power: A/A reads 46/46 `within floor`, and a kernel with a 300-iteration spin injected into every syscall is flagged `above floor` on exactly the 34 rows the spin touches, by 22.5–46.2 % against floors of 1.6–1.9 %. The default judge cost drops from ~50 min (3 sequential rounds) to ~9 min. The rounds policy is pinned by unit tests, and `--rounds 1` outside icount fails with a message naming the alternating order.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -126,3 +152,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | TSC spike's pure wrapping-mul/add loop was eliminated by the release optimizer (closed form, mod-2^64 is a ring); the first spike run measured a dead loop and looked like a pass | ENV-TRAP | one wasted spike boot plus a host-side verification cycle (~10 min)
 M0 | the plan's 44/46-vs-solo bit-identity guard failed because boot-to-boot bit-identity does not hold on this host (solo-vs-solo 33/46); the premise came from another host's records | PLAN-DEFECT | one extra solo boot (~9 min) to discriminate plus one maintainer question
 M1 | the spawn/collect split used cmd.spawn() without Stdio::piped(); wait_with_output() then returned empty stdout and every floor read inf — caught by the bench-ab gate, not by the unit tests | ENV-TRAP | one 17-minute gate re-run
+M2 | the plan gate's exact-control sub-condition depends on boot-to-boot bit-identity, which this host does not guarantee (M0 measured solo-vs-solo 33/46); alloc_cached 64/256 read changed at one tick step while the gate's substance passed with 12x margin | PLAN-DEFECT | one maintainer question; plan text kept as-is per the M0 precedent

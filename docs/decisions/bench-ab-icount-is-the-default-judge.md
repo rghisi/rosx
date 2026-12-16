@@ -26,6 +26,6 @@ Reasons, all from earlier records:
 ## Consequences
 
 - An icount verdict is an instruction-path verdict. A claim about speed on real hardware stays "not verified" until a run on real hardware or on the KVM judge supports it.
-- A default boot costs about 9 minutes (icount) instead of about 5 (KVM). The host wall clock still limits the run: the harness sweep budget is 600 s of real time.
+- A default icount judge run is one round of two concurrent boots, about 9 minutes of wall clock in total (`docs/decisions/bench-ab-icount-runs-one-round.md`, evidence in `plans/bench-ab-wall-time-impl.md`); a single icount boot costs about 9 minutes and a KVM boot about 5. The host wall clock still limits each boot: the harness sweep budget is 600 s of real time.
 - x86_32 is not covered here. Its icount run exceeded the sweep budget on the 486 guest, and `--arch` lives in PR #220 (`docs/todo/x86-32-icount-sweep-budget.md`).
 - How the TCG icount counter counts `rep`-prefixed string instructions is unverified (`docs/todo/icount-rep-string-counting.md`). Profile or codegen A/B comparisons that change `rep stos` use wait for that check.

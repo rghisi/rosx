@@ -7,7 +7,29 @@ use std::process::{self, Child, Command, Stdio};
 pub const CONTROL_PREFIX: &str = "alloc_cached size=";
 pub const CONTROL_MAX_SIZE: u64 = 2048;
 pub const CONTROL_DRIFT_LIMIT_PCT: f64 = 3.0;
-pub const DEFAULT_ROUNDS: usize = 3;
+
+pub fn rounds_policy(icount: bool) -> (usize, usize) {
+    if icount {
+        (1, 1)
+    } else {
+        (3, 2)
+    }
+}
+
+pub fn resolve_rounds(requested: Option<usize>, icount: bool) -> Result<usize, String> {
+    let (default, minimum) = rounds_policy(icount);
+    match requested {
+        None => Ok(default),
+        Some(rounds) if rounds >= minimum => Ok(rounds),
+        Some(1) if !icount => Err(
+            "--rounds 1 needs icount: outside icount the judge alternates kernel order and host contention moves real-time rows"
+                .to_string(),
+        ),
+        Some(rounds) => Err(format!(
+            "--rounds {rounds} is below the minimum {minimum} for this mode"
+        )),
+    }
+}
 
 pub fn median(values: &[u64]) -> u64 {
     let mut sorted: Vec<u64> = values.to_vec();
@@ -150,7 +172,7 @@ pub fn new_record_names(before: &[String], after: &[String]) -> Vec<String> {
 }
 
 pub fn bench_ab_command(extras: &[String]) {
-    let mut rounds = DEFAULT_ROUNDS;
+    let mut rounds: Option<usize> = None;
     let mut accel: Option<String> = None;
     let mut expect_pct: Option<f64> = None;
     let mut icount_flag = false;
@@ -168,14 +190,10 @@ pub fn bench_ab_command(extras: &[String]) {
             index += 1;
             match arg {
                 "--rounds" => {
-                    rounds = value.parse::<usize>().unwrap_or_else(|_| {
+                    rounds = Some(value.parse::<usize>().unwrap_or_else(|_| {
                         eprintln!("--rounds expects a number, got {value:?}");
                         process::exit(2)
-                    });
-                    if rounds < 2 {
-                        eprintln!("--rounds must be at least 2; the judge alternates kernel order");
-                        process::exit(2);
-                    }
+                    }));
                 }
                 "--accel" => accel = Some(value),
                 _ => {
@@ -210,6 +228,10 @@ pub fn bench_ab_command(extras: &[String]) {
 
     let accel = resolve_accel(accel.as_deref());
     let icount = decide_icount(&accel, icount_flag, no_icount).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        process::exit(2)
+    });
+    let rounds = resolve_rounds(rounds, icount).unwrap_or_else(|message| {
         eprintln!("{message}");
         process::exit(2)
     });
@@ -574,6 +596,24 @@ mod tests {
     fn contradicting_icount_flags_are_refused() {
         assert!(decide_icount("tcg", true, true).is_err());
         assert!(decide_icount("kvm", true, true).is_err());
+    }
+
+    #[test]
+    fn icount_defaults_to_one_round_and_the_other_modes_keep_three() {
+        assert_eq!(rounds_policy(true), (1, 1));
+        assert_eq!(rounds_policy(false), (3, 2));
+        assert_eq!(resolve_rounds(None, true), Ok(1));
+        assert_eq!(resolve_rounds(None, false), Ok(3));
+    }
+
+    #[test]
+    fn one_round_is_accepted_under_icount_only() {
+        assert_eq!(resolve_rounds(Some(1), true), Ok(1));
+        assert!(resolve_rounds(Some(1), false).unwrap_err().contains("needs icount"));
+        assert_eq!(resolve_rounds(Some(2), false), Ok(2));
+        assert!(resolve_rounds(Some(0), true).unwrap_err().contains("minimum 1"));
+        assert_eq!(resolve_rounds(Some(5), true), Ok(5));
+        assert_eq!(resolve_rounds(Some(4), false), Ok(4));
     }
 
     #[test]
