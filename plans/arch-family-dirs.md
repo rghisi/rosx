@@ -1,6 +1,6 @@
 # Arch family directories — group every x86 directory under `arch/x86/`
 
-> **Status:** planned (2026-12-13). Written against `main@d4d6b8c`. Nothing in this plan is built yet.
+> **Status:** executed (2026-12-16). Written against `main@d4d6b8c`; every milestone (M0, M1+M2, M3, V) is built and recorded in `plans/arch-family-dirs-impl.md`, rebased onto `origin/main` after PR #222 landed.
 > **Origin:** the maintainer wants a top-level directory per architecture family before the next port (RISC-V). Discussion 2026-12-13: nest the six x86 directories, keep their names (including the `x86-` prefix), leave `plans/` and `docs/decisions/` history untouched.
 > **Evidence base:** `Cargo.toml`, `arch/*/Cargo.toml`, `arch/*/build.rs`, `arch/*/*.sh`, `xtask/src/{arch,boot_image,check_arch,check_style}.rs`, `xtask/{Cargo.toml,arch-rules.txt,style-baseline.txt}`, `tests-integration/{Cargo.toml,src/arch.rs}`, `.github/workflows/*.yml`, `.claude/skills/design-review/`, a repo-wide grep for `arch/x86`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/boot-media-and-harness.md` first.

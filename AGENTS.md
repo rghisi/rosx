@@ -12,7 +12,7 @@
 
 x86_64 is the starting point due to tooling, not the focus: keep `kernel/` portable. The workspace layout is `Cargo.toml` plus the directory names (`kernel`, `system`, `usrlib`, `protocol/*`, `fs/*`, `arch/<family>/*`, `apps/*`).
 
-`arch/` holds one directory per architecture family: every port of a family lives under `arch/<family>/` (all x86 ports under `arch/x86/` today), and the family-shared crate — the code that is not bit-width-specific — is named `<family>-generic` (`arch/x86/x86-generic/`). A new family follows the same shape: its code, target specs and boot chain go under `arch/<family>/`, its shared crate is `<family>-generic`.
+`arch/` holds one directory per architecture family: every port of a family lives under `arch/<family>/` (all x86 ports under `arch/x86/` today), and the family-shared crate — the code that is not bit-width-specific — is named `<family>-generic` (`arch/x86/x86-generic/`). A new family follows the same shape: its code, target specs and boot chain go under `arch/<family>/`, its shared crate is `<family>-generic`. Family-agnostic platform crates sit directly under `arch/`, not inside a family directory: today `arch/runner-core` (the platform treaty) and `arch/runner-registry` (the name → runner mapping).
 
 ## Commands
 
