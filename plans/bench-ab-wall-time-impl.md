@@ -91,6 +91,31 @@ Verdicts on the Unverified claims:
 
 `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → **PASS**, exit=0, head=b408795937d3, 88 s (log `target/suite-logs/m0-check.log`). The gate ran on the clean tree at b408795; the commit that carries this entry changes `plans/` only, which no check stage reads. No file other than `plans/` and `docs/` is changed by M0 — confirmed by `git status`.
 
+### M1 — phase 1: concurrent boots under icount
+
+#### Edits
+
+- `xtask/src/bench_ab.rs`: `run_bench_round` split into `spawn_bench_round` (builds the child command, snapshots the record-name set) and `wait_bench_round` (waits, checks, parses), plus `absorb` for the sample merge. Each kernel records into its own per-label subdirectory of `target/bench-ab-records/` (`records_dir_for`), so the per-kernel "exactly one new record" check (`single_new_record`) stays per kernel and cannot race, and same-second record filenames cannot collide. Under icount a round spawns A and B together and waits for both; if one child fails, the sibling is killed before the exit so no orphan QEMU survives. Under KVM and non-icount TCG the boots stay sequential with the order flipping each round, because host contention changes real-time rows. The round messages carry the time estimates: "~9 min per round" for a concurrent icount round, "~5 min each" for sequential. Two new unit tests cover the pure parts (the per-label directory names, the single-new-record check); 18 bench_ab tests pass.
+- `docs/architecture/boot-media-and-harness.md`: the judge paragraph now states the concurrency rule (concurrent under icount, sequential under KVM), the per-label record directories and why the name-set-difference check stays per kernel.
+
+#### Deviation during the milestone
+
+The first spawn/collect version used `cmd.spawn()` without `Stdio::piped()`; `wait_with_output()` then returned empty stdout (the child output leaked into bench-ab's own stdout — 180 raw `.best` lines in the run log), so every floor read `inf` and every row `inconclusive`. The bench-ab gate caught it; the fix is explicit `Stdio::piped()` on both streams. Recorded as friction (ENV-TRAP). The first run still proved the concurrency mechanics: exit 0, wall 1039.11 s, two concurrent rounds, records found per label dir.
+
+#### Gate
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → **PASS**, exit=0, head=a9286e3cc9ab, 16 s, DIRTY-TREE (the standard pre-commit pattern: the suite runs before its own commit). Re-run on the final tree after the Stdio fix: **PASS m1-check2 exit=0 head=a9286e3cc9ab seconds=16** (log `target/suite-logs/m1-check2.log`), DIRTY-TREE for the same reason; the commit carries exactly that tree.
+- The plan's gate command, timed:
+
+      cargo xtask bench-ab --rounds 2 target/rosx/release/rosx target/rosx/release/rosx
+
+  → exit 0, wall **1050.94 s** (17 min 31 s), **46/46 `within floor`**, window valid (controls drift 0.8 % within the 3 % limit across 10 control rows), 31 `exact` / 15 `changed`. Records: two per label dir (`target/bench-ab-records/A/`, `…/B/`); the record timestamps put each concurrent round at ~8.5 min. Both children were inside `SWEEP_BUDGET` — the test asserts the 600 s sweep budget internally, and exit 0 proves both passed (M0 measured concurrent boots at ~516 s each).
+- Wall-time ratio: the sequential baseline for the same command is 4 sequential boots; M0 measured one solo icount boot at 539.23 s, so the estimate is 4 × 539.23 = 2156.9 s. The measured concurrent wall is 1050.94 s = **48.7 %**, inside the ≤60 % gate. (The baseline is an estimate from M0's single-boot measurement; no 4-boot sequential run was made.)
+
+#### What it proves
+
+Two icount boots run concurrently on this 4-core host inside the sweep budget, without degrading the verdicts (46/46 within floor, controls drift 0.8 %), at less than half the sequential wall time. The judge, not host load, still decides every verdict.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -100,3 +125,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | TSC spike's pure wrapping-mul/add loop was eliminated by the release optimizer (closed form, mod-2^64 is a ring); the first spike run measured a dead loop and looked like a pass | ENV-TRAP | one wasted spike boot plus a host-side verification cycle (~10 min)
 M0 | the plan's 44/46-vs-solo bit-identity guard failed because boot-to-boot bit-identity does not hold on this host (solo-vs-solo 33/46); the premise came from another host's records | PLAN-DEFECT | one extra solo boot (~9 min) to discriminate plus one maintainer question
+M1 | the spawn/collect split used cmd.spawn() without Stdio::piped(); wait_with_output() then returned empty stdout and every floor read inf — caught by the bench-ab gate, not by the unit tests | ENV-TRAP | one 17-minute gate re-run

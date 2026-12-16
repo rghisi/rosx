@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Child, Command, Stdio};
 
 pub const CONTROL_PREFIX: &str = "alloc_cached size=";
 pub const CONTROL_MAX_SIZE: u64 = 2048;
@@ -226,34 +226,37 @@ pub fn bench_ab_command(extras: &[String]) {
     let mut record_paths: Vec<PathBuf> = Vec::new();
 
     for round in 1..=rounds {
-        let order: [(&str, &Path, &mut BTreeMap<String, Vec<Sample>>); 2] = if round % 2 == 1 {
-            [
-                ("A", elf_a.as_path(), &mut samples_a),
-                ("B", elf_b.as_path(), &mut samples_b),
-            ]
+        if icount {
+            println!(
+                "==> bench-ab: round {round}/{rounds}: A and B concurrently (each boots once and records; ~9 min per round)"
+            );
+            let round_a = spawn_bench_round(&root, elf_a.as_path(), &accel, true, "A");
+            let mut round_b = spawn_bench_round(&root, elf_b.as_path(), &accel, true, "B");
+            let result_a = wait_bench_round(round_a, Some(&mut round_b.child));
+            let result_b = wait_bench_round(round_b, None);
+            record_paths.push(absorb(&mut samples_a, result_a));
+            record_paths.push(absorb(&mut samples_b, result_b));
         } else {
-            [
-                ("B", elf_b.as_path(), &mut samples_b),
-                ("A", elf_a.as_path(), &mut samples_a),
-            ]
-        };
-        println!(
-            "==> bench-ab: round {round}/{rounds}: {} then {} (each boots once and records)",
-            order[0].0, order[1].0
-        );
-        for (label, elf, samples) in order {
-            let round_result = run_bench_round(&root, elf, &accel, icount, label);
-            for (identity, value) in round_result.measurements {
-                let elapsed = round_result.elapsed_ms.get(&identity).copied().unwrap_or(0);
-                samples
-                    .entry(identity)
-                    .or_default()
-                    .push(Sample {
-                        ops: value,
-                        elapsed_ms: elapsed,
-                    });
+            let order: [(&str, &Path, &mut BTreeMap<String, Vec<Sample>>); 2] =
+                if round % 2 == 1 {
+                    [
+                        ("A", elf_a.as_path(), &mut samples_a),
+                        ("B", elf_b.as_path(), &mut samples_b),
+                    ]
+                } else {
+                    [
+                        ("B", elf_b.as_path(), &mut samples_b),
+                        ("A", elf_a.as_path(), &mut samples_a),
+                    ]
+                };
+            println!(
+                "==> bench-ab: round {round}/{rounds}: {} then {} (each boots once and records; ~5 min each)",
+                order[0].0, order[1].0
+            );
+            for (label, elf, samples) in order {
+                let result = wait_bench_round(spawn_bench_round(&root, elf, &accel, false, label), None);
+                record_paths.push(absorb(samples, result));
             }
-            record_paths.push(round_result.path);
         }
     }
 
@@ -427,12 +430,48 @@ struct RoundResult {
     path: PathBuf,
 }
 
-fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &str) -> RoundResult {
-    let records_dir = root.join("target").join("bench-ab-records");
+pub fn records_dir_for(root: &Path, label: &str) -> PathBuf {
+    root.join("target").join("bench-ab-records").join(label)
+}
+
+pub fn single_new_record(label: &str, new_names: &[String]) -> Result<String, String> {
+    match new_names {
+        [name] => Ok(name.clone()),
+        _ => Err(format!(
+            "kernel {label}: expected exactly one new record, found {}",
+            new_names.len()
+        )),
+    }
+}
+
+fn absorb(samples: &mut BTreeMap<String, Vec<Sample>>, result: RoundResult) -> PathBuf {
+    for (identity, value) in result.measurements {
+        let elapsed = result.elapsed_ms.get(&identity).copied().unwrap_or(0);
+        samples
+            .entry(identity)
+            .or_default()
+            .push(Sample {
+                ops: value,
+                elapsed_ms: elapsed,
+            });
+    }
+    result.path
+}
+
+struct BenchRound {
+    label: String,
+    child: Child,
+    records_dir: PathBuf,
+    before: Vec<String>,
+}
+
+fn spawn_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &str) -> BenchRound {
+    let records_dir = records_dir_for(root, label);
     let before = record_names(&records_dir);
 
     let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cmd.current_dir(root);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.arg("test")
         .arg("-p")
         .arg("tests-integration")
@@ -454,13 +493,31 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
         cmd.env_remove("ROSX_QEMU_ICOUNT");
     }
 
-    let minutes = if icount { "~9 min" } else { "~5 min" };
-    println!("==> bench-ab: kernel {label}: booting and benching ({minutes})");
-    let output = cmd.output().expect("failed to spawn cargo test");
+    let child = cmd
+        .spawn()
+        .unwrap_or_else(|err| panic!("failed to spawn cargo test for kernel {label}: {err}"));
+    BenchRound {
+        label: label.to_string(),
+        child,
+        records_dir,
+        before,
+    }
+}
+
+fn wait_bench_round(round: BenchRound, sibling: Option<&mut Child>) -> RoundResult {
+    let output = round
+        .child
+        .wait_with_output()
+        .unwrap_or_else(|err| panic!("failed to wait for the {} bench run: {err}", round.label));
     if !output.status.success() {
+        if let Some(sibling) = sibling {
+            let _ = sibling.kill();
+            let _ = sibling.wait();
+        }
         eprintln!(
-            "kernel {label} bench run failed ({}):\n{}\n{}",
-            label,
+            "kernel {} bench run failed ({}):\n{}\n{}",
+            round.label,
+            output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
@@ -474,22 +531,18 @@ fn run_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &s
         }
     }
 
-    let after = record_names(&records_dir);
-    let new_names = new_record_names(&before, &after);
-    if new_names.len() != 1 {
-        eprintln!(
-            "kernel {label}: expected exactly one new record in {}, found {}",
-            records_dir.display(),
-            new_names.len()
-        );
-        process::exit(1);
-    }
-    let path = records_dir.join(&new_names[0]);
+    let after = record_names(&round.records_dir);
+    let new_names = new_record_names(&round.before, &after);
+    let name = single_new_record(&round.label, &new_names).unwrap_or_else(|message| {
+        eprintln!("{message} in {}", round.records_dir.display());
+        process::exit(1)
+    });
+    let path = round.records_dir.join(&name);
     let text = fs::read_to_string(&path)
         .unwrap_or_else(|_| panic!("failed to read record {}", path.display()));
     let measurements = parse_record(&text);
     if measurements.is_empty() {
-        eprintln!("kernel {label}: record {} holds no measurements", path.display());
+        eprintln!("kernel {}: record {} holds no measurements", round.label, path.display());
         process::exit(1);
     }
     RoundResult {
@@ -649,5 +702,27 @@ mod tests {
         ];
         assert_eq!(new_record_names(&before, &after), vec!["bench-x86_64-3.txt"]);
         assert!(new_record_names(&after, &before).is_empty());
+    }
+
+    #[test]
+    fn each_kernel_gets_its_own_record_subdirectory() {
+        let root = Path::new("/repo");
+        assert_eq!(
+            records_dir_for(root, "A"),
+            PathBuf::from("/repo/target/bench-ab-records/A")
+        );
+        assert_eq!(
+            records_dir_for(root, "B"),
+            PathBuf::from("/repo/target/bench-ab-records/B")
+        );
+    }
+
+    #[test]
+    fn exactly_one_new_record_is_required_per_kernel() {
+        let one = vec!["bench-x86_64-20261215-225016.txt".to_string()];
+        assert_eq!(single_new_record("A", &one), Ok("bench-x86_64-20261215-225016.txt".to_string()));
+        assert!(single_new_record("A", &[]).unwrap_err().contains("found 0"));
+        let two = vec!["bench-x86_64-1.txt".to_string(), "bench-x86_64-2.txt".to_string()];
+        assert!(single_new_record("B", &two).unwrap_err().contains("found 2"));
     }
 }
