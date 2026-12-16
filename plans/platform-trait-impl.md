@@ -222,6 +222,15 @@ The decision record's Alternatives line and the roadmap's reference line now poi
 
 Zero required findings; the round-3 findings are closed. One note: `docs/decisions/static-dispatch-lto.md` and `docs/todo/release-profile-change-stage2-budget.md` end without a final newline — the third occurrence of this defect in the PR (after `platform.rs` in round 1 and the deletion record in round 2). Both files were created with the write tool, which dropped the trailing newline; every file edited with the edit tool kept its. Fixed in this commit; a scan of every file this PR touches confirms no other file carries the defect. The lesson proposed in the reply — a `check-style` gate rule failing any tracked text file without a final newline — was approved by the maintainer the same day ("Go ahead with the lesson") and lands in its own commit: the rule in `xtask/src/check_style.rs`, the 27 repo-wide violations fixed at the cause (binary fixtures exempt via git's NUL sniff), the rule documented in `AGENTS.md` and `docs/rules-ledger.md` (status: automated).
 
+### Round 5 — PR #224 review `6380547379` (2026-12-16, head `cf05e82`)
+
+Two required findings; the round-4 findings are closed.
+
+1. **Required:** the `Unit Tests` CI run failed at `cf05e82` — the new final-newline rule rejects seven files `main` brought in after the merge base `26fb02e`: `arch/runner-core/Cargo.toml`, `arch/runner-core/src/lib.rs`, `arch/runner-registry/Cargo.toml`, `arch/runner-registry/src/lib.rs`, `arch/x86-runner/src/main.rs`, `tests-integration/src/arch.rs`, `docs/todo/quiet-host-load-guard-is-dead-on-gawk.md`. Local `check-style` never saw them: it scans the branch's tree, and those files exist only on `main` (`aa245c2`). Fixed per the instruction: merge `origin/main` (`faca8a7`), append the seven newlines (`6d08fa5`), `cargo xtask check` green on the merged tree before the push.
+2. **Required:** the PR body and this log went stale — the Verification section still claimed the commits after `46da5e5` were docs-only and named `verify3` on `465d7a0` as the merge evidence, but `cf05e82` adds a gate rule and edits 27 files including `.rs` sources, so the `verify3` verdict does not cover the head. Fixed per the instruction: a full `cargo xtask verify` on the merged head, its verdict recorded here with the head SHA and in the PR body; the gate rule and the repo-wide newline edit added to the PR body's Semantics; the Commits table names `4c603de`, `cf05e82`, `faca8a7` and `6d08fa5`.
+
+Verify verdict: `bash .claude/skills/xtask-verify/scripts/suite.sh round6-verify cargo xtask verify` on the merged head `6d08fa5` — **PASS exit=0, 381 s**: gate (all five stages including the new final-newline rule), build + integration on x86_64, build + integration on x86_32, boot-test 26 checkpoints 0 failures 0 skipped; 210 test-target lines all ok; no `STALE-HEAD`, no `DIRTY-TREE`. The commits after `6d08fa5` are docs-only (this log line and the PR body).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -233,3 +242,5 @@ review-1 | the review-required factory deletion had no .text measurement; it bro
 review-1 | verify2 failed on the known slow-first-boot flake (fat_partition_flow, 60 s prompt timeout after a rebuild); single-target rerun passed in 9 s | ENV-TRAP | one rerun, 9 s
 review-3 | cited static-dispatch-lto as an open record that exists only on closed PR #219's branch; the roadmap's re-create-and-cite rule was not applied, costing a review round | MISSING-FACT | one review round; the fix re-created the record per the rule
 review-4 | write-tool-created files lost their trailing newline three times (platform.rs, deletion record, lto record + todo); each caught by a review round instead of by a gate | ENV-TRAP | three review rounds carrying the same note
+review-5 | the new repo-wide gate rule was validated against the branch tree only; CI runs the merge view with main and caught seven violations main brought in | ENV-TRAP | one failed CI run and one review round
+review-5 | the PR body kept claiming the commits after 46da5e5 were docs-only and cited verify3 after cf05e82 had touched xtask and 27 files | STALE-DOC | one review round
