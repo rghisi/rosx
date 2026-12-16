@@ -111,6 +111,15 @@ Size and hash table repeated after the move (commands as in M0 item 3; kernels a
 - Boot-disk hashes differ from M0 (`c62dddd0…`, `608cad5b…`) — expected: the FAT volume stamps every build; the plan pins the rom identity, not the disk.
 - `Cargo.lock` unchanged across the whole branch (`git diff main...HEAD -- Cargo.lock` empty); `git diff -M main...HEAD --stat`: 122 files, of which 92 arch renames, and every sub-100% rename is a file M1–M3 edited (Cargo.tomls, scripts, READMEs, one comment).
 
+## Review round 1 (2026-12-16, review of `7fbc1cd`)
+
+Reviewer: rghisi, one required finding + one inline note.
+
+- **Required:** rebase on `origin/main` (moved: PR #222 `aa245c2` + three commits); #222 added `arch/runner-core` and `arch/runner-registry` and edited the same path constants this PR re-keys; decide where the two family-agnostic crates live given the one-directory-per-family rule; re-run `cargo xtask verify` on the new head and refresh the PR body (the `aa44aba` verdict belongs to the old tree); correct the "future work" wording about `plans/runner-core-and-registry.md` (it merged); state which source records the `x86-runner` naming todo.
+- **Note:** `plans/arch-family-dirs.md` header still says "planned … Nothing in this plan is built yet"; update to the executed state before merge.
+
+Work: rebase, conflicts resolved keeping this PR's re-keys over #222's literals; runner crates decision and todo source recorded under Decisions taken; `verify` re-run on the rebased head; plan header and PR body updated.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
