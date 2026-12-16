@@ -176,7 +176,11 @@ Under icount the bench sweep measures its windows with the cycle counter at 100/
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh v-check2 cargo xtask verify` → **PASS v-check2 exit=0 head=51bd7e3bd4d0 seconds=346** (log `target/suite-logs/v-check2.log`): gate, build, integration on every arch and boot-test all green — 202 `test result: ok` lines, boot-test 26 checkpoints / 0 failures, on the clean tree at the final head.
+- The first verify attempt (`v-check`) FAILed at `vfs_hdd_flow` (x86_64): two runs timed out waiting for `rose>` after a command with an **empty** capture — the catalogued zero-echo input flake (`plans/integration-flakiness-assessment-2026-11-20.md` §M2: i8042 queue overflow under TCG stalls; `send_line` has no retry). The single target was rerun: FAIL once, **PASS in 13 s on the third run at the same head** (`v-check-rerun-vfs_hdd_flow-x86_64`). No file in this PR touches the input path; the failure was the flake, and `v-check2` then passed the full suite.
+- Before and after, the default `bench-ab` judge (this host, icount TCG):
+  - before: ~50 min (3 sequential rounds; `docs/decisions/bench-performance-authority.md`), M0's one solo boot 539.23 s, M2's one-round tick-clock run 525.72 s.
+  - after: **75.59 s** (one concurrent round, TSC clock, head `51bd7e3`), 46/46 within floor, window valid, spin proof intact (34 rows at 21.8–46.0 % against 1.2–1.3 % floors, wall 74.85 s).
 
 ## Friction log
 
@@ -186,3 +190,4 @@ M0 | the plan's 44/46-vs-solo bit-identity guard failed because boot-to-boot bit
 M1 | the spawn/collect split used cmd.spawn() without Stdio::piped(); wait_with_output() then returned empty stdout and every floor read inf — caught by the bench-ab gate, not by the unit tests | ENV-TRAP | one 17-minute gate re-run
 M2 | the plan gate's exact-control sub-condition depends on boot-to-boot bit-identity, which this host does not guarantee (M0 measured solo-vs-solo 33/46); alloc_cached 64/256 read changed at one tick step while the gate's substance passed with 12x margin | PLAN-DEFECT | one maintainer question; plan text kept as-is per the M0 precedent
 M3 | the plan's 30/50 ms TSC windows and its 44/46 bit-identity viability condition collide with the record's integer-millisecond field (a 1 ms rounding bin is 2-3 % of a 30 ms window, and the MIN boundary sits in the calibration convergence zone); no window size reaches 44/46 | PLAN-DEFECT | four judge runs (~4 min total, cheap because the TSC clock had already cut them to ~30 s) plus one maintainer question with a measured table
+V | vfs_hdd_flow failed twice with the catalogued zero-echo signature (empty capture, 60 s timeout after a send_line) and passed on the third run at the same head — a catalogued flake, not a regression, but it cost one full verify abort plus two reruns | ENV-TRAP | one aborted verify (~4 min) plus two single-target reruns (~2 min)
