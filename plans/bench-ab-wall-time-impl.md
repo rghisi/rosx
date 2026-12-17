@@ -234,7 +234,7 @@ main moved on with #222 (runner registry decoupling), #224 (Platform trait) and 
 Gate on the merge result: **PASS merge-main2 exit=0 head=32d9a7953711 seconds=23** (DIRTY-TREE, pre-commit pattern; the pre-commit hook then re-ran the gate green at the merge commit). The merge touches kernel/, arch/ and xtask/, so every verdict above is stale for merge purposes; `cargo xtask verify` re-runs on the merge head, verdict recorded below once it lands.
 
 The first post-merge verify (**FAIL v-check5 exit=101 head=2bb65f374a7a seconds=37**) caught a semantic merge break the gate does not: #222 removed the `tests_integration::arch::Arch` enum, and the round-1 x86_32+icount guard in `bench_baseline.rs` imported it — `cargo xtask check` does not compile that ignored test target, verify does. Fixed to main's pattern (`arch::current().facts().name`, as `disk_boot.rs` already does), gate **PASS merge-fix exit=0 head=2bb65f374a7a seconds=15**, target compiles.
-- VERIFY-MERGE: PENDING
+- Merge evidence on the merged head: `bash .claude/skills/xtask-verify/scripts/suite.sh v-check6 cargo xtask verify` → **PASS v-check6 exit=0 head=a22acda1d19a seconds=348** (log `target/suite-logs/v-check6.log`): gate, build, integration on every arch and boot-test all green, no flake. This verdict supersedes `v-check4` (head `e575c82`) for merge purposes; the merge touches kernel/, arch/ and xtask/.
 
 ## Friction log
 
