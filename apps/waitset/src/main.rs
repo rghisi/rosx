@@ -18,6 +18,11 @@ const ROUND_TAGS: [u32; 3] = [11, 22, 33];
 const GUARD_TAG: u32 = 44;
 const DETACHED_TAG: u32 = 55;
 const LIVE_TAG: u32 = 66;
+const TIMER_IPC_TAG: u32 = 77;
+const TIMER_SHORT_TAG: u32 = 88;
+const TIMER_LONG_TAG: u32 = 99;
+const TIMER_SHORT_MS: u64 = 30;
+const TIMER_LONG_MS: u64 = 60;
 const MISSING_CHILD_PROBE: usize = 0x7FFF_FFFF;
 
 fn verdict_word(ok: bool) -> &'static str {
@@ -170,6 +175,60 @@ fn detached_child_is_purged(
     pong.data()[0] == LIVE_TAG as u8
 }
 
+fn timer_events_are_ordered(
+    set: UserFutureHandle,
+    binding: UserBindingHandle,
+    connection: UserConnectionHandle,
+) -> bool {
+    let Some(ipc_child) = Syscall::ipc_accept_message(binding) else {
+        return false;
+    };
+    let Some(short) = Syscall::timer_start(TIMER_SHORT_MS) else {
+        return false;
+    };
+    let Some(long) = Syscall::timer_start(TIMER_LONG_MS) else {
+        return false;
+    };
+    if Syscall::waitset_attach(set, ipc_child, TIMER_IPC_TAG).is_err()
+        || Syscall::waitset_attach(set, short, TIMER_SHORT_TAG).is_err()
+        || Syscall::waitset_attach(set, long, TIMER_LONG_TAG).is_err()
+    {
+        return false;
+    }
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = TIMER_IPC_TAG as u8;
+    if Syscall::ipc_send(connection, &data).is_err() {
+        return false;
+    }
+    let expected: [(UserFutureHandle, u32); 3] = [
+        (ipc_child, TIMER_IPC_TAG),
+        (short, TIMER_SHORT_TAG),
+        (long, TIMER_LONG_TAG),
+    ];
+    for (child, tag) in expected {
+        let Ok((event_child, event_tag)) = Syscall::waitset_wait(set) else {
+            println!("waitset timer: event none");
+            return false;
+        };
+        println!("waitset timer: event {event_tag}");
+        if event_child != child || event_tag != tag {
+            return false;
+        }
+        if tag == TIMER_IPC_TAG {
+            let Ok(pong) = Syscall::wait_for_message(child) else {
+                return false;
+            };
+            if pong.data()[0] != TIMER_IPC_TAG as u8 {
+                return false;
+            }
+        } else if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, child.value(), 0, 0) != 0
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn main() {
     let Some((binding, service)) = bind_free_service() else {
         println!("waitset complete: 3 rounds fail");
@@ -212,10 +271,12 @@ fn main() {
         "waitset negative: detach purged {}",
         verdict_word(detach_ok)
     );
+    let timer_ok = timer_events_are_ordered(set, binding, connection);
+    println!("waitset timer: order {}", verdict_word(timer_ok));
     Syscall::waitset_drop(set);
     Syscall::waitset_drop(set);
     println!("waitset negative: drop idempotent ok");
-    let complete = rounds_ok && nesting_ok && absent_ok && guard_ok && detach_ok;
+    let complete = rounds_ok && nesting_ok && absent_ok && guard_ok && detach_ok && timer_ok;
     println!("waitset complete: 3 rounds {}", verdict_word(complete));
     Syscall::ipc_disconnect(connection);
 }

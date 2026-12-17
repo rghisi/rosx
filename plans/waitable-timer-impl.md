@@ -64,6 +64,19 @@ Review questions (checklist): 1. the two doc claims changed with the code are in
 
 Not run: the QEMU suites beyond the named boot cases — unit tests are not the suites.
 
+Commit SHA: `bedacdf` (written in the M2 commit, per the step rule).
+
+### M2 — a waitset waits on a timer end to end
+
+Edits:
+
+- `apps/waitset/src/main.rs`: a timer round — two timers (`timer_start(30)` and `timer_start(60)`) and one IPC accept future attached to the app's one waitset under tags 77/88/99. The IPC message is sent after the attaches, so the completion order is ipc (77), short (88), long (99). The app prints each observed event tag (`waitset timer: event <tag>`) and the round verdict (`waitset timer: order ok|fail`); each child is consumed — the IPC child through `wait_for_message`, the timer children through `WaitFuture` checked for 0. The final `waitset complete` line now also folds in the timer verdict.
+- `tests-integration/tests/waitset_timer_order.rs`: runs the demo from the shell and asserts the three event lines appear in completion order, the order verdict is ok, the final line is ok and no `fail` appears anywhere in the window.
+
+Gate: `cargo xtask check` through `suite.sh --no-quiet check`: `PASS check exit=0 head=bedacdf8b9df seconds=16 DIRTY-TREE` (the dirty tree is the uncommitted milestone). `waitset_timer_order` on both arches: `a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order ... ok` under `ROSX_ARCH=x86_64` (1.97 s) and under `ROSX_ARCH=x86_32` (1.83 s). Regression: `shell_single_shots_share_one_session ... ok` (3.71 s, x86_64) — the demo's existing round, negative and drop assertions are unchanged by the new timer lines.
+
+Not run: the full QEMU suites — unit tests and the named cases are not the suites.
+
 Commit SHA: recorded in the next commit (per the step rule).
 
 ## V — merge evidence
@@ -75,3 +88,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | first cargo xtask check run failed: the impl log written by the write tool lacked the final newline (check-style) | ENV-TRAP | one gate round-trip (~1 min)
 M0 | M4's proof test as written (ping count 1) could never print Unreachable: the plan misstated the ip client's 2 s timeout against the ~3 s ARP give-up | PLAN-DEFECT | caught at M0 by design; one user question
+M1 | the saturating-wrap test failed twice on first drafts: a wrong deadline constant, then pop_expired(u64::MAX) overflowing its own now+1 inside the test | TASK | two quick test-fix rounds
