@@ -182,6 +182,25 @@ Under icount the bench sweep measures its windows with the cycle counter at 100/
   - before: ~50 min (3 sequential rounds; `docs/decisions/bench-performance-authority.md`), M0's one solo boot 539.23 s, M2's one-round tick-clock run 525.72 s.
   - after: **75.59 s** (one concurrent round, TSC clock, head `51bd7e3`), 46/46 within floor, window valid, spin proof intact (34 rows at 21.8–46.0 % against 1.2–1.3 % floors, wall 74.85 s).
 
+### Review round 1 (PR #227, review of `94c4988`)
+
+Three comments from the maintainer; all three addressed in one commit.
+
+1. **Required — `sibling.kill()` orphaned the sibling's QEMU** (`xtask/src/bench_ab.rs`): `Child::kill` signals only the `cargo` child; the test binary and the QEMU under it are descendants and survived. Fixed with a process-group kill, approved by the maintainer when asked (the fix needs `libc`, a new dependency edge for `xtask`): `spawn_bench_round` spawns every round with `process_group(0)`, and the failure path calls `kill_process_group(sibling.id())` (`libc::killpg`, SIGKILL) before waiting. The failing child itself needs no group kill — `wait_with_output` returned, so its `cargo` exited, and `cargo` exits only after its test binary (and with it the QEMU session's `Drop`) is done. One new `unsafe` token:
+
+   - `xtask/src/bench_ab.rs:598` — `kill_process_group` sends SIGKILL to the sibling's process group via `libc::killpg`; std cannot signal a process group, `Child::kill` would orphan the sibling's QEMU, and a failed `killpg` on an already-dead group is ignored by design. Baseline raised (`unsafe xtask 1`, `docs/decisions/gate-baseline-unsafe-raised-2026-12-17.md`); rationale `docs/rationale/bench-ab-sibling-kill.md`.
+
+   The first gate run (`review-fix1`) FAILed at check-arch — `xtask: depends on libc, which its rule does not allow` — the dependency-arrow gate doing its job; `xtask/arch-rules.txt` gained `libc` under the maintainer's approval, then **PASS review-fix2 exit=0 head=94c4988c80bf seconds=19** (DIRTY-TREE, pre-commit pattern).
+
+   Proof the claim now holds, two parts. (a) Group membership during a live round (`ps -eo pid,pgid,ppid,comm` at ~18 s into a normal run): both `cargo` children are group leaders (pgid == own pid) and each of their `bench_baseline` test binary and `qemu-system-x86` process carries that same pgid — one `killpg(sibling.id())` reaches the whole tree. (b) The failure path end-to-end: with a 256 MiB file as kernel A (mcopy overflows the 16 MiB boot master, the child fails in 0.25 s) bench-ab exits 1 naming kernel A, the sibling's group is signalled and waited, and no `qemu-system`, `bench_baseline` or `cargo test` process survives.
+
+2. **Question — x86_32 + icount had no defined result** (`tests-integration/tests/bench_baseline.rs`): with `ROSX_ARCH=x86_32 ROSX_QEMU_ICOUNT=1` the test sent `bench --clock tsc`, the bench app refused the flag on x86_32, and the test died on the 600 s sweep timeout with no message. Fixed: the test now panics up front with a message naming the architecture and `docs/todo/x86-32-icount-sweep-budget.md` — a defined, immediate failure. (Before M3 the same configuration ran the tick clock and failed on the sweep budget; neither outcome was clear.)
+
+3. **Note — missing EOF newlines** in `apps/bench/src/windows.rs` and `xtask/src/bench_ab.rs`: restored.
+
+- Gate: **PASS review-fix2** (above). The `v-check2` verdict at `51bd7e3` is stale by the rule "do not cite a verdict across a gate change" — this commit touches `xtask/` — so `cargo xtask verify` re-runs on the new head; its verdict is recorded below once it lands.
+- VERIFY-REVIEW: PENDING
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

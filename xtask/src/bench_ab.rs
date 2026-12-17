@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
 
@@ -506,6 +507,7 @@ fn spawn_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: 
     let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cmd.current_dir(root);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.process_group(0);
     cmd.arg("test")
         .arg("-p")
         .arg("tests-integration")
@@ -545,7 +547,7 @@ fn wait_bench_round(round: BenchRound, sibling: Option<&mut Child>) -> RoundResu
         .unwrap_or_else(|err| panic!("failed to wait for the {} bench run: {err}", round.label));
     if !output.status.success() {
         if let Some(sibling) = sibling {
-            let _ = sibling.kill();
+            kill_process_group(sibling.id());
             let _ = sibling.wait();
         }
         eprintln!(
@@ -583,6 +585,18 @@ fn wait_bench_round(round: BenchRound, sibling: Option<&mut Child>) -> RoundResu
         measurements,
         elapsed_ms,
         path,
+    }
+}
+
+/// Ends a failed sibling's whole process tree — the `cargo` child, its test
+/// binary and the QEMU under it — with one signal; `Child::kill` reaches only
+/// the direct child and orphans the rest. Descendants inherit the group id
+/// because `spawn_bench_round` spawns with `process_group(0)`; a failed
+/// `killpg` means the group is already dead, which satisfies the goal.
+/// See docs/rationale/bench-ab-sibling-kill.md.
+fn kill_process_group(pid: u32) {
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
     }
 }
 
