@@ -101,6 +101,10 @@ impl<D: FrameDevice> Stack<D> {
         self.arp.snapshot(now_ms)
     }
 
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.arp.next_deadline()
+    }
+
     pub fn on_frame(&mut self, frame: &[u8], now_ms: u64) -> Vec<Event> {
         self.counters.rx_frames += 1;
         let Ok(header) = ethernet::decode(frame) else {
@@ -598,6 +602,25 @@ mod tests {
         let counters = stack.counters();
         assert_eq!(counters.tx_dropped, 1);
         assert_eq!(stack.tick(10_000).len(), 0);
+    }
+
+    #[test]
+    fn next_deadline_tracks_a_flight_from_first_request_to_give_up() {
+        let mut stack = configured();
+        assert_eq!(stack.next_deadline(), None);
+        stack
+            .send_ip(ROUTER, ipv4::PROTO_ICMP, b"help", 0)
+            .expect("resolve starts");
+        assert_eq!(stack.next_deadline(), Some(1_000));
+        assert!(stack.tick(1_000).is_empty());
+        assert_eq!(stack.device().sent_count(), 2);
+        assert_eq!(stack.next_deadline(), Some(2_000));
+        assert!(stack.tick(2_000).is_empty());
+        assert_eq!(stack.device().sent_count(), 3);
+        assert_eq!(stack.next_deadline(), Some(3_000));
+        let events = stack.tick(3_000);
+        assert_eq!(events, alloc::vec![Event::Unreachable { destination: ROUTER }]);
+        assert_eq!(stack.next_deadline(), None);
     }
 
     #[test]

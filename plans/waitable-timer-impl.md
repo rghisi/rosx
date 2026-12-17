@@ -11,6 +11,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - The M0 granularity probe and the baseline scenario ran from an uncommitted probe crate (`/tmp/opencode/tprobe`) and an uncommitted harness file (`tests-integration/tests/m0_probe_tmp.rs`), per the plan's "not committed" instruction. The harness file stays in the working tree (untracked) for reuse and re-run at M4, and is deleted before the V commit.
 - M1: `TimerStart`'s deadline add saturates (`TimerManager::add_sleep`); the user controls only `millis`, and `now` is the kernel clock, so saturation covers the whole wrap surface. `pop_expired` computes `now + 1` and would overflow at `now = u64::MAX`, a value the system clock (ms since boot) cannot reach; left as is, no todo — the saturation removes the only reachable wrap path.
 - M1: `Syscall::sleep`'s registry-full fallback is `task_yield()` (the plan's choice), replacing today's ignored `FutureCapacityExhausted` return; both degrade to "return without having slept".
+- M2: `git add -A` once staged the untracked M0 probe into the M2 commit; amended it out before pushing, the probe stays untracked as decided.
+- M3: `ArpCache::next_deadline` uses `saturating_add` for `last_ms + RESOLVE_RETRY_MS`, matching the kernel's saturating deadline add (M1). No behavioural difference at any reachable timestamp; the invariant "u64 arithmetic only, no wrap" holds by construction.
+- M3 invariants kept: every clock reading enters the stack core as a `now_ms` parameter — `next_deadline` takes none because it reads stored timestamps only (the plan's stated exception). No test-only production surface — `next_deadline` has the `ipd` daemon loop (M4) as its production caller. Cost: `ArpCache::next_deadline` is O(flights), bounded by `MAX_CONCURRENT_RESOLVES = 8`.
 - M1 invariants kept, with the code that must keep them true: `handle_syscall` only routes — the number moved between domain lists in `kernel/src/syscall/mod.rs` and nothing else changed there. `decode` is pure — `futures::decode` accepts any `millis` and rejects nothing. The `hosts.rs` structs own the `kernel()` calls — `KernelFuturesHost::timer_start` is the only new caller of `Kernel::timer_start`. The timer future keeps its owner and group stamp — `Kernel::timer_start` registers under the passed owner exactly as `Kernel::sleep` did, so the death sweep and group reclaim need no change. The kernel stays the single authority — the deadline is computed kernel-side from `get_system_time()`. No test-only production surface — `Syscall::timer_start` has `sleep` and (at M4) `ipd` as callers.
 
 ## Milestones
@@ -77,6 +80,19 @@ Gate: `cargo xtask check` through `suite.sh --no-quiet check`: `PASS check exit=
 
 Not run: the full QEMU suites — unit tests and the named cases are not the suites.
 
+Commit SHA: `fa2c5fb` (written in the M3 commit, per the step rule).
+
+### M3 — stack core: `next_deadline`
+
+Edits:
+
+- `apps/ipd/src/arp_cache.rs`: `ArpCache::next_deadline(&self) -> Option<u64>` — the earliest `last_ms + RESOLVE_RETRY_MS` over live flights, `None` without flights; pure, no `now`, no mutation. Five host tests: none without flights; one flight gives `last_ms + RESOLVE_RETRY_MS`; two flights give the earlier; the value moves after `deadlines()` records a retry; the flight disappears after `learn` and after exhaustion.
+- `apps/ipd/src/stack.rs`: `Stack::next_deadline` forwards to the cache — the single place a later timed state would merge. One transcript test over `MockDevice`: `send_ip` to an unresolved neighbour arms the deadline at 1000, `tick` at each deadline emits the retry frame (sent count 2 then 3) and moves the deadline, the third deadline gives `Event::Unreachable`, and the deadline is then `None`.
+
+Gate: `cargo test -p ipd` — 40 passed, 0 failed. `cargo xtask check` through `suite.sh --no-quiet check`: `PASS check exit=0 head=fa2c5fb3c4d8 seconds=17 DIRTY-TREE` (the dirty tree is the uncommitted milestone).
+
+Not run: the QEMU suites — unit tests are not the suites.
+
 Commit SHA: recorded in the next commit (per the step rule).
 
 ## V — merge evidence
@@ -89,3 +105,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | first cargo xtask check run failed: the impl log written by the write tool lacked the final newline (check-style) | ENV-TRAP | one gate round-trip (~1 min)
 M0 | M4's proof test as written (ping count 1) could never print Unreachable: the plan misstated the ip client's 2 s timeout against the ~3 s ARP give-up | PLAN-DEFECT | caught at M0 by design; one user question
 M1 | the saturating-wrap test failed twice on first drafts: a wrong deadline constant, then pop_expired(u64::MAX) overflowing its own now+1 inside the test | TASK | two quick test-fix rounds
+M2 | write-tool files lacked the final newline twice in the plan (impl log at M0, test files at M2); git add -A also staged the untracked M0 probe into the M2 commit, fixed by amend | ENV-TRAP | three gate round-trips and one force-push

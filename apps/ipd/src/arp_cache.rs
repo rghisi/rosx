@@ -131,6 +131,13 @@ impl ArpCache {
             .retain(|flight| !deadlines.exhausted.contains(&flight.target));
         deadlines
     }
+
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.flights
+            .iter()
+            .map(|flight| flight.last_ms.saturating_add(RESOLVE_RETRY_MS))
+            .min()
+    }
 }
 
 impl Default for ArpCache {
@@ -259,6 +266,55 @@ mod tests {
         assert_eq!(cache.want(PEER, 1_000), Want::Started);
         let early = cache.deadlines(1_000 + RESOLVE_RETRY_MS - 1);
         assert!(early.retry.is_empty() && early.exhausted.is_empty());
+    }
+
+    #[test]
+    fn next_deadline_is_none_without_flights() {
+        let cache = ArpCache::new();
+        assert_eq!(cache.next_deadline(), None);
+    }
+
+    #[test]
+    fn one_flight_deadline_is_its_last_ms_plus_the_retry_interval() {
+        let mut cache = ArpCache::new();
+        assert_eq!(cache.want(PEER, 1_000), Want::Started);
+        assert_eq!(cache.next_deadline(), Some(1_000 + RESOLVE_RETRY_MS));
+    }
+
+    #[test]
+    fn next_deadline_reports_the_earliest_flight() {
+        let mut cache = ArpCache::new();
+        assert_eq!(cache.want(PEER, 1_000), Want::Started);
+        assert_eq!(cache.want([192, 168, 1, 9], 500), Want::Started);
+        assert_eq!(cache.next_deadline(), Some(500 + RESOLVE_RETRY_MS));
+    }
+
+    #[test]
+    fn next_deadline_moves_after_a_recorded_retry() {
+        let mut cache = ArpCache::new();
+        assert_eq!(cache.want(PEER, 1_000), Want::Started);
+        assert_eq!(cache.deadlines(2_000).retry, alloc::vec![PEER]);
+        assert_eq!(cache.next_deadline(), Some(2_000 + RESOLVE_RETRY_MS));
+    }
+
+    #[test]
+    fn next_deadline_forgets_a_learned_flight() {
+        let mut cache = ArpCache::new();
+        assert_eq!(cache.want(PEER, 0), Want::Started);
+        cache.learn(PEER, PEER_MAC, 10);
+        assert_eq!(cache.next_deadline(), None);
+    }
+
+    #[test]
+    fn next_deadline_forgets_an_exhausted_flight() {
+        let mut cache = ArpCache::new();
+        assert_eq!(cache.want(PEER, 0), Want::Started);
+        for attempt in 1..RESOLVE_MAX_ATTEMPTS as u64 {
+            assert_eq!(cache.deadlines(attempt * RESOLVE_RETRY_MS).retry, alloc::vec![PEER]);
+        }
+        let exhausted = cache.deadlines(RESOLVE_RETRY_MS * RESOLVE_MAX_ATTEMPTS as u64);
+        assert_eq!(exhausted.exhausted, alloc::vec![PEER]);
+        assert_eq!(cache.next_deadline(), None);
     }
 
     #[test]
