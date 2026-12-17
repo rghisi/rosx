@@ -133,6 +133,12 @@ Work:
   - `git diff -M origin/main...HEAD --stat`: 125 files, 92 arch renames; `git diff origin/main...HEAD -- Cargo.lock` empty.
   - The hashes differ from the M0 table because `main` moved under the branch (#223 changed the kernel, #226 changed the boot plan and `init`); the like-for-like baseline is `main`'s own build, above.
 
+## Review round 3 (2026-12-17, merge conflict with main)
+
+`main` moved twice more: #224 (`578913f`, the Platform trait at the boot seam — it touches files across every `arch/x86_*` directory, `.idea/*`, `AGENTS.md`, `xtask/src/check_style.rs`, `gdb-init.gdb`, two todo files and the runner crates) and #227 (`ecac1b0`, the bench-ab judge — `xtask/Cargo.toml`, `arch-rules.txt`, `style-baseline.txt`, `bench_baseline.rs`). GitHub reports the PR conflicting with `main`.
+
+Work: rebase onto `origin/main` @ `ecac1b0`, resolve the conflicts, re-run the gate and `verify` on the new head, refresh the PR body.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
