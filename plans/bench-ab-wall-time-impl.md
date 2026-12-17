@@ -222,6 +222,20 @@ Two comments from the maintainer; both addressed in one commit.
 
 - Merge evidence re-run on the review head: `bash .claude/skills/xtask-verify/scripts/suite.sh v-check4 cargo xtask verify` → **PASS v-check4 exit=0 head=e575c823912d seconds=346** (log `target/suite-logs/v-check4.log`): gate, build, integration on every arch and boot-test all green, no flake. This verdict supersedes `v-check3` (head `c157748`) for merge purposes.
 
+### Merge with main (pre-merge step)
+
+main moved on with #222 (runner registry decoupling), #224 (Platform trait) and a new final-newline gate rule; `git merge origin/main` conflicted in four files, resolved in `2bb65f3`:
+
+- `xtask/Cargo.toml` / `xtask/arch-rules.txt`: kept both dependency stories — this branch's `libc` for the process-group kill and main's `runner-core`/`runner-registry`; main's `x86-runner` line replaced the branch's stale one.
+- `Cargo.lock`: taken from main, then regenerated the single xtask→libc edge by building.
+- `xtask/src/bench_ab.rs`: kept the branch's two record tests; main's side of the conflict was only its EOF-newline fix.
+- The new final-newline rule flagged three earlier files of this branch (`bench-ab-icount-runs-one-round.md`, `bench-ab-icount-uses-the-tsc-clock.md`, `bench-tsc-cycle-counter.md`); newlines appended — same `write`-tool artifact the friction log already records.
+
+Gate on the merge result: **PASS merge-main2 exit=0 head=32d9a7953711 seconds=23** (DIRTY-TREE, pre-commit pattern; the pre-commit hook then re-ran the gate green at the merge commit). The merge touches kernel/, arch/ and xtask/, so every verdict above is stale for merge purposes; `cargo xtask verify` re-runs on the merge head, verdict recorded below once it lands.
+
+The first post-merge verify (**FAIL v-check5 exit=101 head=2bb65f374a7a seconds=37**) caught a semantic merge break the gate does not: #222 removed the `tests_integration::arch::Arch` enum, and the round-1 x86_32+icount guard in `bench_baseline.rs` imported it — `cargo xtask check` does not compile that ignored test target, verify does. Fixed to main's pattern (`arch::current().facts().name`, as `disk_boot.rs` already does), gate **PASS merge-fix exit=0 head=2bb65f374a7a seconds=15**, target compiles.
+- VERIFY-MERGE: PENDING
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
