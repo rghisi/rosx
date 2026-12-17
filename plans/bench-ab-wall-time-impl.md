@@ -199,7 +199,7 @@ Three comments from the maintainer; all three addressed in one commit.
 3. **Note — missing EOF newlines** in `apps/bench/src/windows.rs` and `xtask/src/bench_ab.rs`: restored.
 
 - Gate: **PASS review-fix2** (above). The `v-check2` verdict at `51bd7e3` is stale by the rule "do not cite a verdict across a gate change" — this commit touches `xtask/` — so `cargo xtask verify` re-runs on the new head; its verdict is recorded below once it lands.
-- VERIFY-REVIEW: PENDING
+- Merge evidence re-run on the review head: `bash .claude/skills/xtask-verify/scripts/suite.sh v-check3 cargo xtask verify` → **PASS v-check3 exit=0 head=c1577486ca30 seconds=346** (log `target/suite-logs/v-check3.log`): gate, build, integration on every arch and boot-test all green, no flake this time. This verdict supersedes `v-check2` (head `51bd7e3`) for merge purposes.
 
 ## Friction log
 
