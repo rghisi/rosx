@@ -140,6 +140,14 @@ mod tests {
     }
 
     #[test]
+    fn add_sleep_with_zero_millis_is_due_at_the_same_now() {
+        let mut timer = TimerManager::new();
+        timer.add_sleep(1000, 0, handle(1));
+        assert!(timer.pop_expired(999).is_none());
+        assert_eq!(timer.pop_expired(1000), Some(alloc::vec![handle(1)]));
+    }
+
+    #[test]
     fn add_sleep_uses_now_as_base_for_deadline() {
         let mut timer = TimerManager::new();
         timer.add_sleep(1000, 50, handle(1));

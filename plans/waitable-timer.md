@@ -131,7 +131,8 @@ Gate: `cargo test -p ipd` (the host test target for the stack core; use the pack
 ### M4 — `ipd` loop on the timer, the proof test
 
 1. Add the proof test first and run it against the M3 head. It fails, and the failure goes in the evidence log:
-   `tests-integration/tests/ip_arp_retry.rs` (name may follow house style) on the medium chosen at M0: boot, `start_ipd`, `ip config` an address, `ip ping <unanswered on-link address> 1`, assert `Destination Host Unreachable` within `COMMAND_BUDGET`, and assert the elapsed time is between 2.5 s and 8 s (three attempts at one second plus the give-up second, plus scheduler granularity from M0).
+   `tests-integration/tests/ip_arp_retry.rs` (name may follow house style) on the medium chosen at M0: boot, `start_ipd`, `ip config` an address, `ip ping <unanswered on-link address> 2`, assert `Destination Host Unreachable` within `COMMAND_BUDGET`, and assert the elapsed time is between 2.5 s and 8 s (three attempts at one second plus the give-up second, plus scheduler granularity from M0).
+   Count 2, not 1: M0 measured that the `ip` client waits `PING_TIMEOUT_MS = 2000` per sequence while the ARP give-up lands at about 3000 ms, so a count-1 ping exits before the `Unreachable` event can print; the second sequence's wait window (it starts about 2.4 s in, the send coalesces onto the live flight) covers the give-up. Approved by the maintainer 2026-12-17.
 2. Refactor the `ipd` loop as designed above (armed timer set, `TIMER_TAG`, consume on fire, the unconditional tick kept).
 3. Re-run the proof test: it passes. Run `ip_inject` and `ip_slirp` unchanged: they pass.
 4. Both arches. x86_32 stays on the 486 floor: `u64` arithmetic only, no new atomics.
