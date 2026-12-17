@@ -192,19 +192,16 @@ impl Kernel {
         }
     }
 
-    pub fn sleep(&mut self, millis: u64, owner: FutureOwner) -> Result<(), ()> {
-        let sleeper = self.execution_state.current_task();
-        let future = Box::new(TimeFuture::owned_by(sleeper));
-        let Some(handle) = services().future_registry.borrow_mut().register(future, owner) else {
-            return Err(());
-        };
+    pub fn timer_start(&mut self, millis: u64, owner: FutureOwner) -> Option<FutureHandle> {
+        let task = self.execution_state.current_task();
+        let future = Box::new(TimeFuture::owned_by(task));
+        let handle = services().future_registry.borrow_mut().register(future, owner)?;
         services().timer_manager.borrow_mut().add_sleep(
             kernel().get_system_time(),
             millis,
             handle,
         );
-        let _ = self.wait_future(handle);
-        Ok(())
+        Some(handle)
     }
 
     pub fn wait_future(&mut self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, Error> {
@@ -1084,13 +1081,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sleep_reports_exhaustion_instead_of_panicking() {
+    fn timer_start_reports_exhaustion_instead_of_panicking() {
         crate::kernel_services::init();
-        let scheduler = add_created_task("[T] exhausted-sleep-scheduler");
-        let sleeper = add_created_task("[T] exhausted-sleeper");
-        install_stub_kernel(scheduler, Some(sleeper), false, false);
+        let scheduler = add_created_task("[T] exhausted-timer-scheduler");
+        let timer_caller = add_created_task("[T] exhausted-timer-caller");
+        install_stub_kernel(scheduler, Some(timer_caller), false, false);
         let fillers = exhaust_future_registry();
-        assert_eq!(kernel().sleep(1, FutureOwner::Kernel), Err(()));
+        assert_eq!(kernel().timer_start(1, FutureOwner::Kernel), None);
         release_future_registry(fillers);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }

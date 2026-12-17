@@ -9,6 +9,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M4's proof test uses `ip ping <unanswered on-link address> 2`, not `1` (maintainer approved 2026-12-17). Reason: M0 measured that the `ip` client's `PING_TIMEOUT_MS = 2000` expires before the ARP give-up at about 3000 ms, so a count-1 ping can never print `Destination Host Unreachable`, fixed daemon or not. The plan text carries the same change.
 - M4's medium is the `spawn_ne2k_isa` multicast netdev (the `ip_inject` medium), not slirp. Reason: the multicast medium has no ARP responder by construction, so "unanswered on-link address" is deterministic; slirp's answer policy for unused addresses is out of our control.
 - The M0 granularity probe and the baseline scenario ran from an uncommitted probe crate (`/tmp/opencode/tprobe`) and an uncommitted harness file (`tests-integration/tests/m0_probe_tmp.rs`), per the plan's "not committed" instruction. The harness file stays in the working tree (untracked) for reuse and re-run at M4, and is deleted before the V commit.
+- M1: `TimerStart`'s deadline add saturates (`TimerManager::add_sleep`); the user controls only `millis`, and `now` is the kernel clock, so saturation covers the whole wrap surface. `pop_expired` computes `now + 1` and would overflow at `now = u64::MAX`, a value the system clock (ms since boot) cannot reach; left as is, no todo — the saturation removes the only reachable wrap path.
+- M1: `Syscall::sleep`'s registry-full fallback is `task_yield()` (the plan's choice), replacing today's ignored `FutureCapacityExhausted` return; both degrade to "return without having slept".
+- M1 invariants kept, with the code that must keep them true: `handle_syscall` only routes — the number moved between domain lists in `kernel/src/syscall/mod.rs` and nothing else changed there. `decode` is pure — `futures::decode` accepts any `millis` and rejects nothing. The `hosts.rs` structs own the `kernel()` calls — `KernelFuturesHost::timer_start` is the only new caller of `Kernel::timer_start`. The timer future keeps its owner and group stamp — `Kernel::timer_start` registers under the passed owner exactly as `Kernel::sleep` did, so the death sweep and group reclaim need no change. The kernel stays the single authority — the deadline is computed kernel-side from `get_system_time()`. No test-only production surface — `Syscall::timer_start` has `sleep` and (at M4) `ipd` as callers.
 
 ## Milestones
 
@@ -40,6 +43,27 @@ So on today's `ipd` the ARP retry and give-up never run without other traffic (t
 
 New finding (recorded for M4): the give-up lands at about 3000 ms (`arp_cache.rs`: the flight starts at t=0 with attempt 1, retries at 1 s and 2 s, exhausts at 3 s) but the `ip` client waits only 2000 ms per sequence, so the M4 proof test uses count 2 (see Decisions taken). M4's elapsed bounds stay 2.5 s–8 s: the second sequence's wait window covers the give-up at about 3 s.
 
+Commit SHA: `a955d74` (written in the M1 commit, per the step rule).
+
+### M1 — `TimerStart` on number 1, `Sleep` leaves the kernel
+
+Edits:
+
+- `system/src/syscall_numbers.rs`: `Sleep` renamed to `TimerStart`, number stays 1, in the enum, `TryFrom` and the round-trip test. This is the plan's approved `system` ABI change.
+- `kernel/src/kernel.rs`: `Kernel::sleep` becomes `Kernel::timer_start(millis, owner) -> Option<FutureHandle>` — register, `add_sleep`, return the handle, no wait. The exhaustion test moved to `timer_start_reports_exhaustion_instead_of_panicking` asserting `None`.
+- `kernel/src/syscall/futures.rs`: `Request::TimerStart { millis }`, `FuturesHost::timer_start`, the decode arm (any `millis` is a valid request), the handle arm (`pack()` or `FutureCapacityExhausted`), the fake host's `timers` script and two tests: `decode_carries_any_millis_without_rejection` (0, 50, `u64::MAX`) and `timer_start_packs_the_handle_or_reports_capacity`.
+- `kernel/src/syscall/process.rs` + `hosts.rs`: the `Sleep` request, the `ProcessHost::sleep` method, its fake field/method and its test assertions deleted; `KernelFuturesHost::timer_start` forwards to `Kernel::timer_start(millis, current_group_owner())`.
+- `kernel/src/syscall/mod.rs`: number 1 moved to `Domain::Futures` in `domain()` and in the dispatch test.
+- `kernel/src/scheduler/timer.rs`: the deadline add saturates; `add_sleep_saturates_the_deadline_instead_of_wrapping` pins it (an un-saturated wrap would expire at 4 and be returned by `pop_expired(50)`'s neighbour window; the test asserts the near-MAX timer is not due while an ordinary one is, and stays un-due late).
+- `usrlib/src/syscall.rs`: `Syscall::timer_start(ms) -> Option<UserFutureHandle>`; `Syscall::sleep(ms)` keeps its signature and is `timer_start` plus `wait_future`, with `task_yield()` when the registry is full. The 51 call sites are unchanged.
+- Docs: `syscall-edge.md` (TimerStart in the futures domain; `Sleep` is no longer a kernel syscall) and `ipc-and-futures.md` (the waitable time future, its consumption routes, exhaustion and the per-call cost).
+
+Gate: `cargo test -p kernel -p system -p usrlib -- --test-threads=1` — kernel 713 passed, system 170 passed, usrlib 3 passed. `cargo xtask check` through `suite.sh --no-quiet check`: `PASS check exit=0 head=a955d7421676 seconds=31 DIRTY-TREE` (the dirty tree is the uncommitted milestone). Boot-to-prompt on both arches after `cargo xtask build x86_64` and `x86_32`: `boot_shell_and_exit_status_share_one_session ... ok` under `ROSX_ARCH=x86_64` (7.22 s) and under `ROSX_ARCH=x86_32` (7.20 s) — every app and daemon in the boot set now sleeps through `timer_start` + `wait_future`. No `unsafe` count change (`xtask/style-baseline.txt` untouched; check-style green).
+
+Review questions (checklist): 1. the two doc claims changed with the code are in the same commit; 2. no lower-layer type named beyond the existing traits; 3. the wrong-route release is the death sweep, unchanged — the future keeps its owner stamp; 4. create-one costs one register + one BTreeMap entry (stated in the doc); 5. the `system` change is the plan's pre-approved rename, no new field; 6. the plan's "Today" section is now stale by design and M5 rewrites the doc claims; 7. x86_32 cost: no new atomics, `u64` saturating add only, no footprint change worth stating.
+
+Not run: the QEMU suites beyond the named boot cases — unit tests are not the suites.
+
 Commit SHA: recorded in the next commit (per the step rule).
 
 ## V — merge evidence
@@ -49,3 +73,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | first cargo xtask check run failed: the impl log written by the write tool lacked the final newline (check-style) | ENV-TRAP | one gate round-trip (~1 min)
+M0 | M4's proof test as written (ping count 1) could never print Unreachable: the plan misstated the ip client's 2 s timeout against the ~3 s ARP give-up | PLAN-DEFECT | caught at M0 by design; one user question

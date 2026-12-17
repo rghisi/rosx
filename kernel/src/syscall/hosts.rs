@@ -73,6 +73,10 @@ impl FuturesHost for KernelFuturesHost {
     fn drop_waitset(&self, set: FutureHandle) {
         services().future_registry.borrow_mut().drop_waitset(set);
     }
+
+    fn timer_start(&self, millis: u64) -> Option<FutureHandle> {
+        kernel().timer_start(millis, current_group_owner())
+    }
 }
 
 pub(crate) struct KernelMemoryHost;
@@ -246,10 +250,6 @@ impl ProcessHost for KernelProcessHost {
 
     fn now(&self) -> u64 {
         kernel().get_system_time()
-    }
-
-    fn sleep(&self, millis: u64) -> Result<(), ()> {
-        kernel().sleep(millis, current_group_owner())
     }
 
     fn spawn(&self, entry: usize) -> Option<FutureHandle> {

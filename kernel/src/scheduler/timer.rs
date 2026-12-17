@@ -20,7 +20,7 @@ impl TimerManager {
     }
 
     pub fn add_sleep(&mut self, now: u64, millis: u64, future_handle: FutureHandle) {
-        let deadline = now + millis;
+        let deadline = now.saturating_add(millis);
         self.next.entry(deadline).or_insert_with(Vec::new).push(future_handle)
     }
 
@@ -137,6 +137,15 @@ mod tests {
         let mut expired = timer.pop_expired(20).unwrap();
         expired.sort_by_key(|h| h.index());
         assert_eq!(expired, alloc::vec![handle(1), handle(2)]);
+    }
+
+    #[test]
+    fn add_sleep_saturates_the_deadline_instead_of_wrapping() {
+        let mut timer = TimerManager::new();
+        timer.add_sleep(u64::MAX - 5, 10, handle(1));
+        timer.add_sleep(0, 50, handle(2));
+        assert_eq!(timer.pop_expired(50), Some(alloc::vec![handle(2)]));
+        assert!(timer.pop_expired(u64::MAX - 6).is_none());
     }
 
     #[test]

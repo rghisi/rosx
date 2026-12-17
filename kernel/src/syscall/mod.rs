@@ -28,8 +28,8 @@ enum Domain {
 
 fn domain(num: SyscallNum) -> Domain {
     match num {
-        SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop => Domain::Futures,
-        SyscallNum::Print | SyscallNum::Sleep | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill => Domain::Process,
+        SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop | SyscallNum::TimerStart => Domain::Futures,
+        SyscallNum::Print | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill => Domain::Process,
         SyscallNum::Alloc | SyscallNum::Dealloc => Domain::Memory,
         SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease => Domain::Ipc,
         SyscallNum::RomMap | SyscallNum::RomRelease => Domain::Rom,
@@ -159,12 +159,12 @@ mod tests {
             SyscallNum::WaitsetDetach,
             SyscallNum::WaitsetWait,
             SyscallNum::WaitsetDrop,
+            SyscallNum::TimerStart,
         ] {
             assert_eq!(domain(num), Domain::Futures, "{num:?}");
         }
         for num in [
             SyscallNum::Print,
-            SyscallNum::Sleep,
             SyscallNum::Now,
             SyscallNum::Spawn,
             SyscallNum::Yield,

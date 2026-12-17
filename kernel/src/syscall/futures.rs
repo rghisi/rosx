@@ -24,6 +24,8 @@ pub(crate) trait FuturesHost {
     fn detach(&self, set: FutureHandle, child: FutureHandle) -> Result<(), AttachError>;
 
     fn drop_waitset(&self, set: FutureHandle);
+
+    fn timer_start(&self, millis: u64) -> Option<FutureHandle>;
 }
 
 pub(crate) enum Request {
@@ -50,6 +52,9 @@ pub(crate) enum Request {
     },
     DropWaitset {
         set: FutureHandle,
+    },
+    TimerStart {
+        millis: u64,
     },
 }
 
@@ -91,6 +96,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(set) => Decoded::Request(Request::DropWaitset { set }),
             None => Decoded::Reply(0),
         },
+        SyscallNum::TimerStart => Decoded::Request(Request::TimerStart { millis: arg1 as u64 }),
         _ => unreachable!(),
     }
 }
@@ -151,6 +157,10 @@ pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: 
             host.drop_waitset(set);
             0
         }
+        Request::TimerStart { millis } => match host.timer_start(millis) {
+            Some(handle) => handle.pack(),
+            None => ErrorCode::FutureCapacityExhausted.to_reg(),
+        },
     }
 }
 
@@ -214,6 +224,7 @@ mod tests {
         events: RefCell<Vec<Result<WaitEvent, ()>>>,
         created: RefCell<Vec<Option<FutureHandle>>>,
         attach_results: RefCell<Vec<Result<(), AttachError>>>,
+        timers: RefCell<Vec<(u64, Option<FutureHandle>)>>,
     }
 
     impl FakeHost {
@@ -226,6 +237,7 @@ mod tests {
                 events: RefCell::new(Vec::new()),
                 created: RefCell::new(Vec::new()),
                 attach_results: RefCell::new(Vec::new()),
+                timers: RefCell::new(Vec::new()),
             }
         }
 
@@ -280,6 +292,11 @@ mod tests {
 
         fn drop_waitset(&self, set: FutureHandle) {
             self.record(format!("drop_waitset {}", set.pack()));
+        }
+
+        fn timer_start(&self, millis: u64) -> Option<FutureHandle> {
+            self.record(format!("timer_start {millis}"));
+            self.timers.borrow_mut().remove(0).1
         }
     }
 
@@ -468,5 +485,34 @@ mod tests {
         let host = FakeHost::new();
         assert_eq!(handle(&host, &FakeUserMemory::new(), Request::DropWaitset { set: handle_at(14) }), 0);
         assert_eq!(host.calls(), vec![format!("drop_waitset {}", handle_at(14).pack())]);
+    }
+
+    #[test]
+    fn decode_carries_any_millis_without_rejection() {
+        assert!(matches!(decode(SyscallNum::TimerStart, 0, 0, 0), Decoded::Request(Request::TimerStart { millis: 0 })));
+        assert!(matches!(
+            decode(SyscallNum::TimerStart, 50, 0, 0),
+            Decoded::Request(Request::TimerStart { millis: 50 })
+        ));
+        assert!(matches!(
+            decode(SyscallNum::TimerStart, u64::MAX as usize, 0, 0),
+            Decoded::Request(Request::TimerStart { millis: u64::MAX })
+        ));
+    }
+
+    #[test]
+    fn timer_start_packs_the_handle_or_reports_capacity() {
+        let host = FakeHost::new();
+        host.timers.borrow_mut().push((50, Some(handle_at(15))));
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::TimerStart { millis: 50 }), handle_at(15).pack());
+        assert_eq!(host.calls(), vec!["timer_start 50".to_string()]);
+
+        let host = FakeHost::new();
+        host.timers.borrow_mut().push((0, None));
+        assert_eq!(
+            handle(&host, &FakeUserMemory::new(), Request::TimerStart { millis: 0 }),
+            ErrorCode::FutureCapacityExhausted.to_reg()
+        );
+        assert_eq!(host.calls(), vec!["timer_start 0".to_string()]);
     }
 }
