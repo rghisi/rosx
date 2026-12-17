@@ -11,6 +11,7 @@ pub use x86_runner::chain::PARTITION_START_LBA;
 pub use x86_runner::chain::STAGE2_HEADER_MAGIC;
 pub use x86_runner::chain::STAGE2_IMAGE_LBA;
 
+use crate::arch::ArchSpec;
 use crate::check_isa::on_path;
 use crate::run;
 use crate::workspace_root;
@@ -44,10 +45,11 @@ pub enum Stage2Flavor {
 }
 
 impl Stage2Flavor {
-    pub fn for_arch(arch: x86_runner::Arch) -> Stage2Flavor {
-        match arch {
-            x86_runner::Arch::X86_32 => Stage2Flavor::Flat32,
-            x86_runner::Arch::X86_64 => Stage2Flavor::Long64,
+    pub fn for_arch(spec: &ArchSpec) -> Stage2Flavor {
+        match spec.name {
+            "x86_32" => Stage2Flavor::Flat32,
+            "x86_64" => Stage2Flavor::Long64,
+            other => panic!("no stage2 flavor is staged for the arch '{other}'"),
         }
     }
 

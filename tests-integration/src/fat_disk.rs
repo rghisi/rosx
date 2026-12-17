@@ -5,8 +5,6 @@ use rxpart::mbr::{Entry, ENTRY_COUNT, parse_mbr};
 use system::boot_disk;
 use x86_runner::chain;
 
-use crate::arch::Arch;
-
 const SECTOR_BYTES: usize = 512;
 const BOOT_DISK_BYTES: usize = 16 * 1024 * 1024;
 const BOOTABLE: u8 = 0x80;
@@ -55,7 +53,7 @@ impl FatDisk {
             panic!(
                 "missing ROM image {}; run `cargo xtask build {}` first",
                 rom.display(),
-                Arch::current().name()
+                crate::arch::current().facts().name
             );
         }
         self.copy(&rom, &format!("::{CHAIN_INITRD_VOLUME_NAME}"));
@@ -186,9 +184,10 @@ pub fn create_boot_master(dir: &Path, kernel_elf: &Path) -> FatDisk {
 }
 
 fn chain_bins() -> (Vec<u8>, Vec<u8>) {
-    let (stage_dir, stage2_name) = match Arch::current().boot() {
-        x86_runner::Arch::X86_32 => ("boot32", "stage2-32.bin"),
-        x86_runner::Arch::X86_64 => ("boot64", "stage2-64.bin"),
+    let (stage_dir, stage2_name) = match crate::arch::current().facts().name {
+        "x86_32" => ("boot32", "stage2-32.bin"),
+        "x86_64" => ("boot64", "stage2-64.bin"),
+        other => panic!("no boot chain is staged for the arch '{other}'"),
     };
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -201,8 +200,8 @@ fn chain_bins() -> (Vec<u8>, Vec<u8>) {
                 "missing staged boot-chain {} ({err}); run `cargo xtask build {}` \
                  or `cargo xtask boot-artifacts {}` to stage it",
                 path.display(),
-                Arch::current().name(),
-                Arch::current().name(),
+                crate::arch::current().facts().name,
+                crate::arch::current().facts().name,
             )
         })
     };
@@ -233,7 +232,7 @@ pub fn built_elf(app: &str) -> PathBuf {
         panic!(
             "missing user ELF {}; run `cargo xtask build {}` first",
             elf.display(),
-            Arch::current().name()
+            crate::arch::current().facts().name
         );
     }
     elf
@@ -243,7 +242,7 @@ fn user_release_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("target")
-        .join(Arch::current().user_dir_name())
+        .join(crate::arch::current().facts().user_dir_name)
         .join("release")
 }
 

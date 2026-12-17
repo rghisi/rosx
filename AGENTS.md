@@ -65,7 +65,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Prefer safe Rust; `unsafe` only when unavoidable (hardware access, inline assembly), in the smallest possible blocks behind safe wrappers.
 - Hardware abstraction: platform code goes in `arch/<platform>/`; x86-family code that is not bit-width-specific goes in `arch/x86-generic/`; use traits (`Cpu` is the reference).
 - No test-only production surface: every production item has a non-test caller; test scaffolding lives in the `#[cfg(test)]` module of the unit under test; production API with no caller is deleted.
-- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `KConfig`); memory is not pluggable yet (low-priority goal).
+- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory is not pluggable yet (low-priority goal).
 - Write unit tests for every kernel module (`kernel/src/scheduler/mlfq_strategy.rs` is the model); verify behaviour in QEMU where a unit test cannot.
 - Follow standard Rust conventions, small focused functions, type safety over raw integers and pointers, descriptive names.
 - `kernel/` allows no third-party crates, only the workspace crate `system`.
@@ -76,6 +76,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - **`#[allow]`** is banned; use `#[expect(lint, reason = "...")]` and never without the maintainer's approval for that specific case. The existing `#[allow]` attributes are baselined.
 - **`unsafe`** counts per crate are baselined (the count includes `#[cfg(test)]` code); raising a count needs a record in `docs/decisions/`.
 - **Mask-call rule:** a `.disable_interrupts(`, `.enable_interrupts(` or `.are_interrupts_enabled(` call, or a `Cpu::`-prefixed call of the same names, in `kernel/src` outside `xtask/irq-mask-allowlist.txt` fails `check-style`. The rule scans test code too.
+- **Final newline:** every tracked non-empty file ends with a newline; a file with a NUL byte in its first 8000 bytes counts as binary (git's sniff) and is exempt, as is an empty file.
 - **Test code follows the production rules:** each rule in this list applies to `#[cfg(test)]` code. A test gets no exemption.
 - Further rules fail with a message that names the rule: dependency arrows and the 486 feature floor (`xtask/arch-rules.txt`), 32-bit hazards, handle kind guards, warnings as errors and the 486 ISA audit.
 - `RUSTFLAGS` in the environment replaces the user-target rustflags that carry `linker.ld`; never export it when building user ELFs.

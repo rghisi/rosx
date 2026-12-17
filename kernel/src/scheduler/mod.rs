@@ -4,23 +4,12 @@ pub mod mlfq_strategy;
 mod scheduler;
 pub mod timer;
 
-use alloc::boxed::Box;
 use crate::kernel_services::services;
 
 pub use algorithm::SchedulingAlgorithm;
 pub use scheduler::Scheduler;
 pub use scheduler::SchedulerPorts;
 pub use timer::TimerManager;
-
-pub type SchedulerFactory = fn(SchedulerPorts) -> Box<Scheduler>;
-
-pub fn mfq_scheduler(ports: SchedulerPorts) -> Box<Scheduler> {
-    Box::new(Scheduler::new(mlfq_strategy::MlfqStrategy::new(), ports))
-}
-
-pub fn fifo_scheduler(ports: SchedulerPorts) -> Box<Scheduler> {
-    Box::new(Scheduler::new(fifo_strategy::FifoStrategy::new(), ports))
-}
 
 impl Scheduler {
     pub fn run() {
@@ -34,7 +23,8 @@ impl Scheduler {
 mod wire {
     use crate::kernel_services::services;
     use crate::ports::driven::{ForManagingTasks, ForSwitchingTaskContext, SwitchOutcome};
-    use crate::scheduler::fifo_scheduler;
+    use crate::scheduler::fifo_strategy::FifoStrategy;
+    use crate::scheduler::Scheduler;
     use crate::scheduler::SchedulerPorts;
     use crate::task::{TaskHandle, TaskState};
 
@@ -59,7 +49,7 @@ mod wire {
     pub(crate) static LIVE_TASKS: LiveTasks = LiveTasks;
 
     pub(crate) fn wire() {
-        services().scheduler.replace(*fifo_scheduler(SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS)));
+        services().scheduler.replace(Scheduler::new(FifoStrategy::new(), SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS)));
     }
 }
 
@@ -68,8 +58,10 @@ pub(crate) use wire::wire as wire_scheduler_for_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::fifo_strategy::FifoStrategy;
+    use super::mlfq_strategy::MlfqStrategy;
     use super::wire::{LIVE_TASKS, TEST_CTX};
-    use super::{fifo_scheduler, mfq_scheduler, SchedulerPorts};
+    use super::{Scheduler, SchedulerPorts};
     use crate::handle::FutureHandle;
     use crate::kernel_services::{init, services};
     use crate::ports::driven::{ForCompletingExpiredTimers, ForExpiringTimers, ForManagingTasks, ForReadingSystemTime, ForSwitchingTaskContext, SwitchOutcome};
@@ -83,9 +75,9 @@ mod tests {
     }
 
     #[test]
-    fn fifo_scheduler_factory_produces_functional_scheduler() {
+    fn a_fifo_strategy_scheduler_wakes_a_blocked_task() {
         setup();
-        let mut scheduler = *fifo_scheduler(SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS));
+        let mut scheduler = Scheduler::new(FifoStrategy::new(), SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS));
 
         let task = Task::new("T", 0x1000, 0);
         let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
@@ -96,9 +88,9 @@ mod tests {
     }
 
     #[test]
-    fn mfq_scheduler_factory_produces_functional_scheduler() {
+    fn a_mlfq_strategy_scheduler_wakes_a_blocked_task() {
         setup();
-        let mut scheduler = *mfq_scheduler(SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS));
+        let mut scheduler = Scheduler::new(MlfqStrategy::new(), SchedulerPorts::test_ports(&TEST_CTX, &LIVE_TASKS));
 
         let task = Task::new("T", 0x1000, 0);
         let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
@@ -179,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn the_factory_runs_the_scheduler_against_exactly_the_ports_it_receives() {
+    fn the_scheduler_runs_against_exactly_the_ports_it_receives() {
         setup();
         let idle = TaskHandle::new(9, 0);
         let ctx = Box::leak(Box::new(RecordingContextSwitcher { calls: Mutex::new(Vec::new()) }));
@@ -189,7 +181,7 @@ mod tests {
         let tasks = Box::leak(Box::new(RecordingTasks { calls: Mutex::new(Vec::new()), states: Mutex::new(std::collections::BTreeMap::new()) }));
         tasks.seed(idle, TaskState::Running);
 
-        let mut scheduler = *mfq_scheduler(SchedulerPorts::new(ctx, timer, time, expiry, tasks));
+        let mut scheduler = Scheduler::new(MlfqStrategy::new(), SchedulerPorts::new(ctx, timer, time, expiry, tasks));
         scheduler.set_idle_task(idle).unwrap();
         scheduler.step();
 

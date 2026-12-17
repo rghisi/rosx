@@ -5,6 +5,12 @@ use kernel::platform::cpu::Cpu;
 
 pub struct X86_32 {}
 
+impl Default for X86_32 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl X86_32 {
     pub const fn new() -> Self {
         X86_32 {}

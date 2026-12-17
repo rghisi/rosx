@@ -1,6 +1,6 @@
 # Platform Runner Abstraction — One Trait, One Implementation per Arch Family
 
-> **Status:** proposed, not started. Written 2026-11-21.
+> **Status:** superseded by `plans/runner-core-and-registry.md` (2026-12-13); the types this plan builds on no longer exist on `main`. Was: proposed, not started. Written 2026-11-21.
 > **Branch base:** `main` at `54034e0` (#186). Every milestone applies to this base directly.
 > **Feature:** *how a built kernel becomes something QEMU boots, and how QEMU is launched,* stops
 > being an x86-only API plus three duplicated tables. A host-side `runner-core` crate defines a

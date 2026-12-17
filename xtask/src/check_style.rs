@@ -10,6 +10,7 @@ const MAX_RATIONALE_COMMENT_LINES: usize = 6;
 const HAZARD_ROOTS: [&str; 5] = ["kernel/", "usrlib/", "apps/", "arch/x86_32/", "arch/x86-generic/"];
 const HAZARD_TOKENS: [&str; 4] = ["f32", "f64", "AtomicU64", "AtomicI64"];
 const BASELINE_PATH: &str = "xtask/style-baseline.txt";
+const BINARY_SNIFF_BYTES: usize = 8000;
 const IRQ_MASK_ALLOWLIST_PATH: &str = "xtask/irq-mask-allowlist.txt";
 const IRQ_MASK_ROOT: &str = "kernel/src/";
 const MASK_CALLS: [&str; 6] = [
@@ -268,6 +269,26 @@ pub fn irq_mask_rule(root: &Path) -> Result<Vec<String>, String> {
     Ok(violations)
 }
 
+pub fn missing_final_newline(path: &str, bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.iter().take(BINARY_SNIFF_BYTES).any(|byte| *byte == 0) || bytes.last() == Some(&b'\n') {
+        return None;
+    }
+    Some(format!("{path}: missing final newline; append one"))
+}
+
+pub fn final_newline_rule(root: &Path) -> Result<Vec<String>, String> {
+    let mut violations = Vec::new();
+    for path in git_lines(root, &["ls-files"])? {
+        let Ok(bytes) = std::fs::read(root.join(&path)) else {
+            continue;
+        };
+        if let Some(violation) = missing_final_newline(&path, &bytes) {
+            violations.push(violation);
+        }
+    }
+    Ok(violations)
+}
+
 fn git_lines(root: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     let output = Command::new("git")
         .args(args)
@@ -337,6 +358,7 @@ pub fn run(root: &Path) -> Result<Vec<String>, String> {
     }
     violations.extend(orphan_rationale_files(&survey.rationale, &survey.reports));
     violations.extend(irq_mask_rule(root)?);
+    violations.extend(final_newline_rule(root)?);
     violations.extend(records::validate_directories(&root.join("docs"))?);
     violations.extend(records::validate_architecture_index(root)?);
     Ok(violations)
@@ -632,5 +654,24 @@ mod tests {
         let violations = mask_call_violations("kernel/src/other.rs", source, &allowlist);
         assert_eq!(violations.len(), 1);
         assert!(violations[0].starts_with("kernel/src/other.rs:4: direct Cpu::are_interrupts_enabled()"));
+    }
+
+    #[test]
+    fn a_text_file_without_a_final_newline_is_a_violation() {
+        assert_eq!(
+            missing_final_newline("docs/x.md", b"no newline here"),
+            Some("docs/x.md: missing final newline; append one".to_string())
+        );
+        assert_eq!(missing_final_newline("docs/x.md", b"ends with a newline\n"), None);
+        assert_eq!(missing_final_newline("docs/x.md", b"ends with crlf\r\n"), None);
+    }
+
+    #[test]
+    fn empty_and_binary_files_are_exempt_from_the_final_newline_rule() {
+        assert_eq!(missing_final_newline("kernel/src/ports/driving.rs", b""), None);
+        assert_eq!(missing_final_newline("fs/partition/fixtures/x.mbr", &[0x00, 0xfc]), None);
+        assert_eq!(missing_final_newline("blob.bin", b"text\0more text"), None);
+        let past_the_sniff_window = vec![b'a'; BINARY_SNIFF_BYTES + 1];
+        assert_eq!(missing_final_newline("big.txt", &past_the_sniff_window), Some("big.txt: missing final newline; append one".to_string()));
     }
 }

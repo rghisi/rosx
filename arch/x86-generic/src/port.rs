@@ -9,6 +9,7 @@ pub const X86_PORT_POOL: &[PortRange] = &[
     PortRange::new(0xC000, 0xFFFF),
 ];
 
+#[derive(Default)]
 pub struct X86PortIo;
 
 impl PortIo for X86PortIo {

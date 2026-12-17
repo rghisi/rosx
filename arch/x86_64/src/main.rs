@@ -18,10 +18,11 @@ use crate::elf_arch::X86_64ElfArch;
 use core::panic::PanicInfo;
 use kernel::memory::{MemoryBlock, MemoryBlocks};
 use kernel::platform::output::MultiplexOutput;
-use kernel::kconfig::KConfig;
+use kernel::Platform;
+use kernel::platform::portio::PortRange;
+use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
-use kernel::scheduler;
 use kernel::kprintln;
 use kernel::panic::handle_panic;
 use system::boot_plan::BootPlan;
@@ -36,17 +37,15 @@ static OUTPUTS: &[&dyn kernel::platform::output::KernelOutput] = &[&VGA_OUTPUT, 
 
 static MULTIPLEXED_OUTPUT: MultiplexOutput = MultiplexOutput::new(OUTPUTS);
 
-static CPU: X86_64 = X86_64::new();
-static ELF_ARCH: X86_64ElfArch = X86_64ElfArch;
-static PORT_IO: X86PortIo = X86PortIo;
+struct X86_64Platform;
 
-static KCONFIG: KConfig = KConfig {
-    cpu: &CPU,
-    elf_arch: &ELF_ARCH,
-    port_io: &PORT_IO,
-    port_pool: x86_generic::port::X86_PORT_POOL,
-    scheduler_factory: scheduler::mfq_scheduler,
-};
+impl Platform for X86_64Platform {
+    type Cpu = X86_64;
+    type ElfArch = X86_64ElfArch;
+    type PortIo = X86PortIo;
+    type Algorithm = MlfqStrategy;
+    const PORT_POOL: &'static [PortRange] = x86_generic::port::X86_PORT_POOL;
+}
 
 #[cfg_attr(not(test), panic_handler)]
 fn panic(info: &PanicInfo) -> ! {
@@ -64,7 +63,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     };
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kprintln!("[KERNEL] Initializing");
-    let mut kernel = Kernel::new(&KCONFIG);
+    let mut kernel = Kernel::new::<X86_64Platform>();
     kernel.setup();
     let initrd = boot_info_initrd(loader_info as usize);
     let files = kernel::rom::validate(initrd)
