@@ -31,7 +31,7 @@ allow kernel/src/handle.rs 5
 allow kernel/src/ipc/ipc_manager.rs 1
 allow kernel/src/kernel_cell.rs 2
 allow kernel/src/memory/bitmap_chunk_allocator.rs 1
-unsafe apps/bench 4
+unsafe apps/bench 5
 unsafe apps/stress 4
 unsafe apps/threads 1
 unsafe arch/x86-bootloader/common 9
@@ -44,3 +44,4 @@ unsafe arch/x86_64 36
 unsafe kernel 380
 unsafe tests-integration 5
 unsafe usrlib 65
+unsafe xtask 5

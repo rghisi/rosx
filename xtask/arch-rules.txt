@@ -68,4 +68,4 @@ vfsd: block-protocol fs-core rxfat rxfs usrlib vfs-protocol
 waitset: system usrlib
 x86-generic: kernel spin volatile
 x86-runner: runner-core rxpart tempfile
-xtask: rxpart runner-core runner-registry system x86-runner
+xtask: libc rxpart runner-core runner-registry system x86-runner

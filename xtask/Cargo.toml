@@ -5,6 +5,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+libc = "0.2"
 runner-core = { path = "../arch/runner-core" }
 runner-registry = { path = "../arch/runner-registry" }
 rxpart = { path = "../fs/partition" }

@@ -1,5 +1,7 @@
 use std::fs;
 use std::time::Duration;
+use tests_integration::accel;
+use tests_integration::arch;
 use tests_integration::bench_history::{self, Context};
 use tests_integration::qemu::QemuSession;
 
@@ -10,11 +12,22 @@ const DEFAULT_TOLERANCE_PCT: u64 = 20;
 #[test]
 #[ignore = "performance history gate; run with -- --ignored, set BENCH_RECORD=1 to append a new record"]
 fn bench_history_gate() {
+    if accel::icount_requested() && arch::current().facts().name != "x86_64" {
+        panic!(
+            "the icount bench judge runs on x86_64 only: the bench app's TSC clock does not exist on {} \
+             and x86_32 icount is out of scope (docs/todo/x86-32-icount-sweep-budget.md)",
+            arch::current().facts().name
+        );
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", BOOT_BUDGET);
 
     let mark = session.mark();
-    session.send_line("bench");
+    if accel::icount_requested() {
+        session.send_line("bench --clock tsc");
+    } else {
+        session.send_line("bench");
+    }
     session.expect_output_since(mark, "bench.start suite=alloc", BOOT_BUDGET);
     session.expect_output_since(mark, "=== Bench Finished ===", SWEEP_BUDGET);
 
