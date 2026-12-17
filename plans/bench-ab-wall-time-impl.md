@@ -220,8 +220,7 @@ Two comments from the maintainer; both addressed in one commit.
 
 2. **Note — `docs/rationale/bench-ab-sibling-kill.md` had no final newline**: restored (same `write`-tool artifact as round 1; logged as friction).
 
-- The `v-check3` verdict at `c157748` is stale by the same rule — this commit touches `xtask/` — so `cargo xtask verify` re-runs on the new head; its verdict is recorded below once it lands.
-- VERIFY-REVIEW2: PENDING
+- Merge evidence re-run on the review head: `bash .claude/skills/xtask-verify/scripts/suite.sh v-check4 cargo xtask verify` → **PASS v-check4 exit=0 head=e575c823912d seconds=346** (log `target/suite-logs/v-check4.log`): gate, build, integration on every arch and boot-test all green, no flake. This verdict supersedes `v-check3` (head `c157748`) for merge purposes.
 
 ## Friction log
 
