@@ -208,7 +208,7 @@ fn check_style_command(extras: &[String]) {
             eprintln!("error: {message}");
             process::exit(1);
         }
-        Ok(violations) if violations.is_empty() => println!("==> check-style: comments, #[allow], unsafe, 32-bit hazards and records hold"),
+        Ok(violations) if violations.is_empty() => println!("==> check-style: comments, #[allow], unsafe, 32-bit hazards, final newlines and records hold"),
         Ok(violations) => {
             eprintln!("check-style violations:");
             for violation in &violations {
