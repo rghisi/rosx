@@ -137,7 +137,14 @@ Work:
 
 `main` moved twice more: #224 (`578913f`, the Platform trait at the boot seam — it touches files across every `arch/x86_*` directory, `.idea/*`, `AGENTS.md`, `xtask/src/check_style.rs`, `gdb-init.gdb`, two todo files and the runner crates) and #227 (`ecac1b0`, the bench-ab judge — `xtask/Cargo.toml`, `arch-rules.txt`, `style-baseline.txt`, `bench_baseline.rs`). GitHub reports the PR conflicting with `main`.
 
-Work: rebase onto `origin/main` @ `ecac1b0`, resolve the conflicts, re-run the gate and `verify` on the new head, refresh the PR body.
+Work:
+
+- Rebased onto `origin/main` @ `ecac1b0`. Two conflicts:
+  - `xtask/style-baseline.txt` (the move commit): #224 lowered the kernel count to 380 (KConfig deletion); kept main's count and applied this branch's re-key. The comments and allow sections auto-merged clean.
+  - `docs/rules-ledger.md` (the lesson commit): #224's final-newline row (2026-12-16) and this branch's baseline-rename row (2026-12-15) appended at the same spot; kept both, in date order.
+- #224's and #227's changes to the moved directories came across the rename intact (`gdb-init.gdb`, `DEBUG_SETUP.md`, the `.cargo/config.toml`, the runner facts, `xtask/Cargo.toml`, `check_style.rs`); the stale-path scan prints nothing and `cargo metadata` resolves.
+- #224's new final-newline gate caught this branch's own `docs/decisions/runner-crates-stay-directly-under-arch.md` (written before the gate merged): appended the newline; `check-style` then holds. The rule firing on this branch's file is the gate working, not a violation to argue with.
+- Gate and `verify` on the new head: PENDING.
 
 ## Friction log
 
