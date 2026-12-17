@@ -1,0 +1,24 @@
+[package]
+name = "rosx-x86_32"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+kernel = { path = "../../../kernel" }
+x86-generic = { path = "../x86-generic" }
+system = { path = "../../../system" }
+input-protocol = { path = "../../../protocol/input" }
+vfs-protocol = { path = "../../../protocol/vfs" }
+ata-protocol = { path = "../../../protocol/ata" }
+block-protocol = { path = "../../../protocol/block" }
+pci-protocol = { path = "../../../protocol/pci" }
+spin = "0.10.0"
+volatile = "0.2.6"
+
+[[bin]]
+name = "rosx-x86_32"
+bench = false
+test = false
+
+[lints]
+workspace = true

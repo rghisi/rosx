@@ -7,7 +7,7 @@ use crate::rust_scan::{self, Comment, CommentKind};
 
 const RATIONALE_LINK_MARKER: &str = "docs/rationale/";
 const MAX_RATIONALE_COMMENT_LINES: usize = 6;
-const HAZARD_ROOTS: [&str; 5] = ["kernel/", "usrlib/", "apps/", "arch/x86_32/", "arch/x86-generic/"];
+const HAZARD_ROOTS: [&str; 5] = ["kernel/", "usrlib/", "apps/", "arch/x86/x86_32/", "arch/x86/x86-generic/"];
 const HAZARD_TOKENS: [&str; 4] = ["f32", "f64", "AtomicU64", "AtomicI64"];
 const BASELINE_PATH: &str = "xtask/style-baseline.txt";
 const BINARY_SNIFF_BYTES: usize = 8000;
@@ -550,8 +550,8 @@ mod tests {
 
     #[test]
     fn crate_directory_picks_the_longest_prefix() {
-        let dirs = vec!["".to_string(), "arch".to_string(), "arch/x86_32".to_string()];
-        assert_eq!(crate_directory("arch/x86_32/src/a.rs", &dirs), "arch/x86_32");
+        let dirs = vec!["".to_string(), "arch".to_string(), "arch/x86/x86_32".to_string()];
+        assert_eq!(crate_directory("arch/x86/x86_32/src/a.rs", &dirs), "arch/x86/x86_32");
         assert_eq!(crate_directory("build.rs", &dirs), "");
     }
 
@@ -633,7 +633,7 @@ mod tests {
         let allowlist = parse_irq_mask_allowlist("kernel/src/irq_guard.rs\n");
         let call = "cpu.are_interrupts_enabled();\n";
         assert!(mask_call_violations("kernel/src/irq_guard.rs", call, &allowlist).is_empty());
-        assert!(mask_call_violations("arch/x86_64/src/cpu.rs", call, &allowlist).is_empty());
+        assert!(mask_call_violations("arch/x86/x86_64/src/cpu.rs", call, &allowlist).is_empty());
         let non_calls = "// cpu.disable_interrupts()\n// Cpu::enable_interrupts()\nlet s = \".enable_interrupts(\";\nfn are_interrupts_enabled(&self) -> bool { false }\n";
         assert!(mask_call_violations("kernel/src/other.rs", non_calls, &allowlist).is_empty());
     }

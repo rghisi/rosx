@@ -43,3 +43,11 @@ description: Rules for unsafe code, comments, #[allow] and the check-style basel
 ## Lower a baseline
 
 When a count drops, the gate fails with `ratchet it down with --update-baseline`. Run `cargo xtask check-style --update-baseline` with no reason. Commit the baseline file with the change that removed the tokens.
+
+## Re-key a baseline for a path rename
+
+`--update-baseline` cannot re-key a pure path rename: the moved files' old keys count 0 and the new keys read as fresh baselines, so the comments/allow ratchet refuses every entry as a rise. Re-key the file by hand instead:
+
+1. Rewrite the path keys with one mechanical substitution (e.g. `sed -i -E 's#arch/x86([-_][a-z0-9]+)#arch/x86/x86\1#g' xtask/style-baseline.txt`), touching nothing else.
+2. Prove it is a pure path rewrite: normalize both the old and the new file with the inverse substitution and `diff` them; the diff must be empty.
+3. Run `cargo xtask check-style`; it must exit 0 with every count identical. No `docs/decisions/` record: nothing rose.

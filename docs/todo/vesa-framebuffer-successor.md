@@ -8,7 +8,7 @@ trigger: display work beyond VGA text is scheduled
 
 The 2026-11-22 carrier swap chose VGA text for the chain boot
 (`docs/decisions/x86-64-console-vga-text.md`) and kept the glyph renderer
-alive in the tree but detached: `arch/x86_64/src/framebuffer.rs` and
+alive in the tree but detached: `arch/x86/x86_64/src/framebuffer.rs` and
 `terminal_fonts.rs` compile, are unreferenced (`#[expect(dead_code)]`), and
 `framebuffer::init` already speaks plain numbers —
 `(buffer_start, width, height, stride, bytes_per_pixel, bgr)` — not

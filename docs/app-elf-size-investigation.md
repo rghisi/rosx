@@ -107,7 +107,7 @@ In order of value/risk. Steps 1–3 are settings-only; steps 4–5 touch `usrlib
    codegen-units = 1
    strip = true
    ```
-   and have `xtask` build apps with `--profile release-small` (`pack_rom` and `arch/x86_64/build.rs` paths follow). Keep the kernel on `release`.
+   and have `xtask` build apps with `--profile release-small` (`pack_rom` and `arch/x86/x86_64/build.rs` paths follow). Keep the kernel on `release`.
 2. **Reclaim the header page.** `usrlib/linker.ld`: `. = SIZEOF_HEADERS;` plus `-z noseparate-code` in `.cargo/config.toml`'s `[target.rosx-user] rustflags` (add, don't replace — see pitfall below).
 3. **`panic=immediate-abort` for apps only.** The current cargo cannot parse this value from a manifest profile; pass `-C panic=immediate-abort` via the `[target.rosx-user] rustflags` list. Recommended only for the size profile, so dev builds keep `panic at file:line` messages.
 4. **`usrlib::print` without `String`.** Replace `alloc::fmt::format(args)` with a fixed stack-buffer `fmt::Write` (flush → `Print` syscall when full). Removes `String`/`RawVec`/allocator paths from every print site; app code is unchanged.

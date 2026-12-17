@@ -16,9 +16,9 @@ use crate::check_isa::on_path;
 use crate::run;
 use crate::workspace_root;
 
-pub const STUB_SOURCE: &str = "arch/x86-bootloader/scripts/harness_stub.s";
-pub const STAGE1_SOURCE: &str = "arch/x86-bootloader/stage1/boot.s";
-pub const STAGE2_TARGET_SPEC: &str = "arch/x86-bootloader/rosx-boot-i486.json";
+pub const STUB_SOURCE: &str = "arch/x86/x86-bootloader/scripts/harness_stub.s";
+pub const STAGE1_SOURCE: &str = "arch/x86/x86-bootloader/stage1/boot.s";
+pub const STAGE2_TARGET_SPEC: &str = "arch/x86/x86-bootloader/rosx-boot-i486.json";
 pub const BOOT_SECTOR_BYTES: usize = SECTOR_BYTES;
 
 pub const BOOT_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
@@ -33,7 +33,7 @@ const KERNEL_LOCAL_NAME: &str = "kernel.elf";
 pub const KERNEL_VOLUME_NAME: &str = "KERNEL.ELF";
 pub const FAKE_KERNEL_CRATE: &str = "fake-kernel-32";
 pub const FAKE_KERNEL_64_CRATE: &str = "fake-kernel-64";
-pub const FAKE_KERNEL_64_TARGET_SPEC: &str = "arch/x86_64/rosx.json";
+pub const FAKE_KERNEL_64_TARGET_SPEC: &str = "arch/x86/x86_64/rosx.json";
 
 pub const INITRD_SEED: u64 = 0xB007_7E73_2026_1107;
 pub const INITRD_BYTES: usize = 64 * 1024;
