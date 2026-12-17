@@ -14,6 +14,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2: `git add -A` once staged the untracked M0 probe into the M2 commit; amended it out before pushing, the probe stays untracked as decided.
 - M3: `ArpCache::next_deadline` uses `saturating_add` for `last_ms + RESOLVE_RETRY_MS`, matching the kernel's saturating deadline add (M1). No behavioural difference at any reachable timestamp; the invariant "u64 arithmetic only, no wrap" holds by construction.
 - M3 invariants kept: every clock reading enters the stack core as a `now_ms` parameter — `next_deadline` takes none because it reads stored timestamps only (the plan's stated exception). No test-only production surface — `next_deadline` has the `ipd` daemon loop (M4) as its production caller. Cost: `ArpCache::next_deadline` is O(flights), bounded by `MAX_CONCURRENT_RESOLVES = 8`.
+- M4: a timer whose `waitset_attach` fails is dropped from the armed set instead of retried; the deadline re-evaluates on the next wake and arms a fresh timer, and the orphaned future is swept with the task. The path is unreachable in practice (the waitset holds 2 + at most 8 of its 16 children).
+- M4: the daemon's `waitset_wait` match lost its old `Ok((child, _))` catch-all for the service request; the request arm now names `SERVICE_REQUEST_TAG` and a final `Ok(_) => {}` covers tags the daemon never attaches. The unconditional `daemon.tick()` after every wake stays, so the timer arm needs no tick of its own.
+- M4: the re-arm point is after the unconditional tick, once per wake — a timer fired in this iteration is already dropped from the armed set when the re-evaluation runs.
 - M1 invariants kept, with the code that must keep them true: `handle_syscall` only routes — the number moved between domain lists in `kernel/src/syscall/mod.rs` and nothing else changed there. `decode` is pure — `futures::decode` accepts any `millis` and rejects nothing. The `hosts.rs` structs own the `kernel()` calls — `KernelFuturesHost::timer_start` is the only new caller of `Kernel::timer_start`. The timer future keeps its owner and group stamp — `Kernel::timer_start` registers under the passed owner exactly as `Kernel::sleep` did, so the death sweep and group reclaim need no change. The kernel stays the single authority — the deadline is computed kernel-side from `get_system_time()`. No test-only production surface — `Syscall::timer_start` has `sleep` and (at M4) `ipd` as callers.
 
 ## Milestones
@@ -92,6 +95,24 @@ Edits:
 Gate: `cargo test -p ipd` — 40 passed, 0 failed. `cargo xtask check` through `suite.sh --no-quiet check`: `PASS check exit=0 head=fa2c5fb3c4d8 seconds=17 DIRTY-TREE` (the dirty tree is the uncommitted milestone).
 
 Not run: the QEMU suites — unit tests are not the suites.
+
+Commit SHA: `4278929` (written in the M4 commit, per the step rule).
+
+### M4 — `ipd` loop on the timer, the proof test
+
+Edits:
+
+- `tests-integration/tests/ip_arp_retry.rs`: the proof test — mcast medium, `start_ipd`, `ip config 10.9.9.1/24`, `ip ping 10.9.9.99 2`, assert `Destination Host Unreachable` and elapsed 2.5 s–8 s (count 2 per the M0 finding).
+- `apps/ipd/src/main.rs`: the loop keeps the accept and NE2K futures across iterations and adds an armed-timer set `Vec<(UserFutureHandle, u64 deadline)>` with `TIMER_TAG = 3`. After each wake: every armed timer is attached to the fresh waitset; a timer child is consumed with `wait_future` and dropped from the set; after the unconditional `daemon.tick()`, `stack.next_deadline()` arms one timer for `deadline - now` (saturating) when no armed deadline is `<=` it. The request arm now names `SERVICE_REQUEST_TAG` explicitly.
+
+Red run (against the M3 head, before the refactor): `an_unanswered_on_link_ping_reports_unreachable_without_other_traffic` FAILED — `the give-up never reached the ping client with no other traffic; elapsed 4.987211713s`, output `icmp_seq=1 no reply / icmp_seq=2 no reply / ping: 2 transmitted, 0 received, 100% loss`. This is the M0 baseline: no wake, no retry, no give-up.
+
+Green run and regression:
+
+- `ip_arp_retry` green on x86_64 (`ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<abs> cargo test -p tests-integration --test ip_arp_retry -- --test-threads=1`): 1 passed; the give-up reached the ping client, elapsed inside 2.5 s–8 s.
+- `ip_arp_retry` green on x86_32 (same command, `ROSX_ARCH=x86_32`, kernel `target/rosx-i486/release/rosx-x86_32`): 1 passed, elapsed 5.80 s.
+- Regression `ip_inject` (x86_64): 1 passed. Regression `ip_slirp` (x86_64): 1 passed.
+- Gate: `PASS check exit=0 head=4278929746b7 seconds=15 DIRTY-TREE` (dirty = the M4 files awaiting this commit; log `target/suite-logs/check.log`).
 
 Commit SHA: recorded in the next commit (per the step rule).
 

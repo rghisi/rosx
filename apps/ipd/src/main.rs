@@ -21,6 +21,7 @@ use usrlib::println;
 
 const SERVICE_REQUEST_TAG: u32 = 1;
 const NE2K_MESSAGE_TAG: u32 = 2;
+const TIMER_TAG: u32 = 3;
 const IDLE_DELAY_MS: u64 = 20;
 const RETRY_DELAY_MS: u64 = 200;
 const LINK_ATTEMPTS: usize = 50;
@@ -408,6 +409,7 @@ fn main() {
     println!("[IPD] bound {}, awaiting configuration", ip_wire::SERVICE_NAME);
     let mut request_future: Option<UserFutureHandle> = None;
     let mut message_future: Option<UserFutureHandle> = None;
+    let mut armed: Vec<(UserFutureHandle, u64)> = Vec::new();
     loop {
         if request_future.is_none() {
             request_future = Syscall::ipc_accept_message(service);
@@ -432,6 +434,7 @@ fn main() {
         if Syscall::waitset_attach(set, message, NE2K_MESSAGE_TAG).is_err() {
             message_future = None;
         }
+        armed.retain(|(handle, _)| Syscall::waitset_attach(set, *handle, TIMER_TAG).is_ok());
         match Syscall::waitset_wait(set) {
             Ok((child, NE2K_MESSAGE_TAG)) => {
                 message_future = None;
@@ -453,16 +456,29 @@ fn main() {
                     }
                 }
             }
-            Ok((child, _)) => {
+            Ok((child, SERVICE_REQUEST_TAG)) => {
                 request_future = None;
                 daemon.serve_accepted(accepted_request(child));
             }
+            Ok((child, TIMER_TAG)) => {
+                Syscall::wait_future(child);
+                armed.retain(|(handle, _)| *handle != child);
+            }
+            Ok(_) => {}
             Err(_) => {
                 Syscall::sleep(IDLE_DELAY_MS);
             }
         }
         Syscall::waitset_drop(set);
         daemon.tick();
+        if let Some(deadline) = daemon.stack.next_deadline() {
+            if !armed.iter().any(|(_, armed_deadline)| *armed_deadline <= deadline) {
+                let wait = deadline.saturating_sub(Syscall::now());
+                if let Some(handle) = Syscall::timer_start(wait) {
+                    armed.push((handle, deadline));
+                }
+            }
+        }
     }
 }
 
