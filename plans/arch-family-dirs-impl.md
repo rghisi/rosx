@@ -144,7 +144,14 @@ Work:
   - `docs/rules-ledger.md` (the lesson commit): #224's final-newline row (2026-12-16) and this branch's baseline-rename row (2026-12-15) appended at the same spot; kept both, in date order.
 - #224's and #227's changes to the moved directories came across the rename intact (`gdb-init.gdb`, `DEBUG_SETUP.md`, the `.cargo/config.toml`, the runner facts, `xtask/Cargo.toml`, `check_style.rs`); the stale-path scan prints nothing and `cargo metadata` resolves.
 - #224's new final-newline gate caught this branch's own `docs/decisions/runner-crates-stay-directly-under-arch.md` (written before the gate merged): appended the newline; `check-style` then holds. The rule firing on this branch's file is the gate working, not a violation to argue with.
-- Gate and `verify` on the new head: PENDING.
+- Gate: green at the commit (the pre-commit hook ran the full `cargo xtask check`).
+- Merge evidence: `suite.sh verify-round3 cargo xtask verify` → **PASS verify-round3 exit=0 head=ef0afac96e31 seconds=381**; "gate, build, integration on every arch, and boot-test all green"; boot-test 26 checkpoints, 0 failures; 4516 tests passed, 0 failed. The round-2 verdict (`59cb376`) belongs to the pre-round-3 tree and is superseded for merge purposes.
+- Purity against the new base, measured: `origin/main` @ `ecac1b0` built in a scratch worktree, compared with the rebased head's `verify` artifacts.
+  - `INITRD.BIN` sha256 **identical to main's** on both arches: `58022efd…` (x86_64), `a19e4efe…` (x86_32).
+  - x86_64 kernel `size -A`: `.text` identical; `.rodata 9989 → 9997` (**+8 B**); `.data`/`.got`/`.bss` identical in size (addresses shifted by the rodata growth); total +8.
+  - x86_32 kernel: `.text` identical; `.rodata 7793 → 7805` (**+12 B**); all other sections identical in size; total +12.
+  - Attribution: `.rodata` only, +4 bytes per embedded `file!()`/panic-location site (2 sites on x86_64, 3 on x86_32 — the site count differs from the pre-round-3 run because #224 restructured kernel code; the per-site signature is the same 4-character `x86/` growth).
+  - `git diff origin/main...HEAD -- Cargo.lock` empty.
 
 ## Friction log
 
