@@ -201,6 +201,28 @@ Three comments from the maintainer; all three addressed in one commit.
 - Gate: **PASS review-fix2** (above). The `v-check2` verdict at `51bd7e3` is stale by the rule "do not cite a verdict across a gate change" — this commit touches `xtask/` — so `cargo xtask verify` re-runs on the new head; its verdict is recorded below once it lands.
 - Merge evidence re-run on the review head: `bash .claude/skills/xtask-verify/scripts/suite.sh v-check3 cargo xtask verify` → **PASS v-check3 exit=0 head=c1577486ca30 seconds=346** (log `target/suite-logs/v-check3.log`): gate, build, integration on every arch and boot-test all green, no flake this time. This verdict supersedes `v-check2` (head `51bd7e3`) for merge purposes.
 
+### Review round 2 (PR #227, review of `1acd21d`)
+
+Two comments from the maintainer; both addressed in one commit.
+
+1. **Required — `process_group(0)` detached the rounds from the terminal foreground group** (`xtask/src/bench_ab.rs:510`): Ctrl-C reached bench-ab but not the `cargo` children, their test binaries or QEMU; an interrupted run left QEMU alive for the rest of its round. Fixed with the reviewer's first option — a SIGINT handler: `bench_ab_command` installs `forward_sigint_to_live_rounds` before the round loop (panicking if `libc::signal` reports `SIG_ERR`, so the pin cannot silently rot), each live round's pid is stored in `LIVE_ROUND_PIDS` between spawn and wait, and the handler calls `kill_process_group` for every live pid, then restores `SIG_DFL` and re-raises so bench-ab dies of the signal itself. The handler holds only async-signal-safe calls (`killpg`, atomic loads, `raise`); `process::exit` is deliberately kept out of signal context. Four new `unsafe` tokens (the handler's `unsafe extern "C"` declaration and its `libc::signal`/`libc::raise` block, the installer's `libc::signal` block and its handler cast):
+
+   - `xtask/src/bench_ab.rs:626` — `forward_sigint_to_live_rounds` is a signal-context handler; `unsafe extern "C"` is the ABI the C library calls through, and the body is restricted to async-signal-safe calls.
+   - `xtask/src/bench_ab.rs:633` — the handler restores `SIG_DFL` and re-raises with `libc::signal`/`libc::raise` so bench-ab dies of the default action; both are FFI into the C library.
+   - `xtask/src/bench_ab.rs:644` — `install_sigint_forwarder` registers the handler with `libc::signal`; std has no signal API.
+   - `xtask/src/bench_ab.rs:647` — this libc's `sighandler_t` is a `usize`, so the handler is cast through `unsafe extern "C" fn(i32)` to install.
+
+   Baseline raised (`unsafe xtask 5`, `docs/decisions/gate-baseline-unsafe-raised-2026-12-17-2.md`); rationale extended in `docs/rationale/bench-ab-sibling-kill.md`.
+
+   Gate: **PASS review2-check exit=0 head=1acd21df004a seconds=16** (DIRTY-TREE, pre-commit pattern).
+
+   Proof end-to-end: a normal icount bench-ab was started, SIGINT sent to the xtask process ~14 s in (both rounds live, each `cargo` → test binary → `qemu-system-x86` tree up per `ps`); bench-ab exited 130 (128 + SIGINT — the handler forwarded, then died of the default disposition) and two seconds later no `qemu-system`, `bench_baseline` or `cargo test` process survived. The same session's first attempt completed a full run to a valid verdict before the signal was delivered, pinning that the spawn/wait pid tracking does not disturb the normal path.
+
+2. **Note — `docs/rationale/bench-ab-sibling-kill.md` had no final newline**: restored (same `write`-tool artifact as round 1; logged as friction).
+
+- The `v-check3` verdict at `c157748` is stale by the same rule — this commit touches `xtask/` — so `cargo xtask verify` re-runs on the new head; its verdict is recorded below once it lands.
+- VERIFY-REVIEW2: PENDING
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -210,3 +232,4 @@ M1 | the spawn/collect split used cmd.spawn() without Stdio::piped(); wait_with_
 M2 | the plan gate's exact-control sub-condition depends on boot-to-boot bit-identity, which this host does not guarantee (M0 measured solo-vs-solo 33/46); alloc_cached 64/256 read changed at one tick step while the gate's substance passed with 12x margin | PLAN-DEFECT | one maintainer question; plan text kept as-is per the M0 precedent
 M3 | the plan's 30/50 ms TSC windows and its 44/46 bit-identity viability condition collide with the record's integer-millisecond field (a 1 ms rounding bin is 2-3 % of a 30 ms window, and the MIN boundary sits in the calibration convergence zone); no window size reaches 44/46 | PLAN-DEFECT | four judge runs (~4 min total, cheap because the TSC clock had already cut them to ~30 s) plus one maintainer question with a measured table
 V | vfs_hdd_flow failed twice with the catalogued zero-echo signature (empty capture, 60 s timeout after a send_line) and passed on the third run at the same head — a catalogued flake, not a regression, but it cost one full verify abort plus two reruns | ENV-TRAP | one aborted verify (~4 min) plus two single-target reruns (~2 min)
+R1+R2 | the `write` tool stripped the trailing newline from every file it created (`windows.rs`, `bench_ab.rs` in round 1; the rationale file in round 2), and each strip cost a review note until `tail -c 2 | xxd` became the habit | ENV-TRAP | two review-note rounds on the same artifact

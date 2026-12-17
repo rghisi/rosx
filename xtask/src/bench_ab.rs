@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 pub const CONTROL_PREFIX: &str = "alloc_cached size=";
 pub const CONTROL_MAX_SIZE: u64 = 2048;
@@ -254,6 +255,7 @@ pub fn bench_ab_command(extras: &[String]) {
         "==> bench-ab: accel={accel} icount={} rounds={rounds}",
         if icount { "yes" } else { "no" }
     );
+    install_sigint_forwarder();
 
     let mut samples_a: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
     let mut samples_b: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
@@ -500,6 +502,16 @@ struct BenchRound {
     before: Vec<String>,
 }
 
+static LIVE_ROUND_PIDS: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+
+fn live_round_slot(label: &str) -> Option<usize> {
+    match label {
+        "A" => Some(0),
+        "B" => Some(1),
+        _ => None,
+    }
+}
+
 fn spawn_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: &str) -> BenchRound {
     let records_dir = records_dir_for(root, label);
     let before = record_names(&records_dir);
@@ -532,6 +544,9 @@ fn spawn_bench_round(root: &Path, elf: &Path, accel: &str, icount: bool, label: 
     let child = cmd
         .spawn()
         .unwrap_or_else(|err| panic!("failed to spawn cargo test for kernel {label}: {err}"));
+    if let Some(slot) = live_round_slot(label) {
+        LIVE_ROUND_PIDS[slot].store(child.id() as i32, Ordering::Relaxed);
+    }
     BenchRound {
         label: label.to_string(),
         child,
@@ -545,6 +560,9 @@ fn wait_bench_round(round: BenchRound, sibling: Option<&mut Child>) -> RoundResu
         .child
         .wait_with_output()
         .unwrap_or_else(|err| panic!("failed to wait for the {} bench run: {err}", round.label));
+    if let Some(slot) = live_round_slot(&round.label) {
+        LIVE_ROUND_PIDS[slot].store(0, Ordering::Relaxed);
+    }
     if !output.status.success() {
         if let Some(sibling) = sibling {
             kill_process_group(sibling.id());
@@ -597,6 +615,40 @@ fn wait_bench_round(round: BenchRound, sibling: Option<&mut Child>) -> RoundResu
 fn kill_process_group(pid: u32) {
     unsafe {
         libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+    }
+}
+
+/// SIGINT reaches only bench-ab — `process_group(0)` took each round out of
+/// the terminal's foreground group — so the handler forwards the interrupt to
+/// every live round's group, then restores the default disposition and
+/// re-raises to die of the signal. Only async-signal-safe calls appear here.
+/// See docs/rationale/bench-ab-sibling-kill.md.
+unsafe extern "C" fn forward_sigint_to_live_rounds(sig: i32) {
+    for slot in &LIVE_ROUND_PIDS {
+        let pid = slot.load(Ordering::Relaxed);
+        if pid > 0 {
+            kill_process_group(pid as u32);
+        }
+    }
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+/// Points SIGINT at the forwarder so an interrupted bench-ab does not leave
+/// its detached QEMU children running until their round budgets expire; the
+/// handler does the killing and this process then dies of the default action.
+/// See docs/rationale/bench-ab-sibling-kill.md.
+fn install_sigint_forwarder() {
+    unsafe {
+        let previous = libc::signal(
+            libc::SIGINT,
+            forward_sigint_to_live_rounds as unsafe extern "C" fn(i32) as usize,
+        );
+        if previous == libc::SIG_ERR {
+            panic!("failed to install the SIGINT forwarder");
+        }
     }
 }
 

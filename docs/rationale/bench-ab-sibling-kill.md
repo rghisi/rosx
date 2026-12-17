@@ -1,4 +1,4 @@
-# Killing a failed bench-ab sibling's whole process tree
+# Killing a detached bench-ab round's whole process tree
 
 ## Why this is hard
 
@@ -9,6 +9,16 @@ child — `cargo` — while the test binary and QEMU are its descendants and
 survive as orphans, burning a core and holding the disk until their own
 budgets expire minutes later. std offers no way to signal a process group,
 so the fix reaches for `libc::killpg`.
+
+The same detachment bites on Ctrl-C: `process_group(0)` moves the rounds
+out of the terminal's foreground group, so SIGINT reaches bench-ab alone
+and an interrupted run would leave QEMU alive for the rest of its round.
+bench-ab therefore installs a SIGINT handler (`forward_sigint_to_live_rounds`)
+that forwards the interrupt to every live round's group — the pids are
+tracked in `LIVE_ROUND_PIDS` between spawn and wait — then restores the
+default disposition and re-raises, so bench-ab dies of the signal itself.
+The handler runs in signal context: only `killpg`, the atomic loads and
+`raise` appear in it, and `process::exit` is deliberately kept out.
 
 ## Invariants relied on
 
@@ -30,6 +40,10 @@ Removing `process_group(0)` makes `killpg` signal bench-ab's own group —
 catastrophic. Signalling only the direct child (the old `Child::kill`)
 re-introduces the orphan QEMU. Replacing `SIGKILL` with a graceful signal
 leaves QEMU to clean up a session the test binary can no longer drive.
+Removing the SIGINT forwarder (or installing it after the first spawn)
+re-introduces the detached-QEMU orphan on Ctrl-C; calling anything in the
+handler that is not async-signal-safe (notably `process::exit`) makes the
+interrupt path undefined behaviour.
 
 ## Evidence
 
