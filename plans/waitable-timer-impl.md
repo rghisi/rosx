@@ -114,7 +114,20 @@ Green run and regression:
 - Regression `ip_inject` (x86_64): 1 passed. Regression `ip_slirp` (x86_64): 1 passed.
 - Gate: `PASS check exit=0 head=4278929746b7 seconds=15 DIRTY-TREE` (dirty = the M4 files awaiting this commit; log `target/suite-logs/check.log`).
 
-Commit SHA: recorded in the next commit (per the step rule).
+Commit SHA: `d7debdb` (written in the M5 commit, per the step rule).
+
+### M5 — documentation
+
+Edits:
+
+- `docs/architecture/network-and-ip.md`: the IP-architecture paragraph gains the loop sentence — both accept futures retained across iterations, one kernel timer armed per wake against `Stack::next_deadline` (earliest live-flight retry deadline), so the bounded 1 s × 3 resolve and its give-up advance with no other traffic — and the Proofs sentence gains `ip_arp_retry` (unanswered on-link ping on the mcast medium reports `Destination Host Unreachable`).
+- `docs/architecture/syscall-edge.md`: the `TimerStart` sentence split out of the dispatch paragraph into its own paragraph (decode accepts any relative `millis` and rejects nothing; the host registers under task and group owner, arms from the monotonic clock, answers the packed handle; `usrlib` `Syscall::sleep` composes `timer_start` + `WaitFuture`; deadline-paced daemons like `ipd` call `Syscall::timer_start` directly and consume the fired future under their own waitset tag), plus one new invariant bullet: time futures carry relative delays, the kernel computes the deadline, registers never carry an absolute one (the open decision record linked).
+- `docs/architecture/ipc-and-futures.md`: the time-future paragraph gains the pacing sentence — waitset attachment is what makes the timer a pacing tool; `ipd` re-evaluates `Stack::next_deadline` after every wake, arms one timer per deadline, consumes the fired child under its own tag (pointer to `network-and-ip.md`, proof `ip_arp_retry`).
+- `docs/decisions/timer-absolute-deadline-variant.md`: left open (only the maintainer closes decision records).
+
+Stale-claim gate: `grep -rn "Syscall::sleep(" docs` — two hits, both non-stale: `docs/todo/daemons-pace-with-sleep-instead-of-a-timer-waitset.md` (names the other daemons; already calls `ipd` the reference) and `docs/decisions/timer-absolute-deadline-variant.md` (describes `Syscall::sleep` as start + wait in usrlib, not a kernel syscall).
+
+Gate: `PASS check exit=0 head=d7debdbe996a seconds=15 DIRTY-TREE` (dirty = the M5 docs and this log awaiting the commit; log `target/suite-logs/check.log`). Stale-claim grep clean as above.
 
 ## V — merge evidence
 
