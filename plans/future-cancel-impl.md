@@ -81,6 +81,37 @@ Gate:
 - The M2 commit passes the repo pre-commit hook (`cargo xtask check`) on the committed content, and the M1+M2 push carries the pair the plan requires.
 - Not run at M2: any QEMU suite (the plan's M2 gate is the unit suites plus `cargo xtask check`).
 
+### M3 — user-space proof of the swallow fix
+
+`design-review` run before the commit (`docs-for.sh`): the working-tree diff (M0–M3) lists `ipc-and-futures.md`, `syscall-edge.md`, `exit-status-and-ownership.md`, `boot-media-and-harness.md`, `scheduling-and-interrupts.md`; checklist §1/§2/§3/§5/§7. The `system/`/`protocol/` trigger fires only for the M1/M2 commits already reviewed and approved by the plan; M3 itself changes no ABI or wire. `apps/waitset/src/main.rs` had no map entry: added `apps/waitset/* → ipc-and-futures.md, §2/§5` in this commit (the skill's keep-the-map-true rule).
+
+Edits:
+
+1. `apps/waitset/src/main.rs`: seven cancel cases, each printing one `waitset cancel: … ok/fail` line, all folded into the final `waitset complete` verdict.
+   - `cancelled_receive_is_not_swallowed` — the swallow, fixed: a spawned worker connects to a dedicated service and hands its connection back in the envelope `conn` of a first message (`ReceivedMessage::connection()` reconstructs the handle, so no raw pointer crosses tasks); the main task parks a receive on that foreign connection's client mailbox, cancels it, sends a message (routed to the client mailbox because the sender is not the client), parks a fresh receive and gets the message. In the unfixed world the cancelled handle stays parked, swallows the message and the fresh receive blocks until the run budget expires.
+   - `cancelled_accept_is_not_swallowed` — same shape on a binding: cancel the parked accept, send, a fresh accept returns the message.
+   - `cancelled_timer_stays_silent` — cancel a pending timer, sleep past its deadline, then a fresh timer fires: the queue entry is released and no stale firing disturbs the queue.
+   - `completed_future_cancel_is_refused` — spin `is_future_completed` on a fired timer, cancel answers `AlreadyCompleted`, then `wait_future` consumes it.
+   - `cancelled_waitset_child_detaches` — cancel the slow child, the set wakes on the surviving fast child with its own tag.
+   - `waitset_cancel_is_refused` — cancel answers `NotCancellable` and the set still works (a timer child attached after the refusal wakes the set).
+   - `second_cancel_reports_consumed` — cancel twice; the second answers `Consumed`.
+2. `tests-integration/tests/waitset_timer_order.rs`: `CANCEL_LINES` asserts the seven new lines in order after the timer-order line; the existing `!contains("fail")` and `LAST_LINE` assertions are unchanged.
+
+Decisions taken:
+
+- The cross-task connection handoff rides the message envelope (`conn`) instead of an `AtomicPtr` + `unsafe` deref: `UserConnectionHandle::from_token` is `pub(crate)`, so a shared raw pointer was the only alternative, and it would have raised the `apps/waitset` unsafe baseline for a test app. The worker keeps the connection alive (its task owns `client_task`) until a stop flag; the main task disconnects before joining.
+- "Cancel a timer and see no wake" is proved as far as single-task user space can see it: a cancelled future without a waiter has no wake to observe, and a stale firing on a consumed handle is a kernel-side no-op that `cancel_a_pending_timer_releases_the_slot_and_the_queue_entry` pins. The user-space case proves what is observable: the cancel is accepted, the deadline passes with no effect, and the timer queue stays healthy.
+- `ipc-and-futures.md` still claims "a timer cannot be cancelled" — made false by M1/M2, left for M5 as the plan assigns (the doc update milestone); M3 changes no kernel behaviour.
+- The cancel cases bind their own services (`WAITSETW…`, `WAITSETA…`) through the existing retry helper (generalised to a prefix parameter) so they cannot collide with the round traffic or a stale binding.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m3 cargo xtask check`: `PASS check-m3 exit=0 head=282648d037af seconds=16 DIRTY-TREE` — the tree carried exactly the M3 files plus this log entry; the log ends `==> check: all stages green`.
+- `waitset-m3-x86_64`: `PASS exit=0 head=282648d037af seconds=4` — `cargo test -p tests-integration --test waitset_timer_order` with the freshly built x86_64 boot disk; the seven cancel lines asserted, so the new app ran.
+- `waitset-m3-x86_32`: `PASS exit=0 head=282648d037af seconds=2` — the same target with `ROSX_ARCH=x86_32` against `target/rosx-i486/release/rosx-x86_32`.
+- `shellshots-m3-x86_64`: `PASS exit=0 head=282648d037af seconds=5` — `--test shell_single_shots` also runs the waitset app (round/negative prefixes and the final line only); run as insurance that the new lines do not disturb it.
+- Not run at M3: the full `cargo xtask test` / `verify` suites (reserved for V).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -88,3 +119,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M3 | quiet-host.sh prints 'awk: fatal: cannot use gawk builtin load as variable name' on every suite.sh invocation (host awk incompatibility); harmless but noisy on all runs | ENV-TRAP | seconds per invocation
+M3 | suite.sh silently treats a --no-quiet placed after <name> as part of the command (ran it as the command, exit=127); flags must precede the name and no warning is printed for a misplaced one | ENV-TRAP | one wasted invocation
