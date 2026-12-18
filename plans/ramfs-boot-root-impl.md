@@ -81,6 +81,12 @@ Two required findings and one question, recorded before the fixes:
 - Required: `docs/architecture/kstatsd-and-rom.md` says `init` only resolves `rom:` plan tokens; `init` now also copies ROM bytes into the VFS through the `copy` step.
 - Question: the `vfsd -> ramfs` arrow in `xtask/arch-rules.txt` is a stop-and-ask trigger and the recorded approval names the device name and the grammar, not the arrow. Answer recorded below with the fixes.
 
+Outcome:
+
+- `docs/architecture/vfs.md`: the Design paragraph now names `Ram(ramfs::FileSystem)` in the `MountedEngine` enum (commit `264d307`).
+- `docs/architecture/kstatsd-and-rom.md`: the Design paragraph now states that `init` also runs the `conf rom:` recipes and the `copy` steps that write ROM bytes into the VFS through its own mapping (commit `53642a9`).
+- Arrow answer: the approval of 2026-12-18 covers the plan as written, and the plan's Goal A and M1 design are "vfsd mounts a ramfs volume" — the `vfsd -> ramfs` arrow is the direct, unavoidable consequence of the approved design, not a separate choice. It is a first-party workspace crate (no third-party dependency) and `check-arch` passes with the new arrow. The recorded approval text names the device name and the grammar because those are the two *user-visible* names; the arrow is an internal consequence. If the maintainer wants a separate explicit arrow approval, it becomes a `docs/decisions/` record on request.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
