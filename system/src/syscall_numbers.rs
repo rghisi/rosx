@@ -2,7 +2,7 @@
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum SyscallNum {
     Print = 0,
-    Sleep = 1,
+    TimerStart = 1,
     Spawn = 2,
     Yield = 3,
     Exit = 4,
@@ -45,7 +45,7 @@ impl TryFrom<usize> for SyscallNum {
     fn try_from(v: usize) -> Result<Self, ()> {
         match v {
             0 => Ok(Self::Print),
-            1 => Ok(Self::Sleep),
+            1 => Ok(Self::TimerStart),
             2 => Ok(Self::Spawn),
             3 => Ok(Self::Yield),
             4 => Ok(Self::Exit),
@@ -103,7 +103,7 @@ mod tests {
     fn every_live_number_round_trips_through_try_from() {
         let live = [
             SyscallNum::Print,
-            SyscallNum::Sleep,
+            SyscallNum::TimerStart,
             SyscallNum::Spawn,
             SyscallNum::Yield,
             SyscallNum::Exit,

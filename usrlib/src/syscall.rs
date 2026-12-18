@@ -59,8 +59,16 @@ impl Syscall {
         loop {}
     }
 
+    pub fn timer_start(ms: u64) -> Option<UserFutureHandle> {
+        let raw = arch::raw_syscall(SyscallNum::TimerStart as usize, ms as usize, 0, 0);
+        UserFutureHandle::from_token(raw)
+    }
+
     pub fn sleep(ms: u64) {
-        arch::raw_syscall(SyscallNum::Sleep as usize, ms as usize, 0, 0);
+        match Syscall::timer_start(ms) {
+            Some(handle) => Syscall::wait_future(handle),
+            None => Syscall::task_yield(),
+        }
     }
 
     pub fn now() -> u64 {

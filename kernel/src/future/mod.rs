@@ -1003,6 +1003,28 @@ mod tests {
     }
 
     #[test]
+    fn completing_an_attached_time_future_reports_to_the_waitset_and_wakes_its_waiter() {
+        setup();
+
+        let mut registry = services().future_registry.borrow_mut();
+        let set = register_waitset(&mut registry);
+        let timer = registry
+            .register(Box::new(TimeFuture::owned_by(GHOST_OWNER)), FutureOwner::Kernel)
+            .unwrap();
+        registry.attach(set, timer, 4).unwrap();
+
+        let task = Task::new("T", 0x1000, 0);
+        let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
+        registry.register_waiter(set, handle);
+
+        registry.complete(timer);
+
+        assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);
+        expect_event(registry.take_pending(set), timer, 4);
+    }
+
+    #[test]
     fn notify_wakes_the_handles_own_waiters_before_the_waitset_cascade() {
         let (mut registry, recorder) = recorded_registry();
         let own_waiter = TaskHandle::new(60, 0);

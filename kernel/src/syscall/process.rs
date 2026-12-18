@@ -13,8 +13,6 @@ pub(crate) trait ProcessHost {
 
     fn now(&self) -> u64;
 
-    fn sleep(&self, millis: u64) -> Result<(), ()>;
-
     fn spawn(&self, entry: usize) -> Option<FutureHandle>;
 
     fn task_yield(&self);
@@ -30,9 +28,6 @@ pub(crate) enum Request {
     Print {
         text_ptr: UserAddr,
         len: usize,
-    },
-    Sleep {
-        millis: u64,
     },
     Now,
     Spawn {
@@ -56,7 +51,6 @@ pub(crate) enum Request {
 pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
     match request {
         SyscallNum::Print => Decoded::Request(Request::Print { text_ptr: UserAddr(arg1), len: arg2 }),
-        SyscallNum::Sleep => Decoded::Request(Request::Sleep { millis: arg1 as u64 }),
         SyscallNum::Now => Decoded::Request(Request::Now),
         SyscallNum::Spawn => Decoded::Request(Request::Spawn { entry: arg1 }),
         SyscallNum::Yield => Decoded::Request(Request::Yield),
@@ -85,10 +79,6 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
             host.print(user.read_str(text_ptr, len));
             0
         }
-        Request::Sleep { millis } => match host.sleep(millis) {
-            Ok(()) => 0,
-            Err(_) => ErrorCode::FutureCapacityExhausted.to_reg(),
-        },
         Request::Now => host.now() as usize,
         Request::Spawn { entry } => match host.spawn(entry) {
             Some(handle) => handle.pack(),
@@ -138,7 +128,6 @@ mod tests {
 
     struct FakeHost {
         calls: RefCell<Vec<String>>,
-        sleeps: RefCell<Vec<Result<(), ()>>>,
         spawns: RefCell<Vec<Option<FutureHandle>>>,
         loads: RefCell<Vec<Result<FutureHandle, ElfError>>>,
         kills: RefCell<Vec<Result<(), KillError>>>,
@@ -149,7 +138,6 @@ mod tests {
         fn new() -> Self {
             Self {
                 calls: RefCell::new(Vec::new()),
-                sleeps: RefCell::new(Vec::new()),
                 spawns: RefCell::new(Vec::new()),
                 loads: RefCell::new(Vec::new()),
                 kills: RefCell::new(Vec::new()),
@@ -174,11 +162,6 @@ mod tests {
         fn now(&self) -> u64 {
             self.record("now".into());
             self.clock
-        }
-
-        fn sleep(&self, millis: u64) -> Result<(), ()> {
-            self.record(format!("sleep {millis}"));
-            self.sleeps.borrow_mut().remove(0)
         }
 
         fn spawn(&self, entry: usize) -> Option<FutureHandle> {
@@ -214,7 +197,6 @@ mod tests {
         assert!(matches!(decode(SyscallNum::Now, 0, 0, 0), Decoded::Request(Request::Now)));
         assert!(matches!(decode(SyscallNum::Yield, 0, 0, 0), Decoded::Request(Request::Yield)));
         assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0), Decoded::Request(Request::Print { text_ptr: UserAddr(0x900), len: 5 })));
-        assert!(matches!(decode(SyscallNum::Sleep, 50, 0, 0), Decoded::Request(Request::Sleep { millis: 50 })));
         assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000 })));
     }
 
@@ -250,18 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn sleep_maps_capacity_and_spawn_packs_or_answers_max() {
-        let host = FakeHost::new();
-        host.sleeps.borrow_mut().push(Ok(()));
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Sleep { millis: 50 }), 0);
-
-        let host = FakeHost::new();
-        host.sleeps.borrow_mut().push(Err(()));
-        assert_eq!(
-            handle(&host, &FakeUserMemory::new(), Request::Sleep { millis: 50 }),
-            ErrorCode::FutureCapacityExhausted.to_reg()
-        );
-
+    fn spawn_packs_or_answers_max() {
         let host = FakeHost::new();
         let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
         host.spawns.borrow_mut().push(Some(future));
