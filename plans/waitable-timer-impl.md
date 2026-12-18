@@ -60,7 +60,7 @@ Edits:
 - `kernel/src/syscall/futures.rs`: `Request::TimerStart { millis }`, `FuturesHost::timer_start`, the decode arm (any `millis` is a valid request), the handle arm (`pack()` or `FutureCapacityExhausted`), the fake host's `timers` script and two tests: `decode_carries_any_millis_without_rejection` (0, 50, `u64::MAX`) and `timer_start_packs_the_handle_or_reports_capacity`.
 - `kernel/src/syscall/process.rs` + `hosts.rs`: the `Sleep` request, the `ProcessHost::sleep` method, its fake field/method and its test assertions deleted; `KernelFuturesHost::timer_start` forwards to `Kernel::timer_start(millis, current_group_owner())`.
 - `kernel/src/syscall/mod.rs`: number 1 moved to `Domain::Futures` in `domain()` and in the dispatch test.
-- `kernel/src/scheduler/timer.rs`: the deadline add saturates; `add_sleep_saturates_the_deadline_instead_of_wrapping` pins it (an un-saturated wrap would expire at 4 and be returned by `pop_expired(50)`'s neighbour window; the test asserts the near-MAX timer is not due while an ordinary one is, and stays un-due late).
+- `kernel/src/scheduler/timer.rs`: the deadline add saturates; `add_sleep_saturates_the_deadline_instead_of_wrapping` pins it: its first assertion requires `pop_expired(50)` to return only `handle(2)`.
 - `usrlib/src/syscall.rs`: `Syscall::timer_start(ms) -> Option<UserFutureHandle>`; `Syscall::sleep(ms)` keeps its signature and is `timer_start` plus `wait_future`, with `task_yield()` when the registry is full. The 51 call sites are unchanged.
 - Docs: `syscall-edge.md` (TimerStart in the futures domain; `Sleep` is no longer a kernel syscall) and `ipc-and-futures.md` (the waitable time future, its consumption routes, exhaustion and the per-call cost).
 
