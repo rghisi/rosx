@@ -112,6 +112,30 @@ Gate:
 - `shellshots-m3-x86_64`: `PASS exit=0 head=282648d037af seconds=5` — `--test shell_single_shots` also runs the waitset app (round/negative prefixes and the final line only); run as insurance that the new lines do not disturb it.
 - Not run at M3: the full `cargo xtask test` / `verify` suites (reserved for V).
 
+### M4 — the shell consumer
+
+`design-review` run before the commit (`docs-for.sh`): adds `shell.md` to the doc list; checklist §1/§2/§3/§5/§7. No stop-and-ask trigger fires for M4 itself (the `system/`/`protocol/` trigger names the M1/M2 commits, approved by the plan).
+
+Edits:
+
+1. `apps/shell/src/launcher.rs` `wait_for_foreground`: after `waitset_drop`, the `UNWATCH` send stays (inputd clears its watcher), then `receive_still_pending` cancels the control receive with `Syscall::future_cancel(control)` before `ipc_disconnect`. The blocking `wait_for_message(control)` drain and the `unwatch_sent` condition on it are gone. `drop_waitset` only detaches children (`FutureRegistry::drop_waitset` → `waitset_graph::detach_all`), so the control future is still live for the cancel; `report_wait` and the kill path are unchanged.
+2. `tests-integration/tests/ctrl_c.rs`: new case `a_second_foreground_interrupt_still_lands_after_the_first` — kill one foreground spinner with Ctrl+C, then interrupt a second foreground spinner the same way. This is the plan's added assertion: the watcher connection is reopened per launch and the next command's Ctrl+C still lands after the ack is no longer drained. The existing `ctrl_c_kills_the_running_foreground_app` already covers "a second foreground command works right after the first exits" (`exiter 7` after the kill). `tests-integration/README.md` updated to 5 cases.
+
+Decisions taken:
+
+- `input.md` still states the `UNWATCH` ack exists because "there is no FutureDrop syscall" — made false by M1/M2, updated in M5 as the plan assigns.
+- The cancel result is deliberately ignored (`let _ =`): the only wrong answers are `AlreadyCompleted` (a CONTROL frame arrived but the loop broke on the child first — the message dies with the connection, as before) and `Consumed` (impossible here; nothing else consumes the shell's own receive). Either way the disconnect follows and the wire contract is unchanged.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m4 cargo xtask check`: `PASS check-m4 exit=0 head=900f117494a7 seconds=16 DIRTY-TREE`.
+- `ctrlc-m4-x86_64`: `PASS exit=0 head=900f117494a7 seconds=7` — `--test ctrl_c`, all 5 cases including the new one, fresh x86_64 boot disk.
+- `shellbg-m4-x86_64`: `PASS exit=0 head=900f117494a7 seconds=6` — `--test shell_background`, 5 cases.
+- `ctrlc-m4-x86_32`: `PASS exit=0 head=900f117494a7 seconds=6` — `--test ctrl_c` with `ROSX_ARCH=x86_32`.
+- `shellbg-m4-x86_32`: `PASS exit=0 head=900f117494a7 seconds=5` — `--test shell_background` with `ROSX_ARCH=x86_32`.
+- `grep -n "wait_for_message(control)" apps/shell/src/launcher.rs` finds only line 206, the interrupt read inside the loop.
+- Not run at M4: the full `cargo xtask test` / `verify` suites (reserved for V).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

@@ -214,9 +214,9 @@ fn wait_for_foreground(child: UserFutureHandle, name: &str) {
         }
     }
     Syscall::waitset_drop(set);
-    let unwatch_sent = Syscall::ipc_send(watcher.connection, &wire::encode_unwatch()).is_ok();
-    if receive_still_pending && unwatch_sent {
-        let _ = Syscall::wait_for_message(control);
+    let _ = Syscall::ipc_send(watcher.connection, &wire::encode_unwatch());
+    if receive_still_pending {
+        let _ = Syscall::future_cancel(control);
     }
     Syscall::ipc_disconnect(watcher.connection);
     report_wait(child, name);
