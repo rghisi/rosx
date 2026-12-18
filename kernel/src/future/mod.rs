@@ -34,6 +34,13 @@ pub enum FutureReport {
     Failed(ErrorCode),
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CancelClass {
+    Timer,
+    Parked,
+    Refused,
+}
+
 pub trait Future: Send + Sync {
     fn is_completed(&self) -> bool;
 
@@ -45,6 +52,12 @@ pub trait Future: Send + Sync {
     fn complete(&mut self) {}
 
     fn accept_message(&mut self, _message: Message) {}
+
+    fn cancel_class(&self) -> CancelClass {
+        CancelClass::Refused
+    }
+
+    fn cancel(&mut self) {}
 
     fn report(&self) -> FutureReport {
         FutureReport::Nothing
@@ -59,17 +72,18 @@ pub trait Future: Send + Sync {
 
 pub struct TimeFuture {
     completed: bool,
+    cancelled: bool,
     owner: TaskHandle,
 }
 
 impl TimeFuture {
     pub fn owned_by(owner: TaskHandle) -> TimeFuture {
-        TimeFuture { completed: false, owner }
+        TimeFuture { completed: false, cancelled: false, owner }
     }
 }
 impl Future for TimeFuture {
     fn is_completed(&self) -> bool {
-        self.completed
+        self.completed || self.cancelled
     }
 
     fn owner(&self) -> TaskHandle {
@@ -78,6 +92,22 @@ impl Future for TimeFuture {
 
     fn complete(&mut self) {
         self.completed = true;
+    }
+
+    fn cancel_class(&self) -> CancelClass {
+        CancelClass::Timer
+    }
+
+    fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
+    fn report(&self) -> FutureReport {
+        if self.cancelled {
+            FutureReport::Failed(ErrorCode::FutureCancelled)
+        } else {
+            FutureReport::Nothing
+        }
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -275,6 +305,30 @@ impl FutureRegistry {
         if let Ok(entry) = self.arena.borrow_mut(handle.into()) {
             entry.future.complete();
         }
+        self.notify_inner(handle);
+    }
+
+    pub(crate) fn cancel_class(&self, handle: FutureHandle) -> Option<CancelClass> {
+        self.arena
+            .borrow(handle.into())
+            .ok()
+            .map(|entry| entry.future.cancel_class())
+    }
+
+    pub(crate) fn has_waiter(&self, handle: FutureHandle) -> bool {
+        self.waiters.contains_key(&handle)
+    }
+
+    pub(crate) fn cancel(&mut self, handle: FutureHandle) {
+        let _section = FUTURE_SECTION.acquire();
+        let parents = match self.arena.borrow_mut(handle.into()) {
+            Ok(entry) => {
+                entry.future.cancel();
+                entry.parents.take().unwrap_or_default()
+            }
+            Err(_) => return,
+        };
+        waitset_graph::unlink_child(self, handle, parents);
         self.notify_inner(handle);
     }
 
@@ -837,6 +891,32 @@ mod tests {
         future.complete();
         future.complete();
         assert!(future.is_completed());
+    }
+
+    #[test]
+    fn time_future_answers_the_timer_class_and_cancel_completes_it_with_the_cancelled_code() {
+        let mut future = TimeFuture::owned_by(GHOST_OWNER);
+        assert_eq!(future.cancel_class(), CancelClass::Timer);
+        future.cancel();
+        assert!(future.is_completed());
+        assert_eq!(future.report(), FutureReport::Failed(ErrorCode::FutureCancelled));
+    }
+
+    #[test]
+    fn task_completion_and_waitset_futures_keep_the_refused_class() {
+        assert_eq!(
+            TaskCompletionFuture::owned_by(TaskHandle::new(1, 0)).cancel_class(),
+            CancelClass::Refused
+        );
+        assert_eq!(WaitsetFuture::owned_by(GHOST_OWNER).cancel_class(), CancelClass::Refused);
+    }
+
+    #[test]
+    fn a_future_without_an_override_keeps_the_refused_class_and_a_noop_cancel() {
+        let mut future = DummyFuture(GHOST_OWNER);
+        assert_eq!(future.cancel_class(), CancelClass::Refused);
+        future.cancel();
+        assert!(!future.is_completed());
     }
 
     #[test]

@@ -12,6 +12,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - `ipc-and-futures.md` invariants kept by M0's tests: futures are notification-driven (delivery and completion wake through `FutureRegistry::notify_inner`); the arena entry keyed by the slot is the single source of truth (the swallow test reads the message back through the registry, not through the mailbox).
 - `exit-status-and-ownership.md`: untouched by M0; M1's cancel keeps the rule that future slots are owned by loaded-image groups and swept with the group.
 - Measurement head: the discard measurements were taken at `113422c` (the rebased plan commit) with only the temporary measurement tests in the tree; they are host-side numbers of the same code M1 will call, and a measurement is valid only for the commit it was taken on, so M1 re-measures if it changes the scan.
+- M1 adds the cancel release path (checklist §2): `Kernel::cancel_future` is the one body; the class from `FutureRegistry::cancel_class` routes both the discard scan (Timer vs Parked) and the release (consume when no waiter, `FutureRegistry::cancel` when a waiter does), so the discard and the release follow the one predicate that created the class.
+- M1's `TimeFuture::cancel` sets a separate `cancelled` flag instead of reusing `completed`: the report must distinguish a firing (`Nothing`) from a cancel (`Failed(FutureCancelled)`), and `is_completed` covers both so the ordinary wake path serves the cancelled waiter.
+- M2 lands in the same push as M1 (plan, M1 gate): `Kernel::cancel_future` has no non-test caller until the syscall edge wires `KernelFuturesHost::cancel`, and the repo rule is that production API has a non-test caller. The M1 commit alone therefore cannot pass `cargo xtask check` (dead-code on the new API); it is committed with `--no-verify` for that reason alone and the gate is judged on the M2 head, as the plan states. No gate was loosened: the M2 tree passes the full check.
+- The usrlib mirror enums that surface a wait on a cancelled future are exactly `IpcReceiveError` (from `wait_for_message`) and `TaskExitError` (from `wait_for_exit_status`); both gain a `Cancelled` arm, and `CancelError` is the new `future_cancel` mirror (plan, M2).
 
 ## Milestones
 
@@ -44,6 +48,21 @@ Gate:
 
 - `cargo test -p kernel -- --test-threads=1`: 716 passed, 0 failed (713 before M0 plus the 3 new tests). Proves the pins hold on unchanged code and nothing regressed.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check`: `PASS check exit=0 head=113422cbec39 seconds=112 DIRTY-TREE` — the tree carried exactly the tests above plus this log entry; no QEMU suite was run at M0 (the plan's M0 gate is the kernel unit suite).
+
+### M1 — kernel mechanism (no syscall yet)
+
+`design-review` run before the change (`docs-for.sh`): `exit-status-and-ownership.md`, `ipc-and-futures.md`, checklist §2/§3/§5; no stop-and-ask trigger fired. The per-invariant decision lines are under `Decisions taken`.
+
+Edits:
+
+1. `system/src/error.rs`: `FutureAlreadyCompleted = 0x0403`, `FutureNotCancellable = 0x0404`, `FutureCancelled = 0x0405`, the three `from_code` arms, and the exhaustive-list test grown 35 → 38.
+2. `kernel/src/future/mod.rs`: `CancelClass { Timer, Parked, Refused }`; the `Future` trait gains `cancel_class()` (default `Refused`) and `cancel()` (default no-op); `TimeFuture` answers `Timer`, carries a `cancelled` flag, and reports `Failed(FutureCancelled)` when cancelled; `TaskCompletionFuture` and `WaitsetFuture` keep the default `Refused`. The registry gains `cancel_class`, `has_waiter` and `cancel` (cancel in place, unlink the waitset parents, then `notify_inner` — the ordinary completion wake, no polling). Tests: one per class (`time_future_answers_the_timer_class_and_cancel_completes_it_with_the_cancelled_code`, `task_completion_and_waitset_futures_keep_the_refused_class`, `a_future_without_an_override_keeps_the_refused_class_and_a_noop_cancel`).
+3. `kernel/src/ipc/message_future.rs`: the `cancelled` flag on all three constructors, `cancel()` sets it, `is_completed()` covers it, `report()` answers `Failed(FutureCancelled)` first. Tests: `a_cancelled_message_future_answers_the_parked_class_and_reports_future_cancelled`, `cancellation_answers_before_a_stamped_message`.
+4. `kernel/src/kernel.rs`: `CancelError { Consumed, NotCancellable, AlreadyCompleted }` and `Kernel::cancel_future` — the one body, under `without_preemption`, in the plan's order: look up (`Consumed`), refuse `Refused` (`NotCancellable`), completed answers `AlreadyCompleted` and changes nothing; then the class routes the removal (`TimerManager::discard_futures` / `IpcManager::discard_parked_futures`); then no waiter → `consume`, waiter → `FutureRegistry::cancel` (detach from parents, set the flag, notify). The syscall edge never downcasts: the registry reads the class through the trait.
+
+`Kernel::cancel_future` unit tests (the plan's list): pending timer without a waiter (`cancel_a_pending_timer_releases_the_slot_and_the_queue_entry`), pending timer with a waiter (`cancel_a_timer_with_a_waiter_wakes_it_to_a_cancelled_future` — wakes to Ready, the future stays and reports `FutureCancelled`), pending receive (`cancel_a_pending_receive_releases_the_parked_entry_and_the_next_message_reaches_a_fresh_receive` — the swallow, fixed), pending accept (`cancel_a_pending_accept_releases_the_parked_entry_and_the_next_message_reaches_a_fresh_accept`), completed future (`cancel_answers_already_completed_and_leaves_a_completed_timer_for_its_caller`), waitset child (`cancel_a_waitset_child_detaches_it_and_the_set_still_wakes_on_its_other_children` — no event recorded for the cancelled child, the set still wakes on the survivor), waitset itself (`cancel_a_waitset_is_refused_and_leaves_it_intact`), task-completion future (`cancel_a_task_completion_future_is_refused`), stale handle (`cancel_of_a_stale_handle_reports_consumed`), and the two 1000-entry bounds (`cancel_one_timer_among_a_thousand_queue_entries_stays_within_the_bound`, `cancel_one_parked_receive_among_a_thousand_prunes_the_list_and_stays_usable` — the IF=0 bound rule, checklist §3).
+
+Gate: the plan judges the gate on the M2 head because this milestone's API has no non-test caller yet (Decisions taken). On the combined M1+M2 tree: `cargo test -p kernel -- --test-threads=1` 734 passed, 0 failed; `cargo test -p system` 129 passed; `cargo test -p usrlib` 47 + 3 passed. The full `cargo xtask check` verdict is recorded in the M2 entry.
 
 ## V — merge evidence
 

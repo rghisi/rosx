@@ -2,7 +2,7 @@ use crate::platform::cpu::Cpu;
 use crate::platform::elf::ElfArch;
 #[cfg(not(test))]
 use crate::platform::output::{KernelOutput, setup_default_output};
-use crate::future::{FutureOwner, TaskCompletionFuture, TimeFuture};
+use crate::future::{CancelClass, FutureOwner, TaskCompletionFuture, TimeFuture};
 use crate::future::waitset::WaitsetTake;
 use system::waitset::WaitEvent;
 use crate::kernel_services::services;
@@ -38,6 +38,13 @@ pub fn kernel() -> &'static mut Kernel {
 pub(crate) struct PortAccess {
     pub(crate) authority: &'static PortAuthority,
     pub(crate) bus: &'static dyn PortIo,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(crate) enum CancelError {
+    Consumed,
+    NotCancellable,
+    AlreadyCompleted,
 }
 
 pub fn request_resched() {
@@ -204,6 +211,34 @@ impl Kernel {
         Some(handle)
     }
 
+    pub(crate) fn cancel_future(&mut self, handle: FutureHandle) -> Result<(), CancelError> {
+        self.without_preemption(|_kernel| {
+            let class = {
+                let registry = services().future_registry.borrow_mut();
+                match registry.cancel_class(handle) {
+                    None => return Err(CancelError::Consumed),
+                    Some(CancelClass::Refused) => return Err(CancelError::NotCancellable),
+                    Some(class) => class,
+                }
+            };
+            if services().future_registry.borrow_mut().get(handle) == Some(true) {
+                return Err(CancelError::AlreadyCompleted);
+            }
+            match class {
+                CancelClass::Timer => services().timer_manager.borrow_mut().discard_futures(&[handle]),
+                CancelClass::Parked => services().ipc_manager.borrow_mut().discard_parked_futures(&[handle]),
+                CancelClass::Refused => return Err(CancelError::NotCancellable),
+            }
+            let registry = services().future_registry.borrow_mut();
+            if registry.has_waiter(handle) {
+                registry.cancel(handle);
+            } else {
+                let _ = registry.consume(handle);
+            }
+            Ok(())
+        })
+    }
+
     pub fn wait_future(&mut self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, Error> {
         if !self.is_future_completed(handle) {
             let task_handle = self.execution_state.current_task();
@@ -322,11 +357,14 @@ impl Kernel {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::future::waitset::WaitsetFuture;
+    use crate::future::FutureReport;
     use crate::platform::elf::ElfArch;
     use crate::platform::portio::{PortIo, PortRange};
     use crate::ports::driven::ForGroupMemory;
     use crate::state::ExecutionContext;
     use crate::task::Task;
+    use system::error::ErrorCode;
 
     const STUB_PORT_POOL: &[PortRange] = &[PortRange::new(0x620, 0x62F), PortRange::new(0x630, 0x63F)];
 
@@ -1190,6 +1228,297 @@ pub(crate) mod tests {
 
         let heir = add_created_task("[T] exit-port-heir");
         assert_eq!(authority.acquire(heir, 0x630, 0x63F), Ok(()));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_pending_timer_releases_the_slot_and_the_queue_entry() {
+        install_kill_stage();
+        let handle = kernel().timer_start(50, FutureOwner::Kernel).expect("start the timer");
+
+        assert_eq!(kernel().cancel_future(handle), Ok(()));
+
+        assert_eq!(services().future_registry.borrow_mut().get(handle), None);
+        let expired = services().timer_manager.borrow_mut().pop_expired(1000).unwrap_or_default();
+        assert!(!expired.contains(&handle));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_timer_with_a_waiter_wakes_it_to_a_cancelled_future() {
+        install_kill_stage();
+        let waiter = add_created_task("[T] cancel-timer-waiter");
+        services().task_manager.borrow_mut().set_state(waiter, crate::task::TaskState::Blocked);
+        let handle = kernel().timer_start(50, FutureOwner::Kernel).expect("start the timer");
+        services().future_registry.borrow_mut().register_waiter(handle, waiter);
+
+        assert_eq!(kernel().cancel_future(handle), Ok(()));
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(waiter),
+            crate::task::TaskState::Ready
+        );
+        assert_eq!(services().future_registry.borrow_mut().get(handle), Some(true));
+        let consumed = services()
+            .future_registry
+            .borrow_mut()
+            .consume(handle)
+            .expect("the cancelled future stays for its waiter");
+        assert_eq!(consumed.report(), FutureReport::Failed(ErrorCode::FutureCancelled));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_pending_receive_releases_the_parked_entry_and_the_next_message_reaches_a_fresh_receive() {
+        install_kill_stage();
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("CANCEL-RECV")
+            .expect("bind the cancel-recv service");
+        let client = add_created_task("[T] cancel-recv-client");
+        let connection = services()
+            .ipc_manager
+            .borrow_mut()
+            .connect("CANCEL-RECV", client)
+            .expect("the client connects");
+        let parked = services()
+            .ipc_manager
+            .borrow_mut()
+            .receive_message_async(connection, FutureOwner::Kernel, client)
+            .expect("park the receive");
+
+        assert_eq!(kernel().cancel_future(parked), Ok(()));
+
+        assert_eq!(services().future_registry.borrow_mut().get(parked), None);
+        let fresh = services()
+            .ipc_manager
+            .borrow_mut()
+            .receive_message_async(connection, FutureOwner::Kernel, client)
+            .expect("park the fresh receive");
+        let server = add_created_task("[T] cancel-recv-server");
+        let message = system::ipc::Message::new(
+            connection.pack() as u32,
+            &[0x5C; system::ipc::MESSAGE_PAYLOAD_BYTES],
+        );
+        assert_eq!(services().ipc_manager.borrow_mut().send_message(server, &message), Ok(()));
+        assert_eq!(services().future_registry.borrow_mut().get(fresh), Some(true));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_pending_accept_releases_the_parked_entry_and_the_next_message_reaches_a_fresh_accept() {
+        install_kill_stage();
+        let binding = services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("CANCEL-ACCEPT")
+            .expect("bind the cancel-accept service");
+        let server = add_created_task("[T] cancel-accept-server");
+        let parked = services()
+            .ipc_manager
+            .borrow_mut()
+            .accept_message_async(binding, FutureOwner::Kernel, server)
+            .expect("park the accept");
+
+        assert_eq!(kernel().cancel_future(parked), Ok(()));
+
+        assert_eq!(services().future_registry.borrow_mut().get(parked), None);
+        let fresh = services()
+            .ipc_manager
+            .borrow_mut()
+            .accept_message_async(binding, FutureOwner::Kernel, server)
+            .expect("park the fresh accept");
+        let client = add_created_task("[T] cancel-accept-client");
+        let connection = services()
+            .ipc_manager
+            .borrow_mut()
+            .connect("CANCEL-ACCEPT", client)
+            .expect("the client connects");
+        let message = system::ipc::Message::new(
+            connection.pack() as u32,
+            &[0x63; system::ipc::MESSAGE_PAYLOAD_BYTES],
+        );
+        assert_eq!(services().ipc_manager.borrow_mut().send_message(client, &message), Ok(()));
+        assert_eq!(services().future_registry.borrow_mut().get(fresh), Some(true));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_answers_already_completed_and_leaves_a_completed_timer_for_its_caller() {
+        install_kill_stage();
+        let handle = kernel().timer_start(50, FutureOwner::Kernel).expect("start the timer");
+        services().timer_handler.complete_timer_future(handle);
+
+        assert_eq!(kernel().cancel_future(handle), Err(CancelError::AlreadyCompleted));
+
+        assert_eq!(services().future_registry.borrow_mut().get(handle), Some(true));
+        let _ = services()
+            .future_registry
+            .borrow_mut()
+            .consume(handle)
+            .expect("the completed future stays consumable");
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_waitset_child_detaches_it_and_the_set_still_wakes_on_its_other_children() {
+        install_kill_stage();
+        let ghost = crate::task::TaskHandle::new(u16::MAX, 0);
+        let set;
+        let first;
+        let second;
+        {
+            let registry = services().future_registry.borrow_mut();
+            set = registry
+                .register(Box::new(WaitsetFuture::owned_by(ghost)), FutureOwner::Kernel)
+                .expect("register the waitset");
+            first = registry
+                .register(Box::new(TimeFuture::owned_by(ghost)), FutureOwner::Kernel)
+                .expect("register the first child");
+            second = registry
+                .register(Box::new(TimeFuture::owned_by(ghost)), FutureOwner::Kernel)
+                .expect("register the second child");
+            registry.attach(set, first, 1).expect("attach the first child");
+            registry.attach(set, second, 2).expect("attach the second child");
+        }
+
+        assert_eq!(kernel().cancel_future(first), Ok(()));
+
+        assert_eq!(services().future_registry.borrow_mut().get(first), None);
+        assert!(matches!(
+            services().future_registry.borrow_mut().take_pending(set),
+            WaitsetTake::Empty
+        ));
+
+        let waiter = add_created_task("[T] cancel-set-waiter");
+        services().task_manager.borrow_mut().set_state(waiter, crate::task::TaskState::Blocked);
+        services().future_registry.borrow_mut().register_waiter(set, waiter);
+        services().future_registry.borrow_mut().complete(second);
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(waiter),
+            crate::task::TaskState::Ready
+        );
+        match services().future_registry.borrow_mut().take_pending(set) {
+            WaitsetTake::Event(event) => {
+                assert_eq!(event.child, second.pack() as u32);
+                assert_eq!(event.tag, 2);
+            }
+            other => panic!("expected the surviving child's event, got {other:?}"),
+        }
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_waitset_is_refused_and_leaves_it_intact() {
+        install_kill_stage();
+        let set = services()
+            .future_registry
+            .borrow_mut()
+            .register(
+                Box::new(WaitsetFuture::owned_by(crate::task::TaskHandle::new(u16::MAX, 0))),
+                FutureOwner::Kernel,
+            )
+            .expect("register the waitset");
+
+        assert_eq!(kernel().cancel_future(set), Err(CancelError::NotCancellable));
+
+        assert_eq!(services().future_registry.borrow_mut().get(set), Some(false));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_task_completion_future_is_refused() {
+        install_kill_stage();
+        let (_victim, completion) = spawn_paired("[T] cancel-completion");
+
+        assert_eq!(kernel().cancel_future(completion), Err(CancelError::NotCancellable));
+
+        assert_eq!(services().future_registry.borrow_mut().get(completion), Some(false));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_of_a_stale_handle_reports_consumed() {
+        install_kill_stage();
+        let handle = kernel().timer_start(50, FutureOwner::Kernel).expect("start the timer");
+        let _ = services().future_registry.borrow_mut().consume(handle).expect("consume the timer");
+
+        assert_eq!(kernel().cancel_future(handle), Err(CancelError::Consumed));
+        assert_eq!(
+            kernel().cancel_future(FutureHandle::new(999, 7)),
+            Err(CancelError::Consumed)
+        );
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_one_timer_among_a_thousand_queue_entries_stays_within_the_bound() {
+        install_kill_stage();
+        let ghost = crate::task::TaskHandle::new(u16::MAX, 0);
+        let mut handles = Vec::new();
+        for index in 0..1000 {
+            let handle = services()
+                .future_registry
+                .borrow_mut()
+                .register(Box::new(TimeFuture::owned_by(ghost)), FutureOwner::Kernel)
+                .expect("register a bound filler");
+            services().timer_manager.borrow_mut().add_sleep(0, 2000 + index as u64, handle);
+            handles.push(handle);
+        }
+        let doomed = handles[500];
+
+        assert_eq!(kernel().cancel_future(doomed), Ok(()));
+
+        assert_eq!(services().future_registry.borrow_mut().get(doomed), None);
+        let expired = services().timer_manager.borrow_mut().pop_expired(5000).unwrap_or_default();
+        assert!(!expired.contains(&doomed));
+        for handle in handles {
+            let _ = services().future_registry.borrow_mut().consume(handle);
+        }
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_one_parked_receive_among_a_thousand_prunes_the_list_and_stays_usable() {
+        install_kill_stage();
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("CANCEL-PARK-BOUND")
+            .expect("bind the cancel-park-bound service");
+        let client = add_created_task("[T] cancel-park-bound-client");
+        let connection = services()
+            .ipc_manager
+            .borrow_mut()
+            .connect("CANCEL-PARK-BOUND", client)
+            .expect("the client connects");
+        let mut parked = Vec::new();
+        for _ in 0..1000 {
+            parked.push(
+                services()
+                    .ipc_manager
+                    .borrow_mut()
+                    .receive_message_async(connection, FutureOwner::Kernel, client)
+                    .expect("park a bound filler"),
+            );
+        }
+        let doomed = parked[500];
+
+        assert_eq!(kernel().cancel_future(doomed), Ok(()));
+
+        assert_eq!(services().future_registry.borrow_mut().get(doomed), None);
+        let server = add_created_task("[T] cancel-park-bound-server");
+        let message = system::ipc::Message::new(
+            connection.pack() as u32,
+            &[0x4B; system::ipc::MESSAGE_PAYLOAD_BYTES],
+        );
+        assert_eq!(services().ipc_manager.borrow_mut().send_message(server, &message), Ok(()));
+        assert_eq!(services().future_registry.borrow_mut().get(parked[0]), Some(true));
+        for handle in parked {
+            let _ = services().future_registry.borrow_mut().consume(handle);
+        }
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 }
