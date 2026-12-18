@@ -1,7 +1,7 @@
 use crate::arch;
 use crate::error::{
-    DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcSendError, IrqError,
-    PortError, RomMapError, RomReleaseError, TaskExitError, TaskKillError, WaitsetError,
+    CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcSendError,
+    IrqError, PortError, RomMapError, RomReleaseError, TaskExitError, TaskKillError, WaitsetError,
 };
 use crate::exit::ExitStatus;
 use crate::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle};
@@ -113,6 +113,15 @@ impl Syscall {
         let result =
             arch::raw_syscall(SyscallNum::IsFutureCompleted as usize, handle.value(), 0, 0);
         result != 0
+    }
+
+    pub fn future_cancel(handle: UserFutureHandle) -> Result<(), CancelError> {
+        let raw = arch::raw_syscall(SyscallNum::FutureCancel as usize, handle.value(), 0, 0);
+        if is_token(raw) {
+            Ok(())
+        } else {
+            Err(CancelError::from(ErrorCode::from_code(raw)))
+        }
     }
 
     pub fn kill(task_completion: UserFutureHandle) -> Result<(), TaskKillError> {

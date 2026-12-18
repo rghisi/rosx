@@ -64,6 +64,23 @@ Edits:
 
 Gate: the plan judges the gate on the M2 head because this milestone's API has no non-test caller yet (Decisions taken). On the combined M1+M2 tree: `cargo test -p kernel -- --test-threads=1` 734 passed, 0 failed; `cargo test -p system` 129 passed; `cargo test -p usrlib` 47 + 3 passed. The full `cargo xtask check` verdict is recorded in the M2 entry.
 
+### M2 — syscall edge and `usrlib`
+
+Edits:
+
+1. `system/src/syscall_numbers.rs`: `FutureCancel = 45`, the `TryFrom` arm, and the round-trip list.
+2. `kernel/src/syscall/mod.rs`: `FutureCancel` routes to `Domain::Futures`; `domain_maps_every_syscall_number_once` covers it.
+3. `kernel/src/syscall/futures.rs`: `Request::Cancel { handle }`; `decode` answers `FutureAlreadyConsumed` for a bad packed handle (pure, no request); `FuturesHost` gains `cancel(handle) -> Result<(), CancelError>`; `handle` maps `Ok` to 0 and the three errors through `cancel_error` (`Consumed` → `FutureAlreadyConsumed`, `NotCancellable` → `FutureNotCancellable`, `AlreadyCompleted` → `FutureAlreadyCompleted`). No downcast in the edge. Fake-host tests: `decode_answers_an_invalid_cancel_handle_with_already_consumed` and `cancel_maps_every_answer` (zero plus all three errors).
+4. `kernel/src/syscall/hosts.rs`: `KernelFuturesHost::cancel` holds the `kernel().cancel_future(handle)` call — the one production caller that makes M1's API live.
+5. `usrlib/src/syscall.rs`: `Syscall::future_cancel(handle) -> Result<(), CancelError>`.
+6. `usrlib/src/error.rs`: `CancelError { AlreadyCompleted, NotCancellable, Consumed }` from `ErrorCode` like `WaitsetError`; `IpcReceiveError` and `TaskExitError` gain a `Cancelled` arm (the exact enums the plan's M2 names — the two `WaitFuture` wrappers); the mirror totality test grows 31 → 34 codes and covers the new mirror.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m2 cargo xtask check`: `PASS check-m2 exit=0 head=27adaf09f3a4 seconds=32 DIRTY-TREE` — run on the M2 tree before the M2 commit (the head names the M1 commit and the tree flag is expected; the tree carried exactly the M2 files plus this log entry). The log `target/suite-logs/check-m2.log` ends `==> check: all stages green`, `exit=0`.
+- The M2 commit passes the repo pre-commit hook (`cargo xtask check`) on the committed content, and the M1+M2 push carries the pair the plan requires.
+- Not run at M2: any QEMU suite (the plan's M2 gate is the unit suites plus `cargo xtask check`).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
