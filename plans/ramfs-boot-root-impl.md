@@ -97,6 +97,14 @@ Outcome:
 - `pack_rom`'s roster-to-files body is now `collect_rom_files`, which `pack_rom` calls unchanged; two tests run it with a roster beyond the bootstrap set, encode the result with the real `system::rom::encode`, parse the image back and run `parse_step` over every packed recipe line (plus a bootstrap-only negative test). The branch is now pinned on the real entity (commit `ae5124f`).
 - The stale "not run" line is marked superseded in place (commit `f29da81`).
 
+### Round 2 (review of `ffd469f`, submitted 2026-12-18)
+
+No required findings. Three open items, none required:
+
+- Question: the arrow answer is the author's own reasoning; no maintainer answer is recorded. The maintainer can confirm it in the PR. Asked the maintainer in the session; no confirmation recorded yet.
+- Note: the PR body's Verification section still showed the unit suite counts from head `a08e115` (`xtask` 107). Fixed in the body: `xtask` is 109 after the round 1 fix, covered by the `verify` run on `f29da81`.
+- Note: the `vfs.md` Design paragraph said the kernel ROM never enters the VFS without qualifying the `copy` step. Fixed in `2dd5013`: the sentence now says the ROM never enters the VFS *as a volume* and names the `copy` plan step as an ordinary file write.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
