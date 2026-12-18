@@ -65,8 +65,8 @@ The takeover session re-derived every milestone claim instead of trusting the lo
 
 ### Final merge evidence (supersedes the partial `ramroot-test` record above)
 
-- `verify` (`cargo xtask verify` — gate, build, full integration on **both** arches, boot-test): PASS exit=0 head=dbe4088148b7 seconds=359. Log `target/suite-logs/verify.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`; `ram_root` passed on x86_64 (2.65 s) and x86_32 (2.53 s); boot-test `26 checkpoints, 0 failures, 0 skipped`; no FAILED line anywhere in the log.
-- The x86_32 gap in the old record is closed: the case ran inside the x86_32 suite on this head.
+- `verify` (`cargo xtask verify` — gate, build, full integration on **both** arches, boot-test): PASS exit=0 head=f29da81b9c4e seconds=353. Log `target/suite-logs/verify.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`; `ram_root` ran on both arches inside it; boot-test `26 checkpoints, 0 failures, 0 skipped`; no FAILED line anywhere in the log. This verdict belongs to head `f29da81`, after the review round 1 inline fixes; the earlier `dbe4088148b7` verdict is superseded because the round's `xtask/` commit invalidates it.
+- The x86_32 gap in the old record is closed: the case ran inside the x86_32 suite.
 
 - `ramroot-test` (`cargo xtask test`, x86_64, includes the integration suites and the boot test): PASS exit=0 head=633b276e6b2a seconds=159. Log `target/suite-logs/ramroot-test.log` ends `==> boot-test: 26 checkpoints, 0 failures, 1 skipped`. Superseded by the final merge evidence above; kept as history.
 - The original record's "not run" note (x86_32 and the full `verify`) is superseded: both ran and passed on head `dbe4088148b7`, see "Final merge evidence" above.
@@ -94,8 +94,8 @@ Two inline comments arrived with the same review, recorded here before the fixes
 
 Outcome:
 
-- `pack_rom`'s roster-to-files body is now `collect_rom_files`, which `pack_rom` calls unchanged; two tests run it with a roster beyond the bootstrap set, encode the result with the real `system::rom::encode`, parse the image back and run `parse_step` over every packed recipe line (plus a bootstrap-only negative test). The branch is now pinned on the real entity.
-- The stale "not run" line is marked superseded in place.
+- `pack_rom`'s roster-to-files body is now `collect_rom_files`, which `pack_rom` calls unchanged; two tests run it with a roster beyond the bootstrap set, encode the result with the real `system::rom::encode`, parse the image back and run `parse_step` over every packed recipe line (plus a bootstrap-only negative test). The branch is now pinned on the real entity (commit `ae5124f`).
+- The stale "not run" line is marked superseded in place (commit `f29da81`).
 
 ## Friction log
 
