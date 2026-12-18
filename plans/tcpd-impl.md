@@ -37,6 +37,18 @@ Commands and results:
 - `cargo test -p usrlib` → 47 + 3 passed. Proves the baseline the plan records.
 - Gate `cargo xtask check` (suite `check`, `--no-quiet`): **PASS, exit=0, head 2a4634d, 49 s**, `DIRTY-TREE` — the dirty tree held exactly the M0 change (the stack test and this log), so the verdict covers the commit content. Log: `target/suite-logs/check.log`.
 
+### M1 — `usrlib::random`
+
+M0 commit: `400b044`.
+
+Edits:
+
+- `usrlib/src/random.rs`: `Pcg32` — caller-owned PCG32 (XSH-RR over the 64-bit LCG, multiplier 6364136223846793005), `new(seed, stream)` following `pcg32_srandom_r` (state 0, `inc = (stream << 1) | 1`, step, add seed, step), `next_u32` and `next_below(bound)` (Lemire rejection; bound 0 answers 0). `pub mod random;` in `usrlib/src/lib.rs`. No global state, no new `unsafe`, u64 integer arithmetic only.
+
+Gate:
+
+- `cargo test -p usrlib` → 52 passed (47 baseline + 5 new), 0 failed. The reference test pins the six published values for `Pcg32::new(42, 54)` (`a15c02b7 7b47f409 ba1d3330 83d2f293 bfa4784b cbed606e`, the same stream upstream `pcg-c` prints), plus the bound-0/1 edges, 10 000 in-range draws covering every value of `next_below(7)`, seed sensitivity and reproducibility. Proves the generator is the standard PCG32 before the core consumes it. `cargo xtask check` is judged at the M1–M3 head, per the plan.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
