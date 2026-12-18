@@ -101,7 +101,7 @@ Outcome:
 
 No required findings. Three open items, none required:
 
-- Question: the arrow answer is the author's own reasoning; no maintainer answer is recorded. The maintainer can confirm it in the PR. Asked the maintainer in the session; no confirmation recorded yet.
+- Question: the arrow answer is the author's own reasoning; no maintainer answer is recorded. The maintainer can confirm it in the PR. Confirmed by the maintainer on 2026-12-18 in the working session and on the PR; the `vfsd -> ramfs` arrow is approved.
 - Note: the PR body's Verification section still showed the unit suite counts from head `a08e115` (`xtask` 107). Fixed in the body: `xtask` is 109 after the round 1 fix, covered by the `verify` run on `f29da81`.
 - Note: the `vfs.md` Design paragraph said the kernel ROM never enters the VFS without qualifying the `copy` step. Fixed in `2dd5013`: the sentence now says the ROM never enters the VFS *as a volume* and names the `copy` plan step as an ordinary file write.
 
