@@ -101,9 +101,13 @@ Outcome:
 
 No required findings. Three open items, none required:
 
-- Question: the arrow answer is the author's own reasoning; no maintainer answer is recorded. The maintainer can confirm it in the PR. Confirmed by the maintainer on 2026-12-18 in the working session and on the PR; the `vfsd -> ramfs` arrow is approved.
+- Question: the arrow answer is the author's own reasoning; no maintainer answer is recorded. The maintainer can confirm it in the PR. Confirmed by the maintainer on 2026-12-18; the `vfsd -> ramfs` arrow is approved. Evidence chain: the maintainer stated the confirmation to the executing agent in the working session (reviewers cannot see the session) and directed that it be recorded; the agent posted the confirmation to the PR at the maintainer's direction (the confirmation comment on this PR). A reviewer who cannot see the session can verify the posted comment; the maintainer can confirm or correct it directly.
 - Note: the PR body's Verification section still showed the unit suite counts from head `a08e115` (`xtask` 107). Fixed in the body: `xtask` is 109 after the round 1 fix, covered by the `verify` run on `f29da81`.
 - Note: the `vfs.md` Design paragraph said the kernel ROM never enters the VFS without qualifying the `copy` step. Fixed in `2dd5013`: the sentence now says the ROM never enters the VFS *as a volume* and names the `copy` plan step as an ordinary file write.
+
+### Round 3 (review of `9a3d2b4`, submitted 2026-12-18)
+
+No required findings; every round 2 item passes. One limit under "Not checked": the review cannot see the working session, so it does not confirm the impl log's statement that the maintainer confirmed the arrow there. Action taken: the Round 2 entry now states the evidence chain precisely — the session statement (invisible to reviewers), the maintainer's direction to record it, and the confirmation comment posted to the PR at the maintainer's direction — so the claim is auditable from the PR alone and the maintainer can confirm or correct it directly.
 
 ## Friction log
 
