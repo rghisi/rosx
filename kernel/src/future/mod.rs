@@ -936,6 +936,33 @@ mod tests {
     }
 
     #[test]
+    fn delivering_a_message_wakes_the_blocked_task_and_leaves_no_waiter_entry() {
+        setup();
+
+        let task = Task::new("T", 0x1000, 0);
+        let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
+
+        let future_handle = services()
+            .future_registry
+            .borrow_mut()
+            .register(
+                Box::new(crate::ipc::message_future::IpcMessageFuture::owned_by(GHOST_OWNER)),
+                FutureOwner::Kernel,
+            )
+            .unwrap();
+        services().future_registry.borrow_mut().register_waiter(future_handle, handle);
+
+        services().future_registry.borrow_mut().deliver(
+            future_handle,
+            Message::new(1, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]),
+        );
+
+        assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);
+        assert!(!services().future_registry.borrow().waiters.contains_key(&future_handle));
+    }
+
+    #[test]
     fn registry_complete_marks_the_future_and_wakes_the_waiter() {
         let (mut registry, recorder) = recorded_registry();
         let waiter = TaskHandle::new(65, 0);

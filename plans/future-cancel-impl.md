@@ -6,13 +6,44 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- Checklist §2 (release paths): every release path of a future stays listed — consume by `WaitFuture`, group reclaim, death sweep (`FutureRegistry::discard_owned`, `reclaim_group`), mailbox removal (`MailboxManager::remove` via `ForSettlingReceives::abandon`), timer expiry, and (from M1) cancel. `FutureRegistry::consume_inner` is the one unlink site; M1's `cancel_future` must route through it, never free the arena entry directly.
+- Checklist §3 (cost claims, IF=0 bound): `TimerManager::discard_futures` and `MailboxManager::discard_futures` scan under a masked section; the bound is `FUTURE_SLOTS = 1024` entries and the M0 measurements below are the stated figure. M1 adds the 1000-entry bound test next to `Kernel::cancel_future`.
+- Checklist §5 (contracts): M0 adds no wire change and nothing to `system`; the syscall number and error codes are only confirmed free here. The `system` additions in M2 are the ABI change the plan carries with maintainer approval.
+- `ipc-and-futures.md` invariants kept by M0's tests: futures are notification-driven (delivery and completion wake through `FutureRegistry::notify_inner`); the arena entry keyed by the slot is the single source of truth (the swallow test reads the message back through the registry, not through the mailbox).
+- `exit-status-and-ownership.md`: untouched by M0; M1's cancel keeps the rule that future slots are owned by loaded-image groups and swept with the group.
+- Measurement head: the discard measurements were taken at `113422c` (the rebased plan commit) with only the temporary measurement tests in the tree; they are host-side numbers of the same code M1 will call, and a measurement is valid only for the commit it was taken on, so M1 re-measures if it changes the scan.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+Rebased `claude/future-cancel-plan` onto `origin/main@d68d2c3` (PR #228 waitable-timer and PR #230 merged; the plan's dependency is satisfied). Re-read the plan's line references against the rebased tree: `mailbox_manager.rs:40` (`waiters`), `:113` (`discard_futures`), `:121` (`notify_waiters`), `ipc_manager.rs:121` (`discard_parked_futures`), `timer.rs:34` (`discard_futures`), `kernel_services.rs:52` (`ForSettlingReceives` impl), `launcher.rs:176` (`wait_for_foreground`) — all still exact.
+
+Edits (tests on unchanged code, no production change):
+
+1. `kernel/src/ipc/mailbox_manager.rs`: `a_parked_receive_buries_the_next_message_and_the_one_after_reaches_the_next_parked_future` — with the real registry, two receives park on one mailbox; the first push buries its message in the first parked future (the mailbox queue is empty afterwards and the future holds the message: the swallow), the next push reaches the second parked future. This is the behaviour cancel exists to avoid.
+2. `kernel/src/ipc/ipc_manager.rs`: `accept_and_receive_park_in_one_waiters_structure_and_discard_prunes_either` — an accept future on a binding and a receive future on a connection are both reachable through the one `MailboxManager::waiters` structure (each is delivered to by its own `push_back`), and `discard_futures` prunes a parked receive by identity so a later message is not delivered to it. Settles Unverified item 2.
+3. `kernel/src/future/mod.rs`: `delivering_a_message_wakes_the_blocked_task_and_leaves_no_waiter_entry` — a task blocked on an `IpcMessageFuture` handle is woken to Ready by `deliver` and the `waiters` entry is gone afterwards, so a later cancel-notify cannot wake a stale entry. Settles Unverified item 4 (the `complete` wake of a `TimeFuture` was already pinned by `registry_complete_marks_the_future_and_wakes_the_waiter`).
+
+Unverified item 1 — the foreign-handle convention, read from the code:
+
+- `WaitFuture` (`Kernel::wait_future`, `kernel.rs:207`): no group check. Any live handle is waited on and consumed by the caller regardless of owner group; a handle that names no live future answers `FutureAlreadyConsumed` (`is_future_completed` reads an absent handle as completed, then `consume` fails).
+- `IsFutureCompleted` (`Kernel::is_future_completed`, `kernel.rs:236`): `get(handle).unwrap_or(true)` — a handle that names no live future reads as completed; no group check.
+- `Kill` (`TaskLifecycle::kill`, `lifecycle/mod.rs:39`): the handle must name a live `TaskCompletionFuture` (`completion_owner`), else `TargetTerminated`; it refuses the running task; no group check.
+- Convention for `FutureCancel`: liveness and class are the only gates; a stale or unknown handle answers `FutureAlreadyConsumed`; cross-group authorisation beyond what `WaitFuture` does today stays out of scope (plan, Out of scope).
+
+Unverified item 3 — the two discard scans measured with 1000 entries (temporary tests, removed before the commit; host-side `Instant` timings, `--nocapture`):
+
+- `cargo test -p kernel -- --test-threads=1 --nocapture m0_measure`, debug: timer 1000 deadlines `154.745µs`; mailbox 1000 parked lists `158.839µs`; mailbox one list of 1000 `47.299µs`.
+- Same command with `--release`: timer `25.426µs`; mailbox 1000 lists `10.841µs`; mailbox one list of 1000 `2.187µs`.
+- Stated figure for the plan's cost line: the scans are bounded by `FUTURE_SLOTS = 1024` and cost tens of microseconds at that bound in a release build on the host; both runs are well under one millisecond, so a cancel inside the masked section cannot starve the tick at the bound. M1 turns the bound into a unit test.
+
+Unverified item 5 — number check: `SyscallNum` ends at `RomRelease = 44` and `TryFrom(45)` is `Err`; `0x0403`, `0x0404`, `0x0405` appear nowhere in the tree except this plan (the `kstats.rs` hit is the unrelated `0x0404_0404_0404_0404` literal). Number 45 and the three codes are free.
+
+Gate:
+
+- `cargo test -p kernel -- --test-threads=1`: 716 passed, 0 failed (713 before M0 plus the 3 new tests). Proves the pins hold on unchanged code and nothing regressed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check`: `PASS check exit=0 head=113422cbec39 seconds=112 DIRTY-TREE` — the tree carried exactly the tests above plus this log entry; no QEMU suite was run at M0 (the plan's M0 gate is the kernel unit suite).
 
 ## V — merge evidence
 
