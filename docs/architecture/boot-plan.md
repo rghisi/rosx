@@ -5,7 +5,9 @@
 - The kernel schedules exactly `kstatsd` and `init`; init's argv is a `system::boot_plan` script, at most 15 steps and 512 bytes.
 - Every program token names its source: `rom:<name>` or `/path`; a token with no source panics the builder at add time and decodes `Malformed` in init.
 - Failure policy is log-and-continue; a failed `handoff` falls through to the next step, so plans end `handoff /bin/shell` then `handoff rom:shell`.
-- A conf file is plan grammar read from the mounted volume, at most 4 KiB, nesting unguarded (`docs/decisions/init-conf-nesting-has-no-loop-guard.md`).
+- A conf file is plan grammar read from the mounted volume (at most 4 KiB) or from a ROM entry (`conf rom:<name>`, no cap: the entry is already mapped), nesting unguarded (`docs/decisions/init-conf-nesting-has-no-loop-guard.md`).
+- `mkdir <path>` and `copy rom:<name> <path>` are plan steps; `copy` reads the ROM through `init`'s own mapping, so `init` stays the ROM's only user-space reader. A failed step logs and the plan continues.
+- `cargo xtask build` writes the ROM entry `unpack.recipe` (mkdir and copy lines from `system::boot_disk::APP_DIRECTORIES`) whenever a platform's ROM roster carries more than the bootstrap set; `init` and `system` hold no directory table of their own for it.
 - Both arch ports boot the same plan.
 
 ## Design

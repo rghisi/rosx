@@ -11,6 +11,7 @@ use usrlib::println;
 use usrlib::rom::RomView;
 use usrlib::syscall::Syscall;
 use vfs_protocol::client::Vfs;
+use vfs_protocol::wire::{MODE_CREATE, MODE_WRITE};
 
 const PROBE_ATTEMPTS: usize = 100;
 const PROBE_DELAY_MS: u64 = 100;
@@ -91,11 +92,76 @@ fn run_one_step(rom: &RomImage<'_>, step: &Step<'_>) -> bool {
             false
         }
         Step::Conf { path } => run_conf(rom, path),
+        Step::Mkdir { path } => {
+            make_directory(path);
+            false
+        }
+        Step::Copy { source, destination } => {
+            copy_from_rom(rom, source, destination);
+            false
+        }
         Step::Handoff { name, arguments } => hand_off(rom, name, arguments),
     }
 }
 
-fn run_conf(rom: &RomImage<'_>, path: &str) -> bool {
+fn run_conf(rom: &RomImage<'_>, token: &str) -> bool {
+    match parse_program(token) {
+        Some(Program::Rom(name)) => run_rom_conf(rom, token, name),
+        _ => run_vfs_conf(rom, token),
+    }
+}
+
+fn run_rom_conf(rom: &RomImage<'_>, token: &str, name: &str) -> bool {
+    let Some(bytes) = usrlib::rom::find(rom, name) else {
+        println!("[INIT] {token} not available");
+        return false;
+    };
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        println!("[INIT] {token} is not text");
+        return false;
+    };
+    run_steps(rom, Some(token), conf_lines(text))
+}
+
+fn make_directory(path: &str) {
+    let Ok(vfs) = Vfs::connect() else {
+        println!("[INIT] mkdir {path} no filesystem service");
+        return;
+    };
+    if let Err(error) = vfs.mkdir(path) {
+        println!("[INIT] mkdir {path} failed: {error:?}");
+    }
+    vfs.disconnect();
+}
+
+fn copy_from_rom(rom: &RomImage<'_>, source: &str, destination: &str) {
+    let Some(Program::Rom(name)) = parse_program(source) else {
+        println!("[INIT] copy {source} is not a ROM entry");
+        return;
+    };
+    let Some(bytes) = usrlib::rom::find(rom, name) else {
+        println!("[INIT] copy {source} not available");
+        return;
+    };
+    let Ok(vfs) = Vfs::connect() else {
+        println!("[INIT] copy {destination} no filesystem service");
+        return;
+    };
+    match vfs.open(destination, MODE_CREATE | MODE_WRITE) {
+        Ok(mut file) => {
+            if let Err(error) = file.write(bytes) {
+                println!("[INIT] copy {destination} write failed: {error:?}");
+            }
+            if let Err(error) = file.close() {
+                println!("[INIT] copy {destination} close failed: {error:?}");
+            }
+        }
+        Err(error) => println!("[INIT] copy {destination} cannot create: {error:?}"),
+    }
+    vfs.disconnect();
+}
+
+fn run_vfs_conf(rom: &RomImage<'_>, path: &str) -> bool {
     let Ok(vfs) = Vfs::connect() else {
         println!("[INIT] {path} not available");
         return false;

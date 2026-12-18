@@ -6,6 +6,8 @@ pub const VERB_SERVICE: &str = "service";
 pub const VERB_RUN: &str = "run";
 pub const VERB_HANDOFF: &str = "handoff";
 pub const VERB_CONF: &str = "conf";
+pub const VERB_MKDIR: &str = "mkdir";
+pub const VERB_COPY: &str = "copy";
 
 pub const INIT_ARGV0: &str = "init";
 
@@ -138,6 +140,8 @@ pub enum Step<'a> {
     Run { name: &'a str, arguments: Vec<&'a str> },
     Handoff { name: &'a str, arguments: Vec<&'a str> },
     Conf { path: &'a str },
+    Mkdir { path: &'a str },
+    Copy { source: &'a str, destination: &'a str },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -174,10 +178,34 @@ pub fn parse_step(line: &str) -> Result<Step<'_>, PlanError> {
         VERB_CONF => {
             let path = tokens.next().ok_or(PlanError::Malformed)?;
             let rest = tokens.count();
-            if !matches!(parse_program(path), Some(Program::Vfs(_))) || rest != 0 {
+            if !matches!(
+                parse_program(path),
+                Some(Program::Vfs(_) | Program::Rom(_))
+            ) || rest != 0
+            {
                 return Err(PlanError::Malformed);
             }
             Ok(Step::Conf { path })
+        }
+        VERB_MKDIR => {
+            let path = tokens.next().ok_or(PlanError::Malformed)?;
+            let rest = tokens.count();
+            if !matches!(parse_program(path), Some(Program::Vfs(_))) || rest != 0 {
+                return Err(PlanError::Malformed);
+            }
+            Ok(Step::Mkdir { path })
+        }
+        VERB_COPY => {
+            let source = tokens.next().ok_or(PlanError::Malformed)?;
+            let destination = tokens.next().ok_or(PlanError::Malformed)?;
+            let rest = tokens.count();
+            if !matches!(parse_program(source), Some(Program::Rom(_)))
+                || !matches!(parse_program(destination), Some(Program::Vfs(_)))
+                || rest != 0
+            {
+                return Err(PlanError::Malformed);
+            }
+            Ok(Step::Copy { source, destination })
         }
         _ => Err(PlanError::UnknownVerb),
     }
@@ -474,10 +502,60 @@ mod tests {
     fn parse_rejects_conf_lines_whose_path_names_no_vfs_file() {
         assert_eq!(parse_step("conf"), Err(PlanError::Malformed));
         assert_eq!(parse_step("conf init.cfg"), Err(PlanError::Malformed));
-        assert_eq!(parse_step("conf rom:shell"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("conf shell"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("conf rom:"), Err(PlanError::Malformed));
         assert_eq!(parse_step("conf /"), Err(PlanError::Malformed));
         assert_eq!(parse_step("conf  /init.cfg"), Err(PlanError::Malformed));
         assert_eq!(parse_step("conf /a.cfg extra"), Err(PlanError::Malformed));
+    }
+
+    #[test]
+    fn parse_accepts_a_conf_step_whose_source_is_a_rom_entry() {
+        assert_eq!(
+            parse_step("conf rom:unpack.recipe"),
+            Ok(Step::Conf { path: "rom:unpack.recipe" })
+        );
+    }
+
+    #[test]
+    fn parse_accepts_mkdir_of_one_absolute_path() {
+        assert_eq!(parse_step("mkdir /bin"), Ok(Step::Mkdir { path: "/bin" }));
+    }
+
+    #[test]
+    fn parse_rejects_mkdir_without_exactly_one_vfs_path() {
+        assert_eq!(parse_step("mkdir"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("mkdir bin"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("mkdir rom:bin"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("mkdir /"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("mkdir /a /b"), Err(PlanError::Malformed));
+    }
+
+    #[test]
+    fn parse_accepts_copy_of_a_rom_entry_to_a_vfs_path() {
+        assert_eq!(
+            parse_step("copy rom:shell /bin/shell"),
+            Ok(Step::Copy { source: "rom:shell", destination: "/bin/shell" })
+        );
+    }
+
+    #[test]
+    fn parse_rejects_copy_without_a_rom_source_and_a_vfs_destination() {
+        assert_eq!(parse_step("copy"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("copy rom:shell"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("copy shell /bin/shell"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("copy /bin/shell /bin/other"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("copy rom:shell rom:other"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("copy rom:shell shell"), Err(PlanError::Malformed));
+        assert_eq!(parse_step("copy rom:shell /bin/shell x"), Err(PlanError::Malformed));
+    }
+
+    #[test]
+    fn a_recipe_of_mkdir_and_copy_lines_parses_with_parse_step() {
+        let text = "# generated\nmkdir /bin\nmkdir /srv\n\ncopy rom:shell /bin/shell\ncopy rom:vfsd /srv/vfsd\n";
+        let steps: Vec<_> = conf_lines(text).map(|(_, line)| parse_step(line)).collect();
+        assert_eq!(steps.len(), 4);
+        assert!(steps.iter().all(Result::is_ok));
     }
 
     #[test]

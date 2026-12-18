@@ -13,6 +13,7 @@ mod check_skills;
 mod check_style;
 mod json;
 mod records;
+mod rom_recipe;
 mod rust_scan;
 
 use arch::{ArchSpec, USER_APPS};
@@ -92,6 +93,10 @@ fn pack_rom(spec: &ArchSpec) {
             process::exit(1);
         };
         files.push((name, bytes));
+    }
+    if rom_recipe::carries_ramdisk(spec.rom_apps, &arch::BOOTSTRAP_APPS) {
+        let recipe = rom_recipe::unpack_recipe(spec.rom_apps);
+        files.push((rom_recipe::RECIPE_NAME, recipe.into_bytes()));
     }
     files.sort_by_key(|(name, _)| *name);
     let pairs: Vec<(&str, &[u8])> = files

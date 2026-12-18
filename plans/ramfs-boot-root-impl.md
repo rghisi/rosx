@@ -25,6 +25,19 @@ Edits: `apps/vfsd/src/fs.rs` (`Ram` arms, `RAM_DEVICE`, `mount_ram`, `checked_mo
 - `cargo xtask check`: `==> check: all stages green`. Proves the style, arch and ISA gates and every unit suite hold with the new dependency edge.
 - Not run: the QEMU suites (M4).
 
+### M2 — plan grammar and `init`
+
+Edits: `system/src/boot_plan.rs` (`VERB_MKDIR`, `VERB_COPY`, `Step::Mkdir`, `Step::Copy`, `conf` accepts `rom:<name>`; tests), `apps/init/src/main.rs` (`run_rom_conf`, `make_directory`, `copy_from_rom`), `docs/architecture/boot-plan.md`.
+
+- Deviation: no separate size cap for ROM conf entries. The entry is already mapped in memory and only `xtask` writes it, so a cap would protect nothing. Plan M2 said to add one.
+- Deviation: no `BootPlan` builder methods for `mkdir`/`copy`: no production plan builds them (recipes are text written by `xtask`), and the repo forbids test-only production surface.
+- `cargo test -p system`: 129 passed. `cargo xtask build x86_64` compiled `init` for the user target. Not yet run: QEMU (M4).
+
+### M3 — `xtask` writes the recipe
+
+Edits: `xtask/src/rom_recipe.rs` (`unpack_recipe`, `carries_ramdisk`, tests), `pack_rom` appends `unpack.recipe` when the roster carries more than the bootstrap set. No current arch does, so the shipped ROMs are byte-identical to before.
+- `cargo test -p xtask`: all pass, including a test that parses every line for the full 43-app roster with `parse_step`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
