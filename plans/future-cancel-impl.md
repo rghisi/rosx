@@ -136,6 +136,25 @@ Gate:
 - `grep -n "wait_for_message(control)" apps/shell/src/launcher.rs` finds only line 206, the interrupt read inside the loop.
 - Not run at M4: the full `cargo xtask test` / `verify` suites (reserved for V).
 
+### M5 — documentation
+
+Edits (docs only; no code):
+
+1. `docs/architecture/ipc-and-futures.md`: a new invariant for `FutureCancel` — what it releases (the unlink-first order, consume vs detach+stamp+notify), the three answers (`FutureAlreadyCompleted` leaves the future, `FutureNotCancellable` for waitsets and task-completion futures, `FutureAlreadyConsumed` for a dead handle), and the class-through-the-trait rule. The stale "a timer cannot be cancelled" claim in the time-future paragraph is replaced: the timer is cancellable, a racing firing is a no-op on the released slot, a blocked waiter wakes to `FutureCancelled`.
+2. `docs/architecture/syscall-edge.md`: a `FutureCancel` paragraph in the Design — number 45, the pure decode answer for a bad handle, `FuturesHost::cancel` naming the one kernel call, `KernelFuturesHost::cancel` holding it, and the error mapping in `handle`.
+3. `docs/architecture/input.md`: the `UNWATCH` invariant and the mux detail now say the ack stays for wire stability only — the shell cancels its pending receive and the unread `UNWATCHED` dies through the existing `forget` eviction; both link `docs/todo/inputd-unwatch-ack-can-go.md`.
+4. `docs/architecture/network-and-ip.md`: the retain-accept rule is now a convention, not a necessity — a loop may cancel the accept first; dropping without cancel still swallows; links `docs/todo/serve-loops-can-cancel-instead-of-retaining-accepts.md`.
+
+Decisions taken:
+
+- The two todo files stay open: dropping the `UNWATCHED` ack is a `protocol/input` wire change and the serve-loop rewrite is explicitly out of scope (plan, Out of scope). No todo file is deleted — none of this commit's work completes them.
+- `grep -rn "FutureDrop\|cannot be cancelled\|no cancel" docs/` is empty after the edits: no stale release-theory claim survives in the tree.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m5 cargo xtask check`: `PASS check-m5 exit=0 head=d6fff9a806ef seconds=16 DIRTY-TREE` — the tree carried exactly the four docs plus this log entry.
+- Not run at M5: any QEMU suite (docs-only change; the plan's M5 gate is `cargo xtask check`).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
