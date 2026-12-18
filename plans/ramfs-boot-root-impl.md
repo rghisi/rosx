@@ -63,6 +63,11 @@ The takeover session re-derived every milestone claim instead of trusting the lo
 - `cargo test -p xtask`: 107 passed, 0 failed.
 - M4 case by hand against a fresh `cargo xtask build x86_64` kernel (`ROSX_KERNEL_ELF=target/rosx/release/rosx`, absolute): `cargo test -p tests-integration --test ram_root -- --test-threads=1` — 1 passed, 2.68 s. Reproduces the M4 claim.
 
+### Final merge evidence (supersedes the partial `ramroot-test` record above)
+
+- `verify` (`cargo xtask verify` — gate, build, full integration on **both** arches, boot-test): PASS exit=0 head=dbe4088148b7 seconds=359. Log `target/suite-logs/verify.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`; `ram_root` passed on x86_64 (2.65 s) and x86_32 (2.53 s); boot-test `26 checkpoints, 0 failures, 0 skipped`; no FAILED line anywhere in the log.
+- The x86_32 gap in the old record is closed: the case ran inside the x86_32 suite on this head.
+
 - `ramroot-test` (`cargo xtask test`, x86_64, includes the integration suites and the boot test): PASS exit=0 head=633b276e6b2a seconds=159. Log `target/suite-logs/ramroot-test.log` ends `==> boot-test: 26 checkpoints, 0 failures, 1 skipped`.
 - Not run: x86_32 (`ROSX_ARCH=x86_32 cargo xtask test`) and the full `cargo xtask verify`. The new case is arch-neutral and runs wherever mtools exists, but it has only run on x86_64. The final merge evidence still needs `verify` on the final head.
 
@@ -73,3 +78,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 - M1 | a scripted multi-edit of `fs.rs` searched for the end marker from the file start and duplicated a block; restored from `HEAD` and redone | TOOLING-SCRIPT | one extra edit round
 - M4 | `suite.sh` takes its flags before the suite name; the first call put `--no-quiet` after it and exited 127 | DOC-UNCLEAR | one rerun
 - M4 | `mtools`, `qemu-system-x86` were not installed in the container; apt installed them | ENV-SETUP | two commands
+takeover | plan-status.sh reported NEXT: M0 because the four existing commits name no M-token in their subjects; the mapping had to be recovered by hand and is recorded in Decisions taken | ENV-TRAP | one manual mapping
