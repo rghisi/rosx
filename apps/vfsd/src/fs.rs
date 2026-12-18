@@ -9,6 +9,7 @@ use block_protocol::manager::client::{Geometry, Manager};
 use fs_core::device::BlockDevice;
 use fs_core::engine::{DirItem, Engine, Kind, MetadataView};
 use fs_core::error::FsError;
+use ramfs::volume::{FileSystem as RamFs, Handle as RamHandle, Stat as RamStat};
 use rxfat::boot::BootSector;
 use rxfat::{FatHandle, FatMetadata};
 use rxfs::spec::{BLOCK_BYTES, DEFAULT_BYTES_PER_INODE, FS_MAGIC, SUPERBLOCK_BLOCK};
@@ -19,6 +20,7 @@ use vfs_protocol::wire::{self, EntityKind, VfsError};
 const DEVICE_VOLUME_UUID: [u8; UUID_BYTES] = *b"rosx-ata-vol-001";
 const DEVICE_VOLUME_NAME: &[u8] = b"rosx-hdd";
 const BOOT_SECTOR_BYTES: u64 = 512;
+pub const RAM_DEVICE: &str = "ram";
 
 pub type ActiveStore = VfsStore<RemoteWindow>;
 
@@ -73,17 +75,20 @@ struct MountedVolume<D: BlockDevice> {
 enum MountedEngine<D: BlockDevice> {
     Rxfs(FileSystem<D>),
     Fat(rxfat::FileSystem<RemoteWindow>),
+    Ram(RamFs),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MountHandle {
     Rxfs(RxfsHandle),
     Fat(FatHandle),
+    Ram(RamHandle),
 }
 
 enum MountMetadata {
     Rxfs(Stat),
     Fat(FatMetadata),
+    Ram(RamStat),
 }
 
 impl MetadataView for MountMetadata {
@@ -91,6 +96,7 @@ impl MetadataView for MountMetadata {
         match self {
             MountMetadata::Rxfs(stat) => stat.kind(),
             MountMetadata::Fat(stat) => stat.kind(),
+            MountMetadata::Ram(stat) => stat.kind(),
         }
     }
 
@@ -98,6 +104,7 @@ impl MetadataView for MountMetadata {
         match self {
             MountMetadata::Rxfs(stat) => stat.size(),
             MountMetadata::Fat(stat) => stat.size(),
+            MountMetadata::Ram(stat) => stat.size(),
         }
     }
 }
@@ -110,6 +117,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.lookup(path_bytes).map(MountMetadata::Rxfs),
             MountedEngine::Fat(fs) => fs.lookup(path_bytes).map(MountMetadata::Fat),
+            MountedEngine::Ram(fs) => fs.lookup(path_bytes).map(MountMetadata::Ram),
         }
     }
 
@@ -117,6 +125,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.open(path_bytes).map(MountHandle::Rxfs),
             MountedEngine::Fat(fs) => fs.open(path_bytes).map(MountHandle::Fat),
+            MountedEngine::Ram(fs) => fs.open(path_bytes).map(MountHandle::Ram),
         }
     }
 
@@ -124,6 +133,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.create(path_bytes).map(MountHandle::Rxfs),
             MountedEngine::Fat(fs) => fs.create(path_bytes).map(MountHandle::Fat),
+            MountedEngine::Ram(fs) => fs.create(path_bytes).map(MountHandle::Ram),
         }
     }
 
@@ -131,6 +141,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.mkdir(path_bytes),
             MountedEngine::Fat(fs) => fs.mkdir(path_bytes),
+            MountedEngine::Ram(fs) => fs.mkdir(path_bytes),
         }
     }
 
@@ -138,6 +149,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.rmdir(path_bytes),
             MountedEngine::Fat(fs) => fs.rmdir(path_bytes),
+            MountedEngine::Ram(fs) => fs.rmdir(path_bytes),
         }
     }
 
@@ -147,6 +159,9 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
                 fs.read(engine_handle, offset, buf)
             }
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => {
+                fs.read(engine_handle, offset, buf)
+            }
+            (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => {
                 fs.read(engine_handle, offset, buf)
             }
             _ => Err(FsError::BadHandle),
@@ -166,6 +181,9 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => {
                 fs.write(engine_handle, offset, data)
             }
+            (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => {
+                fs.write(engine_handle, offset, data)
+            }
             _ => Err(FsError::BadHandle),
         }
     }
@@ -178,6 +196,9 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => {
                 fs.stat(engine_handle).map(MountMetadata::Fat)
             }
+            (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => {
+                fs.stat(engine_handle).map(MountMetadata::Ram)
+            }
             _ => Err(FsError::BadHandle),
         }
     }
@@ -186,6 +207,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match (self, handle) {
             (MountedEngine::Rxfs(fs), MountHandle::Rxfs(engine_handle)) => fs.close(engine_handle),
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => fs.close(engine_handle),
+            (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => fs.close(engine_handle),
             _ => Err(FsError::BadHandle),
         }
     }
@@ -194,6 +216,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.remove(path_bytes),
             MountedEngine::Fat(fs) => fs.remove(path_bytes),
+            MountedEngine::Ram(fs) => fs.remove(path_bytes),
         }
     }
 
@@ -201,6 +224,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.readdir(path_bytes),
             MountedEngine::Fat(fs) => fs.readdir(path_bytes),
+            MountedEngine::Ram(fs) => fs.readdir(path_bytes),
         }
     }
 
@@ -208,6 +232,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.sync(),
             MountedEngine::Fat(fs) => fs.sync(),
+            MountedEngine::Ram(fs) => fs.sync(),
         }
     }
 }
@@ -297,6 +322,9 @@ impl VfsStore<RemoteWindow> {
     }
 
     pub fn format_device(&mut self, device: &str) -> Result<(), VfsError> {
+        if device == RAM_DEVICE {
+            return Err(VfsError::Unsupported);
+        }
         if self.device_busy(device) {
             return Err(VfsError::Busy);
         }
@@ -314,27 +342,16 @@ impl VfsStore<RemoteWindow> {
     }
 
     pub fn mount_device(&mut self, device: &str, dir: &str) -> Result<(), VfsError> {
+        if device == RAM_DEVICE {
+            return self.mount_ram(dir);
+        }
         if !wire::valid_mount_dir(dir) {
             return Err(VfsError::InvalidPath);
         }
-        let name = &dir[1..];
-        if self.mounts.iter().any(|mount| mount.device == device)
-            || self.mounts.iter().any(|mount| mount.name == name)
-        {
+        if self.mounts.iter().any(|mount| mount.device == device) {
             return Err(VfsError::Busy);
         }
-        match self.route(dir)? {
-            Target::Table => {}
-            Target::Volume(slot, path) => {
-                let mount_point = self
-                    .volume_mut(slot)?
-                    .lookup(path.as_bytes())
-                    .map_err(error_map::fs)?;
-                if mount_point.kind() != Kind::Directory {
-                    return Err(VfsError::NotDirectory);
-                }
-            }
-        }
+        let name = self.checked_mount_name(dir)?;
         let client = Manager::connect().map_err(error_map::block)?;
         let geometry = match client.probe(device) {
             Ok(geometry) => geometry,
@@ -368,7 +385,7 @@ impl VfsStore<RemoteWindow> {
             }
         };
         self.mounts.push(MountedVolume {
-            name: String::from(name),
+            name,
             device: String::from(device),
             fs,
         });
@@ -377,6 +394,39 @@ impl VfsStore<RemoteWindow> {
 }
 
 impl<D: BlockDevice> VfsStore<D> {
+    pub fn mount_ram(&mut self, dir: &str) -> Result<(), VfsError> {
+        let name = self.checked_mount_name(dir)?;
+        self.mounts.push(MountedVolume {
+            name,
+            device: String::from(RAM_DEVICE),
+            fs: MountedEngine::Ram(RamFs::new()),
+        });
+        Ok(())
+    }
+
+    fn checked_mount_name(&mut self, dir: &str) -> Result<String, VfsError> {
+        if !wire::valid_mount_dir(dir) {
+            return Err(VfsError::InvalidPath);
+        }
+        let name = &dir[1..];
+        if self.mounts.iter().any(|mount| mount.name == name) {
+            return Err(VfsError::Busy);
+        }
+        match self.route(dir)? {
+            Target::Table => {}
+            Target::Volume(slot, path) => {
+                let mount_point = self
+                    .volume_mut(slot)?
+                    .lookup(path.as_bytes())
+                    .map_err(error_map::fs)?;
+                if mount_point.kind() != Kind::Directory {
+                    return Err(VfsError::NotDirectory);
+                }
+            }
+        }
+        Ok(String::from(name))
+    }
+
     pub fn new() -> VfsStore<D> {
         VfsStore {
             mounts: Vec::new(),
@@ -441,7 +491,7 @@ impl<D: BlockDevice> VfsStore<D> {
     }
 
     pub fn device_busy(&self, id: &str) -> bool {
-        self.mounts.iter().any(|mount| mount.device == id)
+        id != RAM_DEVICE && self.mounts.iter().any(|mount| mount.device == id)
     }
 
     pub fn open(&mut self, owner: u32, mode: u8, name: &str) -> Result<u32, VfsError> {
@@ -1222,6 +1272,77 @@ mod tests {
         mount_fake(&mut fs, "ata0d0");
         assert!(fs.device_busy("ata0d0"));
         assert!(!fs.device_busy("ata0d1"));
+    }
+
+    #[test]
+    fn ram_mounts_at_root_with_no_other_volume() {
+        let mut fs = ActiveStore::new();
+        fs.mount_device(RAM_DEVICE, "/").unwrap();
+        let handle = create(&mut fs, OWNER, "/note.txt");
+        fs.write(OWNER, handle, 0, b"abc").unwrap();
+        assert_eq!(contents(&mut fs, OWNER, handle), b"abc".to_vec());
+    }
+
+    #[test]
+    fn ram_volume_holds_an_elf_sized_file() {
+        let mut fs: VfsStore<MemoryDevice> = VfsStore::new();
+        fs.mount_ram("/").unwrap();
+        fs.mkdir("/bin").unwrap();
+        let handle = create(&mut fs, OWNER, "/bin/big");
+        let chunk = vec![0xA5u8; 1024];
+        for index in 0..256u64 {
+            fs.write(OWNER, handle, index * 1024, &chunk).unwrap();
+        }
+        assert_eq!(fs.stat("/bin/big").unwrap(), (EntityKind::File, 256 * 1024));
+    }
+
+    #[test]
+    fn ram_mounts_twice_as_independent_volumes() {
+        let mut fs = fresh_store();
+        fs.mkdir("/a").unwrap();
+        fs.mkdir("/b").unwrap();
+        fs.mount_ram("/a").unwrap();
+        fs.mount_ram("/b").unwrap();
+        let handle = create(&mut fs, OWNER, "/a/only.txt");
+        fs.close(OWNER, handle).unwrap();
+        assert!(fs.stat("/a/only.txt").is_ok());
+        assert_eq!(fs.stat("/b/only.txt"), Err(VfsError::NotFound));
+    }
+
+    #[test]
+    fn ram_mount_on_a_taken_name_is_busy() {
+        let mut fs = fresh_store();
+        fs.mkdir("/a").unwrap();
+        fs.mount_ram("/a").unwrap();
+        assert_eq!(fs.mount_ram("/a"), Err(VfsError::Busy));
+    }
+
+    #[test]
+    fn ram_mount_needs_an_existing_directory_under_root() {
+        let mut fs = fresh_store();
+        assert_eq!(fs.mount_ram("/missing"), Err(VfsError::NotFound));
+        assert_eq!(fs.mount_ram("relative"), Err(VfsError::InvalidPath));
+        let handle = create(&mut fs, OWNER, "/file");
+        fs.close(OWNER, handle).unwrap();
+        assert_eq!(fs.mount_ram("/file"), Err(VfsError::NotDirectory));
+    }
+
+    #[test]
+    fn ram_is_never_a_busy_device_and_never_formats() {
+        let mut fs = ActiveStore::new();
+        fs.mount_device(RAM_DEVICE, "/").unwrap();
+        fs.mkdir("/a").unwrap();
+        fs.mount_device(RAM_DEVICE, "/a").unwrap();
+        assert!(!fs.device_busy(RAM_DEVICE));
+        assert_eq!(fs.format_device(RAM_DEVICE), Err(VfsError::Unsupported));
+    }
+
+    #[test]
+    fn ram_mount_point_is_protected_like_any_mount() {
+        let mut fs = fresh_store();
+        fs.mkdir("/a").unwrap();
+        fs.mount_ram("/a").unwrap();
+        assert_eq!(fs.rmdir("/a"), Err(VfsError::NotPermitted));
     }
 
     #[test]

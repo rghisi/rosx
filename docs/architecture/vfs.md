@@ -6,6 +6,7 @@
 - `vfsd` is coupled to the `fs/core` `Engine` treaty; dispatch, routing and Busy guards never learn which engine serves a slot, and a cross-engine handle is `BadHandle`.
 - The wire carries absolute paths; routing takes a path's first segment against the mount table, and the empty-named `/` mount swallows every otherwise-unclaimed path.
 - A mount point must exist as a directory under a mounted `/`; a mounted device cannot be formatted or mounted twice, and a live mount point is `NotPermitted` to `rm`/`rmdir`.
+- The reserved device name `ram` mounts a fresh in-memory `ramfs` with no `blockd` call: every such mount is its own volume, `ram` is never a busy device, and `format ram` is `Unsupported`.
 - `MOUNT` auto-detects the engine (rxfs magic first, then a boot sector `rxfat` accepts); `format` stays rxfs-only.
 - Ownership and open modes are enforced daemon-side; `sync()` commits after every mutating request.
 

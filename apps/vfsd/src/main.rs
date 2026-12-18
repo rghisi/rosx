@@ -9,7 +9,7 @@ use usrlib::handle::{UserConnectionHandle, UserDataHandle};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 use vfs_protocol::wire::{self, Reply, Request, VfsError};
-use vfsd::fs::ActiveStore;
+use vfsd::fs::{ActiveStore, RAM_DEVICE};
 
 const INCOMING_READ_CHUNK_BYTES: usize = 4096;
 
@@ -108,6 +108,10 @@ impl VfsServer {
                 })
             }
             Request::Mount { device, dir } => match self.fs.mount_device(device, dir) {
+                Ok(()) if device == RAM_DEVICE => {
+                    println!("[VFSD] mounted ram volume at {dir}");
+                    Reply::Ack
+                }
                 Ok(()) => {
                     println!("[VFSD] mounted rxfs volume '{device}' at {dir}");
                     Reply::Ack
