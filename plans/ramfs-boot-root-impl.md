@@ -38,6 +38,15 @@ Edits: `system/src/boot_plan.rs` (`VERB_MKDIR`, `VERB_COPY`, `Step::Mkdir`, `Ste
 Edits: `xtask/src/rom_recipe.rs` (`unpack_recipe`, `carries_ramdisk`, tests), `pack_rom` appends `unpack.recipe` when the roster carries more than the bootstrap set. No current arch does, so the shipped ROMs are byte-identical to before.
 - `cargo test -p xtask`: all pass, including a test that parses every line for the full 43-app roster with `parse_step`.
 
+### M4 — x86_64 integration
+
+Edits: `tests-integration/src/fat_disk.rs` (`install_initrd_with`: the built ROM plus extra entries), `tests-integration/tests/ram_root.rs`.
+
+- Deviation: the diskless ram-root boot case is not built. The x86 plan is compiled into the kernel (`arch/x86/x86_64/src/main.rs`) with an ATA root, so a ram-at-`/` boot needs a kernel plan the shipped ports do not have. Ram at `/` is covered by the `vfsd` unit test `ram_mounts_at_root_with_no_other_volume` and will get its QEMU proof from the RISC-V port, whose plan is `run rom:mount ram /`.
+- The case instead drives the real path on x86_64: the staged `/init.cfg` runs `mkdir /ramroot` (the new verb on the FAT root), `run rom:mount ram /ramroot`, `conf rom:unpack.recipe` (a ROM source) whose lines `mkdir` and `copy` ROM entries into the volume, one deliberately absent (`[INIT] copy rom:absent not available`, log-and-continue). The shell then lists the volume and runs a program copied from the ROM from the ram volume (`/ramroot/bin/mkdir /ramroot/made`).
+- `ROSX_QEMU_ACCEL=tcg cargo test -p tests-integration --test ram_root -- --test-threads=1` against the kernel `target/rosx/release/rosx` from `cargo xtask build x86_64`: 1 passed (2.64 s). Proves `mount ram`, `conf rom:`, `mkdir`, `copy` and ELF execution from the ram volume against the real daemons.
+- Host setup: `mtools`, `qemu-system-misc` and `qemu-system-x86` were installed in the container with apt; the repo needs mtools and QEMU for these suites.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
