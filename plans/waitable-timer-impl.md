@@ -129,9 +129,16 @@ Stale-claim gate: `grep -rn "Syscall::sleep(" docs` — two hits, both non-stale
 
 Gate: `PASS check exit=0 head=d7debdbe996a seconds=15 DIRTY-TREE` (dirty = the M5 docs and this log awaiting the commit; log `target/suite-logs/check.log`). Stale-claim grep clean as above.
 
+Commit SHA: `a848e68` (written in the V commit, per the step rule).
+
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`cargo xtask verify` on the M5 head, through `xtask-verify` (`ROSX_KERNEL_ELF`/`ROSX_ARCH` unset so verify builds its own kernels):
+
+- Verdict: `PASS verify exit=0 head=a848e6893acc seconds=401 DIRTY-TREE` (dirty = the untracked M0 probe file only; log `target/suite-logs/verify.log`).
+- Log end stamps confirm the suite ran to completion: `==> boot-test: 26 checkpoints, 0 failures, 0 skipped`, `==> verify: gate, build, integration on every arch, and boot-test all green`, `exit=0`. Kernel unit suite: 713 passed, 0 failed.
+- The verdict names head `a848e68` (the M5 commit); this evidence entry lands in the docs-only commit that follows, which is the only delta and touches no code.
+- One cosmetic monitor warning during the run (`awk: fatal: cannot use gawk builtin 'load' as variable name` from the suite quiet-monitor line) did not affect the suite or the verdict.
 
 ## Friction log
 
