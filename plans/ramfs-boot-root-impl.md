@@ -10,6 +10,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - `design-review`: `docs-for.sh` reported no changed files at start. Invariants kept: `vfsd` owns no block storage (ramfs is heap, not a block device); the ROM never enters the VFS (`init` stays its only reader); dispatch, routing and Busy guards stay engine-blind (new arm only in `MountedEngine`, `MountHandle`, `MountMetadata`); the `Mount` wire format is unchanged.
 - The `ram` mount lives in the generic `impl<D: BlockDevice> VfsStore<D>` (`mount_ram`, `checked_mount_name`), so the unit tests run it over the fake store; `mount_device` (the `RemoteWindow` impl) only dispatches to it. The mount-target checks moved into `checked_mount_name`; the order of the checks (invalid dir, then busy device, then busy name, then mount point) is unchanged for block devices.
 - M0 as a separate commit was folded into M1: the existing 68 `vfsd` tests are the characterisation and still pass.
+- Takeover (2026-12-18, new session): the maintainer asked for an untrusted re-verification of the existing branch. Commit-to-step mapping, recorded here because `plan-status.sh` matches step tokens in commit subjects and these four commits name none (history was not rewritten): `b53d362` = M1, `1a0a8e5` = M2 + M3, `633b276` = M4, `a08e115` = the x86_64 partial V record. Every milestone gate was re-run by the takeover session before trusting the log; see "Takeover re-verification" below.
 
 ## Milestones
 
@@ -50,6 +51,17 @@ Edits: `tests-integration/src/fat_disk.rs` (`install_initrd_with`: the built ROM
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+
+### Takeover re-verification (2026-12-18, head `a08e115`)
+
+The takeover session re-derived every milestone claim instead of trusting the log:
+
+- Full diff review of all four code commits against the plan: M1's `Ram` arms and reserved-device rules, M2's grammar and init verbs, M3's roster-gated recipe, M4's QEMU case. No new `unsafe`, no `#[allow]`, no `Mount` wire change; docs updated with the claims in the same commits.
+- `gate` (`cargo xtask check`, x86_64): PASS exit=0 head=a08e115 seconds=115. Log `target/suite-logs/gate.log`.
+- `cargo test -p ramfs -p vfs-protocol -p system`: 62 + 129 + 78 passed, 0 failed.
+- `cargo test -p vfsd`: 75 passed, 0 failed (matches the M1 claim).
+- `cargo test -p xtask`: 107 passed, 0 failed.
+- M4 case by hand against a fresh `cargo xtask build x86_64` kernel (`ROSX_KERNEL_ELF=target/rosx/release/rosx`, absolute): `cargo test -p tests-integration --test ram_root -- --test-threads=1` — 1 passed, 2.68 s. Reproduces the M4 claim.
 
 - `ramroot-test` (`cargo xtask test`, x86_64, includes the integration suites and the boot test): PASS exit=0 head=633b276e6b2a seconds=159. Log `target/suite-logs/ramroot-test.log` ends `==> boot-test: 26 checkpoints, 0 failures, 1 skipped`.
 - Not run: x86_32 (`ROSX_ARCH=x86_32 cargo xtask test`) and the full `cargo xtask verify`. The new case is arch-neutral and runs wherever mtools exists, but it has only run on x86_64. The final merge evidence still needs `verify` on the final head.
