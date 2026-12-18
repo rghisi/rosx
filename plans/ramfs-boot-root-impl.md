@@ -71,6 +71,16 @@ The takeover session re-derived every milestone claim instead of trusting the lo
 - `ramroot-test` (`cargo xtask test`, x86_64, includes the integration suites and the boot test): PASS exit=0 head=633b276e6b2a seconds=159. Log `target/suite-logs/ramroot-test.log` ends `==> boot-test: 26 checkpoints, 0 failures, 1 skipped`.
 - Not run: x86_32 (`ROSX_ARCH=x86_32 cargo xtask test`) and the full `cargo xtask verify`. The new case is arch-neutral and runs wherever mtools exists, but it has only run on x86_64. The final merge evidence still needs `verify` on the final head.
 
+## Review rounds
+
+### Round 1 (review of `676de70`, submitted 2026-12-18)
+
+Two required findings and one question, recorded before the fixes:
+
+- Required: `docs/architecture/vfs.md` still names `MountedEngine` as `Rxfs | Fat` in its Design paragraph; the diff adds a `Ram` arm.
+- Required: `docs/architecture/kstatsd-and-rom.md` says `init` only resolves `rom:` plan tokens; `init` now also copies ROM bytes into the VFS through the `copy` step.
+- Question: the `vfsd -> ramfs` arrow in `xtask/arch-rules.txt` is a stop-and-ask trigger and the recorded approval names the device name and the grammar, not the arrow. Answer recorded below with the fixes.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
