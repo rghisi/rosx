@@ -68,8 +68,8 @@ The takeover session re-derived every milestone claim instead of trusting the lo
 - `verify` (`cargo xtask verify` — gate, build, full integration on **both** arches, boot-test): PASS exit=0 head=dbe4088148b7 seconds=359. Log `target/suite-logs/verify.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`; `ram_root` passed on x86_64 (2.65 s) and x86_32 (2.53 s); boot-test `26 checkpoints, 0 failures, 0 skipped`; no FAILED line anywhere in the log.
 - The x86_32 gap in the old record is closed: the case ran inside the x86_32 suite on this head.
 
-- `ramroot-test` (`cargo xtask test`, x86_64, includes the integration suites and the boot test): PASS exit=0 head=633b276e6b2a seconds=159. Log `target/suite-logs/ramroot-test.log` ends `==> boot-test: 26 checkpoints, 0 failures, 1 skipped`.
-- Not run: x86_32 (`ROSX_ARCH=x86_32 cargo xtask test`) and the full `cargo xtask verify`. The new case is arch-neutral and runs wherever mtools exists, but it has only run on x86_64. The final merge evidence still needs `verify` on the final head.
+- `ramroot-test` (`cargo xtask test`, x86_64, includes the integration suites and the boot test): PASS exit=0 head=633b276e6b2a seconds=159. Log `target/suite-logs/ramroot-test.log` ends `==> boot-test: 26 checkpoints, 0 failures, 1 skipped`. Superseded by the final merge evidence above; kept as history.
+- The original record's "not run" note (x86_32 and the full `verify`) is superseded: both ran and passed on head `dbe4088148b7`, see "Final merge evidence" above.
 
 ## Review rounds
 
@@ -86,6 +86,16 @@ Outcome:
 - `docs/architecture/vfs.md`: the Design paragraph now names `Ram(ramfs::FileSystem)` in the `MountedEngine` enum (commit `264d307`).
 - `docs/architecture/kstatsd-and-rom.md`: the Design paragraph now states that `init` also runs the `conf rom:` recipes and the `copy` steps that write ROM bytes into the VFS through its own mapping (commit `53642a9`).
 - Arrow answer: the approval of 2026-12-18 covers the plan as written, and the plan's Goal A and M1 design are "vfsd mounts a ramfs volume" — the `vfsd -> ramfs` arrow is the direct, unavoidable consequence of the approved design, not a separate choice. It is a first-party workspace crate (no third-party dependency) and `check-arch` passes with the new arrow. The recorded approval text names the device name and the grammar because those are the two *user-visible* names; the arrow is an internal consequence. If the maintainer wants a separate explicit arrow approval, it becomes a `docs/decisions/` record on request.
+
+Two inline comments arrived with the same review, recorded here before the fixes:
+
+- Required (`xtask/src/main.rs:97`): no check runs the `pack_rom` branch that appends `unpack.recipe` — no arch roster exceeds `BOOTSTRAP_APPS`, the QEMU case uses a hand-written recipe, and the unit tests check the recipe text only. Add a check that runs the branch with a roster beyond the bootstrap set and parses the packed `unpack.recipe`, or list the path under `Not verified`.
+- Note (`plans/ramfs-boot-root-impl.md:72`): the old "not run" line gives a wrong verdict next to the superseding section. Remove it or mark it superseded.
+
+Outcome:
+
+- `pack_rom`'s roster-to-files body is now `collect_rom_files`, which `pack_rom` calls unchanged; two tests run it with a roster beyond the bootstrap set, encode the result with the real `system::rom::encode`, parse the image back and run `parse_step` over every packed recipe line (plus a bootstrap-only negative test). The branch is now pinned on the real entity.
+- The stale "not run" line is marked superseded in place.
 
 ## Friction log
 
