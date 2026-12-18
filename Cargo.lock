@@ -704,6 +704,7 @@ version = "0.1.0"
 dependencies = [
  "block-protocol",
  "fs-core",
+ "ramfs",
  "rxfat",
  "rxfs",
  "usrlib",

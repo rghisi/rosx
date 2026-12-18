@@ -58,6 +58,21 @@ impl FatDisk {
         }
         self.copy(&rom, &format!("::{CHAIN_INITRD_VOLUME_NAME}"));
     }
+
+    pub fn install_initrd_with(&self, extra: &[(&str, &[u8])]) {
+        let built = std::fs::read(user_rom_path()).expect("read the built ROM image");
+        let image = system::rom::RomImage::parse(&built).expect("the built ROM image parses");
+        let mut files: Vec<(&str, &[u8])> = image
+            .files()
+            .map(|entry| (entry.name, &built[entry.offset..entry.offset + entry.len]))
+            .filter(|(name, _)| !extra.iter().any(|(added, _)| added == name))
+            .collect();
+        files.extend_from_slice(extra);
+        let custom = self.image.with_extension("initrd");
+        std::fs::write(&custom, system::rom::encode(&files)).expect("write the custom ROM image");
+        self.copy(&custom, &format!("::{CHAIN_INITRD_VOLUME_NAME}"));
+        std::fs::remove_file(&custom).expect("drop the custom ROM image");
+    }
 }
 
 pub fn tools_available() -> bool {

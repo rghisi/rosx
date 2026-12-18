@@ -13,6 +13,7 @@ mod check_skills;
 mod check_style;
 mod json;
 mod records;
+mod rom_recipe;
 mod rust_scan;
 
 use arch::{ArchSpec, USER_APPS};
@@ -82,17 +83,39 @@ fn launch(disk: &Path, spec: &ArchSpec) {
     run(&mut cmd, &format!("boot {} in qemu", spec.name));
 }
 
-fn pack_rom(spec: &ArchSpec) {
-    let mut files: Vec<(&str, Vec<u8>)> = Vec::new();
-    let release_dir = spec.user_release_dir();
-    for name in spec.rom_apps {
-        let path = release_dir.join(name);
-        let Ok(bytes) = std::fs::read(&path) else {
-            eprintln!("missing user ELF {}; run `cargo xtask apps {}` first", path.display(), spec.name);
-            process::exit(1);
-        };
-        files.push((name, bytes));
+fn collect_rom_files(
+    roster: &[&'static str],
+    mut read: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Vec<(&'static str, Vec<u8>)> {
+    let mut files: Vec<(&'static str, Vec<u8>)> = Vec::new();
+    for name in roster {
+        if let Some(bytes) = read(name) {
+            files.push((name, bytes));
+        }
     }
+    if rom_recipe::carries_ramdisk(roster, &arch::BOOTSTRAP_APPS) {
+        let recipe = rom_recipe::unpack_recipe(roster);
+        files.push((rom_recipe::RECIPE_NAME, recipe.into_bytes()));
+    }
+    files
+}
+
+fn pack_rom(spec: &ArchSpec) {
+    let release_dir = spec.user_release_dir();
+    let mut files = collect_rom_files(spec.rom_apps, |name| {
+        let path = release_dir.join(name);
+        match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(_) => {
+                eprintln!(
+                    "missing user ELF {}; run `cargo xtask apps {}` first",
+                    path.display(),
+                    spec.name
+                );
+                process::exit(1);
+            }
+        }
+    });
     files.sort_by_key(|(name, _)| *name);
     let pairs: Vec<(&str, &[u8])> = files
         .iter()
@@ -506,5 +529,49 @@ fn main() {
             usage();
             process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_rom_files;
+    use super::rom_recipe;
+    use crate::arch;
+
+    const BEYOND_BOOTSTRAP: [&str; 3] = ["shell", "init", "ps"];
+
+    #[test]
+    fn a_roster_beyond_the_bootstrap_packs_a_recipe_that_parses_from_the_image() {
+        let files = collect_rom_files(&BEYOND_BOOTSTRAP, |name| Some(name.as_bytes().to_vec()));
+        let pairs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
+        let image = system::rom::encode(&pairs);
+        let parsed = system::rom::RomImage::parse(&image).expect("the packed image parses");
+        let recipe = parsed
+            .files()
+            .find(|entry| entry.name == rom_recipe::RECIPE_NAME)
+            .expect("the recipe is packed");
+        let text =
+            core::str::from_utf8(&image[recipe.offset..recipe.offset + recipe.len])
+                .expect("the recipe is text");
+        let steps: Vec<_> = system::boot_plan::conf_lines(text)
+            .map(|(_, line)| system::boot_plan::parse_step(line))
+            .collect();
+        assert!(!steps.is_empty(), "the packed recipe has lines");
+        assert!(steps.iter().all(Result::is_ok), "every packed line parses: {steps:?}");
+        assert!(
+            steps
+                .iter()
+                .any(|step| matches!(step, Ok(system::boot_plan::Step::Copy { .. }))),
+            "the recipe copies the roster: {steps:?}"
+        );
+    }
+
+    #[test]
+    fn a_bootstrap_only_roster_packs_no_recipe() {
+        let files = collect_rom_files(&arch::BOOTSTRAP_APPS, |name| Some(name.as_bytes().to_vec()));
+        assert!(files.iter().all(|(name, _)| *name != rom_recipe::RECIPE_NAME));
     }
 }

@@ -17,6 +17,7 @@ test = false
 [dependencies]
 block-protocol = { path = "../../protocol/block" }
 fs-core = { path = "../../fs/core" }
+ramfs = { path = "../../fs/ramfs" }
 rxfs = { path = "../../fs/rxfs" }
 rxfat = { path = "../../fs/fat" }
 usrlib = { path = "../../usrlib" }
