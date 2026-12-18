@@ -51,6 +51,13 @@ Edits: `tests-integration/src/fat_disk.rs` (`install_initrd_with`: the built ROM
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `ramroot-test` (`cargo xtask test`, x86_64, includes the integration suites and the boot test): PASS exit=0 head=633b276e6b2a seconds=159. Log `target/suite-logs/ramroot-test.log` ends `==> boot-test: 26 checkpoints, 0 failures, 1 skipped`.
+- Not run: x86_32 (`ROSX_ARCH=x86_32 cargo xtask test`) and the full `cargo xtask verify`. The new case is arch-neutral and runs wherever mtools exists, but it has only run on x86_64. The final merge evidence still needs `verify` on the final head.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+
+- M1 | a scripted multi-edit of `fs.rs` searched for the end marker from the file start and duplicated a block; restored from `HEAD` and redone | TOOLING-SCRIPT | one extra edit round
+- M4 | `suite.sh` takes its flags before the suite name; the first call put `--no-quiet` after it and exited 127 | DOC-UNCLEAR | one rerun
+- M4 | `mtools`, `qemu-system-x86` were not installed in the container; apt installed them | ENV-SETUP | two commands
