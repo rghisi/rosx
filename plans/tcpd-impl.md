@@ -12,7 +12,30 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+Edits:
+
+- `apps/ipd/src/stack.rs`: one new host test, `protocol_6_datagrams_travel_both_ways_at_the_mtu_edge` — a 1480-byte protocol-6 payload (`MAX_IP_DATAGRAM_BYTES - HEADER_BYTES`) sends through `MockDevice` and decodes back with the payload intact, and a 1480-byte protocol-6 datagram arriving on the wire is delivered as `Event::Datagram` (settles Unverified 4: `ipd` carries a full-MTU TCP segment both ways without refusal; the daemon-side cap `MAX_IP_PAYLOAD_BYTES = 1480` equals the stack-side ceiling, so nothing between the two drops it).
+
+Findings:
+
+- **Routing pin (M0 item 2):** today's subscriber routing sits in `Daemon::push_datagram` inside `apps/ipd/src/main.rs`, and the `ipd` bin is `test = false`, so the routing is not host-exercisable as written; the `ipd` lib crate exposes only `arp_cache`, `device` and `stack`. The filter (`subscriber.icmp_kind != KIND_ALL && (protocol != 1 || subscriber.icmp_kind != icmp_kind)`) is therefore pinned for the first time at M4's `subscribers` library type, exactly as the plan anticipated. No production change in M0.
+
+- **Heap measurement (M0 item 3, settles Unverified 3).** Throwaway probe app `hprobe` (not committed; built per arch, staged on the session boot master through a temporary `APP_DIRECTORIES` row, then every trace reverted): it (a) scans single `Syscall::alloc` sizes down from 64 MiB, (b) holds eight 16 KiB allocations at once (the tcpd buffer pattern), (c) drains 4 KiB chunks until `alloc` returns 0. Ran under the harness on both arches (`ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<release kernel> cargo test -p tests-integration --test heap_probe`):
+
+  | arch | largest single allocation | 8 × 16 KiB held | total 4 KiB chunks |
+  |---|---|---|---|
+  | x86_64 | 67108864 B (64 MiB, first size tried — succeeded) | 8 of 8 | 129507328 B (123.5 MiB) |
+  | x86_32 | 67108864 B (64 MiB, first size tried — succeeded) | 8 of 8 | 130281472 B (124.25 MiB) |
+
+  A user daemon can hold the plan's worst case (8 connections × 16 KiB = 128 KiB) roughly a thousand times over on both arches. The connection cap stays at 8; M3 does not lower it. (The x86_32 run printed all three lines and then missed the 180 s prompt window — a throwaway-harness artefact of the probe leaking ~124 MiB before exit, not a measurement failure; the numbers above are its printed output.)
+
+- **usrlib count (M0 item 4):** `cargo test -p usrlib` on this tree: 47 passed (lib target) + 3 passed (second target) + 0 doc-tests — matches the plan's 47 baseline.
+
+Commands and results:
+
+- `cargo test -p ipd` → 41 passed, 0 failed (40 existing + `protocol_6_datagrams_travel_both_ways_at_the_mtu_edge`). Proves the M0.1 pin on unchanged production code.
+- `cargo test -p usrlib` → 47 + 3 passed. Proves the baseline the plan records.
+- Gate `cargo xtask check` (suite `check`, `--no-quiet`): **PASS, exit=0, head 2a4634d, 49 s**, `DIRTY-TREE` — the dirty tree held exactly the M0 change (the stack test and this log), so the verdict covers the commit content. Log: `target/suite-logs/check.log`.
 
 ## V — merge evidence
 
@@ -21,3 +44,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | throwaway probe app named heapprobe (9 chars) staged onto the FAT volume hid behind an LFN entry the FAT engine skips, so the shell answered Unknown command; renamed to hprobe (fits 8.3); the harness copy path has no 8.3 name check (xtask's require_names_fit_8_3 covers only USER_APPS) | ENV-TRAP | two failed QEMU runs (~6 min)
+M0 | first cold-build script used arch/x86_64/rosx-user.json (the tests-integration facts strings read relative to arch/); cargo rejected the path; correct paths are arch/x86/x86_64/rosx-user.json and arch/x86/x86_32/rosx-i486-user.json | ENV-TRAP | one failed launch
