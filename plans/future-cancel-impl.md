@@ -159,6 +159,8 @@ Gate:
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-m5 cargo xtask verify`: `PASS verify-m5 exit=0 head=f1c5c909ac37 seconds=378` — clean tree, no DIRTY flag. The log `target/suite-logs/verify-m5.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`, `exit=0`; every one of its 216 `test result:` lines reports 0 failed; `boot-test: 26 checkpoints, 0 failures, 0 skipped`; `check-isa x86_32: kernel and 43 user ELFs are 486-clean`. This verdict belongs to head `f1c5c90`; the only commit after it touches this evidence log.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
