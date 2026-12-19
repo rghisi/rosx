@@ -211,6 +211,21 @@ Size delta against M0 (head `a4e029c` → head `7da0e54`, release profile, after
 
 The plan's size bar is "a growth that crosses a ROM or boot-disk limit is a stop-and-ask" — there is no ROM byte-cap and the 64 MiB boot disk holds far more; no limit is crossed, so no stop-and-ask and no threshold WARNING row. The growth is the help strings themselves: roughly 5.5–8.6 KiB per app per arch on the small apps, vfsd leading at +10.5 KiB.
 
+## Review round 1
+
+Two comments on PR #235, both applied in one commit.
+
+1. **Required** (`xtask/src/check_help.rs`): the gate accepted an app whose only help trace was the import line `use usrlib::help::Spec;` — the text checks for `usrlib::help::` and `Spec` were both satisfied by an import. Fix: the gate now also requires the text `help::wants_help(` in `main.rs`; the `WITH_HELP` fixture carries a real call, and a new test pins an import-only app as a violation naming the rule.
+2. **Note** (`tests-integration/tests/boot_and_exit_status.rs`): the sweep's `usage: {name}` needle could also be satisfied by a usage error, so the case did not prove the help overview rendered. Fix: the sweep now also expects `{name} - `, the overview's summary-line prefix that `usrlib::help::render` always prints and no usage error contains — one check per app instead of the reviewer's suggested "one app per class", with no summary text hardcoded.
+
+Gate:
+
+- `cargo test -p xtask` → 114 passed, 0 failed (113 before + 1 new).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review1-check cargo xtask check` → `PASS review1-check exit=0 head=854cbc9a737a seconds=17 DIRTY-TREE` (the dirty tree is the review fix itself); the real-tree check confirms all 45 apps call `help::wants_help(`.
+- `boot_and_exit_status` by hand on both arches against the unchanged kernels from `7da0e54`: x86_64 `1 passed` (21.55s); x86_32 `1 passed` (21.35s). The strengthened sweep passes.
+
+The fix touches `xtask/`, so the `verify` verdict above is stale for merge purposes; a fresh full verify runs on the review-fix head and its verdict lands in the next commit.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

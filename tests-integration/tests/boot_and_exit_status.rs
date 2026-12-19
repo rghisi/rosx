@@ -166,6 +166,7 @@ fn every_app_answers_help(session: &mut QemuSession) {
         let mark = session.mark();
         session.send_line(&invocation);
         session.expect_output_since(mark, &format!("usage: {name}"), SHELL_TIMEOUT);
+        session.expect_output_since(mark, &format!("{name} - "), SHELL_TIMEOUT);
         session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
     }
     let after = daemon_pids(&run_ps_snapshot(session));

@@ -30,6 +30,12 @@ pub fn check(apps: &[App]) -> Vec<String> {
                 app.name, app.name
             ));
         }
+        if !text.contains("help::wants_help(") {
+            violations.push(format!(
+                "{}: the help rule needs a help::wants_help( call in apps/{}/src/main.rs",
+                app.name, app.name
+            ));
+        }
     }
     violations
 }
@@ -53,7 +59,7 @@ mod tests {
     use super::{App, check};
     use std::path::Path;
 
-    const WITH_HELP: &str = "use usrlib::help;\nuse usrlib::help::Spec;\nconst SPEC: Spec = Spec { name: \"x\", ..Default::default() };\n";
+    const WITH_HELP: &str = "use usrlib::help;\nuse usrlib::help::Spec;\nconst SPEC: Spec = Spec { name: \"x\" };\nfn main() { if help::wants_help(&usrlib::args()) { println!(\"{}\"); } }\n";
 
     #[test]
     fn an_app_with_a_help_spec_passes() {
@@ -71,9 +77,22 @@ mod tests {
             main_rs: Some("fn main() {}\n".to_string()),
         }];
         let violations = check(&apps);
-        assert_eq!(violations.len(), 2);
+        assert_eq!(violations.len(), 3);
         assert!(violations[0].starts_with("bare: the help rule"));
         assert!(violations[0].contains("apps/bare/src/main.rs"));
+    }
+
+    #[test]
+    fn an_app_that_only_imports_the_spec_is_named() {
+        let apps = [App {
+            name: "importer".to_string(),
+            main_rs: Some("use usrlib::help::Spec;\nconst SPEC: Spec = SPEC_UNUSED;\n".to_string()),
+        }];
+        let violations = check(&apps);
+        assert_eq!(
+            violations,
+            vec!["importer: the help rule needs a help::wants_help( call in apps/importer/src/main.rs"]
+        );
     }
 
     #[test]
