@@ -228,6 +228,8 @@ Gate:
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- Suite `verify-m7-final` (`cargo xtask verify`, quiet host, `--no-quiet`): **PASS, exit=0, head d59b2e5, 446 s** — the gate, both arches' builds and full integration (230 `test result: ok`, 0 failed, `tcp_slirp` among them on both arches) and the boot-test (26 checkpoints, 0 failures), on the clean final head. Log: `target/suite-logs/verify-m7-final.log`.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
