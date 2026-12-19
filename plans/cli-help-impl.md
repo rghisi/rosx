@@ -231,6 +231,20 @@ Verdict for the review-fix head `1551e89`:
 - First run `FAIL verify exit=101 head=1551e89d19b6 seconds=203` — the pre-existing `slices_are_first_class_devices_on_a_partitioned_disk` case hit its 60s boot timeout (slow-boot flake signature). The by-target rerun passed (`PASS verify-rerun-partitioned_hdd_flow-x86_64 exit=0 head=1551e89d19b6 seconds=9`).
 - The full rerun is the merge verdict: `PASS verify-rerun exit=0 head=1551e89d19b6 seconds=479` — the gate, both arches' full integration and the boot test on a clean tree.
 
+## Review round 2
+
+Two comments on PR #235 (review of `f6e6a37`), no code change needed:
+
+1. **Required** (PR body): the Commits table lacked `f6e6a37`. Fixed in the body: the row is added, and the tally commit below joins it.
+2. **Question**: the hard-disk boot timeout hit three runs on this branch; does the larger ROM lengthen the first boot? The tally, appended to `docs/todo/vfs-hdd-flow-silent-vm-on-shared-runner.md` as that file asks, and the answer: **no** — at this head with the larger ROM, boot-to-prompt medians are 1.57s x86_64 and 1.47s x86_32 (`boot_to_prompt_distribution`, 8 samples per arch, kernels from the merge verdict at `1551e89`), about 1/40 of the 60s timeout, and every occurrence recovered on rerun; the surviving failure logs all show a completely silent guest (empty capture and empty stderr tails), which a +69 KiB `INITRD.BIN` cannot produce — the family is the catalogued silent-VM one, not ROM size.
+
+Tally of the silent-VM / 60s-timeout family (full detail in the todo file):
+
+1. 2026-12-07, CI shared runner x86_64, PR #212 head `4171a6e`, `vfs_hdd_flow`, both tails empty — the occurrence that created the todo; rerun passed.
+2. 2026-12-19, local verify x86_64, head `7da0e54`, `vfs_hdd_flow` — by-target rerun passed (13s); the log was superseded by the rerun, guest-output state not recorded.
+3. 2026-12-19, CI x86_64 (run 50524187679, job 155895967626), head `854cbc9`, `vfs_hdd_flow` (`register_format_and_carve_directories_on_the_hard_disk_volume`), timeout after mark 3532, both tails empty; reported red in review round 1, CI green at `f6e6a37`.
+4. 2026-12-19, local verify x86_64, head `1551e89`, `partitioned_hdd_flow` (`slices_are_first_class_devices_on_a_partitioned_disk`), timeout after mark 3731, both tails empty (log kept: `target/suite-logs/verify.log`); by-target rerun passed (9s).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
