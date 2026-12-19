@@ -109,3 +109,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M1 | check-style rejected the missing final newline in the freshly written exiter/main.rs and help.rs | ENV-TRAP | one gate cycle
+M1 | first m1-check failed on E0308: usrlib::args() returns Vec, wants_help takes a slice | UNGUARDED | one gate cycle
