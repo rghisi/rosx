@@ -159,12 +159,12 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 - `usrlib/src/mmio.rs:38` — `read_register` performs a volatile device-register read; register semantics cannot be expressed in safe Rust and the address is bounds-checked against the acquired window before the pointer is formed.
 - `usrlib/src/mmio.rs:45` — `write_register` performs a volatile device-register write; same reasoning as the read helper.
 
-**Gates.** (clean-head verdicts cited after the commit)
+**Gates.** All four rerun clean at head `f19158f` after the commit; the earlier same-command runs on the pre-commit tree passed identically.
 
-- `cargo xtask check` → suite `m2-check`, **PASS** exit 0 at the pre-commit tree.
-- `cargo test -p kernel -- --test-threads=1` → suite `m2-kernel-units`, **PASS** exit 0, 754 passing (was 735 at M1).
-- `cargo test -p system -p usrlib` → suite `m2-sys-usrlib`, **PASS** exit 0 (129 + 54 + 3 passing).
-- x86_64 integration case → suite `m2-integration` (`--test mmio_probe`), **PASS** exit 0, 1 passed: the probe boots QEMU, runs `mmio` in the shell and sees `mmio probe: acquire refused: MMIO range not in the platform pool`.
+- `cargo xtask check` → **PASS**, exit 0, head `f19158f` (clean tree, suite `m2-check-clean`, 16 s, log `target/suite-logs/m2-check-clean.log`).
+- `cargo test -p kernel -- --test-threads=1` → **PASS**, exit 0, head `f19158f` (clean tree, suite `m2-kernel-units-clean`, log `target/suite-logs/m2-kernel-units-clean.log`: 754 passing, was 735 at M1).
+- `cargo test -p system -p usrlib` → **PASS**, exit 0, head `f19158f` (clean tree, suite `m2-sys-usrlib-clean`, log `target/suite-logs/m2-sys-usrlib-clean.log`: 129 + 54 + 3 passing).
+- x86_64 integration case → **PASS**, exit 0, head `f19158f` (clean tree, suite `m2-integration-clean`, `--test mmio_probe`, log `target/suite-logs/m2-integration-clean.log`: 1 passed — the probe boots QEMU, runs `mmio` in the shell and sees `mmio probe: acquire refused: MMIO range not in the platform pool`).
 
 **Review questions (design-review checklist).**
 
@@ -190,3 +190,5 @@ M0 | spike read `csrr mip` from S-mode to print trap context; `mip` is M-mode, s
 M0 | a throw-away `dumpdtb` check-python printed the owning node with an off-by-one and suggested `timebase-frequency` was at the root; re-running with the correct path showed it under `/cpus`, matching the runtime FDT | ENV-TRAP | 0
 M1 | an edit to x86-runner lib.rs duplicated persistent_hdd_data_disks and dropped the qemu_command signature line in one replace; caught by re-reading the file before compiling | TASK | ~0
 M1 | the write tool emitted x86-runner main.rs without a final newline; the first m1-check gate run failed check-style on it (first-run gate failure) | TASK | ~0
+M2 | a `///` rationale link on `MmioWindow::read8` was rejected by check-style: `outer_item_extent` ends an item at the first depth-0 comma, so `-> Result<u8, MmioError>` cut the extent before the `unsafe`; moved the doc onto comma-free private helpers (`read_register`/`write_register`), which also cut the new unsafe tokens from 6 to 2 | ENV-TRAP | ~1 round
+M2 | the write tool again dropped final newlines on newly created files; check-style caught all seven in the first gate run | TASK | ~0
