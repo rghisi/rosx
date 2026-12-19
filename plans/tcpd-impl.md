@@ -246,6 +246,7 @@ Gate:
 - `cargo test -p tcpd` → 46 passed, 0 failed (42 prior + 4 new).
 - Gate `cargo xtask check` (suite `check-m7-fix`, `--no-quiet`): **PASS, exit=0, head b7d5d58, 18 s**, `DIRTY-TREE` — the dirty tree held exactly the review-fix change. Log: `target/suite-logs/check-m7-fix.log`.
 - Behaviour change in the core, so the M7 guest proof re-ran on both arches after rebuilding the boot disks (by hand, `--test-threads=1`): `tcp_slirp` **ok** on x86_64 (35.9 s) and **ok** on x86_32 (35.8 s), against kernels rebuilt from this tree.
+- Suite `verify-review-fixes` (`cargo xtask verify`, quiet host, `--no-quiet`): **PASS, exit=0, head a01d0df, 440 s** — the gate, both arches' builds and full integration (230 `test result: ok`, 0 failed) and the boot-test (26 checkpoints, 0 failures), on the clean review-fix head. Log: `target/suite-logs/verify-review-fixes.log`. This supersedes `verify-m7-final` as the merge evidence.
 
 ## Friction log
 
