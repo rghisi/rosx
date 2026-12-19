@@ -49,6 +49,7 @@ members = [
     "apps/ne2kd",
     "apps/ipd",
     "apps/tcpd",
+    "apps/tcp",
     "apps/ip",
     "apps/arp",
     "apps/pcid",

@@ -40,6 +40,11 @@ Applicable invariants and the code that keeps them true (`docs/architecture/netw
 - M5 `ConnId` gains `bits()`/`from_bits()` (the wire carries the id as a `u32`), and `Core` gains `owner_of()` (the ownership check the flow-control contract needs — `send`/`recv`/`close`/`abort` never took an owner) and `reseed()` (the first-`Status` reseed above). Every addition has a production caller in `server.rs` or `main.rs`.
 - M5 deviation from the plan's dependency line: `tcp-protocol` ships with **no** dependencies in M5 — `wire.rs` uses neither `system` nor `usrlib`, and an unused dependency is a cargo warning on every build — so `xtask/arch-rules.txt` carries `tcp-protocol:` (empty, like `fs-core`) until M6's `client.rs` makes `usrlib` a real dependency. The plan's `tcp-protocol: system usrlib` line returns in that shape only if M6 actually uses both.
 - M5 deviation from the plan's placement item: only the `("tcpd", Directory::Srv)` row and the `tcpd` `USER_APPS` entry land in M5 (43 → 44); the `("tcp", Directory::Bin)` row and the `tcp` `USER_APPS` entry land with the crate in M6 (44 → 45). The gate builds every `USER_APPS` entry for x86_32 (`gate_stages` → `build_apps`), so an M5 head naming a crate that does not exist yet could not be green, and the plan's own rule (a rule may not name a crate that is not in the workspace) points the same way.
+- M6 `read_timeout`'s answer shape: `Ok(Some(n))` bytes, `Ok(Some(0))` EOF, `Ok(None)` timeout — the plan reserves `None` for the timeout, so EOF rides as `Some(0)`; blocking `read` maps EOF to its `0`.
+- M6 the timed-out `Recv` resume is structural, not branch-tested: `next_recv_future` reuses the outstanding posted future and posts a second `Recv` only when none is outstanding (the M4 seam philosophy — the property lives in the signature, not in a test double). The daemon side is pinned by M5's deferred-`Recv` test; the guest race (timeout, then `Close` completing the pending `Recv`) is exercised by M7's `tcp_slirp` run, which reads until the 2 s quiet and closes with the `Recv` outstanding.
+- M6 `close`/`abort` wait for exactly one reply (reusing the pending future when one is outstanding): `Ack` answers `Ok`; `Err {BadConnection}` answers `Ok` (the connection is already gone — close is idempotent at the edge); any other failed reply answers `Err`. The companion `Closed {Local}` the daemon sends after the `Ack` may stay in the mailbox: the CLI closes once and exits, and v1 has no explicit stream disconnect (process exit tears the connection down).
+- M6 the `tcp` CLI prints the plan's five fixed error lines (`tcp no service`, `tcp not configured`, `tcp refused`, `tcp timed out`, `tcp unreachable`); any other client error prints one line `tcp failed: <debug>`. Received bytes print as UTF-8 text; a chunk that is not valid UTF-8 prints `<binary>` (v1: no multi-byte handling across chunk boundaries).
+- M6 `apps/tcp` is lib plus `test = false` bin: the lib holds only the argument parsing (no `usrlib`, so the host tests build), the bin holds the `TcpStream` flow. The `tcp-protocol` dependency is now real (`tcp-protocol: usrlib` in arch-rules); `system` stays off the line because nothing in the crate uses it.
 
 ### M5 design review (new wire, new protocol crate; `design-review` run before code)
 
@@ -157,6 +162,22 @@ Gate:
 
 - `cargo test -p tcpd` → 40 passed, 0 failed (5 buffer + 21 core + 14 server). `cargo test -p tcp-protocol` → 7 passed, 0 failed. `cargo test -p system` → 129 passed, 0 failed (the placement table). Both new-app bins build for both user targets (`rosx-i486-user`, `rosx-user`).
 - Gate `cargo xtask check` (suite `check-m5`, `--no-quiet`): **PASS, exit=0, head 6c8f620, 34 s**, `DIRTY-TREE` — the dirty tree held exactly the M5 change. Log: `target/suite-logs/check-m5.log`.
+
+### M6 — `TcpStream` and the `tcp` CLI
+
+M5 commit: `f2e4222`.
+
+Edits:
+
+- `protocol/tcp/src/client.rs`: the wrapper — `Tcp::connect_service()` (fifty attempts at the `"TCP"` binding, then `NoService`), `TcpStream::connect(address, port)` (one `Connect` request, answered `Connected` or a failed reply mapped through `From<Reason>`/`From<ErrCode>` into `TcpClientError`), `write` (loops `Send` requests of at most 4096 bytes through the `write_chunks` seam, retrying the remainder after a partial accept, returning the total), `read` (0 is EOF), `read_timeout` (a waitset over the `Recv` reply future and one `TimerStart`; on the timer the `Recv` stays outstanding inside the stream and the next read resumes it — decisions above), `close`/`abort` (one reply waited, `BadConnection` answering `Ok`). Outbound `Send` data objects park until the next received reply, the `Ip` client's pattern; a `Data` reply's object is drained by token and released. Five host tests over the seams: the two error mappings total, `outcome` classifying every reply kind, the write loop chunking at 4096, the partial-accept retry, and the stalled-chunk/stall-error/empty-data edges. The wait and drain paths ride `Syscall` and are proven at M7.
+- `apps/tcp` (new crate, workspace member): `lib.rs` — `parse_arguments` for `tcp <ip> <port> [text]` (dotted quad, port 1..=65535, at most one text word; five host tests cover the shapes, the bad addresses, the bad ports and the usage line) and `USAGE`; `main.rs` — connect, write `text` plus `"\r\n"` when given, print received bytes until EOF or 2 s of quiet (`read_timeout`), close; errors print the one line from the decision above. `Cargo.toml` is the lib plus `test = false` bin shape with `usrlib`/`tcp-protocol` under the `target_os = "none"` section.
+- `system/src/boot_disk.rs`: `("tcp", Directory::Bin)` (44 → 45; `tcp` in `bin_taxonomy_is_pinned`; the count test renamed to `table_carries_forty_five_apps_with_unique_names`).
+- `xtask/src/arch.rs`: `tcp` in `USER_APPS` (44 → 45). `xtask/arch-rules.txt`: `tcp: tcp-protocol usrlib` and `tcp-protocol: usrlib` (the dependency is real now).
+
+Gate:
+
+- `cargo test -p tcp` → 5 passed; `cargo test -p tcp-protocol` → 12 passed (7 wire + 5 client); `cargo test -p system` → 129 passed; `cargo test -p tcpd` → 40 passed. Both new-app bins build for both user targets.
+- Gate `cargo xtask check` (suite `check-m6`, `--no-quiet`): **PASS, exit=0, head f2e4222, 32 s**, `DIRTY-TREE` — the dirty tree held exactly the M6 change. This is the M4–M6 group gate, judged on the group's head per the plan. Log: `target/suite-logs/check-m6.log`.
 
 ## V — merge evidence
 

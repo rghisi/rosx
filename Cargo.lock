@@ -622,8 +622,19 @@ name = "system"
 version = "0.1.0"
 
 [[package]]
+name = "tcp"
+version = "0.1.0"
+dependencies = [
+ "tcp-protocol",
+ "usrlib",
+]
+
+[[package]]
 name = "tcp-protocol"
 version = "0.1.0"
+dependencies = [
+ "usrlib",
+]
 
 [[package]]
 name = "tcpd"
