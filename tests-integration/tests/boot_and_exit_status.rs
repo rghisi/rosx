@@ -1,4 +1,5 @@
 use std::time::Duration;
+use system::boot_disk::{APP_DIRECTORIES, Directory};
 use tests_integration::qemu::QemuSession;
 use tests_integration::shared::SharedSession;
 
@@ -30,6 +31,7 @@ fn boot_shell_and_exit_status_share_one_session() {
     group.case("a_waiting_parent_always_receives_the_clean_seven", a_waiting_parent_always_receives_the_clean_seven);
     group.case("user_panic_reports_an_abnormal_exit_to_the_shell", user_panic_reports_an_abnormal_exit_to_the_shell);
     group.case("malformed_exit_request_reports_usage_and_the_shell_survives", malformed_exit_request_reports_usage_and_the_shell_survives);
+    group.case("every_app_answers_help_and_a_daemon_help_starts_no_second_daemon", every_app_answers_help);
 }
 
 fn kernel_boots(session: &mut QemuSession) {
@@ -129,4 +131,46 @@ fn malformed_exit_request_reports_usage_and_the_shell_survives(session: &mut Qem
     session.expect_output_since(after_usage, "usage: exiter [code|panic]", EXIT_TIMEOUT);
     session.expect_output_since(after_usage, "exiter exited with code 2", EXIT_TIMEOUT);
     session.expect_output_since(after_usage, "rose>", EXIT_TIMEOUT);
+}
+
+fn run_ps_snapshot(session: &mut QemuSession) -> String {
+    let mark = session.mark();
+    session.send_line("ps");
+    session.expect_output_since(mark, "processes,", SNAPSHOT_TIMEOUT);
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+    session.content_since(mark)
+}
+
+fn daemon_pids(report: &str) -> Vec<(String, String)> {
+    let mut pids = Vec::new();
+    for line in report.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let is_daemon = APP_DIRECTORIES
+            .iter()
+            .any(|(name, directory)| *directory == Directory::Srv && fields.len() == 5 && fields[4] == *name);
+        if is_daemon {
+            pids.push((fields[4].to_string(), fields[0].to_string()));
+        }
+    }
+    pids
+}
+
+fn every_app_answers_help(session: &mut QemuSession) {
+    let before = daemon_pids(&run_ps_snapshot(session));
+    for (name, directory) in APP_DIRECTORIES {
+        let invocation = if directory == Directory::Srv {
+            format!("/srv/{name} help")
+        } else {
+            format!("{name} help")
+        };
+        let mark = session.mark();
+        session.send_line(&invocation);
+        session.expect_output_since(mark, &format!("usage: {name}"), SHELL_TIMEOUT);
+        session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+    }
+    let after = daemon_pids(&run_ps_snapshot(session));
+    assert_eq!(
+        before, after,
+        "the help sweep must not start, stop or replace any process:\nbefore: {before:?}\nafter: {after:?}"
+    );
 }

@@ -154,6 +154,26 @@ Edits: the 13 daemons (`init`, `vfsd`, `blockd`, `atad`, `ipd`, `tcpd`, `ne2kd`,
 
 Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-check cargo xtask check` → `PASS m5-check exit=0 head=eb24d716e3a5 seconds=20 DIRTY-TREE` (the dirty tree is the M5 change itself).
 
+Commit: `d479b6d`.
+
+### M6 — gate and integration case
+
+Edits:
+
+- New `xtask/src/check_help.rs`: for every name in `system::boot_disk::APP_DIRECTORIES`, `apps/<name>/src/main.rs` must exist, contain a `usrlib::help::` call and define a `Spec`; each violation names the rule and the app. Wired into `gate_stages()` right after `check-skills` as the `check-help` stage. Four unit tests: a fixture app with a spec passes, without one it fails naming the rule and path, a missing `main.rs` is named, and the real tree has no violations.
+- `tests-integration/tests/boot_and_exit_status.rs` gains the case `every_app_answers_help_and_a_daemon_help_starts_no_second_daemon`: it snapshots the `/srv` daemon PIDs via `ps`, runs `<name> help` for all 45 apps (full `/srv/<name> help` for the daemons, which are off the search path), expects each app's `usage: <name>` line and the prompt, snapshots the daemon PIDs again and requires them unchanged.
+
+Gate:
+
+- `cargo test -p xtask` → 113 passed, 0 failed (109 before + 4 new).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-check cargo xtask check` → `PASS m6-check exit=0 head=d479b6d041bd seconds=18 DIRTY-TREE` (the dirty tree is the M6 change itself); the log carries the new `check-help` stage.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh m6-test-x86_64 cargo xtask test` → `PASS m6-test-x86_64 exit=0 head=d479b6d041bd seconds=250`; 115 `test result: ok`, 0 failed.
+- `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh m6-test-x86_32 cargo xtask test` → `PASS m6-test-x86_32 exit=0 head=d479b6d041bd seconds=251`; 115 `test result: ok`, 0 failed.
+
+The first x86_64 run failed on my own new assertion: it compared the whole process table, and `ps` lists itself, so the `ps` task's own PID differed between the two snapshots. The comparison now covers only the `APP_DIRECTORIES` names in `Directory::Srv`, which is what the plan asks for. The rerun passed on both arches.
+
+This proves: the gate fails an app without a help spec, every one of the 45 apps answers `help` with its usage line inside a real boot on both arches, and a daemon's help neither starts nor replaces a process.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -163,3 +183,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M1 | check-style rejected the missing final newline in the freshly written exiter/main.rs and help.rs | ENV-TRAP | one gate cycle
 M1 | first m1-check failed on E0308: usrlib::args() returns Vec, wants_help takes a slice | UNGUARDED | one gate cycle
+M6 | the first x86_64 suite run failed on the new ps comparison: ps lists itself, so its own PID differed between snapshots | TASK | one suite cycle (~70s to the failure)
