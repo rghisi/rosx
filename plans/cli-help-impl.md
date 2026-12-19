@@ -69,7 +69,9 @@ Per-app ELF sizes (bytes, `cargo xtask build x86_64` and `cargo xtask build x86_
 | vfs | 57416 | 54436 |
 | vfsd | 229504 | 231484 |
 | waitset | 31576 | 29780 |
-| **sum** | **2077648** | **1956928** |
+| **sum (45 apps)** | **2065360** | **1944640** |
+
+(The first M0 measurement summed 2077648 / 1956928; that figure included the three cargo directories `build`, `examples` and `incremental` in the output dir at 4096 bytes each. The 45-app sums above are the baseline V compares against.)
 
 ROM images: `target/rosx-user/rom.img` = **616985** bytes (x86_64); `target/rosx-i486-user/rom.img` = **592089** bytes (x86_32).
 
@@ -204,7 +206,7 @@ Size delta against M0 (head `a4e029c` → head `7da0e54`, release profile, after
 | | x86_64 | x86_32 |
 |---|---:|---:|
 | ROM (`rom.img`) | 616985 → 685889 (+68904, +11.2%) | 592089 → 651341 (+59252, +10.0%) |
-| 45 app ELFs, sum | 2077648 → 2418520 (+340872) | 1956928 → 2234972 (+278044) |
+| 45 app ELFs, sum | 2065360 → 2406232 (+340872) | 1944640 → 2222684 (+278044) |
 | largest per-app growth | vfsd +10552 | vfsd +9140 |
 
 The plan's size bar is "a growth that crosses a ROM or boot-disk limit is a stop-and-ask" — there is no ROM byte-cap and the 64 MiB boot disk holds far more; no limit is crossed, so no stop-and-ask and no threshold WARNING row. The growth is the help strings themselves: roughly 5.5–8.6 KiB per app per arch on the small apps, vfsd leading at +10.5 KiB.
