@@ -35,6 +35,7 @@ protocol/block/*	disk-and-blockd.md	5
 protocol/ata/*	disk-and-blockd.md	5
 protocol/ip/*	network-and-ip.md	5
 protocol/net/*	network-and-ip.md	5
+protocol/tcp/*	network-and-ip.md	5
 protocol/pci/*	network-and-ip.md	5
 protocol/input/*	input.md	5
 fs/*	vfs.md,fs-engines.md	1,2
@@ -47,6 +48,8 @@ apps/ata/*	disk-and-blockd.md	1
 apps/attach/*	disk-and-blockd.md	1
 apps/ne2k*	network-and-ip.md	1,2
 apps/ipd/*	network-and-ip.md	1,2
+apps/tcpd/*	network-and-ip.md	1,2
+apps/tcp/*	network-and-ip.md	1
 apps/ip/*	network-and-ip.md	1
 apps/arp/*	network-and-ip.md	1
 apps/pcid/*	network-and-ip.md	1
@@ -55,6 +58,7 @@ apps/ps2d/*	input.md	1
 apps/shell/*	shell.md	1
 apps/ted/*	text-editor.md	1
 apps/init/*	boot-plan.md,kstatsd-and-rom.md	1
+apps/waitset/*	ipc-and-futures.md	2,5
 arch/x86/x86_32/*	486-baseline.md,real-hardware-x86_32.md,scheduling-and-interrupts.md	4,7
 arch/x86/x86_64/*	scheduling-and-interrupts.md	4,7
 arch/x86/x86-generic/*	scheduling-and-interrupts.md	1,4

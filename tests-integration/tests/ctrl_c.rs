@@ -18,6 +18,10 @@ fn ctrl_c_cases_share_one_session() {
         ctrl_c_after_a_partial_line_discards_the_line,
     );
     group.case("ctrl_c_kills_the_running_foreground_app", ctrl_c_kills_the_running_foreground_app);
+    group.case(
+        "a_second_foreground_interrupt_still_lands_after_the_first",
+        a_second_foreground_interrupt_still_lands_after_the_first,
+    );
     group.case("ctrl_c_spares_background_jobs", ctrl_c_spares_background_jobs);
 }
 
@@ -68,6 +72,27 @@ fn ctrl_c_kills_the_running_foreground_app(session: &mut QemuSession) {
     session.send_line("exiter 7");
     session.expect_output_since(after_kill, "exiter exited with code 7", FOLLOW_UP_TIMEOUT);
     session.expect_output_since(after_kill, "rose>", FOLLOW_UP_TIMEOUT);
+}
+
+fn a_second_foreground_interrupt_still_lands_after_the_first(session: &mut QemuSession) {
+    let first = session.mark();
+    session.send_line("spinner");
+    session.expect_output_since(first, "spinner ready", READY_TIMEOUT);
+    session.send_key('\x03');
+    session.expect_output_since(first, "^C", INTERRUPT_TIMEOUT);
+    session.expect_output_since(first, "rose>", INTERRUPT_TIMEOUT);
+
+    let second = session.mark();
+    session.send_line("spinner");
+    session.expect_output_since(second, "spinner ready", READY_TIMEOUT);
+    session.send_key('\x03');
+    session.expect_output_since(second, "^C", INTERRUPT_TIMEOUT);
+    session.expect_output_since(second, "rose>", INTERRUPT_TIMEOUT);
+    let window = session.content_since(second);
+    assert!(
+        !window.contains("spinner done"),
+        "the second killed app must never reach its own ending line, got:\n{window}"
+    );
 }
 
 fn ctrl_c_spares_background_jobs(session: &mut QemuSession) {

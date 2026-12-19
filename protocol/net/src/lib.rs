@@ -7,6 +7,7 @@ pub mod client;
 pub mod ethernet;
 pub mod icmp;
 pub mod ipv4;
+pub mod tcp;
 pub mod wire;
 
 pub(crate) fn u16_at(bytes: &[u8], at: usize) -> u16 {

@@ -15,6 +15,7 @@ pub mod error;
 pub mod exit;
 pub mod handle;
 pub mod ipc;
+pub mod random;
 pub mod rom;
 pub mod syscall;
 mod input;

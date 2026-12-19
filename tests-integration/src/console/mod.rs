@@ -1,0 +1,111 @@
+use std::ffi::OsString;
+use std::process::Child;
+use std::sync::{Arc, Mutex};
+
+use crate::output::{self, SharedOutput};
+
+use io::ConsoleIo;
+use keys::{KeyInjector, MonitorSendkey};
+
+pub mod io;
+pub mod keys;
+
+pub trait OutputChannel {
+    fn qemu_args(&self) -> Vec<OsString>;
+    fn start(&self, child: &mut Child, sink: SharedOutput);
+}
+
+pub struct DebugconStdout;
+
+impl OutputChannel for DebugconStdout {
+    fn qemu_args(&self) -> Vec<OsString> {
+        ["-serial", "none", "-parallel", "none"]
+            .into_iter()
+            .map(OsString::from)
+            .collect()
+    }
+
+    fn start(&self, child: &mut Child, sink: SharedOutput) {
+        if let Some(stdout) = child.stdout.take() {
+            output::spawn_reader(stdout, sink);
+        }
+    }
+}
+
+pub struct Console {
+    output: Box<dyn OutputChannel>,
+    keys: Box<dyn KeyInjector>,
+}
+
+impl Console {
+    pub fn new(output: Box<dyn OutputChannel>, keys: Box<dyn KeyInjector>) -> Console {
+        Console { output, keys }
+    }
+
+    pub fn for_arch(arch: &str) -> Console {
+        match arch {
+            "x86_64" | "x86_32" => Console::new(
+                Box::new(DebugconStdout),
+                Box::new(MonitorSendkey),
+            ),
+            other => panic!(
+                "no test console is registered for '{other}'; a UART console lands with its first caller (docs/todo/harness-uart-console.md)"
+            ),
+        }
+    }
+
+    pub fn output(&self) -> &dyn OutputChannel {
+        &*self.output
+    }
+
+    pub fn keys(&self) -> &dyn KeyInjector {
+        &*self.keys
+    }
+
+    pub fn into_io(self, output: SharedOutput, stderr_tail: Arc<Mutex<String>>) -> ConsoleIo {
+        ConsoleIo::new(output, self.keys, stderr_tail)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Console, DebugconStdout, OutputChannel};
+    use super::keys::Delivery;
+
+    #[test]
+    fn debugcon_stdout_carries_exactly_the_disable_flags() {
+        let args: Vec<String> = DebugconStdout
+            .qemu_args()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["-serial", "none", "-parallel", "none"]);
+    }
+
+    #[test]
+    fn both_x86_arches_select_the_debugcon_and_monitor_console() {
+        for arch in ["x86_64", "x86_32"] {
+            let console = Console::for_arch(arch);
+            let args: Vec<String> = console
+                .output()
+                .qemu_args()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(args, ["-serial", "none", "-parallel", "none"]);
+            assert!(matches!(
+                console.keys().delivery(),
+                Delivery::Acked {
+                    attempts: 3,
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "no test console is registered for 'riscv64'")]
+    fn an_unregistered_arch_panics_naming_the_arch_and_the_todo() {
+        Console::for_arch("riscv64");
+    }
+}

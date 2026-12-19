@@ -1,0 +1,12 @@
+[package]
+authors = ["Ricardo Ghisi Tobaldini <rghisi@gmail.com>"]
+name = "tcp-protocol"
+publish = false
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+usrlib = { path = "../../usrlib" }
+
+[lints]
+workspace = true

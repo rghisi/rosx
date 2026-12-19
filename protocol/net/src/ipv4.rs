@@ -7,6 +7,7 @@ pub const MAX_DATAGRAM_BYTES: usize = u16::MAX as usize;
 pub const DEFAULT_TTL: u8 = 64;
 
 pub const PROTO_ICMP: u8 = 1;
+pub const PROTO_TCP: u8 = 6;
 
 const VERSION: u8 = 4;
 const FLAGS_MORE_FRAGMENTS: u16 = 0x2000;

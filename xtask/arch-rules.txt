@@ -57,6 +57,9 @@ snake: system usrlib
 spinner: system usrlib
 stress: system usrlib
 system:
+tcp: tcp-protocol usrlib
+tcp-protocol: usrlib
+tcpd: ip-protocol net-protocol tcp-protocol system usrlib
 ted: input-protocol usrlib vfs-protocol
 tests-integration: input-protocol libc rxpart runner-core runner-registry system tempfile x86-runner
 tetris: system usrlib

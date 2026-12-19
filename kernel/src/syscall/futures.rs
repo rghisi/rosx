@@ -1,6 +1,7 @@
 use crate::future::waitset::AttachError;
 use crate::future::{Future, FutureReport};
 use crate::handle::FutureHandle;
+use crate::kernel::CancelError;
 use super::user_memory::{UserAddr, UserMemory};
 use alloc::boxed::Box;
 use system::error::ErrorCode;
@@ -26,6 +27,8 @@ pub(crate) trait FuturesHost {
     fn drop_waitset(&self, set: FutureHandle);
 
     fn timer_start(&self, millis: u64) -> Option<FutureHandle>;
+
+    fn cancel(&self, handle: FutureHandle) -> Result<(), CancelError>;
 }
 
 pub(crate) enum Request {
@@ -55,6 +58,9 @@ pub(crate) enum Request {
     },
     TimerStart {
         millis: u64,
+    },
+    Cancel {
+        handle: FutureHandle,
     },
 }
 
@@ -97,6 +103,10 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             None => Decoded::Reply(0),
         },
         SyscallNum::TimerStart => Decoded::Request(Request::TimerStart { millis: arg1 as u64 }),
+        SyscallNum::FutureCancel => match FutureHandle::from_packed(arg1) {
+            Some(handle) => Decoded::Request(Request::Cancel { handle }),
+            None => Decoded::Reply(ErrorCode::FutureAlreadyConsumed.to_reg()),
+        },
         _ => unreachable!(),
     }
 }
@@ -161,6 +171,10 @@ pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: 
             Some(handle) => handle.pack(),
             None => ErrorCode::FutureCapacityExhausted.to_reg(),
         },
+        Request::Cancel { handle } => match host.cancel(handle) {
+            Ok(()) => 0,
+            Err(error) => cancel_error(error).to_reg(),
+        },
     }
 }
 
@@ -170,6 +184,14 @@ fn attach_error(error: AttachError) -> ErrorCode {
         AttachError::ChildInvalid => ErrorCode::WaitsetChildInvalid,
         AttachError::NestingForbidden => ErrorCode::WaitsetNestingForbidden,
         AttachError::Full => ErrorCode::WaitsetFull,
+    }
+}
+
+fn cancel_error(error: CancelError) -> ErrorCode {
+    match error {
+        CancelError::Consumed => ErrorCode::FutureAlreadyConsumed,
+        CancelError::NotCancellable => ErrorCode::FutureNotCancellable,
+        CancelError::AlreadyCompleted => ErrorCode::FutureAlreadyCompleted,
     }
 }
 
@@ -225,6 +247,7 @@ mod tests {
         created: RefCell<Vec<Option<FutureHandle>>>,
         attach_results: RefCell<Vec<Result<(), AttachError>>>,
         timers: RefCell<Vec<(u64, Option<FutureHandle>)>>,
+        cancels: RefCell<Vec<Result<(), CancelError>>>,
     }
 
     impl FakeHost {
@@ -238,6 +261,7 @@ mod tests {
                 created: RefCell::new(Vec::new()),
                 attach_results: RefCell::new(Vec::new()),
                 timers: RefCell::new(Vec::new()),
+                cancels: RefCell::new(Vec::new()),
             }
         }
 
@@ -297,6 +321,11 @@ mod tests {
         fn timer_start(&self, millis: u64) -> Option<FutureHandle> {
             self.record(format!("timer_start {millis}"));
             self.timers.borrow_mut().remove(0).1
+        }
+
+        fn cancel(&self, handle: FutureHandle) -> Result<(), CancelError> {
+            self.record(format!("cancel {}", handle.pack()));
+            self.cancels.borrow_mut().remove(0)
         }
     }
 
@@ -514,5 +543,40 @@ mod tests {
             ErrorCode::FutureCapacityExhausted.to_reg()
         );
         assert_eq!(host.calls(), vec!["timer_start 0".to_string()]);
+    }
+
+    #[test]
+    fn decode_answers_an_invalid_cancel_handle_with_already_consumed() {
+        assert!(matches!(
+            decode(SyscallNum::FutureCancel, NOT_A_TOKEN, 0, 0),
+            Decoded::Reply(value) if value == ErrorCode::FutureAlreadyConsumed.to_reg()
+        ));
+        let handle = handle_at(16);
+        assert!(matches!(
+            decode(SyscallNum::FutureCancel, handle.pack(), 0, 0),
+            Decoded::Request(Request::Cancel { handle: decoded }) if decoded == handle
+        ));
+    }
+
+    #[test]
+    fn cancel_maps_every_answer() {
+        let host = FakeHost::new();
+        host.cancels.borrow_mut().push(Ok(()));
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Cancel { handle: handle_at(16) }), 0);
+        assert_eq!(host.calls(), vec![format!("cancel {}", handle_at(16).pack())]);
+
+        let cases: [(fn() -> CancelError, ErrorCode); 3] = [
+            (|| CancelError::Consumed, ErrorCode::FutureAlreadyConsumed),
+            (|| CancelError::NotCancellable, ErrorCode::FutureNotCancellable),
+            (|| CancelError::AlreadyCompleted, ErrorCode::FutureAlreadyCompleted),
+        ];
+        for (make_error, code) in cases {
+            let host = FakeHost::new();
+            host.cancels.borrow_mut().push(Err(make_error()));
+            assert_eq!(
+                handle(&host, &FakeUserMemory::new(), Request::Cancel { handle: handle_at(17) }),
+                code.to_reg()
+            );
+        }
     }
 }

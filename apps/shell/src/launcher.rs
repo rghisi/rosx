@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use input_protocol::wire;
 use system::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
 use system::boot_disk::SEARCH_PATH;
+use usrlib::error::CancelError;
 use usrlib::exit::ExitStatus;
 use usrlib::handle::{UserConnectionHandle, UserFutureHandle};
 use usrlib::println;
@@ -214,9 +215,11 @@ fn wait_for_foreground(child: UserFutureHandle, name: &str) {
         }
     }
     Syscall::waitset_drop(set);
-    let unwatch_sent = Syscall::ipc_send(watcher.connection, &wire::encode_unwatch()).is_ok();
-    if receive_still_pending && unwatch_sent {
-        let _ = Syscall::wait_for_message(control);
+    let _ = Syscall::ipc_send(watcher.connection, &wire::encode_unwatch());
+    if receive_still_pending {
+        if let Err(CancelError::AlreadyCompleted) = Syscall::future_cancel(control) {
+            let _ = Syscall::wait_for_message(control);
+        }
     }
     Syscall::ipc_disconnect(watcher.connection);
     report_wait(child, name);

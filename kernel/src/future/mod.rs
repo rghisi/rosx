@@ -34,6 +34,13 @@ pub enum FutureReport {
     Failed(ErrorCode),
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CancelClass {
+    Timer,
+    Parked,
+    Refused,
+}
+
 pub trait Future: Send + Sync {
     fn is_completed(&self) -> bool;
 
@@ -45,6 +52,12 @@ pub trait Future: Send + Sync {
     fn complete(&mut self) {}
 
     fn accept_message(&mut self, _message: Message) {}
+
+    fn cancel_class(&self) -> CancelClass {
+        CancelClass::Refused
+    }
+
+    fn cancel(&mut self) {}
 
     fn report(&self) -> FutureReport {
         FutureReport::Nothing
@@ -59,17 +72,18 @@ pub trait Future: Send + Sync {
 
 pub struct TimeFuture {
     completed: bool,
+    cancelled: bool,
     owner: TaskHandle,
 }
 
 impl TimeFuture {
     pub fn owned_by(owner: TaskHandle) -> TimeFuture {
-        TimeFuture { completed: false, owner }
+        TimeFuture { completed: false, cancelled: false, owner }
     }
 }
 impl Future for TimeFuture {
     fn is_completed(&self) -> bool {
-        self.completed
+        self.completed || self.cancelled
     }
 
     fn owner(&self) -> TaskHandle {
@@ -78,6 +92,22 @@ impl Future for TimeFuture {
 
     fn complete(&mut self) {
         self.completed = true;
+    }
+
+    fn cancel_class(&self) -> CancelClass {
+        CancelClass::Timer
+    }
+
+    fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
+    fn report(&self) -> FutureReport {
+        if self.cancelled {
+            FutureReport::Failed(ErrorCode::FutureCancelled)
+        } else {
+            FutureReport::Nothing
+        }
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -275,6 +305,30 @@ impl FutureRegistry {
         if let Ok(entry) = self.arena.borrow_mut(handle.into()) {
             entry.future.complete();
         }
+        self.notify_inner(handle);
+    }
+
+    pub(crate) fn cancel_class(&self, handle: FutureHandle) -> Option<CancelClass> {
+        self.arena
+            .borrow(handle.into())
+            .ok()
+            .map(|entry| entry.future.cancel_class())
+    }
+
+    pub(crate) fn has_waiter(&self, handle: FutureHandle) -> bool {
+        self.waiters.contains_key(&handle)
+    }
+
+    pub(crate) fn cancel(&mut self, handle: FutureHandle) {
+        let _section = FUTURE_SECTION.acquire();
+        let parents = match self.arena.borrow_mut(handle.into()) {
+            Ok(entry) => {
+                entry.future.cancel();
+                entry.parents.take().unwrap_or_default()
+            }
+            Err(_) => return,
+        };
+        waitset_graph::unlink_child(self, handle, parents);
         self.notify_inner(handle);
     }
 
@@ -840,6 +894,32 @@ mod tests {
     }
 
     #[test]
+    fn time_future_answers_the_timer_class_and_cancel_completes_it_with_the_cancelled_code() {
+        let mut future = TimeFuture::owned_by(GHOST_OWNER);
+        assert_eq!(future.cancel_class(), CancelClass::Timer);
+        future.cancel();
+        assert!(future.is_completed());
+        assert_eq!(future.report(), FutureReport::Failed(ErrorCode::FutureCancelled));
+    }
+
+    #[test]
+    fn task_completion_and_waitset_futures_keep_the_refused_class() {
+        assert_eq!(
+            TaskCompletionFuture::owned_by(TaskHandle::new(1, 0)).cancel_class(),
+            CancelClass::Refused
+        );
+        assert_eq!(WaitsetFuture::owned_by(GHOST_OWNER).cancel_class(), CancelClass::Refused);
+    }
+
+    #[test]
+    fn a_future_without_an_override_keeps_the_refused_class_and_a_noop_cancel() {
+        let mut future = DummyFuture(GHOST_OWNER);
+        assert_eq!(future.cancel_class(), CancelClass::Refused);
+        future.cancel();
+        assert!(!future.is_completed());
+    }
+
+    #[test]
     fn future_registry_can_complete_time_future_via_trait() {
         let mut registry = recorded_registry().0;
         let time_future = Box::new(TimeFuture::owned_by(GHOST_OWNER));
@@ -933,6 +1013,33 @@ mod tests {
 
         assert_eq!(registry.get(handle), Some(false));
         assert_eq!(recorder.take(), alloc::vec![alloc::vec![waiter]]);
+    }
+
+    #[test]
+    fn delivering_a_message_wakes_the_blocked_task_and_leaves_no_waiter_entry() {
+        setup();
+
+        let task = Task::new("T", 0x1000, 0);
+        let handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        services().task_manager.borrow_mut().set_state(handle, TaskState::Blocked);
+
+        let future_handle = services()
+            .future_registry
+            .borrow_mut()
+            .register(
+                Box::new(crate::ipc::message_future::IpcMessageFuture::owned_by(GHOST_OWNER)),
+                FutureOwner::Kernel,
+            )
+            .unwrap();
+        services().future_registry.borrow_mut().register_waiter(future_handle, handle);
+
+        services().future_registry.borrow_mut().deliver(
+            future_handle,
+            Message::new(1, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]),
+        );
+
+        assert_eq!(services().task_manager.borrow().get_state(handle), TaskState::Ready);
+        assert!(!services().future_registry.borrow().waiters.contains_key(&future_handle));
     }
 
     #[test]
