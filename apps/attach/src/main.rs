@@ -5,10 +5,24 @@ extern crate alloc;
 use alloc::vec::Vec;
 use block_protocol::manager::client::Manager;
 use block_protocol::manager::wire::DeviceInfo;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
+
+const SPEC: Spec = Spec {
+    name: "attach",
+    summary: "list the block devices, or register a provider service with the block manager",
+    usage: &["attach", "attach <service>"],
+    commands: &[],
+    examples: &["attach", "attach rom:atad"],
+};
 
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
@@ -21,7 +35,7 @@ fn main() {
     match requested {
         [] => list_devices(&manager),
         [service] => register_provider(&manager, service),
-        _ => println!("usage: attach | attach <service>"),
+        _ => println!("{}", help::usage_error(&SPEC)),
     }
     manager.disconnect();
 }

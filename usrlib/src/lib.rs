@@ -14,6 +14,7 @@ pub mod arch;
 pub mod error;
 pub mod exit;
 pub mod handle;
+pub mod help;
 pub mod ipc;
 pub mod random;
 pub mod rom;

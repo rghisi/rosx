@@ -5,13 +5,28 @@ extern crate alloc;
 use input_protocol::wire;
 use inputd::mux::{InputMux, MuxAction};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::ReceivedMessage;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
 const BIND_RETRY_DELAY_MS: u64 = 100;
 
+const SPEC: Spec = Spec {
+    name: "inputd",
+    summary: "the input multiplexer, service INPUTD; started by init, do not run by hand",
+    usage: &["inputd"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[INPUTD] Input multiplexer");
     loop {
         match Syscall::ipc_bind(wire::SERVICE_NAME) {

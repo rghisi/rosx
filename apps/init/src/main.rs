@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use system::boot_plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF_BYTES};
 use system::rom::RomImage;
 use usrlib::handle::UserFutureHandle;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::rom::RomView;
 use usrlib::syscall::Syscall;
@@ -31,7 +33,20 @@ impl Image<'_> {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "init",
+    summary: "runs the boot plan from the ROM: starts the services and the shell; started by the kernel, do not run by hand",
+    usage: &["init"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let Ok(view) = RomView::map() else {
         println!("[INIT] no ROM mapping");
         return;

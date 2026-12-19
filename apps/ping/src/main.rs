@@ -6,6 +6,8 @@ use alloc::format;
 use alloc::vec::Vec;
 use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::receive_data;
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -15,6 +17,14 @@ const PING_SIZES: [usize; 3] = [64, 4096, MAX_DATA_BYTES];
 const BURST_SIZE: usize = 64;
 const BURST_ROUNDS: usize = 8;
 const BURST_DRAIN_MS: u64 = 400;
+
+const SPEC: Spec = Spec {
+    name: "ping",
+    summary: "measure IPC round trips through the PING service",
+    usage: &["ping", "ping burst"],
+    commands: &[],
+    examples: &["ping", "ping burst"],
+};
 
 fn checksum(payload: &[u8]) -> u32 {
     payload
@@ -140,8 +150,13 @@ fn ping_burst(ping_connection: UserConnectionHandle, random_connection: UserConn
 }
 
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let connection = connect_to_pong();
-    if usrlib::args().iter().skip(1).any(|argument| *argument == "burst") {
+    if arguments.iter().skip(1).any(|argument| *argument == "burst") {
         let random_connection = connect_to_random();
         ping_burst(connection, random_connection);
         Syscall::ipc_disconnect(random_connection);

@@ -5,6 +5,8 @@ extern crate alloc;
 use alloc::vec::Vec;
 use ata_protocol::client::{Ata, DriveIdentity};
 use ata_protocol::wire::SECTOR_BYTES;
+use usrlib::help;
+use usrlib::help::{Command, Spec};
 use usrlib::println;
 
 const MBR_BYTES: usize = 512;
@@ -15,8 +17,47 @@ const MBR_SIGNATURE_OFFSET: usize = 510;
 const MBR_SIGNATURE_FIRST: u8 = 0x55;
 const MBR_SIGNATURE_SECOND: u8 = 0xAA;
 
+const SPEC: Spec = Spec {
+    name: "ata",
+    summary: "inspect and probe the ATA disks through atad; a sharp diagnostic tool",
+    usage: &[
+        "ata",
+        "ata list",
+        "ata read <drive> <lba> <sectors>",
+        "ata write <drive> <lba>",
+        "ata stress",
+    ],
+    commands: &[
+        Command {
+            name: "list",
+            usage: "",
+            summary: "identify both drives (the bare call shows drive 0 and its MBR)",
+        },
+        Command {
+            name: "read",
+            usage: "<drive> <lba> <sectors>",
+            summary: "read sectors and report a checksum",
+        },
+        Command {
+            name: "write",
+            usage: "<drive> <lba>",
+            summary: "overwrite eight sectors at <lba> with a test pattern, then read them back; destructive",
+        },
+        Command {
+            name: "stress",
+            usage: "",
+            summary: "read chunks and cycle writebacks on drive 1; destructive on drive 1",
+        },
+    ],
+    examples: &["ata list", "ata read 0 0 1"],
+};
+
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
@@ -32,7 +73,7 @@ fn main() {
         Some("read") => read_subcommand(&ata, &requested[1..]),
         Some("write") => write_subcommand(&ata, &requested[1..]),
         Some("stress") => stress_subcommand(&ata),
-        Some(subcommand) => println!("ata unknown subcommand: {subcommand}"),
+        Some(_) => println!("{}", help::usage_error(&SPEC)),
     }
     ata.disconnect();
 }
@@ -104,7 +145,7 @@ fn report_partition(index: usize, entry: &[u8]) {
 
 fn read_subcommand(ata: &Ata, arguments: &[&str]) {
     let [drive, lba, sectors] = arguments else {
-        println!("usage: ata read <drive> <lba> <sectors>");
+        println!("{}", help::usage_error(&SPEC));
         return;
     };
     let (Ok(drive), Ok(lba), Ok(sectors)) = (
@@ -112,7 +153,7 @@ fn read_subcommand(ata: &Ata, arguments: &[&str]) {
         lba.parse::<u64>(),
         sectors.parse::<usize>(),
     ) else {
-        println!("usage: ata read wants three numbers");
+        println!("{}", help::usage_error(&SPEC));
         return;
     };
     if drive > 1 || sectors == 0 {
@@ -137,7 +178,7 @@ fn checksum(payload: &[u8]) -> u64 {
 
 fn write_subcommand(ata: &Ata, arguments: &[&str]) {
     let [drive, lba] = arguments else {
-        println!("usage: ata write <drive> <lba>");
+        println!("{}", help::usage_error(&SPEC));
         return;
     };
     let (Ok(drive), Ok(lba)) = (drive.parse::<u8>(), lba.parse::<u64>()) else {

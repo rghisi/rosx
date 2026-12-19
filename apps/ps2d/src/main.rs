@@ -5,13 +5,28 @@ extern crate alloc;
 use input_protocol::wire;
 use ps2d::decoder::Ps2Decoder;
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
 const CONNECT_ATTEMPTS: usize = 50;
 const CONNECT_RETRY_DELAY_MS: u64 = 100;
 
+const SPEC: Spec = Spec {
+    name: "ps2d",
+    summary: "the PS/2 keyboard driver, source PS2KEYBOARD; client: inputd; started by init, do not run by hand",
+    usage: &["ps2d"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[PS2D] PS/2 keyboard driver");
     let mut decoder = Ps2Decoder::new();
     loop {

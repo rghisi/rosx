@@ -10,6 +10,8 @@ use block_protocol::wire::BlockError;
 use blockd::namespace::DeviceTable;
 use blockd::provider::{AtaProvider, Provider, ATA_SERVICE};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -43,7 +45,20 @@ fn open_provider(service: &str) -> Result<Box<dyn Provider>, BlockError> {
     AtaProvider::dial(ATA_SERVICE).map(|provider| Box::new(provider) as Box<dyn Provider>)
 }
 
+const SPEC: Spec = Spec {
+    name: "blockd",
+    summary: "the block device manager, service BLOCKD; clients: attach; started by init, do not run by hand",
+    usage: &["blockd"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[BLOCKD] block device manager");
     let mut table = DeviceTable::new();
     let mut held: Vec<(u32, UserDataHandle)> = Vec::new();

@@ -7,10 +7,52 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use net_protocol::client::Ne2k;
 use net_protocol::wire::{MAC_BYTES, Stats};
+use usrlib::help;
+use usrlib::help::{Command, Spec};
 use usrlib::println;
 
 const ETHERNET_MIN_BYTES: usize = 60;
 const ETHERNET_MAX_BYTES: usize = 1514;
+
+const SPEC: Spec = Spec {
+    name: "ne2k",
+    summary: "probe the NE2000 Ethernet device through ne2kd",
+    usage: &[
+        "ne2k [mac]",
+        "ne2k stats",
+        "ne2k poll",
+        "ne2k send <hex-digits>",
+        "ne2k watch [count]",
+    ],
+    commands: &[
+        Command {
+            name: "mac",
+            usage: "",
+            summary: "print the hardware address (the default)",
+        },
+        Command {
+            name: "stats",
+            usage: "",
+            summary: "print the transmit and receive counters",
+        },
+        Command {
+            name: "poll",
+            usage: "",
+            summary: "print one buffered frame if one is waiting",
+        },
+        Command {
+            name: "send",
+            usage: "<hex-digits>",
+            summary: "send one frame given as hex bytes, colons optional; padded to 60 bytes",
+        },
+        Command {
+            name: "watch",
+            usage: "[count]",
+            summary: "print <count> received frames, one by default",
+        },
+    ],
+    examples: &["ne2k stats", "ne2k poll"],
+};
 
 fn format_mac(mac: [u8; MAC_BYTES]) -> String {
     let mut rendered = String::new();
@@ -64,6 +106,10 @@ fn parse_hex_frame(text: &str) -> Option<Vec<u8>> {
 
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
@@ -89,7 +135,7 @@ fn main() {
         },
         Some("send") => {
             let Some(hex) = requested.get(1).copied() else {
-                println!("ne2k usage: ne2k send <hex-digits>");
+                println!("{}", help::usage_error(&SPEC));
                 return;
             };
             let Some(frame) = parse_hex_frame(hex) else {
@@ -120,7 +166,7 @@ fn main() {
                 }
             }
         }
-        Some(subcommand) => println!("ne2k unknown subcommand: {subcommand}"),
+        Some(_) => println!("{}", help::usage_error(&SPEC)),
     }
     nic.disconnect();
 }

@@ -3,6 +3,8 @@
 extern crate alloc;
 
 use usrlib::{println};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::ipc_send_value;
 use usrlib::syscall::Syscall;
 
@@ -36,7 +38,20 @@ impl RandomGeneratorServer {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "randomd",
+    summary: "the random number service, service RANDOM; clients: ping burst and threads; started by init, do not run by hand",
+    usage: &["randomd"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[IPC Server] Random");
     let mut server = RandomGeneratorServer::new(0xFACADA);
     server.run();

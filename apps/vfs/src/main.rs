@@ -5,6 +5,8 @@ extern crate alloc;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use vfs_protocol::client::{ClientError, EntityKind, Vfs, MODE_CREATE, MODE_WRITE};
 use vfs_protocol::wire::VfsError;
@@ -249,7 +251,20 @@ fn run(vfs: &Vfs) -> bool {
     true
 }
 
+const SPEC: Spec = Spec {
+    name: "vfs",
+    summary: "the VFS client smoke test; takes no arguments",
+    usage: &["vfs"],
+    commands: &[],
+    examples: &["vfs"],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[ELF] VFS Client");
     let Ok(vfs) = Vfs::connect() else {
         println!("vfs error: connect");

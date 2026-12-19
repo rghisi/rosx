@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 use usrlib::print;
 use usrlib::println;
 use usrlib::syscall::Syscall;
+use usrlib::help;
+use usrlib::help::Spec;
 use vfs_protocol::client::Vfs;
 
 use ted::file::{self, LoadOutcome};
@@ -16,6 +18,14 @@ use ted::keys::{self, Command};
 use ted::model::Buffer;
 use ted::prompt::{NamePrompt, PromptStep};
 use ted::screen::{self, Screen, View, COLS, TEXT_ROWS};
+
+const SPEC: Spec = Spec {
+    name: "ted",
+    summary: "a full-screen text editor; the path is relative to the mounted root and saving rewrites the file",
+    usage: &["ted [path]"],
+    commands: &[],
+    examples: &["ted notes.txt"],
+};
 
 enum Mode {
     Edit,
@@ -178,6 +188,10 @@ impl Editor {
 
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let path: Option<String> = arguments.get(1).map(|name| file::root_relative(name));
     let vfs = match Vfs::connect() {
         Ok(vfs) => vfs,

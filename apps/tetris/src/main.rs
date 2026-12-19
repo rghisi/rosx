@@ -2,6 +2,8 @@
 
 extern crate alloc;
 
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::{print, println};
 use usrlib::syscall::Syscall;
 
@@ -272,7 +274,20 @@ fn play(rng: &mut Rng) -> bool {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "tetris",
+    summary: "the tetris game; A and D move, W rotates, S drops, Q quits, R restarts; takes no arguments",
+    usage: &["tetris"],
+    commands: &[],
+    examples: &["tetris"],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let mut rng = Rng::new(0xDEAD_BEEF_CAFE_BABE);
 
     loop {
