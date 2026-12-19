@@ -59,6 +59,14 @@ Gates, one arch at a time, release kernels rebuilt from this tree (`cargo xtask 
 
 What this proves on both arches: the timeout → close sequence completes with the daemon answering `Ack` on a fresh future after the pending `Recv` was cancelled, and a second connection on the same daemon still works — the M6 race (a `Data` masquerading as the Close outcome, the `Ack` parked) is gone from the guest path. Not run: `cargo xtask verify` (that is V) and the rest of the integration suites beyond the three named.
 
+### M4 — documentation
+
+M3 commit: `464a4f5`.
+
+Edits: `docs/architecture/network-and-ip.md` — the serve-loop invariant line gains the clause that the three loops (`tcpd`, `ipd`, `ne2kd`) cancel a pending future they orphan on an error path, with the kernel fact ("a pending future dropped *without* cancel still swallows its message") unchanged; the TCP architecture paragraph gains one sentence on the client's timed-out-`Recv` contract (reuse across `read` calls; `close`/`abort` release it with `FutureCancel` and wait the Close outcome on a fresh future, drain-releasing what precedes the `Ack`), and its `tcp_slirp` proofs sentence now names the held-echo timeout → close → second-stream sequence. The tcpd paragraph carried no race sentence and named no retry tolerance, so no supersession note was needed there; the supersession lives in this log's Decisions taken. `docs/todo/serve-loops-can-cancel-instead-of-retaining-accepts.md` stands — it is about cancelling *healthy* accept futures on purpose, still out of scope.
+
+Gate: `cargo xtask check` (suite `check-m4`, `--no-quiet`): **PASS, exit=0, head 464a4f5, 16 s**, `DIRTY-TREE` — the dirty tree held exactly the M4 change. Log: `target/suite-logs/check-m4.log`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
