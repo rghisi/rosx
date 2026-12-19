@@ -1,15 +1,19 @@
 # Test Console Channels — Output Channel and Key Injector Seams
 
-> **Status:** proposed, not started. Written 2026-11-21.
-> **Branch base:** `main` at `54034e0` (#186). Every milestone applies to this base directly.
+> **Status:** planned, not started. Written 2026-11-21; refreshed 2026-12-19 against `main@d68d2c3`
+> (changes listed in §10). It is the prerequisite of `plans/riscv64-virt-port.md`.
+> **Branch base:** `main@d68d2c3`. Every milestone applies to this base directly.
 > **Feature:** the integration harness stops hard-wiring *how the guest's console reaches the test*
 > and *how keystrokes reach the guest*. Two small seams inside `tests-integration` — an
 > `OutputChannel` and a `KeyInjector` — carry today's x86 behaviour (debugcon output, PS/2
 > keystrokes through the QEMU monitor) unchanged, and make a second implementation (a UART
 > over QEMU's stdio) an additive change instead of a rewrite of `QemuSession`.
-> **Independent of:** `plans/platform-runner-abstraction.md`. Neither plan needs the other;
-> either may land first (§7 names the one shared file and how to resolve it).
-> **Method:** every repo fact below was verified against this working tree (paths cited).
+> **After:** `plans/platform-runner-abstraction.md`, which landed (#222): `arch/runner-core` and
+> `arch/runner-registry` own command assembly, so this plan touches console and pacing only.
+> **Before:** `plans/riscv64-virt-port.md` (M6 builds the UART implementation as this plan's
+> first production caller; that plan's M0 refuses to start until this one has landed).
+> **Method:** every repo fact below was verified against `main@d68d2c3` (paths cited); the
+> 2026-12-19 refresh re-measured every count and re-checked every path.
 > Commands this plan cannot prove green are marked **`unverified`**.
 
 ---
@@ -40,44 +44,58 @@
 ## 2. Verified baseline facts (2026-11-21, paths)
 
 1. **Output is stdout-as-debugcon.** `x86_runner::qemu_command` adds `-debugcon stdio
-   -no-reboot` (`arch/x86-runner/src/lib.rs:214`). `QemuSession::spawn_capturing`
-   (`tests-integration/src/qemu.rs:172`) pipes stdout and feeds it to `SharedOutput` through
+   -no-reboot` (`arch/x86/x86-runner/src/lib.rs:112` for the interactive command, `:405` for
+   the headless one). `QemuSession::spawn_capturing` (`tests-integration/src/qemu.rs:128`) pipes stdout and feeds it to `SharedOutput` through
    `output::spawn_reader`; stdin is `Stdio::null()`; stderr is tailed separately for
    diagnostics.
 2. **Other channels are switched off by the harness.** `spawn_capturing` appends
    `-monitor unix:<tmp>/monitor.sock,server=on,wait=off -serial none -parallel none`.
-3. **Input is monitor `sendkey`.** `send_key` (`qemu.rs:310`) maps a `char` through
+3. **Input is monitor `sendkey`.** `send_key` (`qemu.rs:295`) maps a `char` through
    `sendkey::token_for` (`tests-integration/src/sendkey.rs`, PS/2-oriented QEMU key names;
    arrows and Escape come from the `input_protocol::wire` sentinels) and sends
    `sendkey <token>` over the monitor; an unmappable character panics.
-4. **Echo-ack retry.** `send_key_acked` (`qemu.rs:318`) re-sends up to `KEY_ATTEMPTS = 3`
+4. **Echo-ack retry.** `send_key_acked` (`qemu.rs:303`) re-sends up to `KEY_ATTEMPTS = 3`
    times, waiting `ECHO_ACK_CAP = 500 ms` for the character to appear in the output, then
    panics with the whole transcript. `send_text`, `send_line` and `run_command` build on it.
-5. **One monitor connection.** `monitor_mut` (`qemu.rs:367`) connects lazily; `quit_qemu`
-   (`qemu.rs:415`, called from `Drop` and `shutdown`) reuses it or connects with a 5 s cap.
+5. **One monitor connection.** `monitor_mut` (`qemu.rs:352`) connects lazily; `quit_qemu`
+   (`qemu.rs:418`, called from `Drop` and `shutdown`) reuses it or connects with a 5 s cap.
    A QEMU unix chardev server serves one client at a time (QEMU behaviour, from memory:
    **`unverified`** here), so the injector and the shutdown path must share one connection.
-6. **The gate skips this crate's unit tests.** `xtask/src/main.rs:249` runs
+6. **The gate skips this crate's unit tests.** `xtask/src/main.rs:161-163` runs
    `cargo test --workspace --exclude tests-integration` when `--skip-integration` is in
    force, which is exactly what `cargo xtask check` uses. The unit tests already in the crate
    (`arch.rs`, `sendkey.rs`, `output.rs`, `kernel_build.rs`, `bench_history.rs` and the three
-   in `qemu.rs:466`) therefore run only inside the 15-40 minute integration passes. Baseline,
-   run for this plan: `cargo test -p tests-integration --lib` builds without QEMU or
-   `ROSX_KERNEL_ELF` and reports **42 passed, 0 failed**.
+   in `qemu.rs:471`) therefore run only inside the 15-40 minute integration passes. Baseline,
+   re-run 2026-12-19: `cargo test -p tests-integration --lib` builds without QEMU or
+   `ROSX_KERNEL_ELF` and reports **68 passed, 0 failed** (it was 42 on 2026-11-21).
 7. **The session logic has no fake-driven tests.** `qemu.rs`'s only unit tests cover
    `should_keep_temp_dir`; pacing, retry and `run_command` can only be exercised against QEMU.
 8. **The test-facing surface is narrow** (call counts across `tests-integration/tests/*.rs`):
-   `expect_output` 105, `expect_output_since` 94, `mark` 64, `send_line` 53, `content_since`
-   31, `send_text` 11, `run_command` 9, `wait_until_since` 7, `temp_dir` 6, `shutdown` 6,
-   `send_key` 6 (Ctrl+C ×4, Enter, and the ted keys). Only `ted_edit.rs` reaches for
+   `expect_output` 92, `expect_output_since` 109, `mark` 75, `send_line` 62, `content_since`
+   43, `send_text` 11, `run_command` 11, `wait_until_since` 12, `temp_dir` 6, `shutdown` 6,
+   `send_key` 7 (re-counted 2026-12-19; Ctrl+C, Enter and the ted keys). Only `ted_edit.rs` reaches for
    `temp_dir`.
 9. **No kernel arch has a UART.** `KernelOutput` implementations are VGA text and the 0xE9
-   debug console (`arch/x86-generic/src/{vga_buffer,debug_console}.rs`); the only COM1 write
-   is in the x86 bootloader's stage 2 (`arch/x86-bootloader/stage2/src/entry.rs:120`).
+   debug console (`arch/x86/x86-generic/src/{vga_buffer,debug_console}.rs`); the only COM1 write
+   is in the x86 bootloader's stage 2 (`arch/x86/x86-bootloader/stage2/src/entry.rs:120`).
+   The riscv64 port gets its console from SBI and a UART daemon (`plans/riscv64-virt-port.md`).
 10. **Repo rules this plan honours** (AGENTS.md): no comments; no test-only production
     surface (every new item has a non-test caller, §3.6); `#[cfg(test)]` scaffolding lives in
     the unit under test; commit messages carry no prefix; every step ends with the `retro`
     skill's step-end report; nothing is skipped or loosened to get a gate green.
+
+11. **UART behaviour, measured 2026-12-19** on QEMU 8.2.2 (`-machine virt`, a throw-away S-mode
+    kernel; one run each, so these are sanity bounds, not benchmarks):
+    - `-chardev stdio,id=c,signal=off -serial chardev:c` with a separate
+      `-monitor unix:<path>,server=on,wait=off` starts and carries input and output on the
+      same stdio pair.
+    - A guest that kept the receive interrupt off for 5 s while the host wrote a 300-byte burst
+      to QEMU's stdin received all 300 bytes, in order, with none dropped: QEMU holds the
+      chardev data until the 16-byte FIFO has room, so `Delivery::Direct` holds (§3.5).
+    - Transmit is not baud-paced: 160 000 characters written through the SBI console took
+      305 ms of guest time (about 0.5 MB/s). Risk 3 in §7 is measured, not just accepted.
+    - Both results used the SBI console path and a guest-side 16550 read loop; they do not
+      prove a different guest driver.
 
 ## 3. Design decisions
 
@@ -87,7 +105,7 @@
 |---|---|---|
 | D1 | Two seams (output channel, key injector), not one console trait | maintainer |
 | D2 | The UART implementation uses a stdio chardev, not a Unix socket | maintainer |
-| D3 | No throughput spike before RISC-V work; the risk is accepted and recorded (§7) | maintainer |
+| D3 | No throughput spike before RISC-V work; the risk is accepted and recorded (§7); the 2026-12-19 refresh measured it anyway (§2.11) | maintainer |
 | D4 | x86 keeps debugcon + `sendkey`; moving it to a UART is a later, recorded decision | default under the autonomy rules |
 | D5 | The UART implementation is specified here but built with its first caller, not in this plan | maintainer (accepted 2026-11-21), per the no-test-only-surface rule |
 
@@ -140,8 +158,13 @@ that is the unit-test seam.
 
 ### 3.5 The UART design (specified now, built with its first caller)
 Recorded so the RISC-V port plan does not re-derive it:
-- **Arguments:** `-display none -chardev stdio,id=rosxcon,signal=off -serial chardev:rosxcon`.
-  Not `-nographic`: it multiplexes the monitor onto the same stream and QEMU then swallows
+- **Who owns which flag.** The runner owns where the console device is wired, as it owns
+  `-debugcon stdio` on x86: for riscv64 it contributes `-chardev stdio,id=rosxcon,signal=off
+  -serial chardev:rosxcon`. The console seam owns what the harness disables or attaches around
+  that wiring: `UartStdio::qemu_args` returns `-parallel none` and never `-serial none`.
+  `DebugconStdout::qemu_args` stays `-serial none -parallel none`.
+- **Arguments (the runner's riscv64 headless command):** `-display none -chardev
+  stdio,id=rosxcon,signal=off -serial chardev:rosxcon`. Not `-nographic`: it multiplexes the monitor onto the same stream and QEMU then swallows
   Ctrl+A (`0x01`), a character the tests send. `signal=off` keeps Ctrl+C (`0x03`) a byte.
 - **One stream, both directions.** The session pipes the child's stdin as well as stdout; the
   output channel reads the child's stdout, the injector writes the child's stdin. The
@@ -150,13 +173,18 @@ Recorded so the RISC-V port plan does not re-derive it:
   which is the runner's x86 contribution, §2.1) — QEMU refuses two stdio chardevs. The hybrid
   (debugcon out, UART in) therefore needs a Unix-socket chardev for the input leg; that is not
   built and not needed for the RISC-V pairing.
-- **Encoding:** printable ASCII and control bytes pass through unchanged; Enter is `\n`
-  (the guest's UART daemon maps CR/LF); backspace is `0x08`; Up/Down/Right/Left are
+- **Encoding:** printable ASCII and control bytes pass through unchanged; Enter is `\n`;
+  backspace is `0x08`; Up/Down/Right/Left are
   `ESC [ A`, `ESC [ B`, `ESC [ C`, `ESC [ D`; a lone Escape is `0x1B`. Because a lone Escape
   and the start of a sequence are ambiguous to the guest decoder, the injector must follow a
   lone Escape with no further bytes until the test's next wait; the guest-side decoder's
   timeout is owned by the port plan.
-- **Delivery:** `Direct`.
+- **Contract with the guest decoder** (owned by `plans/riscv64-virt-port.md` M6, recorded here
+  so the two sides cannot drift): the guest accepts `\n` and `\r` as Enter, `0x08` and `0x7f` as
+  backspace, passes every other control byte through and decodes the four `ESC [ A..D`
+  sequences into the arrow sentinels; a round-trip test of the injector's encodings against the
+  guest decoder lands in that plan's M6.
+- **Delivery:** `Direct` (measured, §2.11).
 - **Wiring test:** a `cat`-backed unit test (a child that echoes stdin to stdout) proves the
   stdin write path, stdout read path, ANSI encoding and no-reordering with no QEMU. It lands
   with the implementation, because it is exercised by no production code until then (§3.6).
@@ -167,7 +195,8 @@ deleted.* A `UartStdio` console selected by no arch would be exactly that. The s
 here pass the rule: both have a production caller (`QemuSession`'s x86 console), and the fake
 used by the new unit tests lives in the `#[cfg(test)]` module of the unit under test. When the
 first riscv64 `QemuSession` exists, the UART implementation and its `cat` wiring test land in
-that same change. Until then the design is a `docs/todo/` file with that trigger (M4).
+that same change; that change is M6 of `plans/riscv64-virt-port.md`. Until then the design is a
+`docs/todo/` file with that trigger (M4).
 
 A trait with one production implementation is a deliberate, bounded cost: it is justified by
 the unit-test seam it buys today and the second implementation scheduled behind it.
@@ -184,7 +213,7 @@ the unit-test seam it buys today and the second implementation scheduled behind 
 | `sendkey.rs` token table | **stays**, becomes the private encoder of `MonitorSendkey` |
 | `-debugcon stdio`, `-no-reboot`, `-display none` in the base command | **stay** with `x86_runner::qemu_command` |
 | `-monitor unix:…` | **stays** in `spawn_capturing` (it is session control, not console) |
-| The 9 `spawn_*` constructors | **stay**; each picks `Console::for_arch(Arch::current())` |
+| The 8 `spawn_*` constructors | **stay**; each picks `Console::for_arch(Arch::current())` |
 | All `tests/*.rs` | **unchanged** |
 
 ## 5. Milestones (each one commit; approve-and-go per step)
@@ -230,12 +259,13 @@ log lives in `plans/harness-console-channels-impl.md`, created when M1 starts.
 
 ### M4 — Selection, documentation and recorded deferrals
 - `Console::for_arch(Arch)` returns `(DebugconStdout, MonitorSendkey)` for both x86 arches;
-  the nine constructors use it.
+  the eight constructors use it.
 - `docs/architecture/boot-media-and-harness.md`: a short "Test console channels" paragraph and
   one invariant line (console output and keystrokes reach the harness only through
   `OutputChannel` / `KeyInjector`; x86 uses debugcon and monitor `sendkey`).
-- `docs/todo/harness-uart-console.md` (trigger: the first riscv64 `QemuSession`; content:
-  §3.5 by reference to this plan) and `docs/decisions/harness-console-uart-for-x86.md`
+- `docs/todo/harness-uart-console.md` (trigger: the first riscv64 `QemuSession`, planned as
+  M6 of `plans/riscv64-virt-port.md`, which deletes the file; content: §3.5 by reference to
+  this plan) and `docs/decisions/harness-console-uart-for-x86.md`
   (`status: open`, `revisit-when:` an x86 serial console ships as a product feature, because
   the PS/2 path would then lose its only integration coverage unless a dedicated keyboard test
   set is kept).
@@ -259,9 +289,9 @@ log lives in `plans/harness-console-channels-impl.md`, created when M1 starts.
 |---|------|------------|
 | 1 | x86 sessions drift (flag order, lost output, shutdown hang) | The seams change who owns the code, not what runs; M2 and M3 gate on the full integration suite for both arches; arg vectors asserted exactly |
 | 2 | The shared monitor connection is dropped or used twice | One owner (`QemuControl`); the injector only borrows it; M3's tests include the shutdown-after-keystrokes path via the fake control seam |
-| 3 | UART output throughput: QEMU's serial model may pace transmit at the programmed baud rate, which could slow kernel logging in heavy tests | **Accepted by the maintainer (D3).** Not measured. If it bites, the seam lets a platform keep a faster output channel and use the UART for input only; benchmarks stay on x86 |
+| 3 | UART output throughput: QEMU's serial model may pace transmit at the programmed baud rate, which could slow kernel logging in heavy tests | **Accepted by the maintainer (D3), then measured 2026-12-19 (§2.11):** no baud pacing, 160 000 characters in 305 ms of guest time. Heavy-log tests on riscv64 still get measured in the port plan's M7. If it bites, the seam lets a platform keep a faster output channel and use the UART for input only; benchmarks stay on x86 |
 | 4 | A one-implementation trait reads as speculative generality | Bounded by §3.6: a real caller exists, a unit-test seam is delivered now, and the second implementation is named and triggered |
-| 5 | `qemu.rs` conflicts with the runner plan | The only shared file. The plans touch disjoint parts (this one: console and pacing; the other: command assembly and constructors). Whichever lands second rebases; neither plan's gates depend on the other |
+| 5 | `qemu.rs` conflicts with the runner work | The runner plan landed (#222). The riscv64 port plan's M1 changes `headless_command` and the constructors (`BootMedium`), so this plan lands first; its own M0 checks that |
 | 6 | The new gate stage lengthens `cargo xtask check` | The lib unit tests need no QEMU; measured in M1 and recorded |
 
 ## 8. Verification matrix
@@ -274,8 +304,8 @@ log lives in `plans/harness-console-channels-impl.md`, created when M1 starts.
 | `ROSX_ARCH=x86_32 cargo test -p tests-integration -- --test-threads=1` (root, `ROSX_KERNEL_ELF` set) | x86_32 QEMU suite through the seams |
 | `cargo xtask verify` (root) | merge evidence for the PR series (~40 min) — **`unverified`** until run at the final head |
 
-The authoring environment has no QEMU, so the QEMU rows are **`unverified`** until run by the
-executor.
+The QEMU rows are **`unverified`** until the executor runs them on the final head; the
+authoring session ran only the unit baseline (§2.6) and the UART measurements (§2.11).
 
 ## 9. Interfaces summary
 After M4 `tests-integration` gains `console::{OutputChannel, KeyInjector, Delivery,
@@ -283,3 +313,17 @@ InjectError, Console, ConsoleIo, DebugconStdout, MonitorSendkey}` and `control::
 `QemuSession`'s public methods, the `ROSX_*` environment variables, every test file, the
 `x86-runner` API, xtask's user-facing commands, the kernel, `system`, the protocols and the
 apps are unchanged. No ABI or wire change anywhere in this plan.
+
+## 10. Refresh log (2026-12-19)
+
+What the refresh changed, so a reader of the 2026-11-21 text can tell:
+- Rebased on `main@d68d2c3`: every cited path moved under `arch/x86/` (PR #221) and every line
+  number was re-read; the runner abstraction landed (PR #222), so the plan is now "after" it.
+- Re-measured: the crate's unit baseline is 68 (was 42); call counts in §2.8; the eight
+  `QemuSession::spawn_*` constructors (the 2026-11-21 text said nine; `SharedSession::spawn` in
+  `shared.rs` is a separate type and is not touched by M4).
+- Added: §2.11 (UART flow control and transmit speed, measured), the flag-ownership rule and the
+  guest-decoder contract in §3.5, and the link to `plans/riscv64-virt-port.md` as the first
+  production caller of the UART implementation.
+- Unchanged: the two-seam design (D1), the stdio chardev (D2), the deferral of the UART
+  implementation (D5), the four milestones and their gates.
