@@ -1,6 +1,6 @@
 # Test Console Channels — output channel and key injector seams for the QEMU harness
 
-> **Status:** planned (2026-11-21, refreshed 2026-12-19). Written against `main@d68d2c3`. Nothing in this plan is built yet. It is the prerequisite of `plans/riscv64-virt-port.md`, whose M0 refuses to start until this plan has landed.
+> **Status:** done on branch `plan-harness-console-channels-refresh` (2026-12-19, PR #233); evidence log and review round in `plans/harness-console-channels-impl.md`. Written 2026-11-21 against `main@d68d2c3`, refreshed 2026-12-19. It is the prerequisite of `plans/riscv64-virt-port.md` (PR #232, unmerged), whose M0 refuses to start until this plan has landed.
 > **Origin:** the riscv64 feasibility survey found that `QemuSession` hard-wires debugcon output and monitor `sendkey` input, so a UART-only platform would need a rewrite of `spawn_capturing`. Decisions D1-D5 in Design 3.0 came from the maintainer's review on 2026-11-21; the 2026-12-19 refresh is logged at the end of this file.
 > **Evidence base:** `tests-integration/src/{qemu,sendkey,monitor,output}.rs`, `arch/x86/x86-runner/src/lib.rs`, `xtask/src/main.rs`, `plans/platform-runner-abstraction.md` (landed, #222), and the UART measurements on QEMU 8.2.2 recorded in Today item 11.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/boot-media-and-harness.md` first.
