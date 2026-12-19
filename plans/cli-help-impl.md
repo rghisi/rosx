@@ -83,6 +83,25 @@ Gate:
 
 This proves: the plan's factual base is correct with one count corrected (22 apps, not ~20), no size limit is near, and the exiter usage line the plan must keep byte-identical is pinned by a passing case on both arches.
 
+Commit: `e1c8cd2`.
+
+### M1 — the helper and its first callers
+
+Edits:
+
+- New `usrlib/src/help.rs`: `Spec`, `Command`, `Topic`, `wants_help`, `render`, `usage_error` — pure functions over `alloc::string::String`, no syscalls, host-testable. Usage lines are stored without the `usage:` prefix and without a trailing newline; `usage_error` re-adds the prefix so the first line stays byte-identical to the old ad-hoc lines, and the `try: <app> help` line follows. A known topic renders `<app> <command> - <summary>` plus its `usage:` line; an unknown topic renders `unknown help topic: x` then the overview. Seven unit tests pin: bare call is not a help request, `help`/`help <topic>` selection, overview shape, known-topic shape, unknown-topic shape, usage-error shape, and a commands-less spec.
+- `usrlib/src/lib.rs`: `pub mod help;`.
+- `apps/exiter/src/main.rs`: `help` handled first; the usage error is now `help::usage_error(&SPEC)` whose first line is the old `usage: exiter [code|panic]` byte-identical; a bare call still does nothing (a meaningful default, not in the plan's goal-B list).
+- `apps/cp/src/main.rs`: `help` handled first; a bare call renders the overview and exits 0 (goal B); a wrong argument count prints `usage_error`.
+
+Deviations: none.
+
+Gate:
+
+- `cargo test -p usrlib` → 59 passed (52 before + 7 new), 0 failed. The help module hosts in `usrlib` with no syscalls.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → `PASS m1-check exit=0 head=e1c8cd288b0e seconds=26 DIRTY-TREE` (the dirty tree is the M1 change itself; the pre-commit hook re-runs the gate on the committed tree).
+- Exiter integration case after rebuilding both boot disks: `boot_and_exit_status` x86_64 `1 passed` (7.35s); x86_32 `1 passed` (7.27s). The usage line and exit code 2 are unchanged.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
