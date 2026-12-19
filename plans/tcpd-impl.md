@@ -45,6 +45,10 @@ Applicable invariants and the code that keeps them true (`docs/architecture/netw
 - M6 `close`/`abort` wait for exactly one reply (reusing the pending future when one is outstanding): `Ack` answers `Ok`; `Err {BadConnection}` answers `Ok` (the connection is already gone — close is idempotent at the edge); any other failed reply answers `Err`. The companion `Closed {Local}` the daemon sends after the `Ack` may stay in the mailbox: the CLI closes once and exits, and v1 has no explicit stream disconnect (process exit tears the connection down).
 - M6 the `tcp` CLI prints the plan's five fixed error lines (`tcp no service`, `tcp not configured`, `tcp refused`, `tcp timed out`, `tcp unreachable`); any other client error prints one line `tcp failed: <debug>`. Received bytes print as UTF-8 text; a chunk that is not valid UTF-8 prints `<binary>` (v1: no multi-byte handling across chunk boundaries).
 - M6 `apps/tcp` is lib plus `test = false` bin: the lib holds only the argument parsing (no `usrlib`, so the host tests build), the bin holds the `TcpStream` flow. The `tcp-protocol` dependency is now real (`tcp-protocol: usrlib` in arch-rules); `system` stays off the line because nothing in the crate uses it.
+- M7 the connection buffers live on the heap: M3's `RingBuffer` kept its 8 KiB array inline, so `Core`'s `[Option<Connection>; 8]` was ~130 KiB and `main`'s `Daemon` local reserved that frame on a 64 KiB (x86_64) / 48 KiB (x86_32) task stack — the guest triple-faulted within a second of any `tcpd` start, before any claim. `RingBuffer.bytes` is now `Box<[u8; BUFFER_BYTES]>`, the heap placement M0's probe measured ("holds eight 16 KiB allocations at once"); a size test pins `Server` ≤ 2048 B and `Connection` ≤ 256 B so the frame cannot silently grow back.
+- M7 a `Connect` that fails `NotConfigured` also emits `Action::AskStatus`: the plan sends `Status` "once per timer wake and at each `Connect`", but M5 only asked after a *successful* connect, so a daemon started before `ip config` answered `NotConfigured` forever (no connection means no timer means no wake). The first CLI attempt answers `tcp not configured`; the harness retry lands on the configured daemon. Pinned by `a_connect_on_an_unconfigured_core_asks_for_a_fresh_status`.
+- M7 the daemon pumps `Core::output()` before executing actions (`Daemon::run`): the `Ip` client parks outbound data objects until the next received message, which is only safe when every frame precedes any request whose reply could arrive first — the mailbox is FIFO, so a received reply proves every earlier frame was already drained. M5's order (`[Status request][SYN object][SYN frame]`) let the `Status` reply release the SYN's object before `ipd` drained it: `[IPD] send payload unread` on all six SYN transmissions. Residual, recorded not fixed: an inbound push generated from an unrelated ne2kd event can still race a just-sent object — the pre-existing property of the park-until-next-message pattern the `ip` CLI shares; a lost segment retransmits with a fresh object, so v1 accepts it.
+- M7 the `tcp_slirp` test's two `tcp` commands carry a 30 s budget (`TCP_BUDGET`), not 120 s: `run_command` spends the full budget on every attempt whose predicate never matched, so the expected first-attempt `tcp not configured` would otherwise cost two minutes per run.
 
 ### M5 design review (new wire, new protocol crate; `design-review` run before code)
 
@@ -179,6 +183,33 @@ Gate:
 - `cargo test -p tcp` → 5 passed; `cargo test -p tcp-protocol` → 12 passed (7 wire + 5 client); `cargo test -p system` → 129 passed; `cargo test -p tcpd` → 40 passed. Both new-app bins build for both user targets.
 - Gate `cargo xtask check` (suite `check-m6`, `--no-quiet`): **PASS, exit=0, head f2e4222, 32 s**, `DIRTY-TREE` — the dirty tree held exactly the M6 change. This is the M4–M6 group gate, judged on the group's head per the plan. Log: `target/suite-logs/check-m6.log`.
 
+### M7 — the slirp proof
+
+M6 commit: `bdd0a61`.
+
+`design-review` before the commit: no wire, dependency, floor or invariant change in M7 (`protocol/` and `system/` untouched; the branch-wide `Cargo.toml` diff entry was reviewed at M5); checklist §1, §2, §5, §7 apply and the decisions above carry the answers.
+
+Edits:
+
+- `tests-integration/src/shared.rs`: `start_tcpd(session)` beside `start_ipd` (`start_service(session, "/srv/tcpd", "[TCPD] bound TCP")`).
+- `tests-integration/tests/tcp_slirp.rs`: one test. A host `TcpListener` on `127.0.0.1:0` whose thread accepts one connection, reads one line and answers `echo: <line>` then closes; a second listener is bound and dropped to name a port nothing listens on. The test boots `spawn_ne2k_pci`, starts `ipd` and `tcpd`, configures `10.0.2.15/24 gw 10.0.2.2`, runs `tcp 10.0.2.2 <port> hello-tcpd` and asserts the output contains `echo: hello-tcpd` and the host thread saw exactly `hello-tcpd`; then `ip ping 10.0.2.2 2` still reports `2 received` while `tcpd` holds the protocol 6 claim; then `tcp 10.0.2.2 <closed port> probe` prints `tcp refused`.
+- `apps/tcpd/src/buffer.rs`: `RingBuffer.bytes` is `Box<[u8; BUFFER_BYTES]>` (the stack-overflow fix, decision above).
+- `apps/tcpd/src/server.rs`: the `NotConfigured`-refresh action (decision above) plus the two new host tests (the refresh, the size pins).
+- `apps/tcpd/src/main.rs`: `Daemon::run` pumps `Core::output()` before executing its actions (the drain-order fix, decision above).
+
+Settlements:
+
+- **Unverified 1 settled:** guest TCP to `10.0.2.2` reaches a listener bound to `127.0.0.1` on the host — slirp's host-loopback alias works as-is; the `guestfwd` fallback is not needed. Proven on both arches by `tcp_slirp` (the host thread saw `hello-tcpd` and echoed it back through the guest stack).
+- **Unverified 2 settled:** slirp answers a guest SYN to a closed host port with a RST — `tcp refused` prints on both arches; the case stays.
+- The claim neither starves nor steals ICMP: `ip ping 10.0.2.2 2` reports `2 received` in the same run, with `tcpd` bound and holding the claim, on both arches.
+
+Gate:
+
+- `cargo test -p tcpd` → 42 passed, 0 failed (40 prior + the refresh test + the size pins).
+- Suite `m7-int-x86_64` (`tcp_slirp`, `ip_slirp`, `ip_arp_retry`, `--no-quiet`): **PASS, exit=0, head dcfd805, 47 s**, `DIRTY-TREE` — the dirty tree held exactly the M7 change. Log: `target/suite-logs/m7-int-x86_64.log`.
+- Suite `m7-int-x86_32` (same three targets): **PASS, exit=0, head dcfd805, 46 s**, `DIRTY-TREE`. Log: `target/suite-logs/m7-int-x86_32.log`.
+- Gate `cargo xtask check` (suite `check-m7`, `--no-quiet`): **PASS, exit=0, head dcfd805, 16 s**, `DIRTY-TREE`. Log: `target/suite-logs/check-m7.log`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -200,3 +231,8 @@ M5 | the deferred-send test ACKed 8192 bytes in one segment though the peer wind
 M5 | suite.sh was invoked with --no-quiet after the suite name, so the flag became the command and the suite exited 127 before running; flags precede the name | ENV-TRAP | one wasted suite launch
 M6 | parse_arguments indexed requested[1] behind only a len>3 guard and panicked on a one-argument call; the test caught it on the first run | TASK | one failed test run
 M6 | the CLI used core::str::from_utf8_lossy, which lives in alloc, not core; one compile error before the match fallback | TASK | one compile error
+M7 | the first real `tcpd` run triple-faulted the guest: M3 left ~130 KiB of connection state (8 slots x two 8 KiB ring buffers) inline in `main`'s stack frame against 64/48 KiB task stacks, so the frame alone overflowed before any syscall; host tests could not see it (8 MiB host stacks); diagnosed with a throwaway debug test that captured QEMU's exit status (0 under `-no-reboot` = guest reset); fixed by boxing the ring buffers | TASK | three failed QEMU runs plus four debug-test iterations (~40 min)
+M7 | the daemon answered `NotConfigured` forever when started before `ip config`: Status was only asked after a successful connect and an idle daemon never wakes; the plan's "at each Connect" rule now also fires on the failed path | TASK | one failed QEMU run (~10 min)
+M7 | ipd logged `[IPD] send payload unread` for every SYN transmission: the daemon sent the Status request before the SYN frame, so the Status reply released the SYN's parked data object before ipd drained it; `run()` now pumps output before actions | TASK | one failed QEMU run (~15 min)
+M7 | `run_command` spends its whole budget on every attempt whose predicate never matched, so a success-only predicate turned the expected first-attempt `tcp not configured` into a 120 s stall per attempt; the tcp commands got a 30 s budget | ENV-TRAP | one slow failed run (~11 min)
+M7 | the M7 commit failed check-style on a missing final newline (the write tool dropped it); the retry used `git commit --amend`, but the failed commit had never been created, so the amend rewrote the already-pushed dcfd805 with the M7 code; recovered with `git reset --soft dcfd805` and two clean commits — check the log before amending after a hook failure | TASK | one history rewrite, undone, no push
