@@ -191,6 +191,7 @@ Gate:
 - `PASS check-review2 exit=0 head=c0943d96e386 seconds=17 DIRTY-TREE` — the log recompiles `waitset` for both arches.
 - `PASS waitset-review2-x86_64 exit=0 head=c0943d96e386 seconds=2 DIRTY-TREE` and `PASS waitset-review2-x86_32 exit=0 head=c0943d96e386 seconds=2 DIRTY-TREE` — the eight cancel lines assert on fresh disks; a `fail` verdict in the case would panic the test, so the converted case ran true.
 - No production code changed this round; the shell suites were not rerun for it (the final-head `verify` below covers the head as a whole).
+- PASS verify-review2 exit=0 head=6433c024a40f seconds=373 — clean tree; `cargo xtask verify` on the round-2 commit: `==> verify: gate, build, integration on every arch, and boot-test all green`, `exit=0`, every `test result:` line at 0 failed. The only commit after it touches this evidence log.
 
 ## Friction log
 
