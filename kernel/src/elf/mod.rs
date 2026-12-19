@@ -564,6 +564,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn accepts_a_riscv_e_machine() {
+        const EM_RISCV: u16 = 0xF3;
+        const E_MACHINE_OFFSET: usize = 18;
+        let mut elf = build_minimal_elf(64);
+        elf[E_MACHINE_OFFSET..E_MACHINE_OFFSET + 2].copy_from_slice(&EM_RISCV.to_le_bytes());
+        let layout = inspect(&elf).expect("inspect does not gate on e_machine");
+        let mock = MockElfArch::new();
+        let mut dst = vec![0u8; layout.span];
+        load_into(&elf, &mut dst, &layout, &mock).expect("load does not gate on e_machine");
+    }
+
+    #[test]
     fn rejects_unsupported_elf_class() {
         let mut buf = vec![0u8; mem::size_of::<Elf64Header>()];
         buf[..4].copy_from_slice(&ELF_MAGIC);
