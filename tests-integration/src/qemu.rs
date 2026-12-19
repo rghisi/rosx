@@ -12,16 +12,14 @@ use runner_core::Nic;
 use runner_core::SessionSpec;
 
 use crate::accel;
+use crate::console::io::ConsoleIo;
+use crate::console::Console;
+use crate::control::QemuControl;
 use crate::fat_disk;
 use crate::kernel_build;
-use crate::monitor::Monitor;
-use crate::output::{self, strip_ansi, SharedOutput};
-use crate::sendkey;
+use crate::output::SharedOutput;
 
 const STDERR_TAIL_BYTES: usize = 4096;
-const ECHO_ACK_CAP: Duration = Duration::from_millis(500);
-const KEY_ATTEMPTS: usize = 3;
-const DROP_QUIT_CAP: Duration = Duration::from_secs(5);
 const DROP_REAP_CAP: Duration = Duration::from_secs(5);
 const DROP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DISK_MOUNT_BUDGET: Duration = Duration::from_secs(90);
@@ -32,9 +30,8 @@ const MBR_ENTRY_BYTES: usize = 16;
 
 pub struct QemuSession {
     child: Mutex<Child>,
-    output: SharedOutput,
-    stderr_tail: Arc<Mutex<String>>,
-    monitor: Option<Monitor>,
+    io: ConsoleIo,
+    control: QemuControl,
     temp_dir: Option<tempfile::TempDir>,
     cmdline: String,
 }
@@ -79,14 +76,22 @@ impl QemuSession {
         });
         fat_disk::stamp_bootable(&master, &kernel_elf);
         let command = headless_command(master, Vec::new(), None);
-        Self::spawn_capturing(command, temp_dir)
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::for_arch(crate::arch::current().facts().name),
+        )
     }
 
     pub fn spawn_with_hdd_disk(disk: &Path) -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
         let boot_disk = boot_master(temp_dir.path());
         let command = headless_command(boot_disk, vec![disk.to_path_buf()], None);
-        Self::spawn_capturing(command, temp_dir)
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::for_arch(crate::arch::current().facts().name),
+        )
     }
 
     fn spawn_with_scratch(scratch_bytes: Option<usize>) -> QemuSession {
@@ -102,7 +107,11 @@ impl QemuSession {
             None => Vec::new(),
         };
         let command = headless_command(boot_disk, data_disks, None);
-        Self::spawn_capturing(command, temp_dir)
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::for_arch(crate::arch::current().facts().name),
+        )
     }
 
     pub fn spawn_ne2k_isa(multicast: &str) -> QemuSession {
@@ -115,17 +124,29 @@ impl QemuSession {
                 multicast: multicast.to_string(),
             }),
         );
-        Self::spawn_capturing(command, temp_dir)
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::for_arch(crate::arch::current().facts().name),
+        )
     }
 
     pub fn spawn_ne2k_pci() -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
         let boot_disk = boot_master(temp_dir.path());
         let command = headless_command(boot_disk, Vec::new(), Some(Nic::Ne2kPci));
-        Self::spawn_capturing(command, temp_dir)
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::for_arch(crate::arch::current().facts().name),
+        )
     }
 
-    fn spawn_capturing(mut command: Command, temp_dir: tempfile::TempDir) -> QemuSession {
+    fn spawn_capturing(
+        mut command: Command,
+        temp_dir: tempfile::TempDir,
+        console: Console,
+    ) -> QemuSession {
         let requested = accel::requested();
         if requested == Some(accel::Accel::Kvm) && !accel::kvm_usable() {
             panic!(
@@ -147,17 +168,20 @@ impl QemuSession {
             command.arg(accel::ICOUNT_ARGS[0]).arg(accel::ICOUNT_ARGS[1]);
         }
         let monitor_socket = temp_dir.path().join("monitor.sock");
-        let program = command.get_program().to_string_lossy().into_owned();
-        let mut child = command
+        command
             .arg("-monitor")
             .arg(format!(
                 "unix:{},server=on,wait=off",
                 monitor_socket.display()
-            ))
-            .arg("-serial")
-            .arg("none")
-            .arg("-parallel")
-            .arg("none")
+            ));
+        for arg in console.output().qemu_args() {
+            command.arg(arg);
+        }
+        for arg in console.keys().qemu_args() {
+            command.arg(arg);
+        }
+        let program = command.get_program().to_string_lossy().into_owned();
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -169,9 +193,7 @@ impl QemuSession {
             });
 
         let output = SharedOutput::new();
-        if let Some(stdout) = child.stdout.take() {
-            output::spawn_reader(stdout, output.clone());
-        }
+        console.output().start(&mut child, output.clone());
 
         let stderr_tail = Arc::new(Mutex::new(String::new()));
         if let Some(stderr) = child.stderr.take() {
@@ -201,9 +223,8 @@ impl QemuSession {
 
         QemuSession {
             child: Mutex::new(child),
-            output,
-            stderr_tail,
-            monitor: None,
+            io: console.into_io(output, stderr_tail.clone()),
+            control: QemuControl::new(monitor_socket),
             temp_dir: Some(temp_dir),
             cmdline: format_command_line(&command),
         }
@@ -226,10 +247,7 @@ impl QemuSession {
     }
 
     pub fn stderr_tail(&self) -> String {
-        self.stderr_tail
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .clone()
+        self.io.stderr_tail()
     }
 
     pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
@@ -243,7 +261,7 @@ impl QemuSession {
     }
 
     pub fn expect_output(&self, substr: &str, timeout: Duration) {
-        self.expect_from_mark(0, substr, timeout);
+        self.io.expect_output(substr, timeout);
     }
 
     pub fn expect_disk_boot(&self) {
@@ -251,11 +269,11 @@ impl QemuSession {
     }
 
     pub fn mark(&self) -> usize {
-        self.output.len()
+        self.io.mark()
     }
 
     pub fn expect_output_since(&self, mark: usize, needle: &str, timeout: Duration) {
-        self.expect_from_mark(mark, needle, timeout);
+        self.io.expect_output_since(mark, needle, timeout);
     }
 
     pub fn wait_until_since(
@@ -264,69 +282,23 @@ impl QemuSession {
         pred: impl Fn(&str) -> bool,
         timeout: Duration,
     ) -> Result<usize, String> {
-        self.output.wait_for_since(mark, pred, timeout)
+        self.io.wait_until_since(mark, pred, timeout)
     }
 
     pub fn content_since(&self, mark: usize) -> String {
-        strip_ansi(&self.output.snapshot_from(mark))
-    }
-
-    fn expect_from_mark(&self, mark: usize, needle: &str, timeout: Duration) {
-        if let Err(output_tail) = self
-            .output
-            .wait_for_since(mark, |delta| delta.contains(needle), timeout)
-        {
-            let stderr_tail = self
-                .stderr_tail
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .clone();
-            if mark == 0 {
-                panic!(
-                    "timed out after {timeout:?} waiting for output containing {needle:?}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
-                );
-            }
-            panic!(
-                "timed out after {timeout:?} waiting for output containing {needle:?} after mark {mark}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
-            );
-        }
+        self.io.content_since(mark)
     }
 
     pub fn send_key(&mut self, c: char) {
-        let token = sendkey::token_for(c)
-            .unwrap_or_else(|| panic!("cannot send character {c:?} over monitor sendkey"));
-        self.monitor_mut()
-            .send_command(&format!("sendkey {token}"))
-            .unwrap_or_else(|err| panic!("monitor command sendkey {token} failed: {err}"));
-    }
-
-    fn send_key_acked(&mut self, c: char) {
-        for _attempt in 1..=KEY_ATTEMPTS {
-            let mark = self.mark();
-            self.send_key(c);
-            if self
-                .output
-                .wait_for_since(mark, |delta| delta.contains(c), ECHO_ACK_CAP)
-                .is_ok()
-            {
-                return;
-            }
-        }
-        panic!(
-            "keystroke for {c:?} never echoed after {KEY_ATTEMPTS} sendkey attempts\n{}",
-            self.content_since(0)
-        );
+        self.io.send_key(&mut self.control, c);
     }
 
     pub fn send_text(&mut self, s: &str) {
-        for c in s.chars() {
-            self.send_key_acked(c);
-        }
+        self.io.send_text(&mut self.control, s);
     }
 
     pub fn send_line(&mut self, s: &str) {
-        self.send_text(s);
-        self.send_key('\n');
+        self.io.send_line(&mut self.control, s);
     }
 
     pub fn run_command(
@@ -336,34 +308,8 @@ impl QemuSession {
         attempts: usize,
         budget: Duration,
     ) -> String {
-        let mark = self.mark();
-        for _attempt in 0..attempts {
-            self.send_line(line);
-            let _ = self.wait_until_since(mark, |delta| {
-                done(delta) || delta.contains("Unknown command")
-            }, budget);
-            if done(&self.content_since(mark)) {
-                break;
-            }
-        }
-        self.content_since(mark)
-    }
-
-    fn monitor_mut(&mut self) -> &mut Monitor {
-        if self.monitor.is_none() {
-            let socket = self.monitor_socket();
-            self.monitor = Some(Monitor::connect(&socket).unwrap_or_else(|err| {
-                panic!(
-                    "failed to connect to QEMU monitor at {}: {err}",
-                    socket.display()
-                )
-            }));
-        }
-        self.monitor.as_mut().unwrap()
-    }
-
-    fn monitor_socket(&self) -> PathBuf {
-        self.temp_dir().join("monitor.sock")
+        self.io
+            .run_command(&mut self.control, line, done, attempts, budget)
     }
 }
 
@@ -416,13 +362,7 @@ impl Drop for QemuSession {
 
 impl QemuSession {
     fn quit_qemu(&mut self) {
-        if let Some(monitor) = self.monitor.as_mut() {
-            let _ = monitor.quit();
-        } else if let Ok(mut monitor) =
-            Monitor::connect_with_cap(&self.monitor_socket(), DROP_QUIT_CAP)
-        {
-            let _ = monitor.quit();
-        }
+        self.control.quit();
     }
 
     fn reap_child(&mut self) {

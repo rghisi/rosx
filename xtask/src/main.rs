@@ -305,6 +305,10 @@ fn check_command() {
     gate_stages();
     println!("==> check stage: tests");
     run_tests(arch::x86_64(), true);
+    println!("==> check stage: tests-integration unit tests");
+    let mut cmd = cargo();
+    cmd.args(["test", "-p", "tests-integration", "--lib", "--", "--test-threads=1"]);
+    run(&mut cmd, "run the integration crate's own unit tests (no QEMU needed)");
     println!("==> check: all stages green");
 }
 
