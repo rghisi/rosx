@@ -1,0 +1,330 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::control::QemuControl;
+use crate::output::{strip_ansi, SharedOutput};
+
+use super::keys::{Delivery, KeyInjector};
+
+pub struct ConsoleIo {
+    output: SharedOutput,
+    keys: Box<dyn KeyInjector>,
+    stderr_tail: Arc<Mutex<String>>,
+}
+
+impl ConsoleIo {
+    pub fn new(
+        output: SharedOutput,
+        keys: Box<dyn KeyInjector>,
+        stderr_tail: Arc<Mutex<String>>,
+    ) -> ConsoleIo {
+        ConsoleIo {
+            output,
+            keys,
+            stderr_tail,
+        }
+    }
+
+    pub fn mark(&self) -> usize {
+        self.output.len()
+    }
+
+    pub fn expect_output(&self, substr: &str, timeout: Duration) {
+        self.expect_from_mark(0, substr, timeout);
+    }
+
+    pub fn expect_output_since(&self, mark: usize, needle: &str, timeout: Duration) {
+        self.expect_from_mark(mark, needle, timeout);
+    }
+
+    pub fn wait_until_since(
+        &self,
+        mark: usize,
+        pred: impl Fn(&str) -> bool,
+        timeout: Duration,
+    ) -> Result<usize, String> {
+        self.output.wait_for_since(mark, pred, timeout)
+    }
+
+    pub fn content_since(&self, mark: usize) -> String {
+        strip_ansi(&self.output.snapshot_from(mark))
+    }
+
+    pub fn stderr_tail(&self) -> String {
+        self.stderr_tail
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
+
+    fn expect_from_mark(&self, mark: usize, needle: &str, timeout: Duration) {
+        if let Err(output_tail) = self
+            .output
+            .wait_for_since(mark, |delta| delta.contains(needle), timeout)
+        {
+            let stderr_tail = self.stderr_tail();
+            if mark == 0 {
+                panic!(
+                    "timed out after {timeout:?} waiting for output containing {needle:?}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
+                );
+            }
+            panic!(
+                "timed out after {timeout:?} waiting for output containing {needle:?} after mark {mark}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
+            );
+        }
+    }
+
+    pub fn send_key(&mut self, control: &mut QemuControl, c: char) {
+        if let Err(err) = self.keys.inject(control, c) {
+            panic!("{err}");
+        }
+    }
+
+    fn send_key_acked(&mut self, control: &mut QemuControl, c: char) {
+        match self.keys.delivery() {
+            Delivery::Direct => self.send_key(control, c),
+            Delivery::Acked { attempts, cap } => {
+                for _attempt in 1..=attempts {
+                    let mark = self.mark();
+                    self.send_key(control, c);
+                    if self
+                        .output
+                        .wait_for_since(mark, |delta| delta.contains(c), cap)
+                        .is_ok()
+                    {
+                        return;
+                    }
+                }
+                panic!(
+                    "keystroke for {c:?} never echoed after {attempts} sendkey attempts\n{}",
+                    self.content_since(0)
+                );
+            }
+        }
+    }
+
+    pub fn send_text(&mut self, control: &mut QemuControl, s: &str) {
+        for c in s.chars() {
+            self.send_key_acked(control, c);
+        }
+    }
+
+    pub fn send_line(&mut self, control: &mut QemuControl, s: &str) {
+        self.send_text(control, s);
+        self.send_key(control, '\n');
+    }
+
+    pub fn run_command(
+        &mut self,
+        control: &mut QemuControl,
+        line: &str,
+        done: impl Fn(&str) -> bool,
+        attempts: usize,
+        budget: Duration,
+    ) -> String {
+        let mark = self.mark();
+        for _attempt in 0..attempts {
+            self.send_line(control, line);
+            let _ = self.wait_until_since(mark, |delta| {
+                done(delta) || delta.contains("Unknown command")
+            }, budget);
+            if done(&self.content_since(mark)) {
+                break;
+            }
+        }
+        self.content_since(mark)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::console::keys::{InjectError, MonitorSendkey};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    struct FakeInjector {
+        sent: Arc<Mutex<Vec<char>>>,
+        delivery: Delivery,
+        sink: SharedOutput,
+        drop_until: usize,
+        response: Option<String>,
+    }
+
+    impl KeyInjector for FakeInjector {
+        fn qemu_args(&self) -> Vec<OsString> {
+            Vec::new()
+        }
+
+        fn inject(&mut self, _control: &mut QemuControl, c: char) -> Result<(), InjectError> {
+            {
+                let mut sent = self.sent.lock().unwrap_or_else(|err| err.into_inner());
+                sent.push(c);
+                if sent.len() > self.drop_until {
+                    self.sink.push(&c.to_string());
+                }
+            }
+            if c == '\n' {
+                if let Some(response) = &self.response {
+                    self.sink.push(response);
+                }
+            }
+            Ok(())
+        }
+
+        fn delivery(&self) -> Delivery {
+            self.delivery
+        }
+    }
+
+    fn console_with(output: SharedOutput, fake: FakeInjector) -> ConsoleIo {
+        ConsoleIo::new(
+            output.clone(),
+            Box::new(fake),
+            Arc::new(Mutex::new(String::new())),
+        )
+    }
+
+    fn fake(sent: Arc<Mutex<Vec<char>>>, delivery: Delivery, sink: SharedOutput) -> FakeInjector {
+        FakeInjector {
+            sent,
+            delivery,
+            sink,
+            drop_until: 0,
+            response: None,
+        }
+    }
+
+    fn unused_control() -> QemuControl {
+        QemuControl::new(PathBuf::from("/nonexistent/rosx-test-monitor.sock"))
+    }
+
+    #[test]
+    fn characters_are_injected_in_order() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut io = console_with(
+            output.clone(),
+            fake(sent.clone(), Delivery::Direct, output.clone()),
+        );
+        let mut control = unused_control();
+        io.send_text(&mut control, "abc");
+        assert_eq!(*sent.lock().unwrap(), vec!['a', 'b', 'c']);
+    }
+
+    #[test]
+    fn a_dropped_keystroke_is_retried_until_the_echo_arrives() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(
+            sent.clone(),
+            Delivery::Acked {
+                attempts: 3,
+                cap: Duration::from_millis(20),
+            },
+            output.clone(),
+        );
+        injector.drop_until = 1;
+        let mut io = console_with(output.clone(), injector);
+        let mut control = unused_control();
+        io.send_text(&mut control, "x");
+        assert_eq!(*sent.lock().unwrap(), vec!['x', 'x']);
+        assert!(io.content_since(0).contains('x'));
+    }
+
+    #[test]
+    #[should_panic(expected = "keystroke for 'q' never echoed after 2 sendkey attempts")]
+    fn exhausting_the_attempts_panics_naming_the_character_and_the_count() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(
+            sent.clone(),
+            Delivery::Acked {
+                attempts: 2,
+                cap: Duration::from_millis(5),
+            },
+            output.clone(),
+        );
+        injector.drop_until = usize::MAX;
+        let mut io = console_with(output.clone(), injector);
+        let mut control = unused_control();
+        io.send_text(&mut control, "q");
+    }
+
+    #[test]
+    fn direct_delivery_never_waits_for_an_echo() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(sent.clone(), Delivery::Direct, output.clone());
+        injector.drop_until = usize::MAX;
+        let mut io = console_with(output.clone(), injector);
+        let mut control = unused_control();
+        io.send_key(&mut control, 'z');
+        assert_eq!(*sent.lock().unwrap(), vec!['z']);
+    }
+
+    #[test]
+    fn run_command_sends_once_when_done_holds() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(sent.clone(), Delivery::Direct, output.clone());
+        injector.response = Some("done-marker".to_string());
+        let mut io = console_with(output.clone(), injector);
+        let mut control = unused_control();
+        let result = io.run_command(
+            &mut control,
+            "ping",
+            |delta| delta.contains("done-marker"),
+            3,
+            Duration::from_millis(50),
+        );
+        assert!(result.contains("done-marker"));
+        assert_eq!(*sent.lock().unwrap(), vec!['p', 'i', 'n', 'g', '\n']);
+    }
+
+    #[test]
+    fn run_command_resends_until_the_attempts_run_out_on_unknown_command() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(sent.clone(), Delivery::Direct, output.clone());
+        injector.response = Some("Unknown command".to_string());
+        let mut io = console_with(output.clone(), injector);
+        let mut control = unused_control();
+        let result = io.run_command(
+            &mut control,
+            "ping",
+            |delta| delta.contains("done-marker"),
+            2,
+            Duration::from_millis(20),
+        );
+        assert!(result.contains("Unknown command"));
+        assert_eq!(
+            *sent.lock().unwrap(),
+            vec!['p', 'i', 'n', 'g', '\n', 'p', 'i', 'n', 'g', '\n']
+        );
+    }
+
+    #[test]
+    fn the_mark_window_excludes_earlier_pushes() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let io = console_with(output.clone(), fake(sent, Delivery::Direct, output.clone()));
+        output.push("before ");
+        let mark = io.mark();
+        output.push("after");
+        assert_eq!(io.content_since(mark), "after");
+        assert_eq!(io.content_since(0), "before after");
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot send character '!' over monitor sendkey")]
+    fn the_monitor_injector_panics_on_an_unmappable_character() {
+        let mut io = ConsoleIo::new(
+            SharedOutput::new(),
+            Box::new(MonitorSendkey),
+            Arc::new(Mutex::new(String::new())),
+        );
+        let mut control = unused_control();
+        io.send_key(&mut control, '!');
+    }
+}

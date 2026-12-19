@@ -1,7 +1,14 @@
 use std::ffi::OsString;
 use std::process::Child;
+use std::sync::{Arc, Mutex};
 
 use crate::output::{self, SharedOutput};
+
+use io::ConsoleIo;
+use keys::KeyInjector;
+
+pub mod io;
+pub mod keys;
 
 pub trait OutputChannel {
     fn qemu_args(&self) -> Vec<OsString>;
@@ -27,15 +34,24 @@ impl OutputChannel for DebugconStdout {
 
 pub struct Console {
     output: Box<dyn OutputChannel>,
+    keys: Box<dyn KeyInjector>,
 }
 
 impl Console {
-    pub fn new(output: Box<dyn OutputChannel>) -> Console {
-        Console { output }
+    pub fn new(output: Box<dyn OutputChannel>, keys: Box<dyn KeyInjector>) -> Console {
+        Console { output, keys }
     }
 
     pub fn output(&self) -> &dyn OutputChannel {
         &*self.output
+    }
+
+    pub fn keys(&self) -> &dyn KeyInjector {
+        &*self.keys
+    }
+
+    pub fn into_io(self, output: SharedOutput, stderr_tail: Arc<Mutex<String>>) -> ConsoleIo {
+        ConsoleIo::new(output, self.keys, stderr_tail)
     }
 }
 

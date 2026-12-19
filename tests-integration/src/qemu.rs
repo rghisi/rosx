@@ -12,16 +12,15 @@ use runner_core::Nic;
 use runner_core::SessionSpec;
 
 use crate::accel;
+use crate::console::io::ConsoleIo;
+use crate::console::keys::MonitorSendkey;
 use crate::console::{Console, DebugconStdout};
 use crate::control::QemuControl;
 use crate::fat_disk;
 use crate::kernel_build;
-use crate::output::{strip_ansi, SharedOutput};
-use crate::sendkey;
+use crate::output::SharedOutput;
 
 const STDERR_TAIL_BYTES: usize = 4096;
-const ECHO_ACK_CAP: Duration = Duration::from_millis(500);
-const KEY_ATTEMPTS: usize = 3;
 const DROP_REAP_CAP: Duration = Duration::from_secs(5);
 const DROP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DISK_MOUNT_BUDGET: Duration = Duration::from_secs(90);
@@ -32,8 +31,7 @@ const MBR_ENTRY_BYTES: usize = 16;
 
 pub struct QemuSession {
     child: Mutex<Child>,
-    output: SharedOutput,
-    stderr_tail: Arc<Mutex<String>>,
+    io: ConsoleIo,
     control: QemuControl,
     temp_dir: Option<tempfile::TempDir>,
     cmdline: String,
@@ -79,14 +77,22 @@ impl QemuSession {
         });
         fat_disk::stamp_bootable(&master, &kernel_elf);
         let command = headless_command(master, Vec::new(), None);
-        Self::spawn_capturing(command, temp_dir, Console::new(Box::new(DebugconStdout)))
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+        )
     }
 
     pub fn spawn_with_hdd_disk(disk: &Path) -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
         let boot_disk = boot_master(temp_dir.path());
         let command = headless_command(boot_disk, vec![disk.to_path_buf()], None);
-        Self::spawn_capturing(command, temp_dir, Console::new(Box::new(DebugconStdout)))
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+        )
     }
 
     fn spawn_with_scratch(scratch_bytes: Option<usize>) -> QemuSession {
@@ -102,7 +108,11 @@ impl QemuSession {
             None => Vec::new(),
         };
         let command = headless_command(boot_disk, data_disks, None);
-        Self::spawn_capturing(command, temp_dir, Console::new(Box::new(DebugconStdout)))
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+        )
     }
 
     pub fn spawn_ne2k_isa(multicast: &str) -> QemuSession {
@@ -115,14 +125,22 @@ impl QemuSession {
                 multicast: multicast.to_string(),
             }),
         );
-        Self::spawn_capturing(command, temp_dir, Console::new(Box::new(DebugconStdout)))
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+        )
     }
 
     pub fn spawn_ne2k_pci() -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
         let boot_disk = boot_master(temp_dir.path());
         let command = headless_command(boot_disk, Vec::new(), Some(Nic::Ne2kPci));
-        Self::spawn_capturing(command, temp_dir, Console::new(Box::new(DebugconStdout)))
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+        )
     }
 
     fn spawn_capturing(
@@ -158,6 +176,9 @@ impl QemuSession {
                 monitor_socket.display()
             ));
         for arg in console.output().qemu_args() {
+            command.arg(arg);
+        }
+        for arg in console.keys().qemu_args() {
             command.arg(arg);
         }
         let program = command.get_program().to_string_lossy().into_owned();
@@ -203,8 +224,7 @@ impl QemuSession {
 
         QemuSession {
             child: Mutex::new(child),
-            output,
-            stderr_tail,
+            io: console.into_io(output, stderr_tail.clone()),
             control: QemuControl::new(monitor_socket),
             temp_dir: Some(temp_dir),
             cmdline: format_command_line(&command),
@@ -228,10 +248,7 @@ impl QemuSession {
     }
 
     pub fn stderr_tail(&self) -> String {
-        self.stderr_tail
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .clone()
+        self.io.stderr_tail()
     }
 
     pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
@@ -245,7 +262,7 @@ impl QemuSession {
     }
 
     pub fn expect_output(&self, substr: &str, timeout: Duration) {
-        self.expect_from_mark(0, substr, timeout);
+        self.io.expect_output(substr, timeout);
     }
 
     pub fn expect_disk_boot(&self) {
@@ -253,11 +270,11 @@ impl QemuSession {
     }
 
     pub fn mark(&self) -> usize {
-        self.output.len()
+        self.io.mark()
     }
 
     pub fn expect_output_since(&self, mark: usize, needle: &str, timeout: Duration) {
-        self.expect_from_mark(mark, needle, timeout);
+        self.io.expect_output_since(mark, needle, timeout);
     }
 
     pub fn wait_until_since(
@@ -266,70 +283,23 @@ impl QemuSession {
         pred: impl Fn(&str) -> bool,
         timeout: Duration,
     ) -> Result<usize, String> {
-        self.output.wait_for_since(mark, pred, timeout)
+        self.io.wait_until_since(mark, pred, timeout)
     }
 
     pub fn content_since(&self, mark: usize) -> String {
-        strip_ansi(&self.output.snapshot_from(mark))
-    }
-
-    fn expect_from_mark(&self, mark: usize, needle: &str, timeout: Duration) {
-        if let Err(output_tail) = self
-            .output
-            .wait_for_since(mark, |delta| delta.contains(needle), timeout)
-        {
-            let stderr_tail = self
-                .stderr_tail
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .clone();
-            if mark == 0 {
-                panic!(
-                    "timed out after {timeout:?} waiting for output containing {needle:?}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
-                );
-            }
-            panic!(
-                "timed out after {timeout:?} waiting for output containing {needle:?} after mark {mark}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
-            );
-        }
+        self.io.content_since(mark)
     }
 
     pub fn send_key(&mut self, c: char) {
-        let token = sendkey::token_for(c)
-            .unwrap_or_else(|| panic!("cannot send character {c:?} over monitor sendkey"));
-        self.control
-            .monitor_mut()
-            .send_command(&format!("sendkey {token}"))
-            .unwrap_or_else(|err| panic!("monitor command sendkey {token} failed: {err}"));
-    }
-
-    fn send_key_acked(&mut self, c: char) {
-        for _attempt in 1..=KEY_ATTEMPTS {
-            let mark = self.mark();
-            self.send_key(c);
-            if self
-                .output
-                .wait_for_since(mark, |delta| delta.contains(c), ECHO_ACK_CAP)
-                .is_ok()
-            {
-                return;
-            }
-        }
-        panic!(
-            "keystroke for {c:?} never echoed after {KEY_ATTEMPTS} sendkey attempts\n{}",
-            self.content_since(0)
-        );
+        self.io.send_key(&mut self.control, c);
     }
 
     pub fn send_text(&mut self, s: &str) {
-        for c in s.chars() {
-            self.send_key_acked(c);
-        }
+        self.io.send_text(&mut self.control, s);
     }
 
     pub fn send_line(&mut self, s: &str) {
-        self.send_text(s);
-        self.send_key('\n');
+        self.io.send_line(&mut self.control, s);
     }
 
     pub fn run_command(
@@ -339,17 +309,8 @@ impl QemuSession {
         attempts: usize,
         budget: Duration,
     ) -> String {
-        let mark = self.mark();
-        for _attempt in 0..attempts {
-            self.send_line(line);
-            let _ = self.wait_until_since(mark, |delta| {
-                done(delta) || delta.contains("Unknown command")
-            }, budget);
-            if done(&self.content_since(mark)) {
-                break;
-            }
-        }
-        self.content_since(mark)
+        self.io
+            .run_command(&mut self.control, line, done, attempts, budget)
     }
 }
 

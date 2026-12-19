@@ -118,6 +118,55 @@ socket and the OS reason.
 - The oracle held: same target count, same test totals, zero failures on both arches — no flag
   drift, no lost output, no shutdown hang.
 
+### M3 — The key injector, `ConsoleIo` and the fake
+
+**Edits.**
+- New `tests-integration/src/console/keys.rs`: `KeyInjector` (`qemu_args`, `inject`,
+  `delivery`), `Delivery` (`Acked { attempts, cap }` | `Direct`), `InjectError` and
+  `MonitorSendkey` — the existing `sendkey::token_for` encoder plus `QemuControl`, reporting
+  `Acked { 3, 500 ms }` (the former `KEY_ATTEMPTS`/`ECHO_ACK_CAP`, moved here).
+- New `tests-integration/src/console/io.rs`: `ConsoleIo` owns the `SharedOutput`, the
+  `Box<dyn KeyInjector>` and the stderr tail; it carries the moved pacing logic (`mark`,
+  `expect_output*`, `wait_until_since`, `content_since`, `send_key`, `send_key_acked`,
+  `send_text`, `send_line`, `run_command`). `send_key_acked` now reads the policy from
+  `delivery()`: `Direct` injects once and never waits for an echo; `Acked` keeps the 3-attempt
+  echo-ack retry with the same panic text.
+- `console/mod.rs`: `Console` gained the keys half and `into_io`, which moves the injector
+  into the `ConsoleIo`.
+- `qemu.rs`: the session now holds `io: ConsoleIo` and `control: QemuControl`; every console
+  method delegates with an unchanged public signature. `spawn_capturing` appends the injector's
+  `qemu_args` (empty for the monitor injector — the argument line is unchanged) and builds the
+  `ConsoleIo` from the console. The pacing constants and `sendkey`/`strip_ansi` imports left
+  the file.
+
+**Decisions taken.**
+- `InjectError::Unmappable`'s message keeps the exact legacy wording "cannot send character
+  … over monitor sendkey", and the exhausted-retry panic keeps "sendkey attempts": the plan
+  pins the existing messages, and the monitor injector is the only production injector. The
+  first UART injector (riscv plan M6) widens the enum and the wording with its own change.
+- `Delivery` derives `Clone`/`Copy` so the fake can report its policy per call; both fields
+  are `Copy`.
+- The fake injector lives in `console/io.rs`'s `#[cfg(test)]` module, per the no-test-only-
+  surface rule; `ConsoleIo` is the unit-test seam the plan asked for.
+
+**Unit tests (+10, now 80).** On a fake injector and a hand-fed `SharedOutput`: characters
+arrive in order; a dropped keystroke is retried and the retry succeeds; exhausting the
+attempts panics naming the character and the attempt count; `Direct` never waits for an echo
+and injects exactly once; `run_command` sends once when `done` holds and resends until the
+attempts run out on `Unknown command`; the mark window excludes earlier pushes; the monitor
+injector panics on an unmappable character with the legacy message; the monitor injector
+reports `Acked { 3, 500 ms }` and adds no QEMU flags. One test bug found and fixed on the
+way: the first draft drove the retry tests through `send_key` (the raw seam) instead of the
+acked path; the failure was immediate and local.
+
+**Gate.** Head `705b745` with the M3 edits in the tree (DIRTY-TREE is the edits):
+- `m3-check`: **PASS exit=0 16 s** — the gate's new stage shows **80 passed, 0 failed**.
+- `m3-x86_64`: **PASS exit=0 192 s** — 43 targets, **2304 passed, 0 failed**
+  (M2 total 2294 + 10 new unit tests).
+- `m3-x86_32`: **PASS exit=0 190 s** — 43 targets, **2304 passed, 0 failed**.
+- First `m3-check` attempt failed on the final-newline rule for the rewritten
+  `console/mod.rs`; fixed at the cause (append the newline), never loosened.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -126,3 +175,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | plan-status.sh reported NEXT: M2 and showed commits for M0/M1/M4, but those commits only authored the plan docs and the impl log's milestone sections were empty template placeholders the script counted as entries; the executor had to verify by hand | ENV-TRAP | medium
+M2 | the pre-commit gate refused the first M2 commit: the two new files were written without a final newline; fixed with printf and re-committed | ENV-TRAP | low
+M3 | the file-writing tool dropped the final newline of the rewritten console/mod.rs a second time in this plan; check-style caught it at the gate; verify the final newline right after writing any file | ENV-TRAP | low
