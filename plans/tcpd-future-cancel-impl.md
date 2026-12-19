@@ -69,6 +69,12 @@ Gate: `cargo xtask check` (suite `check-m4`, `--no-quiet`): **PASS, exit=0, head
 
 ## V — merge evidence
 
+M4 commit: `8538e70`.
+
+Suite `verify` (`cargo xtask verify` — the gate, full integration on both arches and the boot test): **PASS, exit=0, head 8538e70, 461 s**, clean tree — no `DIRTY-TREE`, no `STALE-HEAD`. Log: `target/suite-logs/verify.log`. The verdict belongs to head `8538e70`; the commit that records it here is docs-only.
+
+Retro step-end: signals run; no new friction event in V; the milestone friction (M0 resume/plan-status, M3 prompt-sync) is in the friction log above.
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log
