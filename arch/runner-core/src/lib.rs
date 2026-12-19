@@ -76,6 +76,13 @@ pub enum Capability {
     Ne2k,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FlowSupport {
+    pub user_apps: bool,
+    pub boot_disk: bool,
+    pub integration: bool,
+}
+
 pub struct SessionSpec {
     pub mode: LaunchMode,
     pub boot: BootMedium,
@@ -89,6 +96,7 @@ pub trait PlatformRunner: Sync {
     fn resolve_boot_medium(&self, kernel_elf: &Path) -> Result<BootMedium, ImageError>;
     fn interactive_data_disks(&self) -> Vec<PathBuf>;
     fn supports(&self, capability: Capability) -> bool;
+    fn flow_support(&self) -> FlowSupport;
 }
 
 #[cfg(test)]

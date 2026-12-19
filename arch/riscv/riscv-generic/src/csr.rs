@@ -39,12 +39,12 @@ pub fn sip_pending_timer(mask: usize) -> bool {
 /// each accessor is generated per address; the M-mode CSRs are not reachable
 /// from S-mode at all. See docs/rationale/riscv-machine-seams.md.
 macro_rules! supervisor_csr {
-    ($read:ident, $write:ident, $address:literal) => {
+    ($read:ident, $write:ident, $csr:ident) => {
         #[cfg(target_arch = "riscv64")]
         pub fn $read() -> usize {
             let value: usize;
             unsafe {
-                core::arch::asm!(concat!("csrr ", stringify!($address), ", {0}"), out(reg) value);
+                core::arch::asm!(concat!("csrr {0}, ", stringify!($csr)), out(reg) value);
             }
             value
         }
@@ -52,20 +52,20 @@ macro_rules! supervisor_csr {
         #[cfg(target_arch = "riscv64")]
         pub fn $write(value: usize) {
             unsafe {
-                core::arch::asm!(concat!("csrw ", stringify!($address), ", {0}"), in(reg) value);
+                core::arch::asm!(concat!("csrw ", stringify!($csr), ", {0}"), in(reg) value);
             }
         }
     };
 }
 
-supervisor_csr!(read_sstatus, write_sstatus, 0x100);
-supervisor_csr!(read_sscratch, write_sscratch, 0x140);
-supervisor_csr!(read_sepc, write_sepc, 0x141);
-supervisor_csr!(read_sip, write_sip, 0x144);
-supervisor_csr!(read_sie, write_sie, 0x104);
-supervisor_csr!(read_stvec, write_stvec, 0x105);
-supervisor_csr!(read_stimecmp, write_stimecmp, 0x14D);
-supervisor_csr!(read_satp, write_satp, 0x180);
+supervisor_csr!(read_sstatus, write_sstatus, sstatus);
+supervisor_csr!(read_sscratch, write_sscratch, sscratch);
+supervisor_csr!(read_sepc, write_sepc, sepc);
+supervisor_csr!(read_sip, write_sip, sip);
+supervisor_csr!(read_sie, write_sie, sie);
+supervisor_csr!(read_stvec, write_stvec, stvec);
+supervisor_csr!(read_stimecmp, write_stimecmp, stimecmp);
+supervisor_csr!(read_satp, write_satp, satp);
 
 #[cfg(test)]
 mod tests {

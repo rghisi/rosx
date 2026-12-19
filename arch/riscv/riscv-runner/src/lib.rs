@@ -4,6 +4,7 @@ use std::process::Command;
 
 use runner_core::BootMedium;
 use runner_core::Capability;
+use runner_core::FlowSupport;
 use runner_core::ImageError;
 use runner_core::PlatformFacts;
 use runner_core::PlatformRunner;
@@ -61,6 +62,14 @@ impl PlatformRunner for RiscvRunner {
 
     fn supports(&self, _capability: Capability) -> bool {
         false
+    }
+
+    fn flow_support(&self) -> FlowSupport {
+        FlowSupport {
+            user_apps: false,
+            boot_disk: false,
+            integration: false,
+        }
     }
 
     fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
@@ -244,6 +253,18 @@ mod tests {
         assert!(!RISCV64.supports(Capability::Ata));
         assert!(!RISCV64.supports(Capability::Ne2k));
         assert!(RISCV64.interactive_data_disks().is_empty());
+    }
+
+    #[test]
+    fn the_m4_flow_supports_nothing_yet() {
+        assert_eq!(
+            RISCV64.flow_support(),
+            FlowSupport {
+                user_apps: false,
+                boot_disk: false,
+                integration: false,
+            }
+        );
     }
 
     #[test]

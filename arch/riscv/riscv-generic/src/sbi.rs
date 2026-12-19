@@ -1,4 +1,4 @@
-pub const EXTENSION_CONSOLE: usize = 0x10;
+pub const EXTENSION_CONSOLE: usize = 0x01;
 pub const EXTENSION_SET_TIMER: usize = 0x5447_4D00;
 pub const EXTENSION_SRST: usize = 0x5352_5354;
 

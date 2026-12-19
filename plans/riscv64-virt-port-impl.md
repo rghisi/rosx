@@ -26,6 +26,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M3: runner flags are the pinned vector.** `riscv-runner`'s command is exactly `-machine virt -cpu rv64 -smp 1 -m 256M -display none -chardev stdio,id=rosxcon,signal=off -serial chardev:rosxcon -kernel <elf> -initrd <rom> -no-reboot` (plan line 77; `plans/harness-console-channels.md` Design 3.5: stdio chardev named `rosxcon`, never `-nographic`, `signal=off` keeps Ctrl+C a byte). `resolve_boot_medium` answers the `Kernel` variant; data disks and NICs are refused by `supports` being false.
 - **M3: the `riscv64` `PlatformFacts` are pinned here even though the kernel crate is M4.** `name "riscv64"`, package `riscv64`, manifest `arch/riscv/riscv64/Cargo.toml`, target specs `rosx-riscv64.json` / `rosx-riscv64-user.json`, dirs `rosx-riscv64` / binary `riscv64` / user dir `riscv64-user`. Registering the runner makes `cargo xtask verify` and `Stage2Flavor::for_arch` reach riscv64 paths that do not exist until M4 — the plan's own sequencing accepts this; the M3 gate (`check` + the three crates' unit tests) does not touch them.
 - **M3: the `runner-crates-stay-directly-under-arch` decision gets its revisit note** in the same commit (the plan's instruction when the registry gains a second family).
+- **M4: the `Platform` impl and `virt.rs` land with their first callers, not with the crate skeleton.** The plan's M4 line names both, but every `Platform` associated type (`Cpu`, `ElfArch`, `PortIo`) is an M5 deliverable by the plan's own M5 line, and M4 halts before `Kernel::new::<P>()` — a `Platform` impl in M4 would be production surface with no caller (AGENTS.md), and `virt.rs`'s addresses have no reader until the PLIC dispatch (M5) and `uartd` (M6). M4 delivers the rest of its line; the two items move to M5 with this record as the reason.
+- **M4: the build flow goes behind the runner as `PlatformRunner::flow_support() -> FlowSupport { user_apps, boot_disk, integration }`.** This discharges M1's deferral ("a platform's build creates a boot disk at all" is the platform's decision): x86 answers `{true, true, true}`; riscv64 answers `{false, false, false}` in M4 and flips `user_apps` at M5 and `integration` at M6, each with its milestone. `xtask`'s `build`/`run` consult it (no apps, no boot disk, empty-ROM pack for riscv64), `verify` skips platforms without `integration` with a printed note, `image` refuses a platform without `boot_disk`, and `launch` attaches the NIC only when `supports(Ne2k)` — a second production caller of `supports`.
+- **M4: the riscv64 ROM in M4 is empty.** `pack_rom` with an empty roster writes the valid 12-byte zero-file image; the kernel's `[ROM] … files=0` line proves the validate path. The per-arch roster (bootstrap minus the device apps) lands at M5 when the first riscv user ELF exists.
+- **M4: the FDT handoff is `a0` = hartid, `a1` = DTB pointer**, and `boot.S` parks every hart but 0, clears `.bss`, sets `sp` and points `stvec` at a spin loop (M5 replaces it with `trap.S`). `main.rs` sizes the blob with a new `fdt::declared_totalsize` probe (the parser validates `totalsize ≤ blob.len()`, so the length must come from the header before the slice exists), parses, and builds `MemoryBlocks`: free from `kernel_phys_end` to the top of RAM minus every reserved range, plus the FDT blob and the initrd as `Held` blocks. The ROM is the initrd window from `/chosen`; the milestone halts through SBI `shutdown` after the `[ROM]` line.
 
 ## Milestones
 
@@ -226,6 +230,46 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 5. *What was added to `system` or `protocol/*`?* Nothing; `input-protocol` is only read.
 6. *Which numbers are now old?* None; the plan's M3 lines are fulfilled by this commit.
 7. *What is the x86_32 cost?* None — host-side crates only; no guest code changes on either port. The only x86-visible diff is the registry's name list in two harness unit-test pins.
+
+### M4 — the `riscv64` kernel prints its banner
+
+**Edits.**
+
+- `arch/runner-core/`: `FlowSupport { user_apps, boot_disk, integration }` (Debug) and the `PlatformRunner::flow_support()` method — the discharge of M1's deferred `prepare_boot_disk` decision (Decisions taken).
+- `arch/x86/x86-runner/`: `{true, true, true}` with the test `both_x86_runners_run_the_full_flow`; `arch/riscv/riscv-runner/`: `{false, false, false}` with `the_m4_flow_supports_nothing_yet` (flips `user_apps` at M5, `integration` at M6).
+- `xtask/`: `build_platform()` gates the app roster, the ROM and the boot disk on `flow_support()`; `pack_rom_with(&[], spec)` writes the empty-ROM image for riscv64; `launch` attaches the NIC only when `supports(Ne2k)` (the second production caller of `supports`); `verify` skips platforms without `integration` with a printed note; `image` refuses platforms without `boot_disk`; `pack_rom` creates the ROM's parent dir; the usage text lists riscv64 for `build`/`run`.
+- `arch/riscv/riscv64/` (new kernel crate, workspace member, `xtask/arch-rules.txt` line `riscv64: kernel riscv-generic system`):
+  - `rosx-riscv64.json` / `rosx-riscv64-user.json`: rv64imac lp64, code model medium, atomic width 64, PIC for the user spec.
+  - `linker.ld`: text at `0x80200000` with `.text.init` first, `__bss_start`/`__bss_end`, a 64 KB `.stack` NOLOAD, `kernel_phys_end` at the image end.
+  - `src/boot.S`: parks every hart but 0, clears `.bss`, sets `sp` to `_stack_top`, points `stvec` at a spin loop (M5 replaces it with `trap.S`), calls `kernel_main(a0, a1)`.
+  - `src/main.rs`: `SbiConsole` as `KernelOutput`; the FDT blob sized by `fdt::declared_totalsize` before `parse`; `MemoryBlocks` carved free from `kernel_phys_end` to the top of RAM minus the FDT's reserved ranges (fixed-capacity sort, no allocation), with the FDT blob and the initrd window as `Held` blocks; `bootstrap` → `[KERNEL] Initializing` → ROM validate → `[ROM] addr=… size=… files=…` → SBI shutdown. `window_at` is the single physical-address-to-slice seam.
+- `arch/riscv/riscv-generic/`:
+  - `src/sbi.rs`: the console extension is the **classic** legacy EID `1`, not the legacy DBCN `0x10` — OpenSBI v1.8 on QEMU 10.2.1 answers DBCN with `SBI_ERR_NOT_SUPPORTED` and prints nothing; the ecall loop was silent until the swap (evidence in `docs/rationale/riscv-machine-seams.md`).
+  - `src/fdt.rs`: **allocation-free** — the two heap lists became fixed-capacity arrays (`MAX_RESERVED_REGIONS`/`MAX_SOC_DEVICES`, public) with `TooManyReserved`/`TooManySocDevices` errors; `parse` runs before the memory bootstrap while the kernel's global allocator is still un-backed, so any `Vec` push panics with "MemoryManager not bootstrapped" (that panic is how the constraint was found). New test `a_reserve_map_with_too_many_regions_is_rejected`. Also `declared_totalsize` (the header probe the kernel needs before the blob slice exists).
+  - `src/csr.rs`: the accessor macro now emits CSR *names* (`csrr {0}, name`), not hex numbers — LLVM rejects hex CSR operands in inline asm — and the operand order matches the instruction (`csrr` reads into `{0}`, `csrw` writes from `{0}`).
+- Docs in the same commit: `docs/rationale/riscv-machine-seams.md` (the console EID invariant, the CSR-name fact, the no-allocation invariant, the M4 boot evidence, `window_at`'s link target), `docs/decisions/gate-baseline-unsafe-raised-2026-12-19-3.md` + `xtask/style-baseline.txt` (riscv64 0 → 7), `.claude/skills/design-review/references/subsystem-map.tsv` (row for `arch/riscv/riscv64/*`).
+
+**New `unsafe` tokens** (`record-unsafe-or-baseline-raise`; the seven are the kernel's firmware-handoff seams):
+
+- `arch/riscv/riscv64/src/main.rs:31` — `#[unsafe(no_mangle)]` exports `kernel_main` because `boot.S` `call`s the symbol by name; the symbol name is the ABI between the boot assembly and Rust.
+- `arch/riscv/riscv64/src/main.rs:44` — the `window_at` call site for the initrd: a firmware-owned RAM window the FDT's `/chosen` declares, valid for the kernel's life.
+- `arch/riscv/riscv64/src/main.rs:57` — the `unsafe extern "C"` block names the linker-provided `kernel_phys_end` symbol; the linker script guarantees it exists at the image end.
+- `arch/riscv/riscv64/src/main.rs:69` — `window_at` is the single seam turning a physical address into a slice; its safety contract is documented and it links the rationale.
+- `arch/riscv/riscv64/src/main.rs:70` — `from_raw_parts` over firmware-owned physical RAM; no safe Rust path exists for a raw physical address.
+- `arch/riscv/riscv64/src/main.rs:74` — the `window_at` call site for the FDT header (the first 8 bytes at the `a1` pointer).
+- `arch/riscv/riscv64/src/main.rs:77` — the `window_at` call site for the whole FDT blob, sized from the header the previous window read.
+
+**Gates.** (rerun clean at the post-commit head; see the verdict lines appended below.)
+
+**Review questions (design-review checklist).**
+
+1. *Does each claim in a document match the code?* The rationale's EID/CSR/no-allocation claims were written from the boot evidence in this commit; the M3 section's "hex literal" line is superseded by the M4 record above (historical logs are not rewritten); the subsystem-map gains the crate row.
+2. *Which types does this module name from a lower layer?* `riscv64` names only `kernel`, `system`, `riscv-generic` (the `arch-rules` line); `runner-core` gains a plain data struct; `xtask` reads the trait, never the platform crates.
+3. *Who can call the release path with the wrong route?* The build flow is gated by `flow_support()` per platform — a riscv64 build cannot silently produce an x86 boot disk, and `image` refuses by name.
+4. *What does the create-one, release-one loop cost?* Not applicable — the empty ROM is one fixed 12-byte image; the grant table lands with the device daemons in M5/M6.
+5. *What was added to `system` or `protocol/*`?* Nothing.
+6. *Which numbers are now old?* None; the plan's M4 lines (minus the `Platform` impl and `virt.rs`, deferred to M5 with the Decisions-taken record) are fulfilled by this commit.
+7. *What is the x86_32 cost?* None — no x86 guest code changed; the only x86-visible diffs are the `flow_support` impl and the xtask flow gates, both covered by host tests and the gate.
 
 ## V — merge evidence
 

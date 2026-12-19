@@ -1,9 +1,9 @@
-use alloc::vec::Vec;
-
 const FDT_MAGIC: u32 = 0xd00d_feed;
 const HEADER_BYTES: usize = 40;
 const RESERVE_ENTRY_BYTES: usize = 16;
 const MAX_DEPTH: usize = 16;
+pub const MAX_RESERVED_REGIONS: usize = 16;
+pub const MAX_SOC_DEVICES: usize = 16;
 const TOKEN_BEGIN_NODE: u32 = 1;
 const TOKEN_END_NODE: u32 = 2;
 const TOKEN_PROP: u32 = 3;
@@ -23,6 +23,8 @@ pub enum FdtError {
     UnbalancedTree,
     BadProperty,
     MissingTimebase,
+    TooManyReserved,
+    TooManySocDevices,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -42,10 +44,12 @@ pub struct SocDevice<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceTree<'a> {
     memory: Option<MemoryRegion>,
-    reserved: Vec<MemoryRegion>,
+    reserved: [MemoryRegion; MAX_RESERVED_REGIONS],
+    reserved_count: usize,
     initrd: Option<MemoryRegion>,
     timebase_frequency: u64,
-    soc: Vec<SocDevice<'a>>,
+    soc: [SocDevice<'a>; MAX_SOC_DEVICES],
+    soc_count: usize,
 }
 
 impl DeviceTree<'_> {
@@ -54,7 +58,7 @@ impl DeviceTree<'_> {
     }
 
     pub fn reserved(&self) -> &[MemoryRegion] {
-        &self.reserved
+        &self.reserved[..self.reserved_count]
     }
 
     pub fn initrd(&self) -> Option<MemoryRegion> {
@@ -66,8 +70,15 @@ impl DeviceTree<'_> {
     }
 
     pub fn soc_devices(&self) -> &[SocDevice<'_>] {
-        &self.soc
+        &self.soc[..self.soc_count]
     }
+}
+
+pub fn declared_totalsize(blob: &[u8]) -> Option<u32> {
+    if blob.len() < 8 {
+        return None;
+    }
+    Some(u32::from_be_bytes([blob[4], blob[5], blob[6], blob[7]]))
 }
 
 pub fn parse(blob: &[u8]) -> Result<DeviceTree<'_>, FdtError> {
@@ -82,14 +93,24 @@ pub fn parse(blob: &[u8]) -> Result<DeviceTree<'_>, FdtError> {
         names: [None; MAX_DEPTH],
         cells: [(None, None); MAX_DEPTH],
         memory: None,
-        reserved: Vec::new(),
+        reserved: [MemoryRegion { start: 0, size: 0 }; MAX_RESERVED_REGIONS],
+        reserved_count: 0,
         initrd_start: None,
         initrd_end: None,
         timebase: None,
-        soc: Vec::new(),
+        soc: [
+            SocDevice {
+                name: "",
+                compatible: "",
+                address: 0,
+                size: 0,
+            };
+            MAX_SOC_DEVICES
+        ],
+        soc_count: 0,
         soc_pending: None,
     };
-    read_reserve_map(blob, &header, &mut walker.reserved)?;
+    read_reserve_map(blob, &header, &mut walker)?;
     walker.run()?;
 
     let initrd = match (walker.initrd_start, walker.initrd_end) {
@@ -99,10 +120,21 @@ pub fn parse(blob: &[u8]) -> Result<DeviceTree<'_>, FdtError> {
     Ok(DeviceTree {
         memory: walker.memory,
         reserved: walker.reserved,
+        reserved_count: walker.reserved_count,
         initrd,
         timebase_frequency: walker.timebase.ok_or(FdtError::MissingTimebase)?,
         soc: walker.soc,
+        soc_count: walker.soc_count,
     })
+}
+
+fn push_reserved(walker: &mut Walker<'_>, region: MemoryRegion) -> Result<(), FdtError> {
+    if walker.reserved_count == MAX_RESERVED_REGIONS {
+        return Err(FdtError::TooManyReserved);
+    }
+    walker.reserved[walker.reserved_count] = region;
+    walker.reserved_count += 1;
+    Ok(())
 }
 
 struct Header {
@@ -154,7 +186,7 @@ impl Header {
     }
 }
 
-fn read_reserve_map(blob: &[u8], header: &Header, reserved: &mut Vec<MemoryRegion>) -> Result<(), FdtError> {
+fn read_reserve_map(blob: &[u8], header: &Header, walker: &mut Walker<'_>) -> Result<(), FdtError> {
     let mut pos = header.reserve_offset as usize;
     let limit = header.struct_offset as usize;
     loop {
@@ -170,7 +202,7 @@ fn read_reserve_map(blob: &[u8], header: &Header, reserved: &mut Vec<MemoryRegio
         if address == 0 && size == 0 {
             return Ok(());
         }
-        reserved.push(MemoryRegion { start: address, size });
+        push_reserved(walker, MemoryRegion { start: address, size })?;
     }
 }
 
@@ -184,11 +216,13 @@ struct Walker<'a> {
     names: [Option<&'a [u8]>; MAX_DEPTH],
     cells: [(Option<u32>, Option<u32>); MAX_DEPTH],
     memory: Option<MemoryRegion>,
-    reserved: Vec<MemoryRegion>,
+    reserved: [MemoryRegion; MAX_RESERVED_REGIONS],
+    reserved_count: usize,
     initrd_start: Option<u64>,
     initrd_end: Option<u64>,
     timebase: Option<u64>,
-    soc: Vec<SocDevice<'a>>,
+    soc: [SocDevice<'a>; MAX_SOC_DEVICES],
+    soc_count: usize,
     soc_pending: Option<(u64, u64)>,
 }
 
@@ -308,7 +342,7 @@ impl<'a> Walker<'a> {
             "" if self.depth == 1 && value.len() == RESERVE_ENTRY_BYTES => {
                 let start = u64::from_be_bytes(value[..8].try_into().unwrap());
                 let size = u64::from_be_bytes(value[8..].try_into().unwrap());
-                self.reserved.push(MemoryRegion { start, size });
+                push_reserved(self, MemoryRegion { start, size })?;
             }
             "timebase-frequency" if self.depth == 1 || node == b"cpus" => {
                 self.timebase = Some(u64::from(self.cell_u32(value)?));
@@ -371,9 +405,9 @@ impl<'a> Walker<'a> {
         if self.depth == 2 && node.starts_with(b"memory") && parent.is_empty() {
             self.memory = Some(MemoryRegion { start: address, size });
         } else if self.depth == 2 && node == b"reserved-memory" {
-            self.reserved.push(MemoryRegion { start: address, size });
+            push_reserved(self, MemoryRegion { start: address, size })?;
         } else if self.depth == 3 && parent == b"reserved-memory" {
-            self.reserved.push(MemoryRegion { start: address, size });
+            push_reserved(self, MemoryRegion { start: address, size })?;
         } else if self.depth == 3 && parent == b"soc" {
             self.soc_pending = Some((address, size));
         }
@@ -391,13 +425,18 @@ impl<'a> Walker<'a> {
         let compatible = core::str::from_utf8(&value[..end]).map_err(|_| FdtError::BadString)?;
         let name = core::str::from_utf8(self.node()).map_err(|_| FdtError::BadString)?;
         let (address, size) = self.soc_pending.take().unwrap_or((0, 0));
-        self.soc.push(SocDevice { name, compatible, address, size });
+        if self.soc_count == MAX_SOC_DEVICES {
+            return Err(FdtError::TooManySocDevices);
+        }
+        self.soc[self.soc_count] = SocDevice { name, compatible, address, size };
+        self.soc_count += 1;
         Ok(())
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
     const VIRT: &[u8] = include_bytes!("../tests/fixtures/virt-128M.dtb");
     const VIRT_INITRD: &[u8] = include_bytes!("../tests/fixtures/virt-128M-initrd.dtb");
@@ -477,6 +516,14 @@ mod tests {
     }
 
     #[test]
+    fn the_totalsize_probe_reads_the_header_before_the_slice_exists() {
+        let reported = declared_totalsize(VIRT).expect("the header reports a size") as usize;
+        assert_eq!(reported, VIRT.len());
+        assert!(parse(&VIRT[..reported]).is_ok());
+        assert_eq!(declared_totalsize(&VIRT[..7]), None);
+    }
+
+    #[test]
     fn every_truncation_of_the_fixture_is_rejected() {
         for end in 0..VIRT.len() {
             assert!(parse(&VIRT[..end]).is_err(), "the prefix of length {end} must not parse");
@@ -544,6 +591,25 @@ mod tests {
             *byte = 0xFF;
         }
         assert_eq!(parse(&blob), Err(FdtError::BadReserveMap));
+    }
+
+    #[test]
+    fn a_reserve_map_with_too_many_regions_is_rejected() {
+        let entries = MAX_RESERVED_REGIONS + 1;
+        let mut blob = vec![0u8; HEADER_BYTES + (entries + 1) * RESERVE_ENTRY_BYTES];
+        let len = blob.len() as u32;
+        put_into(&mut blob, 0, FDT_MAGIC);
+        put_into(&mut blob, 4, len);
+        put_into(&mut blob, 8, len);
+        put_into(&mut blob, 12, len);
+        put_into(&mut blob, 16, HEADER_BYTES as u32);
+        put_into(&mut blob, 20, 17);
+        for index in 0..entries {
+            let start = HEADER_BYTES + index * RESERVE_ENTRY_BYTES;
+            blob[start..start + 8].copy_from_slice(&0x9000_0000u64.to_be_bytes());
+            blob[start + 8..start + 16].copy_from_slice(&0x1000u64.to_be_bytes());
+        }
+        assert_eq!(parse(&blob), Err(FdtError::TooManyReserved));
     }
 
     #[test]

@@ -17,6 +17,7 @@ members = [
     "arch/x86/x86-runner",
     "arch/riscv/riscv-generic",
     "arch/riscv/riscv-runner",
+    "arch/riscv/riscv64",
     "arch/x86/x86-bootloader/common",
     "arch/x86/x86-bootloader/stage2",
     "arch/x86/x86-bootloader/fake-kernel-32",

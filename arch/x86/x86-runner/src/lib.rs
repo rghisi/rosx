@@ -3,6 +3,7 @@ use std::process::Command;
 
 use runner_core::BootMedium;
 use runner_core::Capability;
+use runner_core::FlowSupport;
 use runner_core::Nic;
 use runner_core::PlatformRunner;
 use runner_core::SessionSpec;
@@ -165,6 +166,14 @@ impl PlatformRunner for X86Runner {
 
     fn supports(&self, _capability: Capability) -> bool {
         true
+    }
+
+    fn flow_support(&self) -> FlowSupport {
+        FlowSupport {
+            user_apps: true,
+            boot_disk: true,
+            integration: true,
+        }
     }
 
     fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
@@ -686,6 +695,22 @@ mod tests {
         for runner in [&X86_64, &X86_32] {
             assert!(runner.supports(Capability::Ata), "{} lost Ata", runner.facts().name);
             assert!(runner.supports(Capability::Ne2k), "{} lost Ne2k", runner.facts().name);
+        }
+    }
+
+    #[test]
+    fn both_x86_runners_run_the_full_flow() {
+        for runner in [&X86_64, &X86_32] {
+            assert_eq!(
+                runner.flow_support(),
+                FlowSupport {
+                    user_apps: true,
+                    boot_disk: true,
+                    integration: true,
+                },
+                "{} flow moved",
+                runner.facts().name
+            );
         }
     }
 

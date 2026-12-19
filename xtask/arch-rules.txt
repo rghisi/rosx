@@ -44,6 +44,7 @@ ramfs: fs-core
 randomd: system usrlib
 riscv-generic: input-protocol
 riscv-runner: runner-core tempfile
+riscv64: kernel riscv-generic system
 rm: usrlib vfs-protocol
 rmdir: usrlib vfs-protocol
 rosx: ata-protocol block-protocol bootloader_api input-protocol kernel pci-protocol pic8259 spin system usrlib vfs-protocol volatile x86-generic x86_64

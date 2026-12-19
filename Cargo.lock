@@ -474,6 +474,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "riscv64"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+ "riscv-generic",
+ "system",
+]
+
+[[package]]
 name = "rm"
 version = "0.1.0"
 dependencies = [
