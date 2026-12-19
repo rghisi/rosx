@@ -4,10 +4,11 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::string::String;
+use core::sync::atomic::{AtomicBool, Ordering};
 use system::error::ErrorCode;
 use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use system::syscall_numbers::SyscallNum;
-use usrlib::error::WaitsetError;
+use usrlib::error::{CancelError, WaitsetError};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserFutureHandle};
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -24,25 +25,58 @@ const TIMER_LONG_TAG: u32 = 99;
 const TIMER_SHORT_MS: u64 = 30;
 const TIMER_LONG_MS: u64 = 60;
 const MISSING_CHILD_PROBE: usize = 0x7FFF_FFFF;
+const CANCEL_SERVICE_PREFIX: &str = "WAITSETW";
+const CANCEL_ACCEPT_PREFIX: &str = "WAITSETA";
+const CANCEL_COMPLETED_PREFIX: &str = "WAITSETC";
+const CANCEL_HANDOFF_TAG: u32 = 101;
+const CANCEL_RECV_TAG: u32 = 102;
+const CANCEL_ACCEPT_TAG: u32 = 103;
+const CANCEL_CHILD_FAST_TAG: u32 = 104;
+const CANCEL_CHILD_SLOW_TAG: u32 = 105;
+const CANCEL_SET_TAG: u32 = 106;
+const CANCEL_COMPLETED_TAG: u32 = 107;
+const CANCEL_TIMER_MS: u64 = 25;
+const CANCEL_SILENCE_MS: u64 = 60;
+const CANCEL_CHILD_FAST_MS: u64 = 30;
+const CANCEL_CHILD_SLOW_MS: u64 = 300;
+const CANCEL_WORKER_TICK_MS: u64 = 10;
+
+static CANCEL_WORKER_STOP: AtomicBool = AtomicBool::new(false);
 
 fn verdict_word(ok: bool) -> &'static str {
     if ok { "ok" } else { "fail" }
 }
 
-fn service_name(attempt: usize) -> String {
+fn service_name(prefix: &str, attempt: usize) -> String {
     if attempt == 0 {
-        String::from(SERVICE_PREFIX)
+        String::from(prefix)
     } else {
-        format!("{}{}", SERVICE_PREFIX, attempt)
+        format!("{}{}", prefix, attempt)
     }
 }
 
-fn bind_free_service() -> Option<(UserBindingHandle, String)> {
+fn bind_free_service_named(prefix: &str) -> Option<(UserBindingHandle, String)> {
     let mut attempt = 0;
     while attempt < SERVICE_BIND_ATTEMPTS {
-        let name = service_name(attempt);
+        let name = service_name(prefix, attempt);
         if let Ok(binding) = Syscall::ipc_bind(name.as_str()) {
             return Some((binding, name));
+        }
+        attempt += 1;
+    }
+    None
+}
+
+fn bind_free_service() -> Option<(UserBindingHandle, String)> {
+    bind_free_service_named(SERVICE_PREFIX)
+}
+
+fn connect_any_service(prefix: &str) -> Option<UserConnectionHandle> {
+    let mut attempt = 0;
+    while attempt < SERVICE_BIND_ATTEMPTS {
+        let name = service_name(prefix, attempt);
+        if let Ok(connection) = Syscall::ipc_connect(name.as_str()) {
+            return Some(connection);
         }
         attempt += 1;
     }
@@ -229,6 +263,249 @@ fn timer_events_are_ordered(
     true
 }
 
+fn hold_cancel_connection() {
+    let Some(connection) = connect_any_service(CANCEL_SERVICE_PREFIX) else {
+        return;
+    };
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = CANCEL_HANDOFF_TAG as u8;
+    let _ = Syscall::ipc_send(connection, &data);
+    while !CANCEL_WORKER_STOP.load(Ordering::SeqCst) {
+        Syscall::sleep(CANCEL_WORKER_TICK_MS);
+    }
+}
+
+fn release_cancel_worker(worker: UserFutureHandle) {
+    CANCEL_WORKER_STOP.store(true, Ordering::SeqCst);
+    Syscall::wait_future(worker);
+}
+
+fn cancelled_receive_on(connection: UserConnectionHandle) -> bool {
+    let Some(first) = Syscall::ipc_receive_message(connection) else {
+        return false;
+    };
+    if Syscall::future_cancel(first).is_err() {
+        return false;
+    }
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = CANCEL_RECV_TAG as u8;
+    if Syscall::ipc_send(connection, &data).is_err() {
+        return false;
+    }
+    let Some(second) = Syscall::ipc_receive_message(connection) else {
+        return false;
+    };
+    match Syscall::wait_for_message(second) {
+        Ok(pong) => pong.data()[0] == CANCEL_RECV_TAG as u8,
+        Err(_) => false,
+    }
+}
+
+fn cancelled_receive_is_not_swallowed() -> bool {
+    let Some((binding, _service)) = bind_free_service_named(CANCEL_SERVICE_PREFIX) else {
+        return false;
+    };
+    CANCEL_WORKER_STOP.store(false, Ordering::SeqCst);
+    let Some(worker) = Syscall::spawn(hold_cancel_connection as *const () as usize) else {
+        return false;
+    };
+    let Some(handoff) = Syscall::ipc_accept_message(binding) else {
+        release_cancel_worker(worker);
+        return false;
+    };
+    let connection = match Syscall::wait_for_message(handoff) {
+        Ok(message) => message.connection(),
+        Err(_) => None,
+    };
+    let Some(connection) = connection else {
+        release_cancel_worker(worker);
+        return false;
+    };
+    let result = cancelled_receive_on(connection);
+    Syscall::ipc_disconnect(connection);
+    release_cancel_worker(worker);
+    result
+}
+
+fn cancelled_accept_on(binding: UserBindingHandle, connection: UserConnectionHandle) -> bool {
+    let Some(first) = Syscall::ipc_accept_message(binding) else {
+        return false;
+    };
+    if Syscall::future_cancel(first).is_err() {
+        return false;
+    }
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = CANCEL_ACCEPT_TAG as u8;
+    if Syscall::ipc_send(connection, &data).is_err() {
+        return false;
+    }
+    let Some(second) = Syscall::ipc_accept_message(binding) else {
+        return false;
+    };
+    match Syscall::wait_for_message(second) {
+        Ok(pong) => pong.data()[0] == CANCEL_ACCEPT_TAG as u8,
+        Err(_) => false,
+    }
+}
+
+fn cancelled_accept_is_not_swallowed() -> bool {
+    let Some((binding, service)) = bind_free_service_named(CANCEL_ACCEPT_PREFIX) else {
+        return false;
+    };
+    let Ok(connection) = Syscall::ipc_connect(service.as_str()) else {
+        return false;
+    };
+    let result = cancelled_accept_on(binding, connection);
+    Syscall::ipc_disconnect(connection);
+    result
+}
+
+fn cancelled_timer_stays_silent() -> bool {
+    let Some(timer) = Syscall::timer_start(CANCEL_TIMER_MS) else {
+        return false;
+    };
+    if Syscall::future_cancel(timer).is_err() {
+        return false;
+    }
+    Syscall::sleep(CANCEL_SILENCE_MS);
+    let Some(fresh) = Syscall::timer_start(TIMER_SHORT_MS) else {
+        return false;
+    };
+    Syscall::wait_future(fresh);
+    true
+}
+
+fn completed_future_cancel_is_refused() -> bool {
+    let Some(timer) = Syscall::timer_start(TIMER_SHORT_MS) else {
+        return false;
+    };
+    while !Syscall::is_future_completed(timer) {
+        Syscall::sleep(2);
+    }
+    if Syscall::future_cancel(timer) != Err(CancelError::AlreadyCompleted) {
+        return false;
+    }
+    Syscall::wait_future(timer);
+    true
+}
+
+fn hold_completed_connection() {
+    let Some(connection) = connect_any_service(CANCEL_COMPLETED_PREFIX) else {
+        return;
+    };
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = CANCEL_HANDOFF_TAG as u8;
+    let _ = Syscall::ipc_send(connection, &data);
+    while !CANCEL_WORKER_STOP.load(Ordering::SeqCst) {
+        Syscall::sleep(CANCEL_WORKER_TICK_MS);
+    }
+}
+
+fn completed_receive_on(connection: UserConnectionHandle) -> bool {
+    let Some(receive) = Syscall::ipc_receive_message(connection) else {
+        return false;
+    };
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = CANCEL_COMPLETED_TAG as u8;
+    if Syscall::ipc_send(connection, &data).is_err() {
+        return false;
+    }
+    match Syscall::future_cancel(receive) {
+        Err(CancelError::AlreadyCompleted) => match Syscall::wait_for_message(receive) {
+            Ok(pong) => pong.data()[0] == CANCEL_COMPLETED_TAG as u8,
+            Err(_) => false,
+        },
+        _ => false,
+    }
+}
+
+fn completed_receive_cancel_is_refused_and_the_message_survives() -> bool {
+    let Some((binding, _service)) = bind_free_service_named(CANCEL_COMPLETED_PREFIX) else {
+        return false;
+    };
+    CANCEL_WORKER_STOP.store(false, Ordering::SeqCst);
+    let Some(worker) = Syscall::spawn(hold_completed_connection as *const () as usize) else {
+        return false;
+    };
+    let Some(handoff) = Syscall::ipc_accept_message(binding) else {
+        release_cancel_worker(worker);
+        return false;
+    };
+    let connection = match Syscall::wait_for_message(handoff) {
+        Ok(message) => message.connection(),
+        Err(_) => None,
+    };
+    let Some(connection) = connection else {
+        release_cancel_worker(worker);
+        return false;
+    };
+    let result = completed_receive_on(connection);
+    Syscall::ipc_disconnect(connection);
+    release_cancel_worker(worker);
+    result
+}
+
+fn cancelled_waitset_child_detaches() -> bool {
+    let Ok(set) = Syscall::waitset_create() else {
+        return false;
+    };
+    let Some(fast) = Syscall::timer_start(CANCEL_CHILD_FAST_MS) else {
+        Syscall::waitset_drop(set);
+        return false;
+    };
+    let Some(slow) = Syscall::timer_start(CANCEL_CHILD_SLOW_MS) else {
+        Syscall::waitset_drop(set);
+        return false;
+    };
+    if Syscall::waitset_attach(set, fast, CANCEL_CHILD_FAST_TAG).is_err()
+        || Syscall::waitset_attach(set, slow, CANCEL_CHILD_SLOW_TAG).is_err()
+    {
+        return false;
+    }
+    if Syscall::future_cancel(slow).is_err() {
+        return false;
+    }
+    match Syscall::waitset_wait(set) {
+        Ok((event_child, event_tag)) => {
+            event_child == fast && event_tag == CANCEL_CHILD_FAST_TAG
+        }
+        Err(_) => false,
+    }
+}
+
+fn waitset_cancel_is_refused() -> bool {
+    let Ok(set) = Syscall::waitset_create() else {
+        return false;
+    };
+    if Syscall::future_cancel(set) != Err(CancelError::NotCancellable) {
+        Syscall::waitset_drop(set);
+        return false;
+    }
+    let Some(child) = Syscall::timer_start(TIMER_SHORT_MS) else {
+        Syscall::waitset_drop(set);
+        return false;
+    };
+    if Syscall::waitset_attach(set, child, CANCEL_SET_TAG).is_err() {
+        return false;
+    }
+    match Syscall::waitset_wait(set) {
+        Ok((event_child, event_tag)) => {
+            event_child == child && event_tag == CANCEL_SET_TAG
+        }
+        Err(_) => false,
+    }
+}
+
+fn second_cancel_reports_consumed() -> bool {
+    let Some(timer) = Syscall::timer_start(CANCEL_CHILD_SLOW_MS) else {
+        return false;
+    };
+    if Syscall::future_cancel(timer).is_err() {
+        return false;
+    }
+    Syscall::future_cancel(timer) == Err(CancelError::Consumed)
+}
+
 fn main() {
     let Some((binding, service)) = bind_free_service() else {
         println!("waitset complete: 3 rounds fail");
@@ -273,10 +550,63 @@ fn main() {
     );
     let timer_ok = timer_events_are_ordered(set, binding, connection);
     println!("waitset timer: order {}", verdict_word(timer_ok));
+    let cancel_recv_ok = cancelled_receive_is_not_swallowed();
+    println!(
+        "waitset cancel: receive swallow fixed {}",
+        verdict_word(cancel_recv_ok)
+    );
+    let cancel_accept_ok = cancelled_accept_is_not_swallowed();
+    println!(
+        "waitset cancel: accept swallow fixed {}",
+        verdict_word(cancel_accept_ok)
+    );
+    let cancel_timer_ok = cancelled_timer_stays_silent();
+    println!(
+        "waitset cancel: timer silent {}",
+        verdict_word(cancel_timer_ok)
+    );
+    let cancel_completed_ok = completed_future_cancel_is_refused();
+    println!(
+        "waitset cancel: completed refused {}",
+        verdict_word(cancel_completed_ok)
+    );
+    let cancel_completed_receive_ok = completed_receive_cancel_is_refused_and_the_message_survives();
+    println!(
+        "waitset cancel: completed message refused {}",
+        verdict_word(cancel_completed_receive_ok)
+    );
+    let cancel_child_ok = cancelled_waitset_child_detaches();
+    println!(
+        "waitset cancel: child detached {}",
+        verdict_word(cancel_child_ok)
+    );
+    let cancel_set_ok = waitset_cancel_is_refused();
+    println!(
+        "waitset cancel: waitset refused {}",
+        verdict_word(cancel_set_ok)
+    );
+    let cancel_double_ok = second_cancel_reports_consumed();
+    println!(
+        "waitset cancel: double consumed {}",
+        verdict_word(cancel_double_ok)
+    );
     Syscall::waitset_drop(set);
     Syscall::waitset_drop(set);
     println!("waitset negative: drop idempotent ok");
-    let complete = rounds_ok && nesting_ok && absent_ok && guard_ok && detach_ok && timer_ok;
+    let complete = rounds_ok
+        && nesting_ok
+        && absent_ok
+        && guard_ok
+        && detach_ok
+        && timer_ok
+        && cancel_recv_ok
+        && cancel_accept_ok
+        && cancel_timer_ok
+        && cancel_completed_ok
+        && cancel_completed_receive_ok
+        && cancel_child_ok
+        && cancel_set_ok
+        && cancel_double_ok;
     println!("waitset complete: 3 rounds {}", verdict_word(complete));
     Syscall::ipc_disconnect(connection);
 }

@@ -28,6 +28,9 @@ pub enum ErrorCode {
     WaitsetLeafRequired = 0x0305,
     FutureCapacityExhausted = 0x0401,
     FutureAlreadyConsumed = 0x0402,
+    FutureAlreadyCompleted = 0x0403,
+    FutureNotCancellable = 0x0404,
+    FutureCancelled = 0x0405,
     PortAccessDenied = 0x0501,
     PortRequestInvalid = 0x0502,
     PortRangeNotInPool = 0x0503,
@@ -72,6 +75,9 @@ impl ErrorCode {
             0x0305 => ErrorCode::WaitsetLeafRequired,
             0x0401 => ErrorCode::FutureCapacityExhausted,
             0x0402 => ErrorCode::FutureAlreadyConsumed,
+            0x0403 => ErrorCode::FutureAlreadyCompleted,
+            0x0404 => ErrorCode::FutureNotCancellable,
+            0x0405 => ErrorCode::FutureCancelled,
             0x0501 => ErrorCode::PortAccessDenied,
             0x0502 => ErrorCode::PortRequestInvalid,
             0x0503 => ErrorCode::PortRangeNotInPool,
@@ -94,7 +100,7 @@ impl ErrorCode {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 35] = [
+    const ALL_ERROR_CODES: [ErrorCode; 38] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -116,6 +122,9 @@ mod tests {
         ErrorCode::WaitsetLeafRequired,
         ErrorCode::FutureCapacityExhausted,
         ErrorCode::FutureAlreadyConsumed,
+        ErrorCode::FutureAlreadyCompleted,
+        ErrorCode::FutureNotCancellable,
+        ErrorCode::FutureCancelled,
         ErrorCode::PortAccessDenied,
         ErrorCode::PortRequestInvalid,
         ErrorCode::PortRangeNotInPool,

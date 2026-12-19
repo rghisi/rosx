@@ -79,7 +79,7 @@ own VMs: they are the measurements a reset would contaminate.
 | File | Shape |
 |---|---|
 | `boot_and_exit_status.rs` | one VM: boot and disk-mount proof, the memory snapshot table, NIC-less init diagnostics, shell echo/`ls`/unknown command, and the exit-status family (11 cases) |
-| `ctrl_c.rs` | one VM: Ctrl-C kills the foreground app, redraws at a bare prompt, discards a partial line, spares background jobs (4 cases; the spinner loop is last) |
+| `ctrl_c.rs` | one VM: Ctrl-C kills the foreground app, redraws at a bare prompt, discards a partial line, a second interrupt still lands, spares background jobs (5 cases; the spinner loop is last) |
 | `ps_listing.rs` | one VM: the four `ps` table cases (4 cases) |
 | `shell_background.rs` | one VM: background launch, foreground-waits, panic report, built-in ignored, reap-exactly-once (5 cases) |
 | `shell_single_shots.rs` | one VM: cases that need a pristine prompt and nothing else — the `mem` snapshot, `pi` argv paths, `leaky` future forfeiture, `waitset` composition (5 cases) |

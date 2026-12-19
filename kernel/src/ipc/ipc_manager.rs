@@ -241,7 +241,7 @@ mod tests {
     use crate::future::Future;
     use crate::ipc::fake_futures::{
         FAKE_DELIVERED, FAKE_LIVE, FAKE_REGISTERED, fake_ports, registered_future,
-        reset_fakes, take_abandoned, take_registered,
+        reset_fakes, take_abandoned, take_delivered, take_registered,
     };
     use crate::kernel_services::init as init_services;
     use crate::kernel_services::services;
@@ -486,6 +486,33 @@ mod tests {
         let delivered = real_delivered_message(fh);
         assert_eq!(delivered.conn(), system::ipc::KERNEL_EVENT_CONN);
         assert_eq!(delivered.data(), &pattern);
+    }
+
+    #[test]
+    fn accept_and_receive_park_in_one_waiters_structure_and_discard_prunes_either() {
+        let mut manager = manager();
+        take_delivered();
+        let (binding, connection) = bind_and_connect(&mut manager, "PARK-SAME");
+
+        let accept = manager.accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK).unwrap();
+        let receive = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
+
+        let request = Message::new(connection.pack() as u32, &[0x61; MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(manager.send_message(CLIENT_TASK, &request), Ok(()));
+        let delivered = take_delivered();
+        assert_eq!(delivered, alloc::vec![(accept, request)]);
+
+        let reply = Message::new(connection.pack() as u32, &[0x72; MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(manager.send_message(SERVER_TASK, &reply), Ok(()));
+        let delivered = take_delivered();
+        assert_eq!(delivered, alloc::vec![(receive, reply)]);
+
+        let parked_again = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
+        manager.mailbox_manager.discard_futures(&[parked_again]);
+
+        let later = Message::new(connection.pack() as u32, &[0x62; MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(manager.send_message(SERVER_TASK, &later), Ok(()));
+        assert!(take_delivered().is_empty());
     }
 
     #[test]

@@ -75,6 +75,7 @@ pub enum IpcReceiveError {
     ConnectionNotFound,
     NoMessagesAvailable,
     MailboxNotAvailable,
+    Cancelled,
 }
 
 impl From<ErrorCode> for IpcReceiveError {
@@ -82,6 +83,7 @@ impl From<ErrorCode> for IpcReceiveError {
         match code {
             ErrorCode::IpcReceiveNoMessagesAvailable => Self::NoMessagesAvailable,
             ErrorCode::IpcMailboxNotAvailable => Self::MailboxNotAvailable,
+            ErrorCode::FutureCancelled => Self::Cancelled,
             _ => Self::ConnectionNotFound,
         }
     }
@@ -93,6 +95,7 @@ impl Display for IpcReceiveError {
             IpcReceiveError::ConnectionNotFound => write!(f, "Connection not found"),
             IpcReceiveError::NoMessagesAvailable => write!(f, "No messages available"),
             IpcReceiveError::MailboxNotAvailable => write!(f, "Mailbox not available"),
+            IpcReceiveError::Cancelled => write!(f, "Future cancelled"),
         }
     }
 }
@@ -218,12 +221,14 @@ impl Display for IrqError {
 pub enum TaskExitError {
     AlreadyConsumed,
     NotFound,
+    Cancelled,
 }
 
 impl From<ErrorCode> for TaskExitError {
     fn from(code: ErrorCode) -> Self {
         match code {
             ErrorCode::FutureAlreadyConsumed => Self::AlreadyConsumed,
+            ErrorCode::FutureCancelled => Self::Cancelled,
             _ => Self::NotFound,
         }
     }
@@ -234,6 +239,34 @@ impl Display for TaskExitError {
         match self {
             TaskExitError::AlreadyConsumed => write!(f, "Task exit already collected"),
             TaskExitError::NotFound => write!(f, "Task future not found"),
+            TaskExitError::Cancelled => write!(f, "Future cancelled"),
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CancelError {
+    AlreadyCompleted,
+    NotCancellable,
+    Consumed,
+}
+
+impl From<ErrorCode> for CancelError {
+    fn from(code: ErrorCode) -> Self {
+        match code {
+            ErrorCode::FutureAlreadyCompleted => Self::AlreadyCompleted,
+            ErrorCode::FutureNotCancellable => Self::NotCancellable,
+            _ => Self::Consumed,
+        }
+    }
+}
+
+impl Display for CancelError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            CancelError::AlreadyCompleted => write!(f, "Future already completed"),
+            CancelError::NotCancellable => write!(f, "Future not cancellable"),
+            CancelError::Consumed => write!(f, "Future not found"),
         }
     }
 }
@@ -314,7 +347,7 @@ impl Display for RomReleaseError {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 31] = [
+    const ALL_ERROR_CODES: [ErrorCode; 34] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -334,6 +367,9 @@ mod tests {
         ErrorCode::WaitsetLeafRequired,
         ErrorCode::FutureCapacityExhausted,
         ErrorCode::FutureAlreadyConsumed,
+        ErrorCode::FutureAlreadyCompleted,
+        ErrorCode::FutureNotCancellable,
+        ErrorCode::FutureCancelled,
         ErrorCode::PortAccessDenied,
         ErrorCode::PortRequestInvalid,
         ErrorCode::PortRangeNotInPool,
@@ -360,6 +396,7 @@ mod tests {
             let port = PortError::from(code);
             let task_exit = TaskExitError::from(code);
             let task_kill = TaskKillError::from(code);
+            let cancel = CancelError::from(code);
             let rom_map = RomMapError::from(code);
             let rom_release = RomReleaseError::from(code);
 
@@ -376,6 +413,7 @@ mod tests {
             let expected_receive = match code {
                 ErrorCode::IpcReceiveNoMessagesAvailable => IpcReceiveError::NoMessagesAvailable,
                 ErrorCode::IpcMailboxNotAvailable => IpcReceiveError::MailboxNotAvailable,
+                ErrorCode::FutureCancelled => IpcReceiveError::Cancelled,
                 _ => IpcReceiveError::ConnectionNotFound,
             };
             let expected_data = match code {
@@ -399,11 +437,17 @@ mod tests {
             };
             let expected_task_exit = match code {
                 ErrorCode::FutureAlreadyConsumed => TaskExitError::AlreadyConsumed,
+                ErrorCode::FutureCancelled => TaskExitError::Cancelled,
                 _ => TaskExitError::NotFound,
             };
             let expected_task_kill = match code {
                 ErrorCode::TaskKillTargetRunning => TaskKillError::TargetRunning,
                 _ => TaskKillError::TargetTerminated,
+            };
+            let expected_cancel = match code {
+                ErrorCode::FutureAlreadyCompleted => CancelError::AlreadyCompleted,
+                ErrorCode::FutureNotCancellable => CancelError::NotCancellable,
+                _ => CancelError::Consumed,
             };
             let expected_rom_map = match code {
                 ErrorCode::RomReleased => RomMapError::Released,
@@ -423,6 +467,7 @@ mod tests {
             assert_eq!(port, expected_port);
             assert_eq!(task_exit, expected_task_exit);
             assert_eq!(task_kill, expected_task_kill);
+            assert_eq!(cancel, expected_cancel);
             assert_eq!(rom_map, expected_rom_map);
             assert_eq!(rom_release, expected_rom_release);
         }
@@ -451,5 +496,6 @@ mod tests {
         assert_eq!(PortError::from(ErrorCode::Unknown), PortError::Invalid);
         assert_eq!(TaskExitError::from(ErrorCode::Unknown), TaskExitError::NotFound);
         assert_eq!(TaskKillError::from(ErrorCode::Unknown), TaskKillError::TargetTerminated);
+        assert_eq!(CancelError::from(ErrorCode::Unknown), CancelError::Consumed);
     }
 }

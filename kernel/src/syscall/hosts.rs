@@ -2,6 +2,7 @@ use crate::elf::ElfError;
 use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::{Future, FutureOwner};
 use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
+use crate::kernel::CancelError;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::lifecycle::KillError;
@@ -76,6 +77,10 @@ impl FuturesHost for KernelFuturesHost {
 
     fn timer_start(&self, millis: u64) -> Option<FutureHandle> {
         kernel().timer_start(millis, current_group_owner())
+    }
+
+    fn cancel(&self, handle: FutureHandle) -> Result<(), CancelError> {
+        kernel().cancel_future(handle)
     }
 }
 

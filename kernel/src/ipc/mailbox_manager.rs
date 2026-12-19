@@ -323,6 +323,38 @@ mod tests {
     }
 
     #[test]
+    fn a_parked_receive_buries_the_next_message_and_the_one_after_reaches_the_next_parked_future() {
+        use crate::future::Future;
+        use system::ipc::MESSAGE_PAYLOAD_BYTES;
+        init_services();
+        crate::scheduler::wire_scheduler_for_tests();
+        let mut manager = MailboxManager::new_with_ports(real_ports());
+        let handle = manager.create();
+
+        let first = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
+        let second = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(8, 0)).unwrap();
+
+        assert_eq!(manager.push_back(handle, Message::new(0x11, &[0x31; MESSAGE_PAYLOAD_BYTES])), Ok(()));
+        assert!(manager.mailboxes.borrow(handle).unwrap().peek_front().is_none());
+        {
+            let registry = services().future_registry.borrow_mut();
+            let future = registry.borrow_mut(first).unwrap();
+            let ipc_future = future.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
+            assert!(ipc_future.is_completed());
+            assert_eq!(ipc_future.result().unwrap().data(), &[0x31; MESSAGE_PAYLOAD_BYTES]);
+        }
+
+        assert_eq!(manager.push_back(handle, Message::new(0x11, &[0x32; MESSAGE_PAYLOAD_BYTES])), Ok(()));
+        {
+            let registry = services().future_registry.borrow_mut();
+            let future = registry.borrow_mut(second).unwrap();
+            let ipc_future = future.as_any().downcast_ref::<IpcMessageFuture>().unwrap();
+            assert!(ipc_future.is_completed());
+            assert_eq!(ipc_future.result().unwrap().data(), &[0x32; MESSAGE_PAYLOAD_BYTES]);
+        }
+    }
+
+    #[test]
     fn delivery_makes_the_message_visible_and_wakes_the_waiter() {
         use crate::future::Future;
         use system::ipc::MESSAGE_PAYLOAD_BYTES;

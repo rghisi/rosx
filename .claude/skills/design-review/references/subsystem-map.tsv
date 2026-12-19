@@ -58,6 +58,7 @@ apps/ps2d/*	input.md	1
 apps/shell/*	shell.md	1
 apps/ted/*	text-editor.md	1
 apps/init/*	boot-plan.md,kstatsd-and-rom.md	1
+apps/waitset/*	ipc-and-futures.md	2,5
 arch/x86/x86_32/*	486-baseline.md,real-hardware-x86_32.md,scheduling-and-interrupts.md	4,7
 arch/x86/x86_64/*	scheduling-and-interrupts.md	4,7
 arch/x86/x86-generic/*	scheduling-and-interrupts.md	1,4
