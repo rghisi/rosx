@@ -137,3 +137,5 @@ M0 | spike wrote `trap_handler as usize` to `stvec`; the RV64C function was 2-by
 M0 | spike ended the trap handler with `asm!("sret", options(noreturn))`; the compiler dropped the epilogue, leaving `s1`-`s5` clobbered, and the interrupted code faulted on `ld a1,0x8(s1)` right after the timer handler returned | TASK | ~1 round
 M0 | spike read `csrr mip` from S-mode to print trap context; `mip` is M-mode, so it raised an illegal-instruction loop | TASK | 0
 M0 | a throw-away `dumpdtb` check-python printed the owning node with an off-by-one and suggested `timebase-frequency` was at the root; re-running with the correct path showed it under `/cpus`, matching the runtime FDT | ENV-TRAP | 0
+M1 | an edit to x86-runner lib.rs duplicated persistent_hdd_data_disks and dropped the qemu_command signature line in one replace; caught by re-reading the file before compiling | TASK | ~0
+M1 | the write tool emitted x86-runner main.rs without a final newline; the first m1-check gate run failed check-style on it (first-run gate failure) | TASK | ~0
