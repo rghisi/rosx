@@ -109,7 +109,10 @@ impl Server {
                 self.sync_attended(owner, now_ms);
                 vec![Action::AskStatus]
             }
-            Err(ConnectError::NotConfigured) => vec![err_reply(owner, ErrCode::NotConfigured)],
+            Err(ConnectError::NotConfigured) => vec![
+                err_reply(owner, ErrCode::NotConfigured),
+                Action::AskStatus,
+            ],
             Err(ConnectError::TooManyConnections) => {
                 vec![err_reply(owner, ErrCode::TooManyConnections)]
             }
@@ -434,6 +437,18 @@ mod tests {
     const PEER_WINDOW: u16 = 4_096;
     const MAC: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     const OTHER_MAC: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
+
+    #[test]
+    fn the_server_state_stays_small_enough_for_the_task_stack() {
+        assert!(
+            core::mem::size_of::<Server>() <= 2048,
+            "the daemon's main builds its Server on the task stack (48 KiB on x86_32); the connection buffers must stay behind Box"
+        );
+        assert!(
+            core::mem::size_of::<crate::connection::Connection>() <= 256,
+            "a Connection with inline ring buffers overflows the task stack before the first connect"
+        );
+    }
 
     fn status(address: [u8; 4], configured: bool) -> Status {
         Status {
@@ -818,6 +833,24 @@ mod tests {
     }
 
     #[test]
+    fn a_connect_on_an_unconfigured_core_asks_for_a_fresh_status() {
+        let mut server = Server::new(0, MAC);
+        assert_eq!(
+            server.on_connect(1, PEER, PEER_PORT, 0),
+            vec![
+                Action::Reply {
+                    owner: 1,
+                    reply: Reply::Err {
+                        code: ErrCode::NotConfigured,
+                        conn: 0,
+                    },
+                },
+                Action::AskStatus,
+            ]
+        );
+    }
+
+    #[test]
     fn the_claim_ack_gates_the_bind() {
         let mut server = Server::new(0, MAC);
         let junk = IpEvent::Datagram {
@@ -834,3 +867,4 @@ mod tests {
         );
     }
 }
+

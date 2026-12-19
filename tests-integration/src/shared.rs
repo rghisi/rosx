@@ -26,6 +26,10 @@ pub fn start_ipd(session: &mut QemuSession) {
     start_service(session, "/srv/ipd", "[IPD] bound IP");
 }
 
+pub fn start_tcpd(session: &mut QemuSession) {
+    start_service(session, "/srv/tcpd", "[TCPD] bound TCP");
+}
+
 pub fn process_names(report: &str) -> BTreeSet<String> {
     report
         .lines()

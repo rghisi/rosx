@@ -1,7 +1,9 @@
+use alloc::boxed::Box;
+
 pub const BUFFER_BYTES: usize = 8192;
 
 pub struct RingBuffer {
-    bytes: [u8; BUFFER_BYTES],
+    bytes: Box<[u8; BUFFER_BYTES]>,
     head: usize,
     len: usize,
 }
@@ -9,7 +11,7 @@ pub struct RingBuffer {
 impl RingBuffer {
     pub fn new() -> RingBuffer {
         RingBuffer {
-            bytes: [0; BUFFER_BYTES],
+            bytes: Box::new([0; BUFFER_BYTES]),
             head: 0,
             len: 0,
         }

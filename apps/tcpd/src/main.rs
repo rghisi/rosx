@@ -123,6 +123,7 @@ impl Daemon {
     }
 
     fn run(&mut self, actions: Vec<Action>) {
+        self.pump_output();
         for action in actions {
             match action {
                 Action::Bind => {
