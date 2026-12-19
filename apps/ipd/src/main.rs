@@ -17,6 +17,8 @@ use usrlib::error::IpcSendError;
 use usrlib::handle::{
     UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle,
 };
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::syscall::Syscall;
 use usrlib::println;
 
@@ -369,7 +371,20 @@ fn request_mac(connection: UserConnectionHandle) -> Option<[u8; MAC_BYTES]> {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "ipd",
+    summary: "the IPv4 stack daemon, service IP; clients: ip and tcpd; started by init, do not run by hand",
+    usage: &["ipd"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[IPD] ip stack daemon");
     let service = bind_with_retry();
     let connection = attach_link();

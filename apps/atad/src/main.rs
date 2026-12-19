@@ -11,6 +11,8 @@ use atad::taskfile::{AtaDrive, Bus, DriveFault, Identity};
 use block_protocol::wire as block_wire;
 use usrlib::error::PortError;
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -96,7 +98,20 @@ fn acquire_ports() -> bool {
     true
 }
 
+const SPEC: Spec = Spec {
+    name: "atad",
+    summary: "the ATA disk driver, service ATA; client: ata; registers with blockd through attach; started by init, do not run by hand",
+    usage: &["atad"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[ATAD] ATA disk driver");
     if !acquire_ports() {
         Syscall::exit(EXIT_ACQUIRE_REFUSED);

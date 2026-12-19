@@ -6,6 +6,8 @@ use alloc::format;
 use alloc::vec::Vec;
 use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use usrlib::handle::UserDataHandle;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::receive_data;
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -86,7 +88,20 @@ impl PingServer {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "pong",
+    summary: "the ping responder, service PING; client: ping; started by init, do not run by hand",
+    usage: &["pong"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[IPC Server] Ping");
     let mut server = PingServer::new();
     server.run();

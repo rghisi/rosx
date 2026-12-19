@@ -9,6 +9,8 @@ use system::kstats::{
     encode_process_table_request,
 };
 use usrlib::handle::UserConnectionHandle;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::receive_data;
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -73,7 +75,20 @@ fn report(blob: &[u8]) {
     println!("{} processes, {} KiB accounted", processes, total_kib);
 }
 
+const SPEC: Spec = Spec {
+    name: "ps",
+    summary: "the process table from kstatsd; takes no arguments",
+    usage: &["ps"],
+    commands: &[],
+    examples: &["ps"],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let Some(connection) = connect_to_kstatsd() else {
         println!("KSTATSD unavailable");
         return;

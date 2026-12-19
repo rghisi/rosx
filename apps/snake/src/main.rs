@@ -3,6 +3,8 @@
 extern crate alloc;
 
 use alloc::collections::VecDeque;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::{print, println};
 use usrlib::syscall::Syscall;
 
@@ -189,7 +191,20 @@ fn play(rng: &mut Rng) -> bool {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "snake",
+    summary: "the snake game; WASD moves, R restarts after game over, Q quits; takes no arguments",
+    usage: &["snake"],
+    commands: &[],
+    examples: &["snake"],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let mut rng = Rng::new(0xDEAD_BEEF_CAFE_BABE);
 
     print!("\x1B[2J\x1B[H");

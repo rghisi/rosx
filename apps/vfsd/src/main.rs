@@ -9,9 +9,19 @@ use usrlib::handle::{UserConnectionHandle, UserDataHandle};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 use vfs_protocol::wire::{self, Reply, Request, VfsError};
+use usrlib::help;
+use usrlib::help::Spec;
 use vfsd::fs::{ActiveStore, RAM_DEVICE};
 
 const INCOMING_READ_CHUNK_BYTES: usize = 4096;
+
+const SPEC: Spec = Spec {
+    name: "vfsd",
+    summary: "the VFS service; clients: cp, rm, mkdir, rmdir, mount, format, ted and vfs; started by init, do not run by hand",
+    usage: &["vfsd"],
+    commands: &[],
+    examples: &[],
+};
 
 struct VfsServer {
     fs: ActiveStore,
@@ -196,6 +206,11 @@ impl VfsServer {
 }
 
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[IPC Server] VFS");
     let mut server = VfsServer::new();
     server.run();

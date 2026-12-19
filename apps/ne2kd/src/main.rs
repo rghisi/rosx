@@ -14,6 +14,8 @@ use net_protocol::wire::{self, NetError, Reply, Request, Stats};
 use pci_protocol::client::Pci;
 use usrlib::error::{IpcReceiveError, IpcSendError, PortError};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::ReceivedMessage;
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -437,7 +439,20 @@ impl Ne2kServer {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "ne2kd",
+    summary: "the NE2000 driver, service NE2K; clients: ne2k, arp and ipd; started by init, do not run by hand",
+    usage: &["ne2kd"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[NE2KD] NE2000 network driver");
     let Some(attached) = attach_nic() else {
         println!("[NE2KD] no NE2000-compatible NIC found");

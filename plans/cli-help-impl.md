@@ -146,6 +146,14 @@ Gate:
 - `cargo test -p usrlib` → 60 passed, 0 failed (59 before + 1 new).
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check cargo xtask check` → `PASS m4-check exit=0 head=193232483a31 seconds=30 DIRTY-TREE` (the dirty tree is the M4 change itself).
 
+Commit: `eb24d71`.
+
+### M5 — daemons and zero-argument apps
+
+Edits: the 13 daemons (`init`, `vfsd`, `blockd`, `atad`, `ipd`, `tcpd`, `ne2kd`, `pcid`, `inputd`, `ps2d`, `randomd`, `echo`, `pong`) and the 7 zero-argument apps (`mem`, `ps`, `vfs`, `snake`, `tetris`, `conway`, `shell`) each gain a `SPEC`; `help` is the first thing `main` handles, before any bind, connect, port acquire or ROM map — `/srv/ipd help` starts no second daemon and works with the service down. Every daemon summary names its role, its IPC service name, its client tool(s) and "started by init, do not run by hand" (init says "started by the kernel"). The zero-argument summaries say what the app does, its keys (snake, tetris, conway) and "takes no arguments". No bare-call behaviour changed: daemons run when called bare, the games and tools keep their defaults.
+
+Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-check cargo xtask check` → `PASS m5-check exit=0 head=eb24d716e3a5 seconds=20 DIRTY-TREE` (the dirty tree is the M5 change itself).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

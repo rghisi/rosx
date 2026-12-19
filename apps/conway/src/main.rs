@@ -2,6 +2,8 @@
 
 extern crate alloc;
 
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::{print, println};
 use usrlib::syscall::Syscall;
 
@@ -104,7 +106,20 @@ fn render(grid: &Grid, generation: usize, population: usize, delay_ms: u64, paus
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "conway",
+    summary: "Conway's game of life; Space pauses, + and - change speed, R randomizes, Q quits; takes no arguments",
+    usage: &["conway"],
+    commands: &[],
+    examples: &["conway"],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     print!("\x1B[2J\x1B[H");
 
     let mut rng = Rng::new(0xDEAD_BEEF_CAFE_BABE);

@@ -6,6 +6,8 @@ use system::kstats::{
     KSTATSD_SERVICE_NAME, MemorySnapshot, decode_memory_snapshot, encode_memory_request,
 };
 use usrlib::handle::UserConnectionHandle;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -61,7 +63,20 @@ fn report(snapshot: &MemorySnapshot) {
     println!("  uptime: {} s", snapshot.uptime_ms / 1000);
 }
 
+const SPEC: Spec = Spec {
+    name: "mem",
+    summary: "the memory snapshot from kstatsd; takes no arguments",
+    usage: &["mem"],
+    commands: &[],
+    examples: &["mem"],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let Some(connection) = connect_to_kstatsd() else {
         println!("KSTATSD unavailable");
         return;
