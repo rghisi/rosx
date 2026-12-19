@@ -56,6 +56,30 @@ the type system (the injector borrows, never connects).
 M0 gate: the three results above are recorded with their commands and outcomes; the only file
 changed is this impl log (`plans/`). No production code changed.
 
+### M1 — Put the crate's own unit tests in the gate
+
+**Edit.** `xtask/src/main.rs`, `check_command`: one new stage after the unit-test stage —
+`cargo test -p tests-integration --lib -- --test-threads=1`, no `ROSX_ARCH` set (exactly the
+environment the M0 baseline pinned; the lib target needs no QEMU and no `ROSX_KERNEL_ELF`).
+`verify` is untouched: its `run_tests(spec, false)` runs the whole workspace, which already
+includes this crate's lib tests, so the new stage would only duplicate work there.
+
+**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check`
+→ **PASS exit=0 head=4014d83 17 s** (DIRTY-TREE: the stage edit itself); log
+`target/suite-logs/m1-check.log` shows `==> check stage: tests-integration unit tests` and
+**68 passed, 0 failed** — the M0-pinned baseline, unchanged after the stage landed.
+
+**Deliberate-failure proof.** Broke one assertion in `tests-integration/src/sendkey.rs`
+(`token_for('\n')` expected `"RET"`), ran `cargo xtask check`: **exit 101**, the log names the
+stage (`==> check stage: tests-integration unit tests`, `failed: run the integration crate's own
+unit tests (no QEMU needed)`) and the failing test with the assertion diff. Reverted;
+`git diff` shows only the xtask edit.
+
+**Risk 6 measured.** The stage adds ~2 s to a warm `cargo xtask check` (15 s → 17 s); the lib
+test binary is already built by the preceding workspace stage on a warm target.
+
+Commit: see the SHA recorded below in the M2 entry (the impl log carries it in the next commit).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
