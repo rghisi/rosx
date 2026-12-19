@@ -163,6 +163,23 @@ PASS verify-m5 exit=0 head=f1c5c909ac37 seconds=378
 
 - Command: `bash .claude/skills/xtask-verify/scripts/suite.sh verify-m5 cargo xtask verify` — clean tree, no DIRTY flag. The log `target/suite-logs/verify-m5.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`, `exit=0`; every one of its 216 `test result:` lines reports 0 failed; `boot-test: 26 checkpoints, 0 failures, 0 skipped`; `check-isa x86_32: kernel and 43 user ELFs are 486-clean`. This verdict belongs to head `f1c5c90`; the only commit after it touches this evidence log.
 
+### Review round 1 — the completed-cancel leak in the shell (required finding)
+
+The review (`PRRT_...` inline on `apps/shell/src/launcher.rs:219`, head `8b0945e`) found that `wait_for_foreground` ignored the `future_cancel` answer: a completed control future stays in the registry until consumed, and the shell's group is long-lived, so one slot leaks per occurrence. The path occurs twice over: the loop can break on the child event after the control receive completed, and the `UNWATCH` send precedes the cancel, so `inputd` can complete the receive with `UNWATCHED` before the cancel runs. The old drain consumed the future; the M4 replacement did not.
+
+Fix, per the finding's instruction:
+
+1. `apps/shell/src/launcher.rs`: `AlreadyCompleted` is now handled — `Syscall::wait_for_message(control)` consumes the completed future, exactly as the old drain did. The other answers cannot occur here (an `IpcMessageFuture` is `Parked`, so never `NotCancellable`; nothing else consumes the shell's own receive, so never `Consumed`); a successful cancel consumes as before. `cancel_future` runs under `without_preemption`, so the completed answer and the consume cannot race a delivery in between.
+2. `apps/waitset/src/main.rs`: `completed_receive_cancel_is_refused_and_the_message_survives` pins the answer the review names, on the exact future kind the shell holds: a completed message future answers `AlreadyCompleted` and `wait_for_message` then consumes it with the message intact. (The existing timer case pinned the answer for `TimeFuture`; this one pins the message-future pair.)
+3. `tests-integration/tests/waitset_timer_order.rs`: `CANCEL_LINES` grows to eight with `waitset cancel: completed message refused ok`.
+
+Gate:
+
+- `PASS check-review1 exit=0 head=8b0945e40827 seconds=17 DIRTY-TREE` (tree carried the fix plus this entry).
+- `PASS waitset-review1 exit=0 head=8b0945e40827 seconds=2 DIRTY-TREE` — the eight cancel lines asserted on a fresh x86_64 disk.
+- `PASS ctrlc-review1 exit=0 head=8b0945e40827 seconds=6 DIRTY-TREE` — the shell fix's suite, x86_64.
+- Full both-arch evidence: the `verify` run recorded after the fix commit (below).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

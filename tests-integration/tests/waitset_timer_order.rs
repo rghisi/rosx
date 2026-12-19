@@ -11,11 +11,12 @@ const EVENT_LINES: [&str; 3] = [
     "waitset timer: event 88",
     "waitset timer: event 99",
 ];
-const CANCEL_LINES: [&str; 7] = [
+const CANCEL_LINES: [&str; 8] = [
     "waitset cancel: receive swallow fixed ok",
     "waitset cancel: accept swallow fixed ok",
     "waitset cancel: timer silent ok",
     "waitset cancel: completed refused ok",
+    "waitset cancel: completed message refused ok",
     "waitset cancel: child detached ok",
     "waitset cancel: waitset refused ok",
     "waitset cancel: double consumed ok",

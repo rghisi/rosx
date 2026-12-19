@@ -27,12 +27,14 @@ const TIMER_LONG_MS: u64 = 60;
 const MISSING_CHILD_PROBE: usize = 0x7FFF_FFFF;
 const CANCEL_SERVICE_PREFIX: &str = "WAITSETW";
 const CANCEL_ACCEPT_PREFIX: &str = "WAITSETA";
+const CANCEL_COMPLETED_PREFIX: &str = "WAITSETC";
 const CANCEL_HANDOFF_TAG: u32 = 101;
 const CANCEL_RECV_TAG: u32 = 102;
 const CANCEL_ACCEPT_TAG: u32 = 103;
 const CANCEL_CHILD_FAST_TAG: u32 = 104;
 const CANCEL_CHILD_SLOW_TAG: u32 = 105;
 const CANCEL_SET_TAG: u32 = 106;
+const CANCEL_COMPLETED_TAG: u32 = 107;
 const CANCEL_TIMER_MS: u64 = 25;
 const CANCEL_SILENCE_MS: u64 = 60;
 const CANCEL_CHILD_FAST_MS: u64 = 30;
@@ -387,6 +389,34 @@ fn completed_future_cancel_is_refused() -> bool {
     true
 }
 
+fn completed_receive_cancel_is_refused_and_the_message_survives() -> bool {
+    let Some((binding, service)) = bind_free_service_named(CANCEL_COMPLETED_PREFIX) else {
+        return false;
+    };
+    let Ok(connection) = Syscall::ipc_connect(service.as_str()) else {
+        return false;
+    };
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = CANCEL_COMPLETED_TAG as u8;
+    if Syscall::ipc_send(connection, &data).is_err() {
+        Syscall::ipc_disconnect(connection);
+        return false;
+    }
+    let Some(completed) = Syscall::ipc_accept_message(binding) else {
+        Syscall::ipc_disconnect(connection);
+        return false;
+    };
+    let result = match Syscall::future_cancel(completed) {
+        Err(CancelError::AlreadyCompleted) => match Syscall::wait_for_message(completed) {
+            Ok(pong) => pong.data()[0] == CANCEL_COMPLETED_TAG as u8,
+            Err(_) => false,
+        },
+        _ => false,
+    };
+    Syscall::ipc_disconnect(connection);
+    result
+}
+
 fn cancelled_waitset_child_detaches() -> bool {
     let Ok(set) = Syscall::waitset_create() else {
         return false;
@@ -512,6 +542,11 @@ fn main() {
         "waitset cancel: completed refused {}",
         verdict_word(cancel_completed_ok)
     );
+    let cancel_completed_receive_ok = completed_receive_cancel_is_refused_and_the_message_survives();
+    println!(
+        "waitset cancel: completed message refused {}",
+        verdict_word(cancel_completed_receive_ok)
+    );
     let cancel_child_ok = cancelled_waitset_child_detaches();
     println!(
         "waitset cancel: child detached {}",
@@ -540,6 +575,7 @@ fn main() {
         && cancel_accept_ok
         && cancel_timer_ok
         && cancel_completed_ok
+        && cancel_completed_receive_ok
         && cancel_child_ok
         && cancel_set_ok
         && cancel_double_ok;
