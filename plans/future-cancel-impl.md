@@ -180,6 +180,18 @@ Gate:
 - `PASS ctrlc-review1 exit=0 head=8b0945e40827 seconds=6 DIRTY-TREE` — the shell fix's suite, x86_64.
 - Full both-arch evidence: PASS verify-review1 exit=0 head=87ddd57c260d seconds=372 — clean tree; `cargo xtask verify` on the fix commit: gate, both-arch builds, integration on x86_64 and x86_32, `boot-test: 26 checkpoints, 0 failures, 0 skipped`; every `test result:` line in `target/suite-logs/verify-review1.log` reports 0 failed. The only commit after it touches this evidence log.
 
+### Review round 2 — the case name said "receive" but held an accept (advisory note)
+
+The round-2 review (`c0943d9`, "No required findings") noted that `completed_receive_cancel_is_refused_and_the_message_survives` parked its future with `ipc_accept_message`, so the name overclaimed: both are `IpcMessageFuture` and the proof held, but the name could mislead a later reader.
+
+Rather than rename to "accept", the case now earns the name: it parks a real connection receive (`ipc_receive_message`) through the same worker-handoff pattern as `cancelled_receive_is_not_swallowed` — a dedicated `hold_completed_connection` holder over `CANCEL_COMPLETED_PREFIX` (reusing `CANCEL_SERVICE_PREFIX` would have cross-connected to the first case's still-live binding, since main's bindings persist until exit) — the main task fills the pending receive by sending over the foreign connection (non-client sender routes to the client mailbox), then the cancel answers `AlreadyCompleted` and `wait_for_message` consumes the message. This is now the shell's exact future kind and consumer, end to end.
+
+Gate:
+
+- `PASS check-review2 exit=0 head=c0943d96e386 seconds=17 DIRTY-TREE` — the log recompiles `waitset` for both arches.
+- `PASS waitset-review2-x86_64 exit=0 head=c0943d96e386 seconds=2 DIRTY-TREE` and `PASS waitset-review2-x86_32 exit=0 head=c0943d96e386 seconds=2 DIRTY-TREE` — the eight cancel lines assert on fresh disks; a `fail` verdict in the case would panic the test, so the converted case ran true.
+- No production code changed this round; the shell suites were not rerun for it (the final-head `verify` below covers the head as a whole).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

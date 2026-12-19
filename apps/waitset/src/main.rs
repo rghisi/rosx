@@ -389,31 +389,59 @@ fn completed_future_cancel_is_refused() -> bool {
     true
 }
 
-fn completed_receive_cancel_is_refused_and_the_message_survives() -> bool {
-    let Some((binding, service)) = bind_free_service_named(CANCEL_COMPLETED_PREFIX) else {
-        return false;
+fn hold_completed_connection() {
+    let Some(connection) = connect_any_service(CANCEL_COMPLETED_PREFIX) else {
+        return;
     };
-    let Ok(connection) = Syscall::ipc_connect(service.as_str()) else {
+    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
+    data[0] = CANCEL_HANDOFF_TAG as u8;
+    let _ = Syscall::ipc_send(connection, &data);
+    while !CANCEL_WORKER_STOP.load(Ordering::SeqCst) {
+        Syscall::sleep(CANCEL_WORKER_TICK_MS);
+    }
+}
+
+fn completed_receive_on(connection: UserConnectionHandle) -> bool {
+    let Some(receive) = Syscall::ipc_receive_message(connection) else {
         return false;
     };
     let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
     data[0] = CANCEL_COMPLETED_TAG as u8;
     if Syscall::ipc_send(connection, &data).is_err() {
-        Syscall::ipc_disconnect(connection);
         return false;
     }
-    let Some(completed) = Syscall::ipc_accept_message(binding) else {
-        Syscall::ipc_disconnect(connection);
-        return false;
-    };
-    let result = match Syscall::future_cancel(completed) {
-        Err(CancelError::AlreadyCompleted) => match Syscall::wait_for_message(completed) {
+    match Syscall::future_cancel(receive) {
+        Err(CancelError::AlreadyCompleted) => match Syscall::wait_for_message(receive) {
             Ok(pong) => pong.data()[0] == CANCEL_COMPLETED_TAG as u8,
             Err(_) => false,
         },
         _ => false,
+    }
+}
+
+fn completed_receive_cancel_is_refused_and_the_message_survives() -> bool {
+    let Some((binding, _service)) = bind_free_service_named(CANCEL_COMPLETED_PREFIX) else {
+        return false;
     };
+    CANCEL_WORKER_STOP.store(false, Ordering::SeqCst);
+    let Some(worker) = Syscall::spawn(hold_completed_connection as *const () as usize) else {
+        return false;
+    };
+    let Some(handoff) = Syscall::ipc_accept_message(binding) else {
+        release_cancel_worker(worker);
+        return false;
+    };
+    let connection = match Syscall::wait_for_message(handoff) {
+        Ok(message) => message.connection(),
+        Err(_) => None,
+    };
+    let Some(connection) = connection else {
+        release_cancel_worker(worker);
+        return false;
+    };
+    let result = completed_receive_on(connection);
     Syscall::ipc_disconnect(connection);
+    release_cancel_worker(worker);
     result
 }
 
