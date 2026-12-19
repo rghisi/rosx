@@ -210,6 +210,20 @@ Gate:
 - Suite `m7-int-x86_32` (same three targets): **PASS, exit=0, head dcfd805, 46 s**, `DIRTY-TREE`. Log: `target/suite-logs/m7-int-x86_32.log`.
 - Gate `cargo xtask check` (suite `check-m7`, `--no-quiet`): **PASS, exit=0, head dcfd805, 16 s**, `DIRTY-TREE`. Log: `target/suite-logs/check-m7.log`.
 
+### M8 — documentation
+
+M7 commits: `98b7a37` (code), `0f0d8db` (log).
+
+Edits:
+
+- `docs/architecture/network-and-ip.md`: the invariants gain the L4 line (`tcpd`, the single TCP authority above `ipd`, reaching the wire only through the protocol-6 claim); the manual-configuration invariant and the IP paragraph drop TCP from the non-goal list (UDP, fragmentation, multicast and IPv6 stay); a TCP architecture paragraph lands after the IP paragraph — layers, the claim and its routing, the core's pinned rules (8 connections, heap ring buffers, MSS 1460, the +1/3/7/15/23 s schedule with the +31 s abort, TIME_WAIT, idle reap, PCG32 ISN), the loss-tolerant `Status` refresh including the `NotConfigured` case, the wire's deferred replies, the frames-before-requests drain order, and the `tcp_slirp` proof on both arches.
+
+The grep gate: `grep -rn "TCP" docs AGENTS.md README.md` leaves only the plan's own records — the out-of-scope `docs/todo/tcp*` and `telnet*` files, the two `docs/decisions/tcpd-*`/`isn-*` records, and the new paragraph itself. `ipc-and-futures.md` and `exit-status-and-ownership.md` carry no TCP or "ipd is the only IP-facing daemon" claim (checked); `AGENTS.md`'s invariants-index line names `ne2kd`/`ipd` and is not made false by L4 (and editing it needs approval anyway).
+
+Gate:
+
+- Gate `cargo xtask check` (suite `check-m8`, `--no-quiet`): **PASS, exit=0, head 0f0d8db, 16 s**, `DIRTY-TREE` — the dirty tree held exactly the doc change. Log: `target/suite-logs/check-m8.log`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
