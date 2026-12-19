@@ -194,3 +194,9 @@ M3 | the pre-checkpoint core.rs draft never compiled: borrow-checker conflicts a
 M3 | two RingBuffer tests were born with wrong expectations (free space 4 not 96; a pop that cannot cross the wrap it claims to test); fixed the tests, not the buffer | TASK | one failed test run
 M3 | send_fin never advanced send_nxt, so a FIN did not consume its sequence number and every FIN ack was refused as out of window; three transcript tests caught it on the first run | TASK | one failed test run
 M4 | the first subscribers predicate inverted the existing skip filter (wrote protocol != 1 where the pin is protocol == 1), and two test expectations ignored entry order and KIND_ALL's reach; the tests caught all three on the first run | TASK | one failed test run
+M5 | protocol/tcp was drafted with the plan's system+usrlib dependency line, but wire.rs uses neither and cargo warned on every build; the crate ships dependency-free and the line returns with M6's client | TASK | one revision before first compile
+M5 | server.rs first compile had six errors (two double-borrow apply(core.x()) sites, a 6-byte mac read as u64, on_abort missing now_ms, closure reference compares); fixed in two rounds | TASK | one failed test run
+M5 | the deferred-send test ACKed 8192 bytes in one segment though the peer window was 4096, so the ACK was out of window and the test failed; the test learned the window, not the core | TASK | one failed test run
+M5 | suite.sh was invoked with --no-quiet after the suite name, so the flag became the command and the suite exited 127 before running; flags precede the name | ENV-TRAP | one wasted suite launch
+M6 | parse_arguments indexed requested[1] behind only a len>3 guard and panicked on a one-argument call; the test caught it on the first run | TASK | one failed test run
+M6 | the CLI used core::str::from_utf8_lossy, which lives in alloc, not core; one compile error before the match fallback | TASK | one compile error
