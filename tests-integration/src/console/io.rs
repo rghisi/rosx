@@ -141,7 +141,10 @@ mod tests {
     use super::*;
     use crate::console::keys::{InjectError, MonitorSendkey};
     use std::ffi::OsString;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
+    use std::thread;
 
     struct FakeInjector {
         sent: Arc<Mutex<Vec<char>>>,
@@ -326,5 +329,67 @@ mod tests {
         );
         let mut control = unused_control();
         io.send_key(&mut control, '!');
+    }
+
+    fn serve_fake_monitor(stream: UnixStream, connections: &Arc<Mutex<Vec<Vec<String>>>>) {
+        let mut stream = stream;
+        connections
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .push(Vec::new());
+        let _ = stream.write_all(b"(qemu) ");
+        let mut reader = BufReader::new(stream.try_clone().expect("failed to clone the stream"));
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let command = line.trim().to_string();
+                    connections
+                        .lock()
+                        .unwrap_or_else(|err| err.into_inner())
+                        .last_mut()
+                        .expect("the connection was open a moment ago")
+                        .push(command.clone());
+                    let _ = stream.write_all(b"(qemu) ");
+                    if command == "quit" {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    #[test]
+    fn shutdown_after_keystrokes_reuses_the_one_monitor_connection() {
+        let dir = tempfile::tempdir().expect("failed to create a temporary directory");
+        let socket = dir.path().join("monitor.sock");
+        let listener = UnixListener::bind(&socket).expect("failed to bind the fake monitor");
+        let connections = Arc::new(Mutex::new(Vec::new()));
+        let served = connections.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let stream = stream.expect("the fake monitor accepted a connection");
+                let served = served.clone();
+                thread::spawn(move || serve_fake_monitor(stream, &served));
+            }
+        });
+
+        let mut control = QemuControl::new(socket);
+        let mut io = ConsoleIo::new(
+            SharedOutput::new(),
+            Box::new(MonitorSendkey),
+            Arc::new(Mutex::new(String::new())),
+        );
+        io.send_key(&mut control, 'a');
+        control.quit();
+
+        let connections = connections.lock().unwrap_or_else(|err| err.into_inner());
+        assert_eq!(connections.len(), 1, "quit must not open a second connection");
+        assert_eq!(
+            connections[0],
+            vec!["sendkey a".to_string(), "quit".to_string()]
+        );
     }
 }

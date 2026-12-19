@@ -215,6 +215,31 @@ milestone's follow-up).
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+## Review round 1 (2026-12-19, rghisi, marker `pr-review:d934616`)
+
+Findings and their disposition; each fix is its own commit with the gate green.
+
+1. **Required** — the Risk 2 mitigation says the M3 tests include the shutdown-after-
+   keystrokes path via the fake control seam; no test covered it and the deviation was not
+   recorded.
+   Fixed: `shutdown_after_keystrokes_reuses_the_one_monitor_connection` in
+   `console/io.rs` drives a real keystroke (`ConsoleIo::send_key` through `MonitorSendkey`)
+   against a fake monitor — a `UnixListener` that records every connection and command — and
+   then `QemuControl::quit`; it asserts exactly one connection saw `["sendkey a", "quit"]`,
+   so a dropped or doubled connection fails the test. Mutation-checked: making `quit` drop
+   the shared connection and reconnect fails the test; reverted.
+2. **Required** — the plan's status line still says "planned" and "Nothing in this plan is
+   built yet". Fixed: the status line now states the executed state, following the
+   `plans/syscall-host-seam.md` convention.
+3. **Note** — the impl log's "Decisions taken" section still held the template placeholder.
+   Fixed: the section now lists the decisions the milestone entries record.
+4. **Required (body vs log)** — the PR body claimed a `quiet-host.sh` friction entry and
+   three dropped-newline entries; the log had one newline entry and no quiet-host entry.
+   Cause found: the two M0 `friction.sh` appends ran as parallel tool calls and one lost a
+   read-modify-write race on this file. Fixed: the quiet-host entry is restored (marked as
+   restored), the M4 newline drop is recorded, and the PR body is regenerated from the
+   corrected log.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
