@@ -112,6 +112,22 @@ Deviation: `arp` had no meaningful bare default — its bare call printed one lo
 
 Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` → `PASS m2-check exit=0 head=48de9d672886 seconds=17 DIRTY-TREE` (the dirty tree is the M2 change itself). This proves the six tools compile for both user targets and the workspace gate holds with the new specs.
 
+Commit: `44eae6c`.
+
+### M3 — file tools
+
+Edits: `rm`, `mkdir`, `rmdir`, `mount`, `format` and `tcp` gain a `SPEC`; `help` is handled before the VFS connect; a bare call renders the overview and exits 0 (the plan's goal-B list); a wrong argument count prints `usage_error`. `ted` gains a `SPEC` and answers `help` before its connect; a bare `ted` keeps its meaningful default (an empty buffer). `format` and `rm` carry the destructive warning in their summaries.
+
+Choices:
+
+- `tcp` keeps `tcp::USAGE` as its parse-failure line, byte-identical, because the `tcp` lib test pins that exact string (`assert_eq!(USAGE, "usage: tcp <ip> <port> [text]")`) and the plan says to keep it as the spec's usage line. The spec's usage entry carries the same text without the `usage:` prefix, so `tcp help` and the parse-failure line show the same form. `tcp::USAGE` keeps its production caller in `main`.
+- `format` keeps its old tolerance of extra arguments (it takes the first argument as the device); only the bare call changes, to the overview.
+
+Gate:
+
+- `cargo test -p tcp` → 5 passed, 0 failed. The parser tests and the USAGE pin are unchanged.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` → `PASS m3-check exit=0 head=44eae6cf3cc2 seconds=17 DIRTY-TREE` (the dirty tree is the M3 change itself).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

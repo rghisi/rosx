@@ -4,11 +4,21 @@ extern crate alloc;
 
 use tcp::parse_arguments;
 use tcp_protocol::client::{TcpClientError, TcpStream};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 
 const READ_CHUNK_BYTES: usize = 1024;
 const EOF_WAIT_MS: u64 = 2_000;
 const LINE_END: &str = "\r\n";
+
+const SPEC: Spec = Spec {
+    name: "tcp",
+    summary: "connect to a TCP server, send one optional line and print the reply",
+    usage: &["tcp <ip> <port> [text]"],
+    commands: &[],
+    examples: &["tcp 10.0.2.2 7 echo hello"],
+};
 
 fn report(error: &TcpClientError) {
     match error {
@@ -23,11 +33,19 @@ fn report(error: &TcpClientError) {
 
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
         &arguments[1..]
     };
+    if requested.is_empty() {
+        println!("{}", help::render(&SPEC, help::Topic::Overview));
+        return;
+    }
     let Some(parsed) = parse_arguments(requested) else {
         println!("{}", tcp::USAGE);
         return;
