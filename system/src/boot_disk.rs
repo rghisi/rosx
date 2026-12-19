@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 43] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 45] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -87,6 +87,8 @@ pub const APP_DIRECTORIES: [(&str, Directory); 43] = [
     ("arp", Directory::Bin),
     ("ipd", Directory::Srv),
     ("ip", Directory::Bin),
+    ("tcpd", Directory::Srv),
+    ("tcp", Directory::Bin),
     ("leaky", Directory::Tests),
     ("ted", Directory::Bin),
     ("init", Directory::Bin),
@@ -114,8 +116,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_forty_three_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 43);
+    fn table_carries_forty_five_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 45);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -196,7 +198,7 @@ mod tests {
             apps_in(Directory::Bin).collect::<Vec<&str>>(),
             [
                 "mem", "ps", "vfs", "ata", "format", "mount", "attach", "rm", "cp", "mkdir",
-                "rmdir", "pci", "ne2k", "arp", "ip", "ted", "init", "shell",
+                "rmdir", "pci", "ne2k", "arp", "ip", "tcp", "ted", "init", "shell",
             ]
         );
     }
@@ -233,7 +235,7 @@ mod tests {
             apps_in(Directory::Srv).collect::<Vec<&str>>(),
             [
                 "randomd", "echo", "pong", "vfsd", "inputd", "ps2d", "atad", "blockd", "pcid",
-                "ne2kd", "ipd",
+                "ne2kd", "ipd", "tcpd",
             ]
         );
     }

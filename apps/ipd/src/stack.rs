@@ -701,6 +701,27 @@ mod tests {
     }
 
     #[test]
+    fn protocol_6_datagrams_travel_both_ways_at_the_mtu_edge() {
+        let mut stack = configured();
+        stack.arp.learn(ROUTER, ROUTER_MAC, 0);
+        let payload = vec![0xa5; MAX_IP_DATAGRAM_BYTES - ipv4::HEADER_BYTES];
+        assert_eq!(payload.len(), 1480);
+        stack
+            .send_ip(ROUTER, 6, &payload, 0)
+            .expect("1480-byte payload fits the datagram ceiling");
+        let sent = stack.device().sent().to_vec();
+        assert_eq!(sent.len(), 1);
+        let header = ethernet::decode(&sent[0]).expect("frame decodes");
+        let packet = ipv4::decode(header.payload).expect("datagram decodes");
+        assert_eq!(packet.protocol, 6);
+        assert_eq!(packet.payload, payload.as_slice());
+        let mut datagram = Vec::new();
+        ipv4::encode(ROUTER, OWN, 6, &payload, &mut datagram).expect("encodes");
+        let events = stack.on_frame(&ipv4_frame(OWN_MAC, ROUTER_MAC, &datagram), 10);
+        expect_datagram(events, ROUTER, 6, &payload);
+    }
+
+    #[test]
     fn prefix_masks_split_buckets() {
         let config = Config {
             address: [10, 0, 2, 15],

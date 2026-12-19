@@ -168,6 +168,7 @@ fn wait_for_reply(
                     return None;
                 }
             }
+            Ok(IpEvent::Ack) | Ok(IpEvent::Status(_)) | Ok(IpEvent::Error(_)) => {}
             Err(_) => return None,
         }
     }
