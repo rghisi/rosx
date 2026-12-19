@@ -13,6 +13,7 @@ This file follows ASD-STE100 (Simplified Technical English):
 ## Invariants
 
 - A claim in a document or a comment is a contract. If the code does not meet the claim, change the code or the claim in the same commit.
+- A new app ships its help spec: `usrlib::help`, `help` answered before any connect or bind (`docs/architecture/cli-help.md`).
 - A module names the layer below it by a trait. It does not name a concrete type.
 - One piece of code decides a route. A guard or a type checks the route. The habit of the caller does not.
 - A change to `system` or `protocol/*` needs the approval of the maintainer first.

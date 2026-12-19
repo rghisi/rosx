@@ -174,6 +174,22 @@ The first x86_64 run failed on my own new assertion: it compared the whole proce
 
 This proves: the gate fails an app without a help spec, every one of the 45 apps answers `help` with its usage line inside a real boot on both arches, and a daemon's help neither starts nor replaces a process.
 
+Commit: `09007b8`; the friction line above lands in this commit.
+
+### M7 — docs
+
+Edits:
+
+- `AGENTS.md`: one Invariants index line ("Every CLI app with more than one argument or option, and every daemon, answers `help` ... — `docs/architecture/cli-help.md`") and one Code style bullet carrying the same rule with the spec, the reserved word and the bare-call rule.
+- New `docs/architecture/cli-help.md`: invariants first (the rule, the before-connect ordering, the zero-argument rule, the reserved word, the usage_error shape with its pinned exceptions), then the spec type, the four functions, `render_with` and the gate plus the integration case.
+- `docs/architecture/shell.md`: one invariant line pointing at `cli-help.md`.
+- `docs/architecture/design-review-checklist.md`: one Invariants item, "A new app ships its help spec".
+- `docs/decisions/help-is-a-reserved-first-argument.md`.
+
+Choice: the plan says the decision record carries `status: accepted`; the repo's record convention (`docs/decisions/README.md`) allows `open | decided | superseded`, so the record uses `status: decided` — the same meaning, the repo's word.
+
+The **Unverified:** claim settles with the gate below: `check-skills` and `docs-for.sh` need no change for a new architecture doc, as long as the doc is linked from the AGENTS.md Invariants index (the `records.rs` orphan rule), which the new index line does.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
