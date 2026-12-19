@@ -226,6 +226,12 @@ milestone's follow-up).
   produced no verdict and is not evidence.
 - The per-milestone verdicts above belong to their recorded heads with the milestone edits
   in the tree; this verdict is the merge evidence for the final head.
+- **Review round 1 re-evidence: PASS verify-round2 exit=0 head=a20498fcfaba seconds=372** —
+  clean head, clean tree; log `target/suite-logs/verify-round2.log`: gate, both integration
+  suites (**4614 tests passed, 0 failed**, the +2 over round 1 are the new shutdown test in
+  the gate stage and the workspace run) and boot-test (**26 checkpoints, 0 failures,
+  0 skipped**). The review-fix commits after `a95e6a9` are one test and docs; this verdict
+  covers the round-1 head `a20498f`.
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
