@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use crate::wire::{
     Reply, Request, ErrCode, Reason, MAX_PAYLOAD_BYTES, SERVICE_NAME,
 };
+use usrlib::error::CancelError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle, UserFutureHandle};
 use usrlib::syscall::Syscall;
 
@@ -305,23 +306,43 @@ impl TcpStream {
             .map_err(|_| TcpClientError::Protocol)?;
         Syscall::ipc_send(self.tcp.connection, &frame).map_err(|_| TcpClientError::Transport)?;
         self.release_outbound();
-        let future = match self.pending.take() {
-            Some(future) => future,
-            None => {
-                Syscall::ipc_receive_message(self.tcp.connection)
-                    .ok_or(TcpClientError::Transport)?
+        if let Some(future) = self.pending.take() {
+            match Syscall::future_cancel(future) {
+                Ok(()) => {}
+                Err(CancelError::AlreadyCompleted) => {
+                    let received =
+                        Syscall::wait_for_message(future).map_err(|_| TcpClientError::Transport)?;
+                    if received.connection().is_none() {
+                        return Err(TcpClientError::Transport);
+                    }
+                    let reply =
+                        Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?;
+                    if let Outcome::Data { token, .. } = outcome(reply) {
+                        drain_data_object(token)?;
+                    }
+                }
+                Err(CancelError::Consumed | CancelError::NotCancellable) => {
+                    return Err(TcpClientError::Transport);
+                }
             }
-        };
-        let received =
-            Syscall::wait_for_message(future).map_err(|_| TcpClientError::Transport)?;
-        if received.connection().is_none() {
-            return Err(TcpClientError::Transport);
         }
-        match outcome(Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?) {
-            Outcome::Ack => Ok(()),
-            Outcome::Failed(TcpClientError::BadConnection) => Ok(()),
-            Outcome::Failed(error) => Err(error),
-            _ => Ok(()),
+        loop {
+            let future = Syscall::ipc_receive_message(self.tcp.connection)
+                .ok_or(TcpClientError::Transport)?;
+            let received =
+                Syscall::wait_for_message(future).map_err(|_| TcpClientError::Transport)?;
+            if received.connection().is_none() {
+                return Err(TcpClientError::Transport);
+            }
+            let reply = Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?;
+            match outcome(reply) {
+                Outcome::Ack => return Ok(()),
+                Outcome::Failed(TcpClientError::BadConnection) => return Ok(()),
+                Outcome::Data { token, .. } => {
+                    drain_data_object(token)?;
+                }
+                Outcome::Eof | Outcome::Failed(_) | _ => {}
+            }
         }
     }
 

@@ -7,6 +7,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - `plan-status.sh` named M1 as next, but its M0/M3/M4 commit hits (`400b044`, `d8132f7`, `98b7a37`, `5402533`, `9c60777`, `855d6a4`, `e869452`, `6c8f620`) are the stacked PR #231 (tcpd plan) commits matched by step name; the only commit belonging to this plan is `68b52db` (the plan itself) and this log's M0 section was an empty placeholder. The plan states "Nothing in this plan is built yet", so M0 ran first, in plan order, as the skill's "M0 comes first" and "do not start a second milestone before the first has its commit and its impl entry" require.
+- M1 supersedes `plans/tcpd-impl.md`'s M6 bullet "close/abort wait for exactly one reply (reusing the pending future when one is outstanding) … The companion Closed {Local} the daemon sends after the Ack may stay in the mailbox": `finish` now releases the outstanding pending future with `FutureCancel` and waits the Close outcome on a fresh future, draining (and releasing) every message queued ahead of the `Ack`. The M6 reuse stays for `read`: `read_timeout`'s timeout path still stashes the pending future and `next_recv_future` still resumes it.
+- M1 design review (behaviour change at a protocol edge; the wire itself is untouched): §1 — no new dependency arrow, `usrlib::error::CancelError` rides the existing `tcp-protocol: usrlib` line; §2 — the pending receive future's create paths (`read_timeout`'s stash, `next_recv_future`'s post) and release paths (`next_recv_future` consumes it for a read, `finish` cancels it or, on `AlreadyCompleted`, drains its delivered message once) are listed and checked; §5 — no wire change, every frame stays byte-identical, the stop-and-ask trigger for `protocol/` is an ABI/wire change and this is not one; §7 — the behaviour proof is M3's `tcp_slirp` extension, no measured number moves.
+- M1 open choice, settled: the fresh-future loop posts a new `ipc_receive_message` per iteration instead of reusing one future. A consumed future cannot be waited on again, and the codebase's pattern is one parked future per pending message (the daemon loops do the same), so draining the mailbox ahead of the `Ack` requires a fresh post per message.
 
 ## Milestones
 
@@ -23,6 +26,14 @@ Unverified item 2 — settled: `waitset_attach` fails only on `AttachError::{Par
 Unverified item 3 — settled: `Kernel::cancel_future` answers `CancelError::AlreadyCompleted` when the registry reports the future completed, before any discard path runs (`kernel/src/kernel.rs`), so a delivered message is left for `WaitFuture`. Pinned by #229's kernel tests `cancel_answers_already_completed_and_leaves_a_completed_timer_for_its_caller` (a completed future stays consumable with its report) and `cancel_a_pending_receive_releases_the_parked_entry_and_the_next_message_reaches_a_fresh_receive` (the parked-receive `Ok` path). The host-level usrlib mapping is pinned by `every_error_code_maps_through_every_mirror_totally` (`usrlib/src/error.rs`): `ErrorCode::FutureAlreadyCompleted → CancelError::AlreadyCompleted`. The `finish` drain path's premise holds.
 
 Unverified item 4 — settled by reading `apps/tcp/src` and `tests-integration/tests/tcp_slirp.rs`: the `tcp` CLI discards the close outcome (`let _ = stream.close()`) and its read loop reacts only to `read_timeout`'s answers, and the slirp suite asserts only the echo line, the ping statistics and `tcp refused`. No guest test depends on `finish` consuming a `Data` as the Close outcome; the old `_ => Ok(())` arm is unobserved by any test.
+
+### M1 — `TcpStream::finish` cancels and drains
+
+M0 commit: `47144f9`.
+
+Edit: `protocol/tcp/src/client.rs` — `finish` releases an outstanding pending receive with `Syscall::future_cancel` (`Ok` → released, no message will ever complete it; `AlreadyCompleted` → the delivered message is consumed once through the recv-shaped drain, its `Data` object drained and released, any other outcome discarded; `Consumed` and `NotCancellable` → `Transport`), then waits the Close outcome on fresh futures posted one per iteration, drain-releasing any `Data`/`Eof`/`Failed(other)` queued ahead of the `Ack`; `Ack` and `Failed(BadConnection)` answer `Ok`. The `read_timeout` timeout path keeps stashing the pending future (design item 4); the M6 supersession is recorded under Decisions taken. The existing host tests stay — `finish` is syscall-bound and not host-testable; its proof is M3's guest suite.
+
+Gates: `cargo test -p tcp-protocol` — **12 passed, 0 failed**. `cargo xtask check` (suite `check-m1`, `--no-quiet`): **PASS, exit=0, head 47144f9, 18 s**, `DIRTY-TREE` — the dirty tree held exactly the M1 change, so the verdict judges the M0 head plus the M1 working tree. Log: `target/suite-logs/check-m1.log`.
 
 ## V — merge evidence
 
