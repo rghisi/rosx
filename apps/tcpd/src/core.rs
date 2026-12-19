@@ -551,32 +551,41 @@ impl Core {
         let mut readable = false;
         if !segment.payload.is_empty() {
             if self.is_detached(slot) || !self.can_receive(slot) {
-                self.send_ack(slot);
-                return;
-            }
-            let rcv_nxt = self.rcv_nxt(slot);
-            let fresh: &[u8] = if segment.sequence == rcv_nxt {
-                segment.payload
-            } else if tcp::seq_lt(segment.sequence, rcv_nxt) {
-                let end = segment.sequence.wrapping_add(segment.payload.len() as u32);
-                if !tcp::seq_le(rcv_nxt, end) {
+                if !segment.flags.contains(Flags::FIN) {
                     self.send_ack(slot);
                     return;
                 }
-                let skip = tcp::seq_diff(segment.sequence, rcv_nxt) as usize;
-                &segment.payload[skip..]
+                let rcv_nxt = self.rcv_nxt(slot);
+                let fin_sequence =
+                    segment.sequence.wrapping_add(segment.payload.len() as u32);
+                if tcp::seq_le(segment.sequence, rcv_nxt) && tcp::seq_le(rcv_nxt, fin_sequence) {
+                    self.advance_rcv(slot, fin_sequence);
+                }
             } else {
+                let rcv_nxt = self.rcv_nxt(slot);
+                let fresh: &[u8] = if segment.sequence == rcv_nxt {
+                    segment.payload
+                } else if tcp::seq_lt(segment.sequence, rcv_nxt) {
+                    let end = segment.sequence.wrapping_add(segment.payload.len() as u32);
+                    if !tcp::seq_le(rcv_nxt, end) {
+                        self.send_ack(slot);
+                        return;
+                    }
+                    let skip = tcp::seq_diff(segment.sequence, rcv_nxt) as usize;
+                    &segment.payload[skip..]
+                } else {
+                    self.send_ack(slot);
+                    return;
+                };
+                let accepted = {
+                    let connection = self.slots[slot].as_mut().expect("delivering");
+                    let accepted = connection.recv_buf.push(fresh);
+                    connection.rcv_nxt = rcv_nxt.wrapping_add(accepted as u32);
+                    accepted
+                };
                 self.send_ack(slot);
-                return;
-            };
-            let accepted = {
-                let connection = self.slots[slot].as_mut().expect("delivering");
-                let accepted = connection.recv_buf.push(fresh);
-                connection.rcv_nxt = rcv_nxt.wrapping_add(accepted as u32);
-                accepted
-            };
-            self.send_ack(slot);
-            readable = accepted > 0;
+                readable = accepted > 0;
+            }
         }
         if readable {
             notices.push(Notice::Readable(id));
@@ -1318,6 +1327,40 @@ mod tests {
             last.acknowledgement,
             PEER_ISN + 1 + b"last bytes".len() as u32 + 1
         );
+    }
+
+    #[test]
+    fn data_and_fin_on_a_detached_connection_still_reaches_time_wait() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        assert!(harness.core.close(id, 100));
+        let segments = harness.received();
+        assert!(segments[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        let data_fin = harness.peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            None,
+            b"tail",
+        );
+        let notices = harness.core.on_segment(PEER, &data_fin, 300);
+        assert!(notices.is_empty());
+        let segments = harness.received();
+        assert_eq!(segments.len(), 1);
+        assert!(!segments[0].flags.contains(Flags::FIN));
+        assert_eq!(segments[0].acknowledgement, PEER_ISN + 6);
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
+        assert!(harness.core.recv(id, 64).is_none());
     }
 
     #[test]
