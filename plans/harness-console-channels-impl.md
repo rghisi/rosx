@@ -6,7 +6,21 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- Each choice the plan left open, and each deviation from the plan, with the reason. The
+  milestone entries below carry the full text; this is the index.
+- **M2** — `Console` carries only the output half until M3 adds the keys field, because the
+  plan introduces `KeyInjector` in M3.
+- **M2** — the new `console` and `control` modules are `pub`, like every other module of
+  this crate; nothing outside the crate uses them yet.
+- **M3** — `InjectError::Unmappable` and the exhausted-retry panic keep the exact legacy
+  wording, which names the monitor: the plan pins the existing messages and the monitor
+  injector is the only production injector; the first UART injector widens the enum with its
+  own change.
+- **M3** — `Delivery` derives `Clone`/`Copy` so the test fake can report its policy per call.
+- **M4** — `Console::for_arch` takes the registry's arch name (`&str`): no arch enum exists
+  in `runner-core` or the harness.
+- **M4** — `plans/riscv64-virt-port.md` is not on `main` yet; the todo and the architecture
+  paragraph reference it as PR #232's plan.
 
 ## Milestones
 
