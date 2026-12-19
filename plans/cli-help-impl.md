@@ -190,6 +190,25 @@ Choice: the plan says the decision record carries `status: accepted`; the repo's
 
 The **Unverified:** claim settles with the gate below: `check-skills` and `docs-for.sh` need no change for a new architecture doc, as long as the doc is linked from the AGENTS.md Invariants index (the `records.rs` orphan rule), which the new index line does.
 
+Commit: `7da0e54`.
+
+## V — merge evidence
+
+`cargo xtask verify` through the `xtask-verify` skill on the final head:
+
+- First run: `FAIL verify exit=101 head=7da0e54f79ec seconds=504` — the pre-existing `vfs_hdd_flow` case timed out waiting for the prompt (first boot after a rebuild; the catalogued slow-boot pattern). The rerun of just that target passed: `PASS verify-rerun-vfs_hdd_flow-x86_64 exit=0 head=7da0e54f79ec seconds=13`. The failed run had not reached x86_32, so the full verify ran again on the same head.
+- Verdict: `PASS verify exit=0 head=7da0e54f79ec seconds=478` — the gate, both arches' full integration and the boot test on a clean tree at the final head. This is the merge evidence. The commit that records this verdict touches only `plans/`.
+
+Size delta against M0 (head `a4e029c` → head `7da0e54`, release profile, after the verify run's builds):
+
+| | x86_64 | x86_32 |
+|---|---:|---:|
+| ROM (`rom.img`) | 616985 → 685889 (+68904, +11.2%) | 592089 → 651341 (+59252, +10.0%) |
+| 45 app ELFs, sum | 2077648 → 2418520 (+340872) | 1956928 → 2234972 (+278044) |
+| largest per-app growth | vfsd +10552 | vfsd +9140 |
+
+The plan's size bar is "a growth that crosses a ROM or boot-disk limit is a stop-and-ask" — there is no ROM byte-cap and the 64 MiB boot disk holds far more; no limit is crossed, so no stop-and-ask and no threshold WARNING row. The growth is the help strings themselves: roughly 5.5–8.6 KiB per app per arch on the small apps, vfsd leading at +10.5 KiB.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -200,3 +219,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M1 | check-style rejected the missing final newline in the freshly written exiter/main.rs and help.rs | ENV-TRAP | one gate cycle
 M1 | first m1-check failed on E0308: usrlib::args() returns Vec, wants_help takes a slice | UNGUARDED | one gate cycle
 M6 | the first x86_64 suite run failed on the new ps comparison: ps lists itself, so its own PID differed between snapshots | TASK | one suite cycle (~70s to the failure)
+V | the first full verify failed on the pre-existing vfs_hdd_flow case (slow first boot); the by-target rerun passed in 13s and the full verify rerun passed | TASK | one full verify cycle (~500s) plus a 13s rerun
