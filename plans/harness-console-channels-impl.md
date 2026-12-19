@@ -203,6 +203,16 @@ milestone's follow-up).
 
 ## V — merge evidence
 
+- **PASS verify exit=0 head=a95e6a98eeea seconds=369** — clean head, clean tree; log
+  `target/suite-logs/verify.log`. The log shows every stage: the gate (check-style,
+  check-arch, check-skills, skill-smoke, check-isa with the 486-clean audit), both builds,
+  integration on x86_64 and x86_32 (**4612 tests passed, 0 failed** across the run) and
+  **boot-test: 26 checkpoints, 0 failures, 0 skipped**.
+- The earlier interrupted `verify` attempt (killed to correct the todo's PR #232 reference)
+  produced no verdict and is not evidence.
+- The per-milestone verdicts above belong to their recorded heads with the milestone edits
+  in the tree; this verdict is the merge evidence for the final head.
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log
