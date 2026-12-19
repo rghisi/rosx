@@ -226,6 +226,11 @@ Gate:
 
 The fix touches `xtask/`, so the `verify` verdict above is stale for merge purposes; a fresh full verify runs on the review-fix head and its verdict lands in the next commit.
 
+Verdict for the review-fix head `1551e89`:
+
+- First run `FAIL verify exit=101 head=1551e89d19b6 seconds=203` — the pre-existing `slices_are_first_class_devices_on_a_partitioned_disk` case hit its 60s boot timeout (slow-boot flake signature). The by-target rerun passed (`PASS verify-rerun-partitioned_hdd_flow-x86_64 exit=0 head=1551e89d19b6 seconds=9`).
+- The full rerun is the merge verdict: `PASS verify-rerun exit=0 head=1551e89d19b6 seconds=479` — the gate, both arches' full integration and the boot test on a clean tree.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -237,3 +242,4 @@ M1 | check-style rejected the missing final newline in the freshly written exite
 M1 | first m1-check failed on E0308: usrlib::args() returns Vec, wants_help takes a slice | UNGUARDED | one gate cycle
 M6 | the first x86_64 suite run failed on the new ps comparison: ps lists itself, so its own PID differed between snapshots | TASK | one suite cycle (~70s to the failure)
 V | the first full verify failed on the pre-existing vfs_hdd_flow case (slow first boot); the by-target rerun passed in 13s and the full verify rerun passed | TASK | one full verify cycle (~500s) plus a 13s rerun
+Review-round-1 | the full verify on 1551e89 failed on the pre-existing partitioned_hdd_flow case (slow boot, 60s "rose>" timeout); the by-target rerun passed in 9s and the full verify rerun passed | TASK | one full verify cycle (~200s to the failure) plus a 9s rerun
