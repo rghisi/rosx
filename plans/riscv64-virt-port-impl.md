@@ -112,8 +112,8 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 
 **Gates.**
 
-- `cargo xtask check` → **PASS**, exit 0, head `a827e75`, 18 s (suite `m1-check`; tree dirty with the M1 edits at run time, rerun on the committed head — see below).
-- `cargo xtask test` (x86_64) → **PASS**, exit 0, head `a827e75`, 280 s (suite `m1-test`, log `target/suite-logs/m1-test.log`: 2427 passing test lines across every `tests-integration` target, boot-test 26 checkpoints / 0 failures / 2 skipped for the missing x86_32 disk; dirty tree at run time, rerun on the committed head).
+- `cargo xtask check` → **PASS**, exit 0, head `ea3fd92` (clean tree, suite `m1-check`, log `target/suite-logs/m1-check.log`). An earlier run at `a827e75` also passed but the tree was dirty with the M1 edits; the verdict above belongs to the committed head.
+- `cargo xtask test` (x86_64) → **PASS**, exit 0, head `ea3fd92` (clean tree, suite `m1-test`, log `target/suite-logs/m1-test.log`: 2427 passing test lines across every `tests-integration` target, boot-test 26 checkpoints / 0 failures / 2 skipped for the missing x86_32 disk). An earlier run at `a827e75` also passed with the same shape on the dirty tree.
 
 **Review questions (design-review checklist).**
 
