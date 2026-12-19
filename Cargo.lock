@@ -459,6 +459,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "riscv-generic"
+version = "0.1.0"
+dependencies = [
+ "input-protocol",
+]
+
+[[package]]
+name = "riscv-runner"
+version = "0.1.0"
+dependencies = [
+ "runner-core",
+ "tempfile",
+]
+
+[[package]]
 name = "rm"
 version = "0.1.0"
 dependencies = [
@@ -535,6 +550,7 @@ version = "0.1.0"
 name = "runner-registry"
 version = "0.1.0"
 dependencies = [
+ "riscv-runner",
  "runner-core",
  "x86-runner",
 ]

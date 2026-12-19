@@ -2,7 +2,8 @@ use runner_core::PlatformRunner;
 
 pub use x86_runner::chain;
 
-pub static RUNNERS: [&'static dyn PlatformRunner; 2] = [&x86_runner::X86_64, &x86_runner::X86_32];
+pub static RUNNERS: [&'static dyn PlatformRunner; 3] =
+    [&x86_runner::X86_64, &x86_runner::X86_32, &riscv_runner::RISCV64];
 
 pub fn find(name: &str) -> Option<&'static dyn PlatformRunner> {
     RUNNERS
@@ -29,13 +30,17 @@ mod tests {
             find("x86_32").map(|runner| runner.facts().name),
             Some("x86_32")
         );
+        assert_eq!(
+            find("riscv64").map(|runner| runner.facts().name),
+            Some("riscv64")
+        );
         assert_eq!(find("m68k").map(|runner| runner.facts().name), None);
         assert_eq!(find("").map(|runner| runner.facts().name), None);
     }
 
     #[test]
-    fn all_lists_both_runners_in_order() {
+    fn all_lists_every_runner_in_order() {
         let names: Vec<&str> = all().iter().map(|runner| runner.facts().name).collect();
-        assert_eq!(names, vec!["x86_64", "x86_32"]);
+        assert_eq!(names, vec!["x86_64", "x86_32", "riscv64"]);
     }
 }

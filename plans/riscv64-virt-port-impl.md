@@ -20,6 +20,12 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M2: the integration probe is a new `mmio` app.** The M2 gate needs one x86_64 integration case proving `MmioAcquire` answers not-in-pool; no existing app is a syscall probe and every host candidate is domain-bound. The maintainer approved on 2026-12-19 a new `apps/mmio` probe with one row in `system::boot_disk::APP_DIRECTORIES` (`Directory::Tests`) — a `system` treaty change outside the plan's pre-approval list, approved explicitly. The probe is reusable by the riscv milestones (M6/M7) for MMIO proofs.
 - **M2 error codes** take the next free `0x05xx` values after the port band: `MmioAccessDenied = 0x0506`, `MmioRequestInvalid = 0x0507`, `MmioRangeNotInPool = 0x0508`, `MmioRangeBusy = 0x0509`, `MmioGrantTableFull = 0x050A` — the port codes' five outcomes, one band over.
 - **M2 invariants that apply** (design-review): the MMIO authority mirrors `PortAuthority` exactly (pool validated once kernel-side, exclusive across tasks, idempotent for the holder, bounded table, revoked at termination on both `Exit` and `Kill`); `handle_syscall` only routes and `decode` stays pure (the new `Mmio` domain file follows `port.rs`); the caller task resolves inside the production host, never in a request (`syscall-edge.md`); `MmioWindow`'s volatile accesses are the only `unsafe` the milestone adds (usrlib), recorded per `record-unsafe-or-baseline-raise`; the decision `mmio-grant-returns-the-physical-address` already names `usrlib::mmio::MmioWindow` as the only dereferencer.
+- **M3: layout and dependencies** (design-review). `arch/riscv/riscv-generic` follows the family rule (AGENTS.md): family directory, `<family>-generic` shared crate. It must not depend on `kernel` — its `ansi_input` is consumed by `apps/uartd` (user space, M6) and by the harness, so its only dependencies are `input-protocol` (the existing `KEY_*` constants, so the decoder and the shell cannot drift) and `volatile` (the MMIO crate `x86-generic` already uses; not a new third-party dependency). Arrows land in `xtask/arch-rules.txt` in the same commit (`check-arch` compares cargo metadata against it).
+- **M3: `unsafe` policy for the new crates.** `sbi` (`ecall`), `csr` (`csrr`/`csrs`) and `plic` (the physical-base pointer cast and its two register helpers) carry the milestone's `unsafe`; the asm ones are gated `#[cfg(target_arch = "riscv64")]` so the host unit-test build compiles the pure parts. Every `unsafe` item gets a doc comment linking the new rationale `docs/rationale/riscv-machine-seams.md`, the two new crates get their first `style-baseline.txt` entries and one decision record covers the rise (`record-unsafe-or-baseline-raise`). The PLIC host tests build the struct over a heap register image in-module, so no test-only constructor enters the production surface.
+- **M3: the FDT is not trusted.** `riscv-generic::fdt` is a bounds-checked parser: every offset, length and string is validated against the blob before use; truncated and malicious blobs are rejected, never panic. The fixture is a real `qemu-system-riscv64 -machine virt,dumpdtb=…` output committed under the crate's `tests/`.
+- **M3: runner flags are the pinned vector.** `riscv-runner`'s command is exactly `-machine virt -cpu rv64 -smp 1 -m 256M -display none -chardev stdio,id=rosxcon,signal=off -serial chardev:rosxcon -kernel <elf> -initrd <rom> -no-reboot` (plan line 77; `plans/harness-console-channels.md` Design 3.5: stdio chardev named `rosxcon`, never `-nographic`, `signal=off` keeps Ctrl+C a byte). `resolve_boot_medium` answers the `Kernel` variant; data disks and NICs are refused by `supports` being false.
+- **M3: the `riscv64` `PlatformFacts` are pinned here even though the kernel crate is M4.** `name "riscv64"`, package `riscv64`, manifest `arch/riscv/riscv64/Cargo.toml`, target specs `rosx-riscv64.json` / `rosx-riscv64-user.json`, dirs `rosx-riscv64` / binary `riscv64` / user dir `riscv64-user`. Registering the runner makes `cargo xtask verify` and `Stage2Flavor::for_arch` reach riscv64 paths that do not exist until M4 — the plan's own sequencing accepts this; the M3 gate (`check` + the three crates' unit tests) does not touch them.
+- **M3: the `runner-crates-stay-directly-under-arch` decision gets its revisit note** in the same commit (the plan's instruction when the registry gains a second family).
 
 ## Milestones
 
@@ -175,6 +181,48 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 5. *What was added to `system` or `protocol/*`?* The pre-approved syscall pair, the five error codes and the one `APP_DIRECTORIES` row (approved 2026-12-19, Decisions taken). No wire format changed.
 6. *Which numbers are now old?* The plan's 45/46 for the pair — superseded by the approved 46/47 (Decisions taken).
 7. *What is the x86_32 cost?* Two no-op fns (`image_loaded`, the empty pool) and two never-callable syscall arms; no footprint or ISA change — `image_loaded` is a plain call the linker can drop on x86.
+
+### M3 — `riscv-generic` and the runner
+
+**Edits.**
+
+- `arch/riscv/riscv-generic/`: the new family-shared crate (workspace member), sole dependency `input-protocol`:
+  - `src/fdt.rs`: the bounds-checked FDT walker — memory, `/memreserve/` + `/reserved-memory` entries, the `/chosen` initrd window, `timebase-frequency` (root or `/cpus`) and the `/soc` device list (`reg`-before-`compatible` tolerated via a pending range). Explicit `#address-cells`/`#size-cells` zeros are honoured; only unset values fall back to the 2/2 default. Tests: the two committed fixtures, a synthetic blob, every truncation of the fixture rejected, bad magic/version/header/token/reserve-map/unterminated-name rejections, and a 4000-round single-byte mutation sweep that must never panic.
+  - `tests/fixtures/virt-128M.dtb` and `virt-128M-initrd.dtb`: real `qemu-system-riscv64 -machine virt,dumpdtb=…` output (QEMU 10.2.1); the initrd fixture generated with `-initrd` so `/chosen` carries `linux,initrd-start = 0x84200000`, `linux,initrd-end = 0x84200040`.
+  - `src/sbi.rs`: SBI extension/function/error constants, the pure `decode_error`, and the riscv64-gated `ecall` wrappers (`console_putchar`, `set_timer`, `shutdown`).
+  - `src/csr.rs`: supervisor CSR address constants, the `sstatus`/`sie`/`sip` bit helpers and the `supervisor_csr!` macro generating riscv64-gated `csrr`/`csrw` accessor pairs (the CSR address is an instruction immediate, so each accessor is generated from a hex literal).
+  - `src/plic.rs`: the PLIC register frame (priority `0x0+4*source`, enable `0x2080+…`, threshold `0x200000+ctx*0x1000`, claim/complete `+4`) with source/context bounds checks on every public method; host tests build the struct over a heap register image in-module — no test-only production constructor.
+  - `src/ansi_input.rs`: the M6-contract decoder — CR/LF → `'\n'`, `0x08`/`0x7f` → `'\u{8}'`, `ESC [ A..D` → `KEY_ARROW_*`, a lone ESC stays pending (`pending_escape`/`take_pending_escape` for uartd's timeout), unknown escapes drop the ESC and decode the byte normally, control bytes pass through, bytes ≥ 0x80 drop.
+- `arch/riscv/riscv-runner/`: the new runner crate — `RISCV64` static, the pinned `riscv64` `PlatformFacts` (Decisions taken), `resolve_boot_medium` deriving the ROM at `<target>/riscv64-user/rom.img` with a pinned refusal when it is missing, the pinned command vector (plan line 77 / Design 3.5), refusals by name for the `Disk` medium, data disks and NICs, `supports` false, `interactive_data_disks` empty. Nine unit tests pin the facts, the full vector, the refusals and the ROM resolution.
+- `arch/runner-registry/`: `RUNNERS` 2 → 3 with `&riscv_runner::RISCV64`; the name-list tests follow (`all_lists_every_runner_in_order` renamed from `all_lists_both_runners_in_order`).
+- `tests-integration/src/arch.rs`: the two registry-name pins updated to `x86_64, x86_32, riscv64` (the valid-values panic text and the order test).
+- Root `Cargo.toml`: the two new members. `xtask/arch-rules.txt`: `riscv-generic: input-protocol`, `riscv-runner: runner-core tempfile`, and the `runner-registry` line gains `riscv-runner`.
+- Docs in the same commit: `AGENTS.md` (the RISC-V platform line), `docs/architecture/boot-media-and-harness.md` (the "Platform runners" paragraph gains the riscv runner), `docs/decisions/runner-crates-stay-directly-under-arch.md` (status `decided` + the Revisit section the plan's trigger asked for), `docs/rationale/riscv-machine-seams.md` (new, linked from the three unsafe seams), `docs/decisions/gate-baseline-unsafe-raised-2026-12-19-2.md` + `xtask/style-baseline.txt` (riscv-generic 0 → 6), `.claude/skills/design-review/references/subsystem-map.tsv` (rows for both new crates).
+
+**New `unsafe` tokens** (`record-unsafe-or-baseline-raise`; the six are the milestone's machine seams, pre-approved in Decisions taken):
+
+- `arch/riscv/riscv-generic/src/csr.rs:46` — the `csrr` read is inline asm because a CSR address is an instruction immediate; no safe Rust accessor exists, and the macro generates one function per fixed supervisor address.
+- `arch/riscv/riscv-generic/src/csr.rs:54` — the `csrw` write; same immediate-address reasoning as the read pair.
+- `arch/riscv/riscv-generic/src/plic.rs:26` — `Plic::new` casts the board's fixed physical base to a register-frame pointer; the safety contract (a live PLIC frame) is documented and the only production caller forms the base from `virt.rs`.
+- `arch/riscv/riscv-generic/src/plic.rs:32` — the volatile register read; device-register semantics cannot be expressed in safe Rust and every offset is bounded by `MAX_SOURCES`/`MAX_CONTEXTS` and range-checked before the call.
+- `arch/riscv/riscv-generic/src/plic.rs:37` — the volatile register write; same reasoning as the read helper.
+- `arch/riscv/riscv-generic/src/sbi.rs:46` — the `ecall` asm carrying the SBI register contract (`a7`/`a6`/`a0..a1`); firmware calls have no safe Rust path, and only the typed wrappers reach it.
+
+(The two `usrlib/src/mmio.rs` lines above are M2's, already recorded in that section.)
+
+**Sequencing note.** Registering the runner makes `cargo xtask verify` and `Stage2Flavor::for_arch` reach riscv64 paths that do not exist until M4 — the plan's own sequencing accepts this; `cargo xtask check` drives only the x86_64 spec and is unaffected (verified: it passes with riscv64 registered).
+
+**Gates.** (filled after the clean-head rerun)
+
+**Review questions (design-review checklist).**
+
+1. *Does each claim in a document match the code?* The AGENTS.md platform line, the boot-media paragraph's runner sentences and the two decision files were updated in this commit; the plan's M3 text is fulfilled by it.
+2. *Which types does this module name from a lower layer?* `riscv-generic` names only `input-protocol` (`KEY_*` constants); `riscv-runner` names only `runner-core`; the registry names the three runners. No arrow moved except the two new ones and the registry's.
+3. *Who can call the release path with the wrong route?* `riscv-runner` refuses every medium and device class it lacks by name (`Disk`, data disks, NIC); the ROM path has one resolver with a pinned refusal text.
+4. *What does the create-one, release-one loop cost?* Not applicable — no runtime loop; the PLIC grant model lands with the kernel in M5.
+5. *What was added to `system` or `protocol/*`?* Nothing; `input-protocol` is only read.
+6. *Which numbers are now old?* None; the plan's M3 lines are fulfilled by this commit.
+7. *What is the x86_32 cost?* None — host-side crates only; no guest code changes on either port. The only x86-visible diff is the registry's name list in two harness unit-test pins.
 
 ## V — merge evidence
 

@@ -8,7 +8,8 @@
 
 - **x86_64** — bootstrap platform, complete.
 - **x86_32** — complete (custom BIOS chain on the unified boot disk, `arch/x86/x86_32/`); 486-class hardware is a maintained baseline.
-- **ARM, RISC-V, m68k** — future; no `arch/` directories yet.
+- **RISC-V** — in progress under `plans/riscv64-virt-port.md`: `arch/riscv/` holds `riscv-generic` (the family-shared crate: FDT, SBI, CSR, PLIC, ANSI input) and `riscv-runner`; the `riscv64` kernel crate lands at M4.
+- **ARM, m68k** — future; no `arch/` directories yet.
 
 x86_64 is the starting point due to tooling, not the focus: keep `kernel/` portable. The workspace layout is `Cargo.toml` plus the directory names (`kernel`, `system`, `usrlib`, `protocol/*`, `fs/*`, `arch/<family>/*`, `apps/*`).
 

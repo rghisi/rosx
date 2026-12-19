@@ -1,5 +1,5 @@
 ---
-status: open
+status: decided
 date: 2026-12-16
 revisit-when: the first non-x86 port starts (the RISC-V port), when the registry gains a second family and the placement question stops being theoretical
 ---
@@ -55,3 +55,13 @@ directly under `arch/`.
   top-level `runner/` shape above, the `Nic::Ne2kIsa`/`Ne2kPci` leak into
   `runner-core` (harness vocabulary that absorbed one family's devices), and
   the rename cost landing on #222's fresh paths.
+
+## Revisit (2026-12-19, M3 of `plans/riscv64-virt-port.md`)
+
+The trigger fired: the registry gained its second family. `arch/riscv/`
+follows the family rule — `riscv-generic` and `riscv-runner` sit under it,
+the two family-agnostic crates stay directly under `arch/`, and nothing had
+to move for the second family to register. The chosen default survived its
+test; the decision is settled at "stay". The top-level `runner/` alternative
+and the `Nic` leak stay recorded above should a third family or a harness
+vocabulary change ever reopen the question.
