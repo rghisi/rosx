@@ -781,6 +781,79 @@ mod tests {
     }
 
     #[test]
+    fn close_with_a_pending_send_completes_pending_with_local() {
+        let mut fixture = Fixture::new();
+        let conn = fixture.establish(1, 0);
+        assert!(matches!(
+            fixture.server.on_send(1, conn, vec![7u8; 8_192], 100).as_slice(),
+            [Action::Reply { .. }]
+        ));
+        fixture.server.output();
+        assert!(fixture.server.on_send(1, conn, vec![9u8; 100], 110).is_empty());
+        let actions = fixture.server.on_close(1, conn, 200);
+        assert_eq!(
+            actions,
+            vec![
+                Action::Reply {
+                    owner: 1,
+                    reply: Reply::Ack { conn },
+                },
+                Action::Reply {
+                    owner: 1,
+                    reply: Reply::Closed {
+                        conn,
+                        reason: Reason::Local,
+                    },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_clean_close_answers_only_the_ack() {
+        let mut fixture = Fixture::new();
+        let conn = fixture.establish(1, 0);
+        assert_eq!(
+            fixture.server.on_close(1, conn, 200),
+            vec![Action::Reply {
+                owner: 1,
+                reply: Reply::Ack { conn },
+            }]
+        );
+        assert_eq!(fixture.server.on_recv(1, conn, 64, 300), vec![bad(1)]);
+    }
+
+    #[test]
+    fn data_that_fires_before_close_leaves_the_ack_as_close_s_only_reply() {
+        let mut fixture = Fixture::new();
+        let conn = fixture.establish(1, 0);
+        assert!(fixture.server.on_recv(1, conn, 64, 100).is_empty());
+        let data = fixture.peer(
+            Flags::ACK,
+            PEER_ISN.wrapping_add(1),
+            fixture.isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            b"late",
+        );
+        assert_eq!(
+            fixture.server.on_ip_event(fixture.datagram(data), 200),
+            vec![Action::Data {
+                owner: 1,
+                conn,
+                payload: b"late".to_vec(),
+            }]
+        );
+        assert_eq!(
+            fixture.server.on_close(1, conn, 300),
+            vec![Action::Reply {
+                owner: 1,
+                reply: Reply::Ack { conn },
+            }]
+        );
+    }
+
+    #[test]
     fn a_failed_reply_send_forgets_the_owner() {
         let mut fixture = Fixture::new();
         let conn = fixture.establish(1, 0);
