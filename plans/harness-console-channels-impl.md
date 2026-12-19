@@ -189,8 +189,10 @@ acked path; the failure was immediate and local.
 
 **Decisions taken.** `for_arch` takes the arch *name* (`&str`) rather than an `Arch` type:
 no arch enum exists in `runner-core` or the harness, and the name is the registry's own key.
-`plans/riscv64-virt-port.md` does not exist yet, so the todo and decision records name it as
-planned, not present.
+`plans/riscv64-virt-port.md` does not exist on `main` yet — it is PR #232, unmerged — so the
+todo and the architecture paragraph reference it as that PR's plan; the todo's trigger line
+was corrected to name PR #232 before the V run (a docs-only touch-up committed with this
+milestone's follow-up).
 
 **Gate.** Head `bd27fca` with the M4 edits in the tree (DIRTY-TREE is the edits):
 - `m4-check`: **PASS exit=0** — `cargo xtask check` with the lib stage at **82 passed, 0 failed**.

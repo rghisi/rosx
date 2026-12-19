@@ -1,7 +1,7 @@
 ---
 priority: normal
 date: 2026-12-19
-trigger: the first riscv64 QemuSession — planned as M6 of plans/riscv64-virt-port.md (to be written); that change deletes this file
+trigger: the first riscv64 QemuSession — planned as M6 of plans/riscv64-virt-port.md (PR #232, unmerged at the time of writing); that change deletes this file
 ---
 
 # The UART test console is deferred to its first caller
