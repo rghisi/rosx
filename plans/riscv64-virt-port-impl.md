@@ -27,7 +27,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - x86 runner command lines (`arch/x86/x86-runner/src/lib.rs`, 22 tests): `pinned_full_vector_interactive_x86_64`, `pinned_full_vector_interactive_x86_32`, `pinned_full_vector_headless_x86_64`, `pinned_full_vector_headless_x86_32`, and the `ne2k_isa` / `ne2k_pci` attach variants.
 
 **Gates.**
-- `cargo xtask check` → **PASS**, exit 0, head `e4bf62e`, 118 s (suite `m0-check`; the tree was dirty with the new test at run time, so the verdict is re-run clean after the commit — see below).
+- `cargo xtask check` → **PASS**, exit 0, head `77089ce` (clean tree, suite `m0-check`, log `target/suite-logs/m0-check.log`). An earlier run at `e4bf62e` also passed but the tree was dirty with the new test; the verdict above belongs to the committed head.
 - `cargo test -p kernel -- --test-threads=1` → **735 passed; 0 failed** (includes `elf::tests::accepts_a_riscv_e_machine`, confirmed individually: 1 passed).
 - The spike transcript is below.
 
