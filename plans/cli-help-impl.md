@@ -102,6 +102,16 @@ Gate:
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → `PASS m1-check exit=0 head=e1c8cd288b0e seconds=26 DIRTY-TREE` (the dirty tree is the M1 change itself; the pre-commit hook re-runs the gate on the committed tree).
 - Exiter integration case after rebuilding both boot disks: `boot_and_exit_status` x86_64 `1 passed` (7.35s); x86_32 `1 passed` (7.27s). The usage line and exit code 2 are unchanged.
 
+Commit: `7e74581`; friction lines in `48de9d6`.
+
+### M2 — subcommand tools
+
+Edits: `ip`, `ata`, `arp`, `ne2k`, `pci` and `attach` each gain a `SPEC` const; `help` is handled before the service `connect()`; every `unknown subcommand` line and every usage line becomes `help::usage_error(&SPEC)`; `help <sub>` renders the command's summary and usage. The bare-call defaults stay: `ip` shows status, `ata` shows drive 0 and its MBR, `ne2k` shows the MAC, `pci` lists bus 0, `attach` lists devices.
+
+Deviation: `arp` had no meaningful bare default — its bare call printed one long usage line. The bare call now prints `usage_error` (the same four usage lines, one per line, plus `try: arp help`). No test pinned the old line; the plan's goal-B list does not include `arp`, and the plan's keep-the-default list does not either. The old pipe-joined line is gone; the overview carries the same four forms.
+
+Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` → `PASS m2-check exit=0 head=48de9d672886 seconds=17 DIRTY-TREE` (the dirty tree is the M2 change itself). This proves the six tools compile for both user targets and the workspace gate holds with the new specs.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

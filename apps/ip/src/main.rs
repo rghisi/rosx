@@ -8,6 +8,8 @@ use alloc::vec::Vec;
 use ip_protocol::client::{Ip, IpEvent};
 use ip_protocol::wire::{self, IPV4_BYTES};
 use net_protocol::icmp::{self, Icmp};
+use usrlib::help;
+use usrlib::help::{Command, Spec};
 use usrlib::syscall::Syscall;
 use usrlib::println;
 
@@ -18,6 +20,40 @@ const DEFAULT_PING_COUNT: u32 = 3;
 const DEFAULT_PING_SIZE: usize = 56;
 const MAX_PING_SIZE: usize = 1_472;
 const PING_PATTERN: &[u8] = b"RosxPing";
+
+const SPEC: Spec = Spec {
+    name: "ip",
+    summary: "show and set the IPv4 address of the network stack",
+    usage: &[
+        "ip [status]",
+        "ip config <addr>[/len] [gw <addr>]",
+        "ip neigh",
+        "ip ping <addr> [count] [size]",
+    ],
+    commands: &[
+        Command {
+            name: "status",
+            usage: "",
+            summary: "show link state, address, gateway and counters (the default)",
+        },
+        Command {
+            name: "config",
+            usage: "<addr>[/len] [gw <addr>]",
+            summary: "set the address, prefix length and gateway",
+        },
+        Command {
+            name: "neigh",
+            usage: "",
+            summary: "list the ARP neighbour cache",
+        },
+        Command {
+            name: "ping",
+            usage: "<addr> [count] [size]",
+            summary: "send ICMP echo requests and report the round trips",
+        },
+    ],
+    examples: &["ip config 10.0.2.15/24 gw 10.0.2.2", "ip ping 10.0.2.2"],
+};
 
 fn format_mac(mac: [u8; 6]) -> String {
     let mut rendered = String::new();
@@ -225,6 +261,10 @@ fn run_ping(ip: &mut Ip, destination: [u8; IPV4_BYTES], count: u32, size: usize)
 
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
@@ -238,7 +278,7 @@ fn main() {
         None | Some("status") => show_status(&mut ip),
         Some("config") => {
             let Some(spec_text) = requested.get(1).copied() else {
-                println!("usage: ip config <addr>[/len] [gw <addr>]");
+                println!("{}", help::usage_error(&SPEC));
                 return;
             };
             let Some(spec) = parse_address_spec(spec_text) else {
@@ -264,7 +304,7 @@ fn main() {
         Some("neigh") => show_neighbours(&mut ip),
         Some("ping") => {
             let Some(target_text) = requested.get(1).copied() else {
-                println!("usage: ip ping <addr> [count] [size]");
+                println!("{}", help::usage_error(&SPEC));
                 return;
             };
             let Some(destination) = wire::parse_address(target_text) else {
@@ -282,7 +322,7 @@ fn main() {
                 .unwrap_or(DEFAULT_PING_SIZE);
             run_ping(&mut ip, destination, count, size);
         }
-        Some(subcommand) => println!("ip unknown subcommand: {subcommand}"),
+        Some(_) => println!("{}", help::usage_error(&SPEC)),
     }
     ip.disconnect();
 }
