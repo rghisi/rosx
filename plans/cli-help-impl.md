@@ -128,6 +128,24 @@ Gate:
 - `cargo test -p tcp` → 5 passed, 0 failed. The parser tests and the USAGE pin are unchanged.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` → `PASS m3-check exit=0 head=44eae6cf3cc2 seconds=17 DIRTY-TREE` (the dirty tree is the M3 change itself).
 
+Commit: `1932324`.
+
+### M4 — test, bench and stress tools
+
+Edits: `bench`, `fsbench`, `stress`, `threads`, `ping`, `pi`, `bulk`, `waitset`, `leaky` and `spinner` each gain a `SPEC`; `help` is handled at the top of `main` before any connect, bind or spawn. The bare-call defaults stay: `bench` and `stress` run their sweeps, `fsbench` runs all phases in `/fsbrun`, `threads` runs the safe scenarios, `ping` pings, and the rest take no arguments at all.
+
+`usrlib::help` gains `render_with(spec, topic, commands)`: the scenario-driven tools (`bench`, `stress`) build their `Command` list from their existing tables at runtime (`scenario_commands()`), so the help list cannot drift from the real scenario set; `render` is now `render_with` over `spec.commands`. A command with an empty summary renders without the ` - summary` tail. One new unit test pins `render_with` (overview, named topic, unknown topic).
+
+Choices:
+
+- The dynamic `Unknown benchmark: x (available: …)` and `Unknown test: x (available: …)` lines stay as they are: they already carry the real, runtime list, and a static `usage_error` could not. The `--clock` error line stays too. These are name-resolution diagnostics, not usage text.
+- `pi` keeps its `args(...)` printout (unchanged output); only the `usrlib::args()` call is hoisted into a local.
+
+Gate:
+
+- `cargo test -p usrlib` → 60 passed, 0 failed (59 before + 1 new).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check cargo xtask check` → `PASS m4-check exit=0 head=193232483a31 seconds=30 DIRTY-TREE` (the dirty tree is the M4 change itself).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

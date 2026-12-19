@@ -6,6 +6,8 @@ use alloc::boxed::Box;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use usrlib::handle::UserConnectionHandle;
+use usrlib::help;
+use usrlib::help::{Command, Spec};
 use usrlib::ipc::ipc_send_value;
 use usrlib::syscall::Syscall;
 use usrlib::println;
@@ -24,8 +26,25 @@ const S3_MAIN_SEND_TAG: usize = 999_991;
 const S4_WORKER_LAPS: usize = 20;
 const S4_SLEEP_MS: u64 = 200;
 
+const SPEC: Spec = Spec {
+    name: "threads",
+    summary: "exercise spawn, join and shared-state behaviour across tasks",
+    usage: &["threads", "threads hazard"],
+    commands: &[Command {
+        name: "hazard",
+        usage: "",
+        summary: "run the image-lifetime hazard scenario; the bare call runs the safe scenarios",
+    }],
+    examples: &["threads", "threads hazard"],
+};
+
 fn main() {
-    match usrlib::args().get(1).copied() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
+    match arguments.get(1).copied() {
         Some("hazard") => scenario_image_lifetime_hazard(),
         _ => run_safe_scenarios(),
     }

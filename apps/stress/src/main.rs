@@ -4,6 +4,8 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use usrlib::help;
+use usrlib::help::{Command, Spec};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -36,10 +38,22 @@ const SCENARIOS: &[Scenario] = &[
     },
 ];
 
+const SPEC: Spec = Spec {
+    name: "stress",
+    summary: "run the stress-test scenarios and report their results",
+    usage: &["stress", "stress list", "stress [scenario...]"],
+    commands: &[],
+    examples: &["stress", "stress mem", "stress list"],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render_with(&SPEC, topic, &scenario_commands()));
+        return;
+    }
     println!("=== RosX Test Suite Started ===");
 
-    let arguments = usrlib::args();
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
@@ -100,6 +114,17 @@ fn available_names() -> String {
         .map(|scenario| scenario.name)
         .collect::<Vec<&str>>()
         .join(", ")
+}
+
+fn scenario_commands() -> Vec<Command> {
+    SCENARIOS
+        .iter()
+        .map(|scenario| Command {
+            name: scenario.name,
+            usage: "",
+            summary: "",
+        })
+        .collect()
 }
 
 fn names_of(selected: &[&'static Scenario]) -> String {

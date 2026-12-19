@@ -31,15 +31,19 @@ pub fn wants_help<'a>(args: &[&'a str]) -> Option<Topic<'a>> {
 }
 
 pub fn render(spec: &Spec, topic: Topic<'_>) -> String {
+    render_with(spec, topic, spec.commands)
+}
+
+pub fn render_with(spec: &Spec, topic: Topic<'_>, commands: &[Command]) -> String {
     match topic {
-        Topic::Overview => overview(spec),
-        Topic::Named(name) => match spec.commands.iter().find(|command| command.name == name) {
+        Topic::Overview => overview(spec, commands),
+        Topic::Named(name) => match commands.iter().find(|command| command.name == name) {
             Some(command) => command_help(spec, command),
             None => {
                 let mut text = String::from("unknown help topic: ");
                 text.push_str(name);
                 text.push_str("\n\n");
-                text.push_str(&overview(spec));
+                text.push_str(&overview(spec, commands));
                 text
             }
         },
@@ -58,7 +62,7 @@ pub fn usage_error(spec: &Spec) -> String {
     text
 }
 
-fn overview(spec: &Spec) -> String {
+fn overview(spec: &Spec, commands: &[Command]) -> String {
     let mut text = String::new();
     text.push_str(spec.name);
     text.push_str(" - ");
@@ -67,13 +71,15 @@ fn overview(spec: &Spec) -> String {
         push_line(&mut text, "usage: ");
         text.push_str(line);
     }
-    if !spec.commands.is_empty() {
+    if !commands.is_empty() {
         push_line(&mut text, "commands:");
-        for command in spec.commands {
+        for command in commands {
             push_line(&mut text, "  ");
             text.push_str(command.name);
-            text.push_str(" - ");
-            text.push_str(command.summary);
+            if !command.summary.is_empty() {
+                text.push_str(" - ");
+                text.push_str(command.summary);
+            }
         }
     }
     if !spec.examples.is_empty() {
@@ -91,8 +97,10 @@ fn command_help(spec: &Spec, command: &Command) -> String {
     text.push_str(spec.name);
     text.push(' ');
     text.push_str(command.name);
-    text.push_str(" - ");
-    text.push_str(command.summary);
+    if !command.summary.is_empty() {
+        text.push_str(" - ");
+        text.push_str(command.summary);
+    }
     push_line(&mut text, "usage: ");
     text.push_str(spec.name);
     text.push(' ');
@@ -113,7 +121,7 @@ fn push_line(text: &mut String, prefix: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Spec, Topic, render, usage_error, wants_help};
+    use super::{Command, Spec, Topic, render, render_with, usage_error, wants_help};
 
     const SPEC: Spec = Spec {
         name: "arp",
@@ -204,5 +212,24 @@ mod tests {
             render(&BARE, Topic::Overview),
             "exiter - exit with a code or panic\nusage: exiter [code|panic]"
         );
+    }
+
+    #[test]
+    fn render_with_takes_a_runtime_command_list() {
+        let dynamic = [Command {
+            name: "alloc",
+            usage: "",
+            summary: "",
+        }];
+        assert_eq!(
+            render_with(&BARE, Topic::Overview, &dynamic),
+            "exiter - exit with a code or panic\nusage: exiter [code|panic]\ncommands:\n  alloc"
+        );
+        assert_eq!(
+            render_with(&BARE, Topic::Named("alloc"), &dynamic),
+            "exiter alloc\nusage: exiter alloc"
+        );
+        assert!(render_with(&BARE, Topic::Named("nope"), &dynamic)
+            .starts_with("unknown help topic: nope"));
     }
 }
