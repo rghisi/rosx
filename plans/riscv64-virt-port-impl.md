@@ -259,7 +259,11 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 - `arch/riscv/riscv64/src/main.rs:74` — the `window_at` call site for the FDT header (the first 8 bytes at the `a1` pointer).
 - `arch/riscv/riscv64/src/main.rs:77` — the `window_at` call site for the whole FDT blob, sized from the header the previous window read.
 
-**Gates.** (rerun clean at the post-commit head; see the verdict lines appended below.)
+**Gates.** All rerun clean at head `55cb46b` after the commit; the earlier same-command runs on the pre-commit tree passed identically (`m4-check-pre`, 19 s). The by-hand M4 line: `cargo xtask run riscv64` packed the empty ROM, booted and printed `[KERNEL] Bootstrapped`, the `[MEMORY]` map lines (free `0x80216ef0-0x90000000` from `kernel_phys_end`, the FDT blob and the initrd as held blocks, 253 MB total), `[KERNEL] Initializing` and `[ROM] addr=0x88200000 size=12 files=0`, then shut down through SBI — two direct QEMU captures plus the xtask run, all identical.
+
+- `cargo xtask check` → **PASS**, exit 0, head `55cb46b` (clean tree, suite `m4-check-clean`, 17 s, log `target/suite-logs/m4-check-clean.log`).
+- `cargo test -p riscv-generic -p riscv-runner -p runner-registry` → **PASS**, exit 0, head `55cb46b` (clean tree, suite `m4-crates-clean`, log `target/suite-logs/m4-crates-clean.log`: 28 + 10 + 2 passing across the three crates).
+- `cargo xtask build riscv64` → **PASS** (kernel ELF + empty ROM + medium prepared; exercised inside the run gate above).
 
 **Review questions (design-review checklist).**
 
@@ -290,3 +294,7 @@ M2 | the write tool again dropped final newlines on newly created files; check-s
 M3 | the fdt synth test built its header by `extend`ing onto a pre-sized `vec![0u8; 40]`, so every field landed 40 bytes late and the first parse read the padding as the magic; a cell dump pinned it in one round | TASK | ~1 round
 M3 | the FDT cells fallback treated an explicit `#size-cells = <0>` as unset and demanded 12 bytes for `cpu@0`'s 4-byte `reg`; the fixture parse failed until cells became `Option` pairs and only unset values fell back to 2/2 | TASK | ~1 round
 M3 | the PLIC `unsafe fn` doc block ran to 7 lines and check-style's 6-line comment ceiling rejected it; compressed the rationale into the summary lines | ENV-TRAP | ~0
+M4 | the csr macro emitted hex CSR operands in inline asm and swapped the csrr/csrw operand order; LLVM rejects hex CSR operands, so the accessors could not assemble into working code until they became CSR names | TASK | ~1 round
+M4 | the SBI console used the legacy DBCN extension (EID 0x10); OpenSBI v1.8 answers it SBI_ERR_NOT_SUPPORTED and prints nothing, so the kernel ran 121 ecalls into silence; a QEMU -d int trace plus the M0 spike's classic-EID putchar pinned the swap to EID 1 | ENV-TRAP | ~2 rounds
+M4 | fdt::parse kept its heap lists, but parse runs before the memory bootstrap while the kernel's global allocator is un-backed; the first boot panicked with MemoryManager not bootstrapped and the lists became fixed-capacity arrays | TASK | ~1 round
+M4 | the window_at doc block ran to 7 lines and check-style's 6-line ceiling rejected it again (third plan step in a row); compressed to the summary lines | ENV-TRAP | ~0
