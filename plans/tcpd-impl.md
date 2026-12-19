@@ -256,6 +256,7 @@ Finding 5 (data+FIN on a detached connection) arrived after the first fix round 
 - `cargo test -p tcpd` → 47 passed, 0 failed (46 prior + 1 new).
 - Gate `cargo xtask check` (suite `check-review-fix2`, `--no-quiet`): **PASS, exit=0, head 3111859, 17 s**, `DIRTY-TREE`. Log: `target/suite-logs/check-review-fix2.log`.
 - Core behaviour changed again, so `tcp_slirp` re-ran by hand on both arches after rebuilding the boot disks: **ok** on x86_64 (35.8 s) and **ok** on x86_32 (36.2 s).
+- Suite `verify-review-fix2` (`cargo xtask verify`, quiet host, `--no-quiet`): **PASS, exit=0, head 86ab9fb, 442 s** — the gate, both arches' builds and full integration (230 `test result: ok`, 0 failed) and the boot-test (26 checkpoints, 0 failures), on the clean second-round head. Log: `target/suite-logs/verify-review-fix2.log`. This supersedes `verify-review-fixes` as the merge evidence.
 
 ## Friction log
 
