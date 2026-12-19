@@ -133,9 +133,7 @@ impl Server {
         if self
             .owners
             .iter()
-            .any(|state| {
-                state.owner == owner && state.send.as_ref().is_some_and(|(bits, _)| *bits == conn)
-            })
+            .any(|state| state.owner == owner && state.send.is_some())
         {
             return vec![err_reply(owner, ErrCode::Busy)];
         }
@@ -164,9 +162,7 @@ impl Server {
         if self
             .owners
             .iter()
-            .any(|state| {
-                state.owner == owner && state.recv.as_ref().is_some_and(|(bits, _)| *bits == conn)
-            })
+            .any(|state| state.owner == owner && state.recv.is_some())
         {
             return vec![err_reply(owner, ErrCode::Busy)];
         }
@@ -721,6 +717,31 @@ mod tests {
         assert_eq!(fixture.server.on_send(1, conn, vec![2u8; 10], 140), vec![busy(1)]);
         assert_eq!(fixture.connect(2, 150), vec![Action::AskStatus]);
         assert_eq!(fixture.connect(2, 160), vec![busy(2)]);
+    }
+
+    #[test]
+    fn a_pending_request_blocks_the_same_kind_on_another_connection() {
+        let mut fixture = Fixture::new();
+        let conn = fixture.establish(1, 0);
+        let other = fixture.establish(1, 50);
+        assert!(fixture.server.on_recv(1, conn, 64, 100).is_empty());
+        assert_eq!(fixture.server.on_recv(1, other, 64, 110), vec![busy(1)]);
+        assert_eq!(
+            fixture.server.on_send(1, conn, vec![7u8; 8_192], 120),
+            vec![Action::Reply {
+                owner: 1,
+                reply: Reply::Sent {
+                    conn,
+                    accepted: 8_192,
+                },
+            }]
+        );
+        fixture.server.output();
+        assert!(fixture.server.on_send(1, conn, vec![9u8; 100], 130).is_empty());
+        assert_eq!(
+            fixture.server.on_send(1, other, vec![1u8; 10], 140),
+            vec![busy(1)]
+        );
     }
 
     #[test]

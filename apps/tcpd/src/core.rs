@@ -370,12 +370,17 @@ impl Core {
     fn answer_unknown(&mut self, source: [u8; 4], segment: &tcp::Segment<'_>) {
         let consumed = segment.payload.len() as u32
             + u32::from(segment.flags.contains(Flags::SYN));
+        let (sequence, flags) = if segment.flags.contains(Flags::ACK) {
+            (segment.acknowledgement, Flags::RST)
+        } else {
+            (0, Flags::RST | Flags::ACK)
+        };
         let spec = SegmentSpec {
             source_port: segment.destination_port,
             destination_port: segment.source_port,
-            sequence: 0,
+            sequence,
             acknowledgement: segment.sequence.wrapping_add(consumed),
-            flags: Flags::RST | Flags::ACK,
+            flags,
             window: 0,
             mss: None,
             payload: &[],
@@ -481,15 +486,25 @@ impl Core {
                 return;
             }
             let ack = segment.acknowledgement;
-            if !tcp::seq_lt(connection.send_una, ack) || !tcp::seq_le(ack, connection.send_nxt) {
+            if !tcp::seq_le(ack, connection.send_nxt) {
                 return;
             }
-            tcp::seq_diff(connection.send_una, ack)
+            if !tcp::seq_lt(connection.send_una, ack) {
+                None
+            } else {
+                Some(tcp::seq_diff(connection.send_una, ack))
+            }
+        };
+        let Some(progress) = progress else {
+            let connection = self.slots[slot].as_mut().expect("found above");
+            connection.peer_window = segment.window;
+            return;
         };
         let (was_full, fin_newly_acked, state) = {
             let connection = self.slots[slot].as_mut().expect("found above");
             let was_full = connection.send_buf.free() == 0;
             connection.send_una = segment.acknowledgement;
+            connection.peer_window = segment.window;
             connection.send_buf.consume(progress as usize);
             connection.rto_ms = INITIAL_RTO_MS;
             connection.retransmits = 0;
@@ -533,41 +548,41 @@ impl Core {
         now_ms: u64,
         notices: &mut Vec<Notice>,
     ) {
-        if segment.flags.contains(Flags::FIN) {
-            self.deliver_fin(slot, id, segment, now_ms, notices);
-            return;
-        }
-        if segment.payload.is_empty() {
-            return;
-        }
-        if self.is_detached(slot) || !self.can_receive(slot) {
-            self.send_ack(slot);
-            return;
-        }
-        let rcv_nxt = self.rcv_nxt(slot);
-        let fresh: &[u8] = if segment.sequence == rcv_nxt {
-            segment.payload
-        } else if tcp::seq_lt(segment.sequence, rcv_nxt) {
-            let end = segment.sequence.wrapping_add(segment.payload.len() as u32);
-            if !tcp::seq_le(rcv_nxt, end) {
+        let mut readable = false;
+        if !segment.payload.is_empty() {
+            if self.is_detached(slot) || !self.can_receive(slot) {
                 self.send_ack(slot);
                 return;
             }
-            let skip = tcp::seq_diff(segment.sequence, rcv_nxt) as usize;
-            &segment.payload[skip..]
-        } else {
+            let rcv_nxt = self.rcv_nxt(slot);
+            let fresh: &[u8] = if segment.sequence == rcv_nxt {
+                segment.payload
+            } else if tcp::seq_lt(segment.sequence, rcv_nxt) {
+                let end = segment.sequence.wrapping_add(segment.payload.len() as u32);
+                if !tcp::seq_le(rcv_nxt, end) {
+                    self.send_ack(slot);
+                    return;
+                }
+                let skip = tcp::seq_diff(segment.sequence, rcv_nxt) as usize;
+                &segment.payload[skip..]
+            } else {
+                self.send_ack(slot);
+                return;
+            };
+            let accepted = {
+                let connection = self.slots[slot].as_mut().expect("delivering");
+                let accepted = connection.recv_buf.push(fresh);
+                connection.rcv_nxt = rcv_nxt.wrapping_add(accepted as u32);
+                accepted
+            };
             self.send_ack(slot);
-            return;
-        };
-        let accepted = {
-            let connection = self.slots[slot].as_mut().expect("delivering");
-            let accepted = connection.recv_buf.push(fresh);
-            connection.rcv_nxt = rcv_nxt.wrapping_add(accepted as u32);
-            accepted
-        };
-        self.send_ack(slot);
-        if accepted > 0 {
+            readable = accepted > 0;
+        }
+        if readable {
             notices.push(Notice::Readable(id));
+        }
+        if segment.flags.contains(Flags::FIN) {
+            self.deliver_fin(slot, id, segment, now_ms, notices, readable);
         }
     }
 
@@ -578,9 +593,11 @@ impl Core {
         segment: &tcp::Segment<'_>,
         now_ms: u64,
         notices: &mut Vec<Notice>,
+        payload_readable: bool,
     ) {
+        let fin_sequence = segment.sequence.wrapping_add(segment.payload.len() as u32);
         let rcv_nxt = self.rcv_nxt(slot);
-        if segment.sequence != rcv_nxt {
+        if fin_sequence != rcv_nxt {
             self.send_ack(slot);
             return;
         }
@@ -594,7 +611,9 @@ impl Core {
                 }
                 self.advance_rcv(slot, rcv_nxt.wrapping_add(1));
                 self.send_ack(slot);
-                notices.push(Notice::Readable(id));
+                if !payload_readable {
+                    notices.push(Notice::Readable(id));
+                }
             }
             State::FinWait1 => {
                 let connection = self.slots[slot].as_mut().expect("delivering fin");
@@ -1275,6 +1294,33 @@ mod tests {
     }
 
     #[test]
+    fn data_and_fin_in_one_segment_deliver_both() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        let notices = harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn + 1,
+            PEER_WINDOW,
+            b"last bytes",
+            100,
+        );
+        assert_eq!(notices, vec![Notice::Readable(id)]);
+        match harness.core.recv(id, 64) {
+            Some(Recv::Data(bytes)) => assert_eq!(bytes, b"last bytes"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(harness.core.recv(id, 64), Some(Recv::Eof));
+        let segments = harness.received();
+        assert!(!segments.is_empty());
+        let last = &segments[segments.len() - 1];
+        assert_eq!(
+            last.acknowledgement,
+            PEER_ISN + 1 + b"last bytes".len() as u32 + 1
+        );
+    }
+
+    #[test]
     fn local_close_sends_fin_and_frees_the_slot_after_the_handshake() {
         let mut harness = Harness::new();
         let id = harness.establish(1, 0);
@@ -1473,6 +1519,45 @@ mod tests {
     }
 
     #[test]
+    fn the_peer_window_tracks_every_accepted_segment() {
+        let mut harness = Harness::new();
+        let id = harness.connect(1, 0);
+        harness.core.output();
+        let syn_ack = harness.peer(
+            Flags::SYN | Flags::ACK,
+            PEER_ISN,
+            harness.isn.wrapping_add(1),
+            64,
+            Some(MSS),
+            &[],
+        );
+        harness.core.on_segment(PEER, &syn_ack, 10);
+        harness.core.output();
+        assert_eq!(harness.core.send(id, &[7u8; 1_000], 100), Some(1_000));
+        let mut sent: usize = 0;
+        sent += harness
+            .received()
+            .iter()
+            .map(|segment| segment.payload.len())
+            .sum::<usize>();
+        assert_eq!(sent, 64);
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn + 1,
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        sent += harness
+            .received()
+            .iter()
+            .map(|segment| segment.payload.len())
+            .sum::<usize>();
+        assert_eq!(sent, 1_000);
+    }
+
+    #[test]
     fn a_send_larger_than_the_buffer_is_partially_accepted() {
         let mut harness = Harness::new();
         let id = harness.establish(1, 0);
@@ -1483,15 +1568,29 @@ mod tests {
     #[test]
     fn a_segment_for_an_unknown_four_tuple_draws_a_rst() {
         let mut harness = Harness::new();
-        let bytes = harness.from_peer(1_234, Flags::ACK, 500, 0, PEER_WINDOW, None, b"hey");
+        let bytes = harness.from_peer(1_234, Flags::ACK, 500, 777, PEER_WINDOW, None, b"hey");
         let notices = harness.core.on_segment(PEER, &bytes, 10);
         assert!(notices.is_empty());
         let outputs = harness.core.output();
         let rst = tcp::decode(LOCAL, PEER, &outputs[0].1).expect("rst");
-        assert!(rst.flags.contains(Flags::RST));
-        assert!(rst.flags.contains(Flags::ACK));
+        assert_eq!(rst.flags, Flags::RST);
+        assert_eq!(rst.sequence, 777);
         assert_eq!(rst.destination_port, 1_234);
         assert_eq!(rst.acknowledgement, 503);
+        assert!(rst.payload.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_segment_without_ack_draws_a_rst_with_zero_sequence() {
+        let mut harness = Harness::new();
+        let bytes = harness.from_peer(1_234, Flags::SYN, 500, 0, PEER_WINDOW, None, &[]);
+        let notices = harness.core.on_segment(PEER, &bytes, 10);
+        assert!(notices.is_empty());
+        let outputs = harness.core.output();
+        let rst = tcp::decode(LOCAL, PEER, &outputs[0].1).expect("rst");
+        assert_eq!(rst.flags, Flags::RST | Flags::ACK);
+        assert_eq!(rst.sequence, 0);
+        assert_eq!(rst.destination_port, 1_234);
         assert!(rst.payload.is_empty());
     }
 
