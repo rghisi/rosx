@@ -11,6 +11,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1 design review (behaviour change at a protocol edge; the wire itself is untouched): §1 — no new dependency arrow, `usrlib::error::CancelError` rides the existing `tcp-protocol: usrlib` line; §2 — the pending receive future's create paths (`read_timeout`'s stash, `next_recv_future`'s post) and release paths (`next_recv_future` consumes it for a read, `finish` cancels it or, on `AlreadyCompleted`, drains its delivered message once) are listed and checked; §5 — no wire change, every frame stays byte-identical, the stop-and-ask trigger for `protocol/` is an ABI/wire change and this is not one; §7 — the behaviour proof is M3's `tcp_slirp` extension, no measured number moves.
 - M1 open choice, settled: the fresh-future loop posts a new `ipc_receive_message` per iteration instead of reusing one future. A consumed future cannot be waited on again, and the codebase's pattern is one parked future per pending message (the daemon loops do the same), so draining the mailbox ahead of the `Ack` requires a fresh post per message.
 - M2 settled choice: the timer `retain` drains keep the `retain` shape, with the cancel in the branch that drops the entry — semantically the plan's "explicit drain that cancels every handle whose re-attach failed", in the loop's existing idiom. The cancel result is deliberately ignored on all seven sites per the plan: `AlreadyCompleted` means the future fired and the waitset lost the race, which the loop already survives by sleeping and re-arming.
+- M3 deviation, forced by the first run: `run_command` returns when the output predicate matches, not at the prompt. The held-echo command keeps the guest CLI busy for its full 2 s read-timeout silence after printing the echo, so the next command's first keystroke was typed into a busy console and never echoed (`ECHO_ACK_CAP` 500 ms × 3 → panic at `qemu.rs:315`). The test now waits for `rose>` (`expect_output_since` from a fresh mark) after each held-echo command before typing the next. The first-run failure and the fix are in the friction log.
 
 ## Milestones
 
@@ -44,6 +45,20 @@ Edits: the one pattern at every orphan-drop site in the plan's **Today** — `ap
 
 Gate: `cargo xtask check` (suite `check-m2`, `--no-quiet`): **PASS, exit=0, head b314940, 17 s**, `DIRTY-TREE` — the dirty tree held exactly the M2 change, so the verdict judges the M1 head plus the M2 working tree; the gate builds all three daemons for both arch surfaces. Log: `target/suite-logs/check-m2.log`.
 
+### M3 — guest proof
+
+M2 commit: `0649fbc`.
+
+Edit: `tests-integration/tests/tcp_slirp.rs` — after the existing echo exchange, a `hold_echo_server` listener echoes each line and then holds the connection open for 6 s (`HOLD_OPEN`), so the guest CLI's `read_timeout` answers its 2 s timeout with the `Recv` still outstanding and the pending future stashed; the CLI's `close` then rides M1's cancel-and-drain path. A **second** `TcpStream` to the same listener connects, echoes and completes — proving `tcpd` survived the cancelled future and the drained messages. Both new commands wait for `rose>` before the next keystroke (the deviation recorded under Decisions taken). The first-attempt `tcp not configured` retry tolerance is untouched.
+
+Gates, one arch at a time, release kernels rebuilt from this tree (`cargo xtask build <arch>`):
+
+- Suite `m3-int-x86_64` (`tcp_slirp`, `ip_slirp`, `ip_arp_retry`, `--test-threads=1`): first run **FAIL, exit=101** — the prompt-sync defect in the new test's first draft (friction log); after the fix: **PASS, exit=0, head 0649fbc, 52 s**, `DIRTY-TREE` — the dirty tree held exactly the M3 change. `tcp_slirp` itself ran 41.9 s (the old suite ran 36 s; the delta is the two added 2 s silence windows). Log: `target/suite-logs/m3-int-x86_64.log`.
+- Suite `m3-int-x86_32` (same three targets): **PASS, exit=0, head 0649fbc, 52 s**, `DIRTY-TREE`. `tcp_slirp` ran 41.5 s. Log: `target/suite-logs/m3-int-x86_32.log`.
+- Gate `cargo xtask check` (suite `check-m3`, `--no-quiet`): **PASS, exit=0, head 0649fbc, 16 s**, `DIRTY-TREE`. Log: `target/suite-logs/check-m3.log`.
+
+What this proves on both arches: the timeout → close sequence completes with the daemon answering `Ack` on a fresh future after the pending `Recv` was cancelled, and a second connection on the same daemon still works — the M6 race (a `Data` masquerading as the Close outcome, the `Ack` parked) is gone from the guest path. Not run: `cargo xtask verify` (that is V) and the rest of the integration suites beyond the three named.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -53,3 +68,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | plan-status.sh named NEXT: M1 because the stacked PR #231 commits (400b044, d8132f7, 98b7a37 and siblings) matched this plan's M0/M3/M4 step names; verified by hand that no milestone of this plan had run and executed M0 first | PLAN-DEFECT | 1 verification round
 M0 | resume.sh refused to check out claude/tcpd-future-cancel: the branch was already checked out in the cosmic-nebula worktree at the same SHA as origin; detached that worktree's HEAD to free the branch | ENV-TRAP | 2 minutes
+M3 | the first tcp_slirp run failed: run_command returns on the output predicate, not the prompt, so the second command's first keystroke was typed while the guest CLI sat in its 2 s read-timeout silence and never echoed (ECHO_ACK_CAP 500 ms x 3); fixed by waiting for rose> after each held-echo command | PLAN-DEFECT | one failed suite run
