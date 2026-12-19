@@ -49,6 +49,19 @@ Gate:
 
 - `cargo test -p usrlib` → 52 passed (47 baseline + 5 new), 0 failed. The reference test pins the six published values for `Pcg32::new(42, 54)` (`a15c02b7 7b47f409 ba1d3330 83d2f293 bfa4784b cbed606e`, the same stream upstream `pcg-c` prints), plus the bound-0/1 edges, 10 000 in-range draws covering every value of `next_below(7)`, seed sensitivity and reproducibility. Proves the generator is the standard PCG32 before the core consumes it. `cargo xtask check` is judged at the M1–M3 head, per the plan.
 
+### M2 — `net-protocol::tcp`
+
+M1 commit: `5402533`.
+
+Edits:
+
+- `protocol/net/src/tcp.rs`: the total segment codec — `Flags` (FIN/SYN/RST/PSH/ACK; the URG bit decodes but is masked out), `Segment`/`SegmentSpec`, `decode` (pseudo-header checksum, data offset 5..15, MSS parsed, end-of-list/no-op/unknown length-prefixed options skipped, malformed option an error), `encode` (MSS option only on a SYN, ceiling 1480 bytes over header+payload), `seq_lt`/`seq_le`/`seq_diff` (RFC 1982 wrapping arithmetic), `TcpError`.
+- `protocol/net/src/ipv4.rs`: `PROTO_TCP = 6`. `pub mod tcp;` in `protocol/net/src/lib.rs`.
+
+Gate:
+
+- `cargo test -p net-protocol` → 71 passed, 0 failed (60 baseline + 11 new). The new tests pin: the SYN-with-MSS round trip; an odd-payload data segment checksumming and decoding; a flipped payload byte and flipped pseudo-header address bytes each failing with `BadChecksum`; data offsets 0/1/4 refused with `BadOffset`; truncation at every length of a 24-byte SYN erroring without panic; unknown and malformed options (skipped / `BadOption`); the sequence functions agreeing across the 2^32 wrap (including 1000 wrap-point pairs); the 1480-byte ceiling encoding at 1480 and refusing 1481, with and without the MSS option; and a pinned plain-ACK wire image. `cargo xtask check` is judged at the M1–M3 head, per the plan.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -58,3 +71,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | throwaway probe app named heapprobe (9 chars) staged onto the FAT volume hid behind an LFN entry the FAT engine skips, so the shell answered Unknown command; renamed to hprobe (fits 8.3); the harness copy path has no 8.3 name check (xtask's require_names_fit_8_3 covers only USER_APPS) | ENV-TRAP | two failed QEMU runs (~6 min)
 M0 | first cold-build script used arch/x86_64/rosx-user.json (the tests-integration facts strings read relative to arch/); cargo rejected the path; correct paths are arch/x86/x86_64/rosx-user.json and arch/x86/x86_32/rosx-i486-user.json | ENV-TRAP | one failed launch
+M1 | first M1 commit failed check-style: random.rs was written without a final newline; appended and recommitted | TASK | one failed gated commit
+M2 | first net-protocol test run failed 4 of 11 new tests: seq_lt formula inverted vs RFC 1982, hand-built header missing the urgent-pointer bytes, option length/value byte mismatches and a missing 4-byte pad in the test fixtures — all caught by the tests themselves on the first run | TASK | one failed test run (~1 min)
