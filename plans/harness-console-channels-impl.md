@@ -80,6 +80,44 @@ test binary is already built by the preceding workspace stage on a warm target.
 
 Commit: see the SHA recorded below in the M2 entry (the impl log carries it in the next commit).
 
+### M2 — `QemuControl` and the output channel
+
+**Edits.**
+- New `tests-integration/src/control.rs`: `QemuControl` owns the monitor socket path and the
+  lazily connected `Monitor`; `monitor_mut` (lazy connect, 15 s cap, panic names the socket),
+  `quit` (existing connection or a fresh one with the 5 s drop cap, best effort), and a private
+  `connect(cap)` that wraps the io error with the socket path. `DROP_QUIT_CAP` moved here as
+  `QUIT_CONNECT_CAP`.
+- New `tests-integration/src/console/mod.rs`: `OutputChannel` (`qemu_args`, `start`),
+  `DebugconStdout` (args `-serial none -parallel none`; `start` takes the child's stdout into
+  `output::spawn_reader`) and `Console` holding the output half.
+- `qemu.rs`: `spawn_capturing` takes a `Console`; the `-serial none -parallel none` args and the
+  stdout reader come from `DebugconStdout`, appended **after** `-monitor` so the QEMU argument
+  order is byte-identical to before. The `monitor` field became `control: QemuControl`;
+  `send_key` injects through `control.monitor_mut()`; `quit_qemu` is `control.quit()`. The five
+  `spawn_capturing` call sites each pass `Console::new(Box::new(DebugconStdout))` (M4 replaces
+  this with `Console::for_arch`). `-monitor unix:…` stays in `spawn_capturing`.
+- `lib.rs`: `pub mod console;` and `pub mod control;`.
+
+**Decisions taken.** The plan's M2 bullet says `spawn_capturing` takes a `Console`, but
+`KeyInjector` lands in M3; `Console` therefore carries only the output half in M2 and gains the
+keys field in M3. New modules are `pub` like every other module of this crate; nothing outside
+the crate uses them yet.
+
+**Unit tests (+2, now 70).** `DebugconStdout::qemu_args` equals exactly `["-serial", "none",
+"-parallel", "none"]`; `QemuControl::connect` to a missing socket yields an error naming the
+socket and the OS reason.
+
+**Gate.** All from `target/suite-logs/`, head `085e978` with the M2 edits in the tree
+(DIRTY-TREE is the edits themselves; no code path beyond the harness changed):
+- `m2-check`: **PASS exit=0 15 s** — `cargo xtask check`, including the 70 lib tests.
+- `m2-x86_64`: **PASS exit=0 192 s** — `cargo xtask test`; 43 targets, **2294 passed, 0 failed**
+  (M0 baseline 2292 + the 2 new unit tests).
+- `m2-x86_32`: **PASS exit=0 190 s** — `ROSX_ARCH=x86_32 cargo xtask test`; 43 targets,
+  **2294 passed, 0 failed**.
+- The oracle held: same target count, same test totals, zero failures on both arches — no flag
+  drift, no lost output, no shutdown hang.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

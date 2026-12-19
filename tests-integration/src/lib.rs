@@ -1,6 +1,8 @@
 pub mod accel;
 pub mod arch;
 pub mod bench_history;
+pub mod console;
+pub mod control;
 pub mod fat_disk;
 pub mod kernel_build;
 pub mod monitor;
