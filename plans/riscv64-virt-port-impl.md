@@ -212,7 +212,10 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 
 **Sequencing note.** Registering the runner makes `cargo xtask verify` and `Stage2Flavor::for_arch` reach riscv64 paths that do not exist until M4 — the plan's own sequencing accepts this; `cargo xtask check` drives only the x86_64 spec and is unaffected (verified: it passes with riscv64 registered).
 
-**Gates.** (filled after the clean-head rerun)
+**Gates.** All rerun clean at head `d9186ec` after the commit; the earlier same-command runs on the pre-commit tree passed identically.
+
+- `cargo xtask check` → **PASS**, exit 0, head `d9186ec` (clean tree, suite `m3-check-clean`, 16 s, log `target/suite-logs/m3-check-clean.log`).
+- `cargo test -p riscv-generic -p riscv-runner -p runner-registry` → **PASS**, exit 0, head `d9186ec` (clean tree, suite `m3-crates-clean`, log `target/suite-logs/m3-crates-clean.log`: 26 + 9 + 2 passing across the three crates).
 
 **Review questions (design-review checklist).**
 
@@ -240,3 +243,6 @@ M1 | an edit to x86-runner lib.rs duplicated persistent_hdd_data_disks and dropp
 M1 | the write tool emitted x86-runner main.rs without a final newline; the first m1-check gate run failed check-style on it (first-run gate failure) | TASK | ~0
 M2 | a `///` rationale link on `MmioWindow::read8` was rejected by check-style: `outer_item_extent` ends an item at the first depth-0 comma, so `-> Result<u8, MmioError>` cut the extent before the `unsafe`; moved the doc onto comma-free private helpers (`read_register`/`write_register`), which also cut the new unsafe tokens from 6 to 2 | ENV-TRAP | ~1 round
 M2 | the write tool again dropped final newlines on newly created files; check-style caught all seven in the first gate run | TASK | ~0
+M3 | the fdt synth test built its header by `extend`ing onto a pre-sized `vec![0u8; 40]`, so every field landed 40 bytes late and the first parse read the padding as the magic; a cell dump pinned it in one round | TASK | ~1 round
+M3 | the FDT cells fallback treated an explicit `#size-cells = <0>` as unset and demanded 12 bytes for `cpu@0`'s 4-byte `reg`; the fixture parse failed until cells became `Option` pairs and only unset values fell back to 2/2 | TASK | ~1 round
+M3 | the PLIC `unsafe fn` doc block ran to 7 lines and check-style's 6-line comment ceiling rejected it; compressed the rationale into the summary lines | ENV-TRAP | ~0
