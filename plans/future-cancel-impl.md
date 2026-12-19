@@ -178,7 +178,7 @@ Gate:
 - `PASS check-review1 exit=0 head=8b0945e40827 seconds=17 DIRTY-TREE` (tree carried the fix plus this entry).
 - `PASS waitset-review1 exit=0 head=8b0945e40827 seconds=2 DIRTY-TREE` — the eight cancel lines asserted on a fresh x86_64 disk.
 - `PASS ctrlc-review1 exit=0 head=8b0945e40827 seconds=6 DIRTY-TREE` — the shell fix's suite, x86_64.
-- Full both-arch evidence: the `verify` run recorded after the fix commit (below).
+- Full both-arch evidence: PASS verify-review1 exit=0 head=87ddd57c260d seconds=372 — clean tree; `cargo xtask verify` on the fix commit: gate, both-arch builds, integration on x86_64 and x86_32, `boot-test: 26 checkpoints, 0 failures, 0 skipped`; every `test result:` line in `target/suite-logs/verify-review1.log` reports 0 failed. The only commit after it touches this evidence log.
 
 ## Friction log
 
