@@ -406,14 +406,23 @@ fn main() {
         };
         if Syscall::waitset_attach(set, request, SERVICE_REQUEST_TAG).is_err() {
             Syscall::waitset_drop(set);
+            let _ = Syscall::future_cancel(request);
             request_future = None;
             Syscall::sleep(IDLE_DELAY_MS);
             continue;
         }
         if Syscall::waitset_attach(set, message, NE2K_MESSAGE_TAG).is_err() {
+            let _ = Syscall::future_cancel(message);
             message_future = None;
         }
-        armed.retain(|(handle, _)| Syscall::waitset_attach(set, *handle, TIMER_TAG).is_ok());
+        armed.retain(|(handle, _)| {
+            if Syscall::waitset_attach(set, *handle, TIMER_TAG).is_ok() {
+                true
+            } else {
+                let _ = Syscall::future_cancel(*handle);
+                false
+            }
+        });
         match Syscall::waitset_wait(set) {
             Ok((child, NE2K_MESSAGE_TAG)) => {
                 message_future = None;
