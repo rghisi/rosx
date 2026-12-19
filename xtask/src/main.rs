@@ -1,5 +1,5 @@
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{self, Command};
 
 mod arch;
@@ -17,6 +17,7 @@ mod rom_recipe;
 mod rust_scan;
 
 use arch::{ArchSpec, USER_APPS};
+use runner_core::BootMedium;
 use runner_core::LaunchMode;
 use runner_core::Nic;
 use runner_core::SessionSpec;
@@ -69,12 +70,12 @@ fn build_kernel(debug: bool, spec: &ArchSpec) {
     run(&mut cmd, &format!("build {} kernel", spec.name));
 }
 
-fn launch(disk: &Path, spec: &ArchSpec) {
+fn launch(boot: BootMedium, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
     let session = SessionSpec {
         mode: LaunchMode::Interactive,
-        boot_disk: disk.to_path_buf(),
-        data_disks: boot_disk::interactive_data_disks(),
+        boot,
+        data_disks: runner.interactive_data_disks(),
         nic: Some(Nic::Ne2kPci),
     };
     let mut cmd = runner
@@ -451,8 +452,8 @@ fn main() {
             pack_rom(spec);
             build_kernel(debug, spec);
             create_boot_disk(debug, spec);
-            let disk = boot_disk::prepare_medium(debug, spec);
-            launch(&disk, spec);
+            let boot = boot_disk::prepare_medium(debug, spec);
+            launch(boot, spec);
         }
         "image" => {
             let (spec, rest) = split_arch(extras);

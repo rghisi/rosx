@@ -61,7 +61,7 @@ tcp: tcp-protocol usrlib
 tcp-protocol: usrlib
 tcpd: ip-protocol net-protocol tcp-protocol system usrlib
 ted: input-protocol usrlib vfs-protocol
-tests-integration: input-protocol libc rxpart runner-core runner-registry system tempfile x86-runner
+tests-integration: input-protocol libc rxpart runner-core runner-registry system tempfile
 tetris: system usrlib
 threads: system usrlib
 usrlib: input-protocol system
@@ -71,4 +71,4 @@ vfsd: block-protocol fs-core ramfs rxfat rxfs usrlib vfs-protocol
 waitset: system usrlib
 x86-generic: kernel spin volatile
 x86-runner: runner-core rxpart tempfile
-xtask: libc rxpart runner-core runner-registry system x86-runner
+xtask: libc rxpart runner-core runner-registry system

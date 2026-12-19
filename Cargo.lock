@@ -679,7 +679,6 @@ dependencies = [
  "rxpart",
  "system",
  "tempfile",
- "x86-runner",
 ]
 
 [[package]]
@@ -811,5 +810,4 @@ dependencies = [
  "runner-registry",
  "rxpart",
  "system",
- "x86-runner",
 ]

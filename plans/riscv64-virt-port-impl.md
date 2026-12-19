@@ -12,6 +12,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M0 adds one test, not three pins.** The plan asks to pin `PortAuthority`, the x86 runner command lines and RISC-V `e_machine` acceptance. The first two are already pinned by existing tests (recorded under M0, not duplicated); only the `e_machine` pin is new code.
 - **The runtime FDT carries OpenSBI's own nodes.** The FDT OpenSBI passes at `a1` has `reserved-memory` / `mmode_resv0@80040000` / `mmode_resv1@80000000` that a bare `qemu-system-riscv64 -machine virt,dumpdtb` fixture lacks. M3's bounds-checked parser must treat these as reserved ranges (it already plans to read `/reserved-memory` and `/memreserve/`), and M3's `dumpdtb` fixture should be captured from a real `-kernel` boot or supplemented, so the fixture matches what the kernel actually sees.
 - **`timebase-frequency` lives under `/cpus`, not at the root**, in both the runtime FDT and the `dumpdtb` fixture (value `10000000`). M3's parser must look for it under `/cpus`.
+- **M1 lands the contract, not just x86 behaviour.** `BootMedium::Kernel` and the capability refusals have no RISC-V producer until M3/M4; the plan's M1 names `BootMedium`, `Capability` and `supports` as runner-core deliverables ("x86 only" scopes the *behaviour change*, and the pinned x86 command vectors must not move). `kernel`-side code that keeps these true: `X86Runner::qemu_command` refuses `BootMedium::Kernel` by name; `supports` gates the data-disk (`Ata`) and NIC (`Ne2k`) attaches so the trait method has a production caller today.
+- **M1 exposes the chain kit through the registry, and moves launch resolution behind the trait.** `docs/todo/boot-disk-builder-is-x86-specific.md` offered two routes; M1 takes both halves that fit: the launch coupling (`prepare_medium`, `interactive_data_disks`) becomes `PlatformRunner` methods (`resolve_boot_medium`, `interactive_data_disks`), and the builder kit (`chain`) stays in `x86-runner` but is re-exported by `runner-registry` ("an x86-only crate the registry hides"), so `xtask` and `tests-integration` drop the `x86-runner` dependency entirely. A `prepare_boot_disk` *method* is deferred to M4, whose riscv build flow is its first caller (it decides whether a platform's build creates a boot disk at all); moving the volume-fill orchestration into the runner before that caller exists would move xtask policy (app roster, ROM, ISA audits) into the runner crate with no proof of shape.
+- **M1 adds `Capability::Ata` and `Capability::Ne2k` only.** The plan says variants land "as the first callers need them"; the M1 callers are the two `qemu_command` guards. `PartitionedDisk` and the test-file skip guards are M7 (the plan puts them there).
+- **Invariants that apply to M1** (design-review): dependencies point down only — `xtask` and `tests-integration` lose the `x86-runner` arrow (`xtask/arch-rules.txt` in the same commit); the trait stays small (three added methods, all with x86 impls); one route decides the boot medium (`PlatformRunner::resolve_boot_medium` is the only resolver; `SessionSpec.boot` carries the result); no behaviour change on x86 — the pinned command vectors in `x86-runner`'s tests are the proof, and they stay unmodified except for the `SessionSpec` field rename in the test helper; doc claims updated in the same commit — `docs/architecture/boot-media-and-harness.md`'s "residual x86 coupling" paragraph.
 
 ## Milestones
 
@@ -87,6 +91,39 @@ ticks: : 84 bytes: : 1 last: : X traps: : 87
 ```
 
 The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pending interrupt firing the instant `sstatus.SIE` is set — lesson 5. The UART external interrupt arrives after the 10-trap marker cap, so it is evidenced by the `uart irq: claimed 10 byte='X'` line and the final `bytes: 1`, not by a `[T]` marker.
+
+### M1 — runner boot-medium seam and capabilities (x86 only)
+
+**Edits.**
+
+- `arch/runner-core/src/lib.rs`: new `BootMedium { Disk(PathBuf), Kernel { elf, initrd } }` and `Capability { Ata, Ne2k }`; `SessionSpec.boot_disk: PathBuf` becomes `SessionSpec.boot: BootMedium`; `PlatformRunner` gains `resolve_boot_medium(kernel_elf) -> Result<BootMedium, ImageError>`, `interactive_data_disks() -> Vec<PathBuf>` and `supports(Capability) -> bool`.
+- `arch/x86/x86-runner/src/lib.rs`: the trait impl resolves the unified disk (`resolve_boot_medium` wraps the former `run_medium`, now private), serves the persistent HDD (`interactive_data_disks` wraps the former `persistent_hdd_data_disks`, now private) and answers `supports == true` for both capabilities. `qemu_command` now matches `spec.boot`: `Disk` produces the unchanged pinned vectors; `Kernel` is refused by an `UnsupportedRequest` naming the platform, the kernel and the initrd. Data-disk and NIC attaches are gated on `supports(Ata)` / `supports(Ne2k)` — the production caller of `supports` — with refusals naming the request. New tests: `trait_path_refuses_a_direct_kernel_boot_by_name`, `the_trait_resolves_the_unified_disk_as_the_boot_medium`, `both_x86_runners_support_every_declared_capability`; the `session_spec` helper wraps `BootMedium::Disk` and every pinned command-vector test is otherwise unmodified.
+- `arch/x86/x86-runner/src/main.rs`: the `cargo run` binary goes through the trait (`resolve_boot_medium`, `interactive_data_disks`) instead of the free functions.
+- `arch/runner-registry/src/lib.rs`: `pub use x86_runner::chain;` — the registry hides the x86 chain kit (the todo's "an x86-only crate the registry hides").
+- `xtask`: `Cargo.toml` drops `x86-runner`; `boot_disk.rs` uses `runner_registry::chain` and the trait (`prepare_medium` returns `BootMedium` and prints per variant; `interactive_data_disks` is gone — `launch` calls the runner); `boot_image.rs` and its re-exports (`PARTITION_START_LBA`, `STAGE2_HEADER_MAGIC`, `STAGE2_IMAGE_LBA`, consumed by `boot_test.rs`) come from `runner_registry::chain`; `main.rs`'s `launch` takes the `BootMedium`.
+- `tests-integration`: `Cargo.toml` drops `x86-runner`; `fat_disk.rs` uses `runner_registry::chain`; `qemu.rs`'s `headless_command` wraps `BootMedium::Disk`.
+- `xtask/arch-rules.txt`: the `xtask` and `tests-integration` lines lose `x86-runner`.
+- Deleted: `docs/todo/boot-disk-builder-is-x86-specific.md` and `docs/todo/runner-direct-kernel-and-capabilities.md` (completed by this milestone).
+- Docs in the same commit: `docs/architecture/boot-media-and-harness.md` (the "Platform runners" paragraph now describes the treaty methods, `BootMedium`, `Capability` and the registry-hidden chain kit; the "residual coupling" claim is gone), `docs/decisions/runner-crates-stay-directly-under-arch.md` (its consequence bullet cited the two todos), `.claude/skills/design-review/references/subsystem-map.tsv` (rows for `arch/runner-core/*` and `arch/runner-registry/*`).
+
+**No behaviour change on x86 — the proof.** The pinned command vectors (`pinned_full_vector_interactive_x86_64`, `pinned_full_vector_interactive_x86_32`, `pinned_full_vector_headless_x86_64`, `pinned_full_vector_headless_x86_32`, the NE2000 attach vectors, `trait_path_reproduces_the_pinned_vectors_for_every_arch_and_mode`, `interactive_default_matches_the_launch_sequence_exactly`) are unmodified and pass; `supports` is `true` for both capabilities on both x86 runners, so the new guards never fire; the `run_medium` error texts are pinned by their existing tests and unchanged.
+
+**Deferred to M4 with a reason.** A `prepare_boot_disk` trait *method* (the todo's other option): its first caller is the riscv build flow, which decides whether a platform's build creates a boot disk at all. Moving the volume-fill orchestration (app roster, ROM, stage-chain ISA audits) into the runner before that caller exists would move xtask policy with no proof of shape. The chain *kit* — what `xtask` and the harness actually needed from `x86_runner` — is behind the registry now, which is what retires the todos.
+
+**Gates.**
+
+- `cargo xtask check` → **PASS**, exit 0, head `a827e75`, 18 s (suite `m1-check`; tree dirty with the M1 edits at run time, rerun on the committed head — see below).
+- `cargo xtask test` (x86_64) → **PASS**, exit 0, head `a827e75`, 280 s (suite `m1-test`, log `target/suite-logs/m1-test.log`: 2427 passing test lines across every `tests-integration` target, boot-test 26 checkpoints / 0 failures / 2 skipped for the missing x86_32 disk; dirty tree at run time, rerun on the committed head).
+
+**Review questions (design-review checklist).**
+
+1. *Does each claim in a document match the code?* The "Platform runners" paragraph of `boot-media-and-harness.md` and the consequence bullet of `runner-crates-stay-directly-under-arch.md` were rewritten in this commit to describe the new treaty; the plan's "Today" bullets are a dated snapshot and stay.
+2. *Which types does this module name from a lower layer?* `xtask` and `tests-integration` name only `runner-core` types (trait, `BootMedium`, `SessionSpec`) and the registry; no concrete runner type. `x86-runner` names only `runner-core`.
+3. *Who can call the release path with the wrong route?* No release path exists here. The boot medium has one resolver (`PlatformRunner::resolve_boot_medium`); `SessionSpec.boot` carries its result and `qemu_command` refuses a medium the platform lacks by name.
+4. *What does the create-one, release-one loop cost?* Not applicable — host-side launch plumbing, no runtime loop.
+5. *What was added to `system` or `protocol/*`?* Nothing.
+6. *Which numbers are now old?* None; the plan's M1 line is fulfilled by this commit and the deferred `prepare_boot_disk` method is recorded above with its M4 trigger.
+7. *What is the x86_32 cost?* None — the change is host-side tooling; no guest code, no footprint or instruction change on either port.
 
 ## V — merge evidence
 

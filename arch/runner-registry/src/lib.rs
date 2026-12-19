@@ -1,5 +1,7 @@
 use runner_core::PlatformRunner;
 
+pub use x86_runner::chain;
+
 pub static RUNNERS: [&'static dyn PlatformRunner; 2] = [&x86_runner::X86_64, &x86_runner::X86_32];
 
 pub fn find(name: &str) -> Option<&'static dyn PlatformRunner> {

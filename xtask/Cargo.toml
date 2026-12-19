@@ -10,7 +10,6 @@ runner-core = { path = "../arch/runner-core" }
 runner-registry = { path = "../arch/runner-registry" }
 rxpart = { path = "../fs/partition" }
 system = { path = "../system" }
-x86-runner = { path = "../arch/x86/x86-runner" }
 
 [lints]
 workspace = true

@@ -42,9 +42,15 @@ directly under `arch/`.
 - `arch/` holds families plus these two crates; the qualified rule in
   `AGENTS.md` and `docs/architecture/boot-media-and-harness.md` is the live
   contract, so a new family follows it without moving these crates.
-- The residual coupling stays where the todos record it:
-  `docs/todo/boot-disk-builder-is-x86-specific.md` and
-  `docs/todo/runner-direct-kernel-and-capabilities.md`.
+- The coupling the two 2026-12-13 todos recorded is resolved by M1 of
+  `plans/riscv64-virt-port.md` (the todo files are deleted with it): the
+  boot-medium resolution (`resolve_boot_medium`, `interactive_data_disks`) and
+  the device capabilities (`supports`, `Capability`) live in the
+  `PlatformRunner` treaty, and the chain-boot disk builder kit is re-exported
+  by `runner-registry`, so no file outside the runner crates names
+  `x86_runner`. What stays x86-specific on purpose is the builder
+  orchestration in `xtask` (app roster, ROM, stage-chain ISA audits) until a
+  direct-kernel platform's build flow is its first non-x86 caller.
 - When the revisit trigger fires, the decision is expected to weigh the
   top-level `runner/` shape above, the `Nic::Ne2kIsa`/`Ne2kPci` leak into
   `runner-core` (harness vocabulary that absorbed one family's devices), and
