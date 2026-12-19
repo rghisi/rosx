@@ -57,7 +57,7 @@ Gates, one arch at a time, release kernels rebuilt from this tree (`cargo xtask 
 - Suite `m3-int-x86_32` (same three targets): **PASS, exit=0, head 0649fbc, 52 s**, `DIRTY-TREE`. `tcp_slirp` ran 41.5 s. Log: `target/suite-logs/m3-int-x86_32.log`.
 - Gate `cargo xtask check` (suite `check-m3`, `--no-quiet`): **PASS, exit=0, head 0649fbc, 16 s**, `DIRTY-TREE`. Log: `target/suite-logs/check-m3.log`.
 
-What this proves on both arches: the timeout → close sequence completes with the daemon answering `Ack` on a fresh future after the pending `Recv` was cancelled, and a second connection on the same daemon still works — the M6 race (a `Data` masquerading as the Close outcome, the `Ack` parked) is gone from the guest path. Not run: `cargo xtask verify` (that is V) and the rest of the integration suites beyond the three named.
+What this proves on both arches: the timeout → close sequence completes on the new path — the pending `Recv` cancelled, the Close outcome answered `Ack` on a fresh future — and a second connection on the same daemon still works, so `tcpd` survives the cancelled future and the drained messages. It does **not** pin the fix: the sequence passes on the old `finish` too, because no `Data` waits in the mailbox when `close` runs and the CLI discards the close outcome (review finding 2). The race itself is pinned host-side by M0's transcripts (`data_that_fires_before_close_leaves_the_ack_as_close_s_only_reply` and the three Close states) and kernel-side by #229's cancel contract; the guest sequence is the end-to-end regression of the new path, not its discriminator. Not run: `cargo xtask verify` (that is V) and the rest of the integration suites beyond the three named.
 
 ### M4 — documentation
 
@@ -74,6 +74,19 @@ M4 commit: `8538e70`.
 Suite `verify` (`cargo xtask verify` — the gate, full integration on both arches and the boot test): **PASS, exit=0, head 8538e70, 461 s**, clean tree — no `DIRTY-TREE`, no `STALE-HEAD`. Log: `target/suite-logs/verify.log`. The verdict belongs to head `8538e70`; the commit that records it here is docs-only.
 
 Retro step-end: signals run; no new friction event in V; the milestone friction (M0 resume/plan-status, M3 prompt-sync) is in the friction log above.
+
+## Review rounds
+
+### Round 1 (PR #234 review on `7aa92f2`)
+
+Findings and how each was applied:
+
+1. **Required — the branch did not merge** (`mergeable_state: dirty`): PR #231 squash-landed as `2b7101e`, so the branch still carried its 24 original commits. Applied: rebased the seven plan commits onto `origin/main@63ca205`; the pre-rebase tree at `c2c3c1b` is identical to `2b7101e`, so the rebase applied clean. New SHAs: `f8135e4` (plan), `f00b645` (M0), `6e029ab` (M1), `e0f8a28` (M2), `3d0669e` (M3), `1c43adf` (M4), plus the verdict-recording commit below; the milestone sections above name the pre-rebase SHAs, which are unreachable from the branch after the rebase.
+2. **Required — the verify verdict did not judge the merge result**: it ran on `8538e70`, which lacks `main@63ca205`. Applied: `cargo xtask verify` re-runs on the rebased head; the new verdict is appended to the V section above.
+3. **Note — the `finish` discard arm** (`Outcome::Eof | Outcome::Failed(_) | _ => {}`): replaced with the explicit variant list `Outcome::Connected(_) | Outcome::Sent(_) | Outcome::Eof | Outcome::Failed(_) => {}`, no wildcard, so a new `Outcome` variant fails the build.
+4. **Required — the guest sequence does not pin the fix**: it passes on the old `finish` (no `Data` waits in the mailbox when `close` runs; the CLI discards the close outcome). Applied per the reviewer's second option: the impl log's M3 claim and the PR body no longer say the race is gone from the guest path — the sequence is now described as the end-to-end regression of the new path, and the race is pinned by M0's host transcripts and #229's kernel contract. The `AlreadyCompleted` drain path, which no test reaches, is listed under Not verified in the PR body.
+
+Gate for this round: `cargo test -p tcp-protocol` and `cargo xtask check` on the review-fix code, then `cargo xtask verify` on the final head (V section).
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 

@@ -341,7 +341,7 @@ impl TcpStream {
                 Outcome::Data { token, .. } => {
                     drain_data_object(token)?;
                 }
-                Outcome::Eof | Outcome::Failed(_) | _ => {}
+                Outcome::Connected(_) | Outcome::Sent(_) | Outcome::Eof | Outcome::Failed(_) => {}
             }
         }
     }
