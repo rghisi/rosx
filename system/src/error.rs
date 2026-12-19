@@ -36,6 +36,11 @@ pub enum ErrorCode {
     PortRangeNotInPool = 0x0503,
     PortRangeBusy = 0x0504,
     PortGrantTableFull = 0x0505,
+    MmioAccessDenied = 0x0506,
+    MmioRequestInvalid = 0x0507,
+    MmioRangeNotInPool = 0x0508,
+    MmioRangeBusy = 0x0509,
+    MmioGrantTableFull = 0x050A,
     ExitCodeOutOfRange = 0x0601,
     IrqRequestInvalid = 0x0701,
     IrqControllerUnavailable = 0x0702,
@@ -83,6 +88,11 @@ impl ErrorCode {
             0x0503 => ErrorCode::PortRangeNotInPool,
             0x0504 => ErrorCode::PortRangeBusy,
             0x0505 => ErrorCode::PortGrantTableFull,
+            0x0506 => ErrorCode::MmioAccessDenied,
+            0x0507 => ErrorCode::MmioRequestInvalid,
+            0x0508 => ErrorCode::MmioRangeNotInPool,
+            0x0509 => ErrorCode::MmioRangeBusy,
+            0x050A => ErrorCode::MmioGrantTableFull,
             0x0601 => ErrorCode::ExitCodeOutOfRange,
             0x0701 => ErrorCode::IrqRequestInvalid,
             0x0702 => ErrorCode::IrqControllerUnavailable,
@@ -100,7 +110,7 @@ impl ErrorCode {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 38] = [
+    const ALL_ERROR_CODES: [ErrorCode; 43] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -130,6 +140,11 @@ mod tests {
         ErrorCode::PortRangeNotInPool,
         ErrorCode::PortRangeBusy,
         ErrorCode::PortGrantTableFull,
+        ErrorCode::MmioAccessDenied,
+        ErrorCode::MmioRequestInvalid,
+        ErrorCode::MmioRangeNotInPool,
+        ErrorCode::MmioRangeBusy,
+        ErrorCode::MmioGrantTableFull,
         ErrorCode::ExitCodeOutOfRange,
         ErrorCode::IrqRequestInvalid,
         ErrorCode::IrqControllerUnavailable,

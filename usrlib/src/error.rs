@@ -194,6 +194,39 @@ impl Display for PortError {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum MmioError {
+    Denied,
+    Invalid,
+    NotInPool,
+    Busy,
+    Exhausted,
+}
+
+impl From<ErrorCode> for MmioError {
+    fn from(code: ErrorCode) -> Self {
+        match code {
+            ErrorCode::MmioAccessDenied => Self::Denied,
+            ErrorCode::MmioRangeNotInPool => Self::NotInPool,
+            ErrorCode::MmioRangeBusy => Self::Busy,
+            ErrorCode::MmioGrantTableFull => Self::Exhausted,
+            _ => Self::Invalid,
+        }
+    }
+}
+
+impl Display for MmioError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            MmioError::Denied => write!(f, "MMIO access denied"),
+            MmioError::Invalid => write!(f, "MMIO request invalid"),
+            MmioError::NotInPool => write!(f, "MMIO range not in the platform pool"),
+            MmioError::Busy => write!(f, "MMIO range already acquired"),
+            MmioError::Exhausted => write!(f, "MMIO grant table full"),
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum IrqError {
     RequestInvalid,
     ControllerUnavailable,
@@ -394,6 +427,7 @@ mod tests {
             let data = DataError::from(code);
             let waitset = WaitsetError::from(code);
             let port = PortError::from(code);
+            let mmio = MmioError::from(code);
             let task_exit = TaskExitError::from(code);
             let task_kill = TaskKillError::from(code);
             let cancel = CancelError::from(code);
@@ -435,6 +469,13 @@ mod tests {
                 ErrorCode::PortGrantTableFull => PortError::Exhausted,
                 _ => PortError::Invalid,
             };
+            let expected_mmio = match code {
+                ErrorCode::MmioAccessDenied => MmioError::Denied,
+                ErrorCode::MmioRangeNotInPool => MmioError::NotInPool,
+                ErrorCode::MmioRangeBusy => MmioError::Busy,
+                ErrorCode::MmioGrantTableFull => MmioError::Exhausted,
+                _ => MmioError::Invalid,
+            };
             let expected_task_exit = match code {
                 ErrorCode::FutureAlreadyConsumed => TaskExitError::AlreadyConsumed,
                 ErrorCode::FutureCancelled => TaskExitError::Cancelled,
@@ -465,6 +506,7 @@ mod tests {
             assert_eq!(data, expected_data);
             assert_eq!(waitset, expected_waitset);
             assert_eq!(port, expected_port);
+            assert_eq!(mmio, expected_mmio);
             assert_eq!(task_exit, expected_task_exit);
             assert_eq!(task_kill, expected_task_kill);
             assert_eq!(cancel, expected_cancel);
@@ -494,6 +536,7 @@ mod tests {
         assert_eq!(DataError::from(ErrorCode::Unknown), DataError::NotFound);
         assert_eq!(WaitsetError::from(ErrorCode::Unknown), WaitsetError::NotFound);
         assert_eq!(PortError::from(ErrorCode::Unknown), PortError::Invalid);
+        assert_eq!(MmioError::from(ErrorCode::Unknown), MmioError::Invalid);
         assert_eq!(TaskExitError::from(ErrorCode::Unknown), TaskExitError::NotFound);
         assert_eq!(TaskKillError::from(ErrorCode::Unknown), TaskKillError::TargetTerminated);
         assert_eq!(CancelError::from(ErrorCode::Unknown), CancelError::Consumed);

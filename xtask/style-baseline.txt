@@ -43,5 +43,5 @@ unsafe arch/x86/x86_32 31
 unsafe arch/x86/x86_64 36
 unsafe kernel 380
 unsafe tests-integration 5
-unsafe usrlib 65
+unsafe usrlib 67
 unsafe xtask 5

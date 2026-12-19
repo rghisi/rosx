@@ -16,6 +16,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M1 exposes the chain kit through the registry, and moves launch resolution behind the trait.** `docs/todo/boot-disk-builder-is-x86-specific.md` offered two routes; M1 takes both halves that fit: the launch coupling (`prepare_medium`, `interactive_data_disks`) becomes `PlatformRunner` methods (`resolve_boot_medium`, `interactive_data_disks`), and the builder kit (`chain`) stays in `x86-runner` but is re-exported by `runner-registry` ("an x86-only crate the registry hides"), so `xtask` and `tests-integration` drop the `x86-runner` dependency entirely. A `prepare_boot_disk` *method* is deferred to M4, whose riscv build flow is its first caller (it decides whether a platform's build creates a boot disk at all); moving the volume-fill orchestration into the runner before that caller exists would move xtask policy (app roster, ROM, ISA audits) into the runner crate with no proof of shape.
 - **M1 adds `Capability::Ata` and `Capability::Ne2k` only.** The plan says variants land "as the first callers need them"; the M1 callers are the two `qemu_command` guards. `PartitionedDisk` and the test-file skip guards are M7 (the plan puts them there).
 - **Invariants that apply to M1** (design-review): dependencies point down only — `xtask` and `tests-integration` lose the `x86-runner` arrow (`xtask/arch-rules.txt` in the same commit); the trait stays small (three added methods, all with x86 impls); one route decides the boot medium (`PlatformRunner::resolve_boot_medium` is the only resolver; `SessionSpec.boot` carries the result); no behaviour change on x86 — the pinned command vectors in `x86-runner`'s tests are the proof, and they stay unmodified except for the `SessionSpec` field rename in the test helper; doc claims updated in the same commit — `docs/architecture/boot-media-and-harness.md`'s "residual x86 coupling" paragraph.
+- **M2: the syscall numbers shift to 46 and 47.** The plan pre-approved `MmioAcquire` (45) and `MmioRelease` (46) against `main@d68d2c3`, where 44 (`RomRelease`) was the last number in use. PR #234 — merged into this branch as the plan's own prerequisite — took 45 for `FutureCancel`. The maintainer approved the shift on 2026-12-19: **`MmioAcquire = 46`, `MmioRelease = 47`**; the approval's intent (the syscall pair, their error codes in the `0x05xx` band) is unchanged.
+- **M2: the integration probe is a new `mmio` app.** The M2 gate needs one x86_64 integration case proving `MmioAcquire` answers not-in-pool; no existing app is a syscall probe and every host candidate is domain-bound. The maintainer approved on 2026-12-19 a new `apps/mmio` probe with one row in `system::boot_disk::APP_DIRECTORIES` (`Directory::Tests`) — a `system` treaty change outside the plan's pre-approval list, approved explicitly. The probe is reusable by the riscv milestones (M6/M7) for MMIO proofs.
+- **M2 error codes** take the next free `0x05xx` values after the port band: `MmioAccessDenied = 0x0506`, `MmioRequestInvalid = 0x0507`, `MmioRangeNotInPool = 0x0508`, `MmioRangeBusy = 0x0509`, `MmioGrantTableFull = 0x050A` — the port codes' five outcomes, one band over.
+- **M2 invariants that apply** (design-review): the MMIO authority mirrors `PortAuthority` exactly (pool validated once kernel-side, exclusive across tasks, idempotent for the holder, bounded table, revoked at termination on both `Exit` and `Kill`); `handle_syscall` only routes and `decode` stays pure (the new `Mmio` domain file follows `port.rs`); the caller task resolves inside the production host, never in a request (`syscall-edge.md`); `MmioWindow`'s volatile accesses are the only `unsafe` the milestone adds (usrlib), recorded per `record-unsafe-or-baseline-raise`; the decision `mmio-grant-returns-the-physical-address` already names `usrlib::mmio::MmioWindow` as the only dereferencer.
 
 ## Milestones
 
@@ -124,6 +128,53 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 5. *What was added to `system` or `protocol/*`?* Nothing.
 6. *Which numbers are now old?* None; the plan's M1 line is fulfilled by this commit and the deferred `prepare_boot_disk` method is recorded above with its M4 trigger.
 7. *What is the x86_32 cost?* None — the change is host-side tooling; no guest code, no footprint or instruction change on either port.
+
+### M2 — `MmioAcquire` / `MmioRelease` and `ElfArch::image_loaded`
+
+**Edits.**
+
+- `system/src/syscall_numbers.rs`: `MmioAcquire = 46`, `MmioRelease = 47` (the shift from the plan's 45/46 is recorded in Decisions taken), `TryFrom` arms and the round-trip test.
+- `system/src/error.rs`: the five `Mmio*` codes in the `0x05xx` band, `from_code` arms, `ALL_ERROR_CODES` 38 → 43.
+- `system/src/boot_disk.rs`: `("mmio", Directory::Tests)`; the roster test renamed forty-five → forty-six; the Tests taxonomy list gains `mmio`.
+- `kernel/src/platform/mmio.rs`: `MmioRange { base, len }` with a checked `contains`.
+- `kernel/src/platform/platform.rs`: `Platform::MMIO_POOL: &'static [MmioRange]`; both x86 ports declare `&[]` (`arch/x86/x86_64/src/main.rs`, `arch/x86/x86_32/src/main.rs`).
+- `kernel/src/platform/elf.rs`: `ElfArch::image_loaded(&self, base, len)` with no default; the x86 ports implement it as a no-op (`arch/x86/*/src/elf_arch.rs`).
+- `kernel/src/mmio_authority.rs`: `MmioAuthority` mirroring `PortAuthority` for `usize` ranges — pool validated once kernel-side, exclusive across tasks (`MmioRangeBusy`), idempotent for the holder, bounded grant table (`MmioGrantTableFull`, capacity 8), exact-match release, revoke of every window; zero-length and wrapping requests are `MmioRequestInvalid`. Unit tests cover every outcome including capacity via a leaked pool.
+- `kernel/src/lifecycle/`: `LifecyclePorts.mmio` slot, the teardown revokes MMIO grants right after port grants, `TaskLifecycle::production(port, mmio)`; the Fake test gains a `RevokeMmio` event and the five teardown-order tests pin the new step (the "five steps" test is renamed to six).
+- `kernel/src/ports/driven.rs`: `ForRevokingMmioGrants`.
+- `kernel/src/syscall/mmio.rs`: the `Mmio` domain — `MmioHost { acquire, release }`, pure `decode`, `handle` mapping acquire success to the granted base and release success to 0.
+- `kernel/src/syscall/mod.rs`: `Domain::Mmio` routing; the domain-map test gains the pair; two stub-kernel tests prove not-in-pool (empty stub pool) and release-denied.
+- `kernel/src/syscall/hosts.rs`: `KernelMmioHost` resolving the caller task and forwarding to `kernel().ports.mmio`.
+- `kernel/src/kernel.rs`: `PortAccess.mmio`, the production `MmioAuthority::new(P::MMIO_POOL)` leaked next to the port authority; the stub kernel carries `STUB_MMIO_POOL = &[]`; `StubElfArch` gains the `image_loaded` no-op (as does `task.rs`'s stub).
+- `kernel/src/elf/mod.rs`: `load_into32`/`load_into64` call `elf_arch.image_loaded(base, layout.span)` once after relocation; `MockElfArch` records the call and a new test pins "once per load, both classes".
+- `usrlib/src/syscall.rs`: `Syscall::mmio_acquire` (answers the granted base) and `mmio_release`.
+- `usrlib/src/error.rs`: `MmioError` mirror plus its rows in the totality and catch-all tests.
+- `usrlib/src/mmio.rs`: `MmioWindow` — `acquire`, `base`, `len`, bounds-checked `read8/16/32` and `write8/16/32` over two private volatile helpers, released on `Drop`; tests pin the bounds rejection.
+- `apps/mmio/`: the probe app (approved treaty change, Decisions taken); workspace member, `xtask/src/arch.rs` `USER_APPS` 45 → 46, `xtask/arch-rules.txt` arrow `mmio: system usrlib`.
+- `tests-integration/tests/mmio_probe.rs`: boot, run `mmio`, expect the not-in-pool line.
+- Docs in the same commit: `docs/architecture/syscall-edge.md` (the domain list and a paragraph for the pair), `docs/decisions/rom-map-assumes-flat-address-space.md` (the sentence the plan asked for), `docs/rationale/mmio-window-volatile-access.md` (new, linked from the two helpers), `docs/decisions/gate-baseline-unsafe-raised-2026-12-19.md` + `xtask/style-baseline.txt` (usrlib 65 → 67), `.claude/skills/design-review/references/subsystem-map.tsv` (row for `kernel/src/mmio_authority.rs`).
+
+**New `unsafe` tokens** (`record-unsafe-or-baseline-raise`; the plan pre-approves these as `MmioWindow`'s only unsafe):
+
+- `usrlib/src/mmio.rs:38` — `read_register` performs a volatile device-register read; register semantics cannot be expressed in safe Rust and the address is bounds-checked against the acquired window before the pointer is formed.
+- `usrlib/src/mmio.rs:45` — `write_register` performs a volatile device-register write; same reasoning as the read helper.
+
+**Gates.** (clean-head verdicts cited after the commit)
+
+- `cargo xtask check` → suite `m2-check`, **PASS** exit 0 at the pre-commit tree.
+- `cargo test -p kernel -- --test-threads=1` → suite `m2-kernel-units`, **PASS** exit 0, 754 passing (was 735 at M1).
+- `cargo test -p system -p usrlib` → suite `m2-sys-usrlib`, **PASS** exit 0 (129 + 54 + 3 passing).
+- x86_64 integration case → suite `m2-integration` (`--test mmio_probe`), **PASS** exit 0, 1 passed: the probe boots QEMU, runs `mmio` in the shell and sees `mmio probe: acquire refused: MMIO range not in the platform pool`.
+
+**Review questions (design-review checklist).**
+
+1. *Does each claim in a document match the code?* `syscall-edge.md`'s domain list and the new paragraph describe the shipped files; the flat-address-space decision's sentence matches `mmio-grant-returns-the-physical-address.md`.
+2. *Which types does this module name from a lower layer?* The kernel authority names only `system::error` and kernel types; the syscall domain names nothing from `system` beyond numbers and error codes; `usrlib` names only `system` error codes. No arrow in `xtask/arch-rules.txt` moved.
+3. *Who can call the release path with the wrong route?* Release is exact-match on (task, base, len): a foreign or partial span is `MmioAccessDenied`, and termination revokes by task, so no stale grant survives `Exit` or `Kill`.
+4. *What does the create-one, release-one loop cost?* The grant table is a fixed array of 8 slots scanned linearly — no allocation, no unbounded growth; `Drop` releases exactly what `acquire` took.
+5. *What was added to `system` or `protocol/*`?* The pre-approved syscall pair, the five error codes and the one `APP_DIRECTORIES` row (approved 2026-12-19, Decisions taken). No wire format changed.
+6. *Which numbers are now old?* The plan's 45/46 for the pair — superseded by the approved 46/47 (Decisions taken).
+7. *What is the x86_32 cost?* Two no-op fns (`image_loaded`, the empty pool) and two never-callable syscall arms; no footprint or ISA change — `image_loaded` is a plain call the linker can drop on x86.
 
 ## V — merge evidence
 

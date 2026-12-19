@@ -16,6 +16,7 @@ pub(crate) mod kernel_services;
 pub mod kstatsd;
 pub(crate) mod lifecycle;
 pub mod memory;
+pub(crate) mod mmio_authority;
 pub mod once;
 pub mod panic;
 pub mod platform;

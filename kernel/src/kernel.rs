@@ -11,6 +11,7 @@ use crate::scheduler::Scheduler;
 #[cfg(not(test))]
 use crate::kprintln;
 use crate::port_authority::PortAuthority;
+use crate::mmio_authority::MmioAuthority;
 use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
@@ -37,6 +38,7 @@ pub fn kernel() -> &'static mut Kernel {
 
 pub(crate) struct PortAccess {
     pub(crate) authority: &'static PortAuthority,
+    pub(crate) mmio: &'static MmioAuthority,
     pub(crate) bus: &'static dyn PortIo,
 }
 
@@ -64,6 +66,7 @@ impl Kernel {
         let cpu: &'static dyn Cpu = Box::leak(Box::new(P::Cpu::default()));
         let elf_arch: &'static dyn ElfArch = Box::leak(Box::new(P::ElfArch::default()));
         let port_authority = Box::leak(Box::new(PortAuthority::new(P::PORT_POOL)));
+        let mmio_authority = Box::leak(Box::new(MmioAuthority::new(P::MMIO_POOL)));
         let port_io: &'static dyn PortIo = Box::leak(Box::new(P::PortIo::default()));
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
@@ -96,9 +99,10 @@ impl Kernel {
             task_factory,
             ports: PortAccess {
                 authority: port_authority,
+                mmio: mmio_authority,
                 bus: port_io,
             },
-            lifecycle: TaskLifecycle::production(port_authority),
+            lifecycle: TaskLifecycle::production(port_authority, mmio_authority),
             execution_state: ExecutionState::new(scheduler_task_handler, cpu),
         }
     }
@@ -360,6 +364,7 @@ pub(crate) mod tests {
     use crate::future::waitset::WaitsetFuture;
     use crate::future::FutureReport;
     use crate::platform::elf::ElfArch;
+    use crate::platform::mmio::MmioRange;
     use crate::platform::portio::{PortIo, PortRange};
     use crate::ports::driven::ForGroupMemory;
     use crate::state::ExecutionContext;
@@ -367,6 +372,7 @@ pub(crate) mod tests {
     use system::error::ErrorCode;
 
     const STUB_PORT_POOL: &[PortRange] = &[PortRange::new(0x620, 0x62F), PortRange::new(0x630, 0x63F)];
+    const STUB_MMIO_POOL: &[MmioRange] = &[];
 
     struct StubCpu;
 
@@ -391,6 +397,7 @@ pub(crate) mod tests {
 
     impl ElfArch for StubElfArch {
         fn apply_relocation(&self, _base: usize, _offset: usize, _info: u64, _addend: i64) {}
+        fn image_loaded(&self, _base: usize, _len: usize) {}
     }
 
     struct StubPortIo;
@@ -411,6 +418,7 @@ pub(crate) mod tests {
     pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
+        let mmio_authority = Box::leak(Box::new(MmioAuthority::new(STUB_MMIO_POOL)));
         let mut execution_state = ExecutionState::new(scheduler, cpu);
         execution_state.current_task = current_task;
         execution_state.execution_context = ExecutionContext::UserTask;
@@ -425,9 +433,10 @@ pub(crate) mod tests {
             ),
             ports: PortAccess {
                 authority: port_authority,
+                mmio: mmio_authority,
                 bus: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
             },
-            lifecycle: TaskLifecycle::production(port_authority),
+            lifecycle: TaskLifecycle::production(port_authority, mmio_authority),
             execution_state,
         }));
         kernel

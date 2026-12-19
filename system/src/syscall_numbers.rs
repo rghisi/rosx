@@ -38,6 +38,8 @@ pub enum SyscallNum {
     RomMap = 43,
     RomRelease = 44,
     FutureCancel = 45,
+    MmioAcquire = 46,
+    MmioRelease = 47,
 }
 
 impl TryFrom<usize> for SyscallNum {
@@ -82,6 +84,8 @@ impl TryFrom<usize> for SyscallNum {
             43 => Ok(Self::RomMap),
             44 => Ok(Self::RomRelease),
             45 => Ok(Self::FutureCancel),
+            46 => Ok(Self::MmioAcquire),
+            47 => Ok(Self::MmioRelease),
             _ => Err(()),
         }
     }
@@ -141,6 +145,8 @@ mod tests {
             SyscallNum::RomMap,
             SyscallNum::RomRelease,
             SyscallNum::FutureCancel,
+            SyscallNum::MmioAcquire,
+            SyscallNum::MmioRelease,
         ];
         for number in live {
             assert_eq!(SyscallNum::try_from(number as usize).unwrap(), number);

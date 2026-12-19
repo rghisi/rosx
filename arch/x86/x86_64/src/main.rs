@@ -19,6 +19,7 @@ use core::panic::PanicInfo;
 use kernel::memory::{MemoryBlock, MemoryBlocks};
 use kernel::platform::output::MultiplexOutput;
 use kernel::Platform;
+use kernel::platform::mmio::MmioRange;
 use kernel::platform::portio::PortRange;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 use kernel::future::FutureOwner;
@@ -45,6 +46,7 @@ impl Platform for X86_64Platform {
     type PortIo = X86PortIo;
     type Algorithm = MlfqStrategy;
     const PORT_POOL: &'static [PortRange] = x86_generic::port::X86_PORT_POOL;
+    const MMIO_POOL: &'static [MmioRange] = &[];
 }
 
 #[cfg_attr(not(test), panic_handler)]
