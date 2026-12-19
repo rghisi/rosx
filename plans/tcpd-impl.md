@@ -240,6 +240,7 @@ The reviewer's summary review and four inline comments (all in `apps/tcpd`), add
 2. **`peer_window` never updated after the SYN-ACK** (`core.rs`): `acknowledge` now stores `segment.window` on every accepted segment — including the no-progress pure ACK (`ack == send_una`), which is exactly how a zero-window release frees the sender; an ACK beyond `send_nxt` is still ignored. `handle_known` already pumps after `acknowledge`, so the release sends in the same call. New test `the_peer_window_tracks_every_accepted_segment`: SYN-ACK window 64 holds a 1 000-byte send at 64 bytes on the wire; a non-progressing ACK with window 4 096 releases the remaining 936.
 3. **RST for an unknown four-tuple** (`core.rs`): `answer_unknown` branches on the incoming `Flags::ACK` — with it, sequence `SEG.ACK` and RST only; without it, sequence 0 and `RST | ACK` (RFC 793). The existing test's input carries `ACK`, so its ack field became 777 to make the sequence distinguishable, and now asserts RST-without-ACK at sequence 777; the new `an_unknown_segment_without_ack_draws_a_rst_with_zero_sequence` covers the other branch.
 4. **One pending slot per owner, one check per kind** (`server.rs`): the `Busy` checks compared only the same connection number, so a second `Send`/`Recv` from the same owner on another connection overwrote the pending slot and the first request never got a reply. Both checks now reject when the owner has a pending slot of the same kind on any connection (decision above). New test `a_pending_request_blocks_the_same_kind_on_another_connection` establishes two connections for one owner and pins both kinds.
+5. **Data+FIN on a detached connection** (`core.rs`, second review round): after `close` the slot is detached, and `deliver`'s early return acknowledged the old `rcv_nxt` without reading the FIN flag — a peer's data-plus-FIN never left `FinWait2` and the connection never reached `TimeWait` while the peer retransmitted. The early path now processes the FIN after acknowledging: the payload is discarded (when the segment starts at or before `rcv_nxt` and the FIN sits at or past it, `rcv_nxt` advances to the FIN), then `deliver_fin` runs its position check as usual; a stale duplicate or an out-of-order segment still only re-acknowledges. New test `data_and_fin_on_a_detached_connection_still_reaches_time_wait` (close, ACK our FIN, then data+FIN: the ACK covers data+FIN+1 and `next_deadline` is the 30 s TimeWait).
 
 Gate:
 
@@ -247,6 +248,14 @@ Gate:
 - Gate `cargo xtask check` (suite `check-m7-fix`, `--no-quiet`): **PASS, exit=0, head b7d5d58, 18 s**, `DIRTY-TREE` — the dirty tree held exactly the review-fix change. Log: `target/suite-logs/check-m7-fix.log`.
 - Behaviour change in the core, so the M7 guest proof re-ran on both arches after rebuilding the boot disks (by hand, `--test-threads=1`): `tcp_slirp` **ok** on x86_64 (35.9 s) and **ok** on x86_32 (35.8 s), against kernels rebuilt from this tree.
 - Suite `verify-review-fixes` (`cargo xtask verify`, quiet host, `--no-quiet`): **PASS, exit=0, head a01d0df, 440 s** — the gate, both arches' builds and full integration (230 `test result: ok`, 0 failed) and the boot-test (26 checkpoints, 0 failures), on the clean review-fix head. Log: `target/suite-logs/verify-review-fixes.log`. This supersedes `verify-m7-final` as the merge evidence.
+
+### Review fixes, second round — one more required finding
+
+Finding 5 (data+FIN on a detached connection) arrived after the first fix round pushed. Fixed above; evidence:
+
+- `cargo test -p tcpd` → 47 passed, 0 failed (46 prior + 1 new).
+- Gate `cargo xtask check` (suite `check-review-fix2`, `--no-quiet`): **PASS, exit=0, head 3111859, 17 s**, `DIRTY-TREE`. Log: `target/suite-logs/check-review-fix2.log`.
+- Core behaviour changed again, so `tcp_slirp` re-ran by hand on both arches after rebuilding the boot disks: **ok** on x86_64 (35.8 s) and **ok** on x86_32 (36.2 s).
 
 ## Friction log
 
