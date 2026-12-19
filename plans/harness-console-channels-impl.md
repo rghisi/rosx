@@ -167,6 +167,38 @@ acked path; the failure was immediate and local.
 - First `m3-check` attempt failed on the final-newline rule for the rewritten
   `console/mod.rs`; fixed at the cause (append the newline), never loosened.
 
+### M4 — Selection, documentation and recorded deferrals
+
+**Edits.**
+- `console/mod.rs`: `Console::for_arch(arch: &str)` selects `(DebugconStdout,
+  MonitorSendkey)` for `"x86_64"` and `"x86_32"`; any other name panics naming the arch and
+  the todo file. Two unit tests pin the selection for both x86 arches and the refusal.
+- `qemu.rs`: the five `spawn_capturing` call sites (the public `spawn_*` constructors) now
+  pass `Console::for_arch(crate::arch::current().facts().name)`. There is no shared `Arch`
+  enum to take — `runner-core` has none — so the selection key is the registry's arch name,
+  the same string `ROSX_ARCH` carries.
+- `docs/architecture/boot-media-and-harness.md`: one invariant line (console I/O crosses the
+  two seams only; `QemuControl` is the single monitor owner and a second `connect()` blocks
+  forever) and a "Test console channels" paragraph in Detail.
+- `docs/todo/harness-uart-console.md`: the UART implementation deferral with its trigger
+  (the first riscv64 `QemuSession`, planned as M6 of `plans/riscv64-virt-port.md`, which
+  deletes the file); content is Design 3.5 by reference.
+- `docs/decisions/harness-console-uart-for-x86.md`: `status: open`,
+  `revisit-when: an x86 serial console ships as a product feature`; records D4 and the
+  PS/2-coverage consequence.
+
+**Decisions taken.** `for_arch` takes the arch *name* (`&str`) rather than an `Arch` type:
+no arch enum exists in `runner-core` or the harness, and the name is the registry's own key.
+`plans/riscv64-virt-port.md` does not exist yet, so the todo and decision records name it as
+planned, not present.
+
+**Gate.** Head `bd27fca` with the M4 edits in the tree (DIRTY-TREE is the edits):
+- `m4-check`: **PASS exit=0** — `cargo xtask check` with the lib stage at **82 passed, 0 failed**.
+- `cargo xtask decisions` lists `harness-console-uart-for-x86.md` (open) and
+  `harness-uart-console.md` (triggered todo).
+- `m4-x86_64`: **PASS exit=0 195 s** — 43 targets, **2306 passed, 0 failed**.
+- `m4-x86_32`: **PASS exit=0 190 s** — 43 targets, **2306 passed, 0 failed**.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

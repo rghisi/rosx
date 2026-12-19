@@ -13,8 +13,7 @@ use runner_core::SessionSpec;
 
 use crate::accel;
 use crate::console::io::ConsoleIo;
-use crate::console::keys::MonitorSendkey;
-use crate::console::{Console, DebugconStdout};
+use crate::console::Console;
 use crate::control::QemuControl;
 use crate::fat_disk;
 use crate::kernel_build;
@@ -80,7 +79,7 @@ impl QemuSession {
         Self::spawn_capturing(
             command,
             temp_dir,
-            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+            Console::for_arch(crate::arch::current().facts().name),
         )
     }
 
@@ -91,7 +90,7 @@ impl QemuSession {
         Self::spawn_capturing(
             command,
             temp_dir,
-            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+            Console::for_arch(crate::arch::current().facts().name),
         )
     }
 
@@ -111,7 +110,7 @@ impl QemuSession {
         Self::spawn_capturing(
             command,
             temp_dir,
-            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+            Console::for_arch(crate::arch::current().facts().name),
         )
     }
 
@@ -128,7 +127,7 @@ impl QemuSession {
         Self::spawn_capturing(
             command,
             temp_dir,
-            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+            Console::for_arch(crate::arch::current().facts().name),
         )
     }
 
@@ -139,7 +138,7 @@ impl QemuSession {
         Self::spawn_capturing(
             command,
             temp_dir,
-            Console::new(Box::new(DebugconStdout), Box::new(MonitorSendkey)),
+            Console::for_arch(crate::arch::current().facts().name),
         )
     }
 

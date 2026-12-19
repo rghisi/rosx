@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use crate::output::{self, SharedOutput};
 
 use io::ConsoleIo;
-use keys::KeyInjector;
+use keys::{KeyInjector, MonitorSendkey};
 
 pub mod io;
 pub mod keys;
@@ -42,6 +42,18 @@ impl Console {
         Console { output, keys }
     }
 
+    pub fn for_arch(arch: &str) -> Console {
+        match arch {
+            "x86_64" | "x86_32" => Console::new(
+                Box::new(DebugconStdout),
+                Box::new(MonitorSendkey),
+            ),
+            other => panic!(
+                "no test console is registered for '{other}'; a UART console lands with its first caller (docs/todo/harness-uart-console.md)"
+            ),
+        }
+    }
+
     pub fn output(&self) -> &dyn OutputChannel {
         &*self.output
     }
@@ -57,7 +69,8 @@ impl Console {
 
 #[cfg(test)]
 mod tests {
-    use super::{DebugconStdout, OutputChannel};
+    use super::{Console, DebugconStdout, OutputChannel};
+    use super::keys::Delivery;
 
     #[test]
     fn debugcon_stdout_carries_exactly_the_disable_flags() {
@@ -67,5 +80,32 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert_eq!(args, ["-serial", "none", "-parallel", "none"]);
+    }
+
+    #[test]
+    fn both_x86_arches_select_the_debugcon_and_monitor_console() {
+        for arch in ["x86_64", "x86_32"] {
+            let console = Console::for_arch(arch);
+            let args: Vec<String> = console
+                .output()
+                .qemu_args()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(args, ["-serial", "none", "-parallel", "none"]);
+            assert!(matches!(
+                console.keys().delivery(),
+                Delivery::Acked {
+                    attempts: 3,
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "no test console is registered for 'riscv64'")]
+    fn an_unregistered_arch_panics_naming_the_arch_and_the_todo() {
+        Console::for_arch("riscv64");
     }
 }
