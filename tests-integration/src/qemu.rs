@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use runner_core::BootMedium;
 use runner_core::LaunchMode;
 use runner_core::Nic;
 use runner_core::SessionSpec;
@@ -332,7 +333,7 @@ fn boot_master(dir: &Path) -> PathBuf {
 fn headless_command(boot_disk: PathBuf, data_disks: Vec<PathBuf>, nic: Option<Nic>) -> Command {
     let session = SessionSpec {
         mode: LaunchMode::Headless,
-        boot_disk,
+        boot: BootMedium::Disk(boot_disk),
         data_disks,
         nic,
     };

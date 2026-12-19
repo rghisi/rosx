@@ -2,11 +2,12 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process;
 
+use runner_core::BootMedium;
+use runner_registry::chain;
 use rxpart::mbr::ENTRY_COUNT;
 use rxpart::mbr::Entry;
 use rxpart::mbr::SECTOR_BYTES;
 use system::boot_disk;
-use x86_runner::chain;
 
 use crate::arch::ArchSpec;
 use crate::arch::USER_APPS;
@@ -23,18 +24,26 @@ pub fn boot_disk_path(spec: &ArchSpec) -> PathBuf {
         .boot_disk_path(&workspace_root().join("target"))
 }
 
-pub fn prepare_medium(debug: bool, spec: &ArchSpec) -> PathBuf {
+pub fn prepare_medium(debug: bool, spec: &ArchSpec) -> BootMedium {
     let kernel = spec.kernel_elf(if debug { "debug" } else { "release" });
-    let disk = x86_runner::run_medium(&kernel, spec.facts).unwrap_or_else(|err| {
+    let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
+    let boot = runner.resolve_boot_medium(&kernel).unwrap_or_else(|err| {
         eprintln!("error: {err}");
         process::exit(1);
     });
-    println!("==> boot medium: the unified disk {}", disk.display());
-    disk
-}
-
-pub fn interactive_data_disks() -> Vec<PathBuf> {
-    x86_runner::persistent_hdd_data_disks()
+    match &boot {
+        BootMedium::Disk(disk) => {
+            println!("==> boot medium: the unified disk {}", disk.display());
+        }
+        BootMedium::Kernel { elf, initrd } => {
+            println!(
+                "==> boot medium: kernel {} with initrd {}",
+                elf.display(),
+                initrd.display()
+            );
+        }
+    }
+    boot
 }
 
 pub fn create_boot_disk(debug: bool, spec: &ArchSpec) -> PathBuf {

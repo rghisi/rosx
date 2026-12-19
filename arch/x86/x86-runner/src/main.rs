@@ -20,14 +20,15 @@ fn main() {
         Arch::X86_32 => &X86_32,
     };
 
-    let disk = x86_runner::run_medium(&kernel_binary, runner.facts())
+    let boot = runner
+        .resolve_boot_medium(&kernel_binary)
         .expect("failed to prepare boot medium");
 
     if !no_run {
         let session = SessionSpec {
             mode: LaunchMode::Interactive,
-            boot_disk: disk,
-            data_disks: x86_runner::persistent_hdd_data_disks(),
+            boot,
+            data_disks: runner.interactive_data_disks(),
             nic: None,
         };
         let mut command = runner

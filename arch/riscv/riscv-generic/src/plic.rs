@@ -1,0 +1,149 @@
+pub const PRIORITY_BASE: usize = 0x0000;
+pub const ENABLE_BASE: usize = 0x2080;
+pub const THRESHOLD_BASE: usize = 0x200000;
+pub const CLAIM_COMPLETE_OFFSET: usize = 0x0004;
+pub const CONTEXT_STRIDE: usize = 0x1000;
+pub const MAX_SOURCES: usize = 95;
+pub const MAX_CONTEXTS: usize = 32;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum PlicError {
+    SourceOutOfRange,
+    ContextOutOfRange,
+}
+
+pub struct Plic {
+    regs: *mut u8,
+}
+
+impl Plic {
+    /// Wraps the PLIC's physical register frame; the pointer is only ever
+    /// formed from the board's fixed base (`virt.rs`) and frame-bounded,
+    /// checked offsets. See docs/rationale/riscv-machine-seams.md.
+    ///
+    /// # Safety
+    /// `physical_base` must be the start of a live PLIC register frame.
+    pub unsafe fn new(physical_base: usize) -> Plic {
+        Plic { regs: physical_base as *mut u8 }
+    }
+
+    fn read(&self, offset: usize) -> u32 {
+        debug_assert!(offset + 4 <= Self::frame_size());
+        unsafe { (self.regs.cast::<u8>().add(offset) as *const u32).read_volatile() }
+    }
+
+    fn write(&self, offset: usize, value: u32) {
+        debug_assert!(offset + 4 <= Self::frame_size());
+        unsafe { (self.regs.cast::<u8>().add(offset) as *mut u32).write_volatile(value) };
+    }
+
+    const fn frame_size() -> usize {
+        THRESHOLD_BASE + MAX_CONTEXTS * CONTEXT_STRIDE + 8
+    }
+
+    fn check_source(&self, source: u32) -> Result<(), PlicError> {
+        if source == 0 || source as usize > MAX_SOURCES {
+            return Err(PlicError::SourceOutOfRange);
+        }
+        Ok(())
+    }
+
+    fn check_context(&self, context: u32) -> Result<(), PlicError> {
+        if context as usize >= MAX_CONTEXTS {
+            return Err(PlicError::ContextOutOfRange);
+        }
+        Ok(())
+    }
+
+    pub fn set_priority(&self, source: u32, priority: u32) -> Result<(), PlicError> {
+        self.check_source(source)?;
+        self.write(PRIORITY_BASE + source as usize * 4, priority);
+        Ok(())
+    }
+
+    pub fn enable(&self, context: u32, source: u32) -> Result<(), PlicError> {
+        self.check_source(source)?;
+        self.check_context(context)?;
+        let offset = ENABLE_BASE + source as usize * 4 + (context as usize / 32) * 4;
+        let bit = 1u32 << (context % 32);
+        self.write(offset, self.read(offset) | bit);
+        Ok(())
+    }
+
+    pub fn set_threshold(&self, context: u32, threshold: u32) -> Result<(), PlicError> {
+        self.check_context(context)?;
+        self.write(
+            THRESHOLD_BASE + context as usize * CONTEXT_STRIDE,
+            threshold,
+        );
+        Ok(())
+    }
+
+    pub fn claim(&self, context: u32) -> Result<u32, PlicError> {
+        self.check_context(context)?;
+        Ok(self.read(
+            THRESHOLD_BASE + context as usize * CONTEXT_STRIDE + CLAIM_COMPLETE_OFFSET,
+        ))
+    }
+
+    pub fn complete(&self, context: u32, source: u32) -> Result<(), PlicError> {
+        self.check_source(source)?;
+        self.check_context(context)?;
+        self.write(
+            THRESHOLD_BASE + context as usize * CONTEXT_STRIDE + CLAIM_COMPLETE_OFFSET,
+            source,
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame() -> Box<[u8]> {
+        vec![0u8; Plic::frame_size()].into_boxed_slice()
+    }
+
+    #[test]
+    fn priority_lands_in_its_source_slot() {
+        let mut regs = frame();
+        let plic = Plic { regs: regs.as_mut_ptr() };
+        assert_eq!(plic.set_priority(10, 7), Ok(()));
+        assert_eq!(u32::from_le_bytes(regs[40..44].try_into().unwrap()), 7);
+    }
+
+    #[test]
+    fn enable_sets_the_contexts_bit_in_the_source_word() {
+        let mut regs = frame();
+        let plic = Plic { regs: regs.as_mut_ptr() };
+        assert_eq!(plic.enable(1, 10), Ok(()));
+        let word = u32::from_le_bytes(regs[ENABLE_BASE + 40..ENABLE_BASE + 44].try_into().unwrap());
+        assert_eq!(word, 1 << 1);
+        assert_eq!(plic.enable(0, 10), Ok(()));
+        let word = u32::from_le_bytes(regs[ENABLE_BASE + 40..ENABLE_BASE + 44].try_into().unwrap());
+        assert_eq!(word, (1 << 1) | 1);
+    }
+
+    #[test]
+    fn threshold_and_claim_use_the_context_stride() {
+        let mut regs = frame();
+        let plic = Plic { regs: regs.as_mut_ptr() };
+        assert_eq!(plic.set_threshold(1, 0), Ok(()));
+        assert_eq!(plic.complete(1, 10), Ok(()));
+        assert_eq!(plic.claim(1), Ok(10));
+    }
+
+    #[test]
+    fn source_zero_and_oversized_sources_and_contexts_are_refused() {
+        let mut regs = frame();
+        let plic = Plic { regs: regs.as_mut_ptr() };
+        assert_eq!(plic.set_priority(0, 1), Err(PlicError::SourceOutOfRange));
+        assert_eq!(plic.set_priority(96, 1), Err(PlicError::SourceOutOfRange));
+        assert_eq!(plic.enable(32, 10), Err(PlicError::ContextOutOfRange));
+        assert_eq!(plic.claim(32), Err(PlicError::ContextOutOfRange));
+        assert_eq!(plic.complete(1, 0), Err(PlicError::SourceOutOfRange));
+        assert_eq!(plic.set_priority(95, 1), Ok(()));
+        assert_eq!(plic.enable(31, 95), Ok(()));
+    }
+}

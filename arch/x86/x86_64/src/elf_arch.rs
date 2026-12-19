@@ -17,4 +17,6 @@ impl ElfArch for X86_64ElfArch {
             }
         }
     }
+
+    fn image_loaded(&self, _base: usize, _len: usize) {}
 }
