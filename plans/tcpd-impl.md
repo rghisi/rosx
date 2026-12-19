@@ -122,7 +122,7 @@ Gate:
 
 - `cargo test -p ip-protocol` → 22 passed (18 wire + 4 client). `cargo test -p ipd` → 47 passed (41 baseline + 6 subscribers). `cargo test -p ip` compiles with the new arm.
 - Gate `cargo xtask check` (suite `check-m4`, `--no-quiet`): **PASS, exit=0, head e869452, 18 s**, `DIRTY-TREE` — the dirty tree held exactly the M4 change. Log: `target/suite-logs/check-m4.log`.
-- QEMU: (filled in below after the by-hand runs).
+- QEMU (`ip_inject`, `ip_slirp`, `ip_arp_retry`, one test each, by hand per the `qemu-integration-debugging` skill, release kernels rebuilt at `d8132f7`): x86_64 suite `m4-ip-x86_64` **PASS, exit=0, 14 s**; x86_32 suite `m4-ip-x86_32` **PASS, exit=0, 13 s**. Logs: `target/suite-logs/m4-ip-x86_64.log`, `target/suite-logs/m4-ip-x86_32.log`. The existing subscribers (`ip ping` through `KIND_ALL`) keep working beside the new claim path.
 
 ## V — merge evidence
 
@@ -138,3 +138,4 @@ M2 | first net-protocol test run failed 4 of 11 new tests: seq_lt formula invert
 M3 | the pre-checkpoint core.rs draft never compiled: borrow-checker conflicts across every slot loop, a missing FIN-send path, and a u16 overflow in the ephemeral-port wrap; rewrote the file coherently instead of patching | TASK | one full rewrite (~30 min)
 M3 | two RingBuffer tests were born with wrong expectations (free space 4 not 96; a pop that cannot cross the wrap it claims to test); fixed the tests, not the buffer | TASK | one failed test run
 M3 | send_fin never advanced send_nxt, so a FIN did not consume its sequence number and every FIN ack was refused as out of window; three transcript tests caught it on the first run | TASK | one failed test run
+M4 | the first subscribers predicate inverted the existing skip filter (wrote protocol != 1 where the pin is protocol == 1), and two test expectations ignored entry order and KIND_ALL's reach; the tests caught all three on the first run | TASK | one failed test run
