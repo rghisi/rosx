@@ -17,6 +17,14 @@ impl ConnId {
         ConnId((generation << 3) | slot as u32)
     }
 
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub fn from_bits(bits: u32) -> ConnId {
+        ConnId(bits)
+    }
+
     fn slot(self) -> usize {
         (self.0 & (MAX_CONNECTIONS as u32 - 1)) as usize
     }
@@ -217,6 +225,19 @@ impl Core {
                 }
             }
         }
+    }
+
+    pub fn owner_of(&self, id: ConnId) -> Option<u32> {
+        let slot = id.slot();
+        let connection = self.slots.get(slot)?.as_ref()?;
+        if self.generations[slot] != id.generation() {
+            return None;
+        }
+        Some(connection.owner)
+    }
+
+    pub fn reseed(&mut self, rng: Pcg32) {
+        self.rng = rng;
     }
 
     pub fn tick(&mut self, now_ms: u64) -> Vec<Notice> {

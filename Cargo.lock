@@ -622,10 +622,16 @@ name = "system"
 version = "0.1.0"
 
 [[package]]
+name = "tcp-protocol"
+version = "0.1.0"
+
+[[package]]
 name = "tcpd"
 version = "0.1.0"
 dependencies = [
+ "ip-protocol",
  "net-protocol",
+ "tcp-protocol",
  "usrlib",
 ]
 
