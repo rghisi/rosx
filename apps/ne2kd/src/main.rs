@@ -222,6 +222,7 @@ impl Ne2kServer {
             };
             if Syscall::waitset_attach(set, request, SERVICE_REQUEST_TAG).is_err() {
                 Syscall::waitset_drop(set);
+                let _ = Syscall::future_cancel(request);
                 request_future = None;
                 Syscall::sleep(IDLE_DELAY_MS);
                 continue;
@@ -231,6 +232,7 @@ impl Ne2kServer {
             }
             if let Some(pending_event) = event_future {
                 if Syscall::waitset_attach(set, pending_event, IRQ_EVENT_TAG).is_err() {
+                    let _ = Syscall::future_cancel(pending_event);
                     event_future = None;
                 }
             }

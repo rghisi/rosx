@@ -10,6 +10,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1 supersedes `plans/tcpd-impl.md`'s M6 bullet "close/abort wait for exactly one reply (reusing the pending future when one is outstanding) … The companion Closed {Local} the daemon sends after the Ack may stay in the mailbox": `finish` now releases the outstanding pending future with `FutureCancel` and waits the Close outcome on a fresh future, draining (and releasing) every message queued ahead of the `Ack`. The M6 reuse stays for `read`: `read_timeout`'s timeout path still stashes the pending future and `next_recv_future` still resumes it.
 - M1 design review (behaviour change at a protocol edge; the wire itself is untouched): §1 — no new dependency arrow, `usrlib::error::CancelError` rides the existing `tcp-protocol: usrlib` line; §2 — the pending receive future's create paths (`read_timeout`'s stash, `next_recv_future`'s post) and release paths (`next_recv_future` consumes it for a read, `finish` cancels it or, on `AlreadyCompleted`, drains its delivered message once) are listed and checked; §5 — no wire change, every frame stays byte-identical, the stop-and-ask trigger for `protocol/` is an ABI/wire change and this is not one; §7 — the behaviour proof is M3's `tcp_slirp` extension, no measured number moves.
 - M1 open choice, settled: the fresh-future loop posts a new `ipc_receive_message` per iteration instead of reusing one future. A consumed future cannot be waited on again, and the codebase's pattern is one parked future per pending message (the daemon loops do the same), so draining the mailbox ahead of the `Ack` requires a fresh post per message.
+- M2 settled choice: the timer `retain` drains keep the `retain` shape, with the cancel in the branch that drops the entry — semantically the plan's "explicit drain that cancels every handle whose re-attach failed", in the loop's existing idiom. The cancel result is deliberately ignored on all seven sites per the plan: `AlreadyCompleted` means the future fired and the waitset lost the race, which the loop already survives by sleeping and re-arming.
 
 ## Milestones
 
@@ -34,6 +35,14 @@ M0 commit: `47144f9`.
 Edit: `protocol/tcp/src/client.rs` — `finish` releases an outstanding pending receive with `Syscall::future_cancel` (`Ok` → released, no message will ever complete it; `AlreadyCompleted` → the delivered message is consumed once through the recv-shaped drain, its `Data` object drained and released, any other outcome discarded; `Consumed` and `NotCancellable` → `Transport`), then waits the Close outcome on fresh futures posted one per iteration, drain-releasing any `Data`/`Eof`/`Failed(other)` queued ahead of the `Ack`; `Ack` and `Failed(BadConnection)` answer `Ok`. The `read_timeout` timeout path keeps stashing the pending future (design item 4); the M6 supersession is recorded under Decisions taken. The existing host tests stay — `finish` is syscall-bound and not host-testable; its proof is M3's guest suite.
 
 Gates: `cargo test -p tcp-protocol` — **12 passed, 0 failed**. `cargo xtask check` (suite `check-m1`, `--no-quiet`): **PASS, exit=0, head 47144f9, 18 s**, `DIRTY-TREE` — the dirty tree held exactly the M1 change, so the verdict judges the M0 head plus the M1 working tree. Log: `target/suite-logs/check-m1.log`.
+
+### M2 — the serve loops cancel their orphans
+
+M1 commit: `b314940`.
+
+Edits: the one pattern at every orphan-drop site in the plan's **Today** — `apps/tcpd/src/main.rs` (the accept attach-failure path, the ipd-message attach-failure path, and the timer `retain` drain), `apps/ipd/src/main.rs` (the same three), `apps/ne2kd/src/main.rs` (the accept attach-failure path and the IRQ-event attach-failure path): `Syscall::future_cancel(handle)` before `X_future = None`, and the cancel in the `retain` branch that drops a failed re-attach. The fired paths (`wait_for_message`/`wait_future` first) stay as they are, and the loops keep retaining their accept futures across iterations — the convention at `network-and-ip.md:9` stands; only orphans get cancelled. No behaviour change on the happy paths, so the guest proof rides M3's suites.
+
+Gate: `cargo xtask check` (suite `check-m2`, `--no-quiet`): **PASS, exit=0, head b314940, 17 s**, `DIRTY-TREE` — the dirty tree held exactly the M2 change, so the verdict judges the M1 head plus the M2 working tree; the gate builds all three daemons for both arch surfaces. Log: `target/suite-logs/check-m2.log`.
 
 ## V — merge evidence
 
