@@ -73,6 +73,8 @@ M4 commit: `8538e70`.
 
 Suite `verify` (`cargo xtask verify` — the gate, full integration on both arches and the boot test): **PASS, exit=0, head 8538e70, 461 s**, clean tree — no `DIRTY-TREE`, no `STALE-HEAD`. Log: `target/suite-logs/verify.log`. The verdict belongs to head `8538e70`; the commit that records it here is docs-only.
 
+Review round 1 re-run (review finding 2): suite `verify-review1` (`cargo xtask verify` on the rebased head, which contains `main@63ca205`): **PASS, exit=0, head dc12657, 455 s**, clean tree — this is the verdict that judges the merge result. Log: `target/suite-logs/verify-review1.log`. The commit that records this line is docs-only.
+
 Retro step-end: signals run; no new friction event in V; the milestone friction (M0 resume/plan-status, M3 prompt-sync) is in the friction log above.
 
 ## Review rounds
