@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use ip_protocol::wire::{self as ip_wire, IpError, Reply as IpReply, Request as IpRequest};
 use ipd::device::FrameDevice;
 use ipd::stack::{Config, Event, Stack};
+use ipd::subscribers::{Subscribers, Claimed};
 use net_protocol::client::Ne2k;
 use net_protocol::ethernet::{MAC_BYTES, MIN_FRAME_BYTES};
 use net_protocol::wire::{Reply as NetReply, Request as NetRequest, MAX_ETHERNET_BYTES};
@@ -76,14 +77,9 @@ impl Ne2kDevice {
     }
 }
 
-struct Subscriber {
-    connection: UserConnectionHandle,
-    icmp_kind: u8,
-}
-
 struct Daemon {
     stack: Stack<Ne2kDevice>,
-    subscribers: Vec<Subscriber>,
+    subscribers: Subscribers<UserConnectionHandle>,
     push_held: Vec<(u32, UserDataHandle)>,
     neigh_held: Vec<(u32, UserDataHandle)>,
 }
@@ -136,19 +132,18 @@ impl Daemon {
             }
             IpRequest::Neigh => Some(self.neigh_reply(connection, owner)),
             IpRequest::Subscribe { icmp_kind } => {
-                match self
-                    .subscribers
-                    .iter_mut()
-                    .find(|subscriber| subscriber.connection == connection)
-                {
-                    Some(subscriber) => subscriber.icmp_kind = icmp_kind,
-                    None => self.subscribers.push(Subscriber {
-                        connection,
-                        icmp_kind,
-                    }),
-                }
+                self.subscribers.subscribe(connection, icmp_kind);
                 Some(IpReply::Ack)
             }
+            IpRequest::SubscribeProtocol { protocol } => match self
+                .subscribers
+                .claim(connection, protocol)
+            {
+                Ok(()) => Some(IpReply::Ack),
+                Err(Claimed) => Some(IpReply::Err {
+                    error: IpError::Claimed,
+                }),
+            },
             IpRequest::SendIp {
                 destination,
                 protocol,
@@ -261,18 +256,11 @@ impl Daemon {
             return;
         }
         let icmp_kind = payload[0];
-        let subscribers = core::mem::take(&mut self.subscribers);
-        let mut keep: Vec<Subscriber> = Vec::new();
-        for subscriber in subscribers {
-            if subscriber.icmp_kind != ip_wire::KIND_ALL
-                && (protocol != 1 || subscriber.icmp_kind != icmp_kind)
-            {
-                keep.push(subscriber);
-                continue;
-            }
-            let owner = conn_owner(subscriber.connection);
-            let Ok(mut object) = Syscall::ipc_data_write(subscriber.connection, payload) else {
-                keep.push(subscriber);
+        let recipients: Vec<UserConnectionHandle> =
+            self.subscribers.recipients(protocol, icmp_kind).collect();
+        for connection in recipients {
+            let owner = conn_owner(connection);
+            let Ok(mut object) = Syscall::ipc_data_write(connection, payload) else {
                 continue;
             };
             let notice = IpReply::PushDatagram {
@@ -281,46 +269,37 @@ impl Daemon {
                 token: data_token(&object),
                 length: payload.len() as u16,
             };
-            let keep_subscriber = match notice.encode() {
+            match notice.encode() {
                 Err(_) => {
                     let _ = object.release();
-                    true
                 }
-                Ok(frame) => match Syscall::ipc_send(subscriber.connection, &frame) {
-                    Ok(()) => {
-                        self.hold_push(owner, object);
-                        true
-                    }
+                Ok(frame) => match Syscall::ipc_send(connection, &frame) {
+                    Ok(()) => self.hold_push(owner, object),
                     Err(IpcSendError::ConnectionNotFound) => {
                         let _ = object.release();
-                        false
+                        self.subscribers.drop_connection(connection);
                     }
                     Err(_) => {
                         let _ = object.release();
-                        true
                     }
                 },
-            };
-            if keep_subscriber {
-                keep.push(subscriber);
             }
         }
-        self.subscribers = keep;
     }
 
     fn push_unreachable(&mut self, destination: [u8; 4], reason: ip_wire::UnreachableReason) {
         let Ok(frame) = IpReply::PushUnreachable { destination, reason }.encode() else {
             return;
         };
-        let subscribers = core::mem::take(&mut self.subscribers);
-        let mut keep: Vec<Subscriber> = Vec::new();
-        for subscriber in subscribers {
-            match Syscall::ipc_send(subscriber.connection, &frame) {
-                Err(IpcSendError::ConnectionNotFound) => {}
-                _ => keep.push(subscriber),
+        let recipients: Vec<UserConnectionHandle> = self.subscribers.every().collect();
+        for connection in recipients {
+            match Syscall::ipc_send(connection, &frame) {
+                Err(IpcSendError::ConnectionNotFound) => {
+                    self.subscribers.drop_connection(connection);
+                }
+                _ => {}
             }
         }
-        self.subscribers = keep;
     }
 
     fn hold_push(&mut self, owner: u32, object: UserDataHandle) {
@@ -402,7 +381,7 @@ fn main() {
             mac,
             pending_sends: VecDeque::new(),
         }),
-        subscribers: Vec::new(),
+        subscribers: Subscribers::new(),
         push_held: Vec::new(),
         neigh_held: Vec::new(),
     };

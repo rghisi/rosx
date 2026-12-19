@@ -50,6 +50,9 @@ pub enum IpEvent {
         destination: [u8; IPV4_BYTES],
         reason: wire::UnreachableReason,
     },
+    Ack,
+    Status(Status),
+    Error(IpError),
 }
 
 pub struct Ip {
@@ -127,6 +130,18 @@ impl Ip {
         }
     }
 
+    pub fn request_claim(&mut self, protocol: u8) -> Result<(), ClientError> {
+        send_request(Request::SubscribeProtocol { protocol }, |frame| {
+            Syscall::ipc_send(self.connection, frame).map_err(|_| ())
+        })
+    }
+
+    pub fn request_status(&mut self) -> Result<(), ClientError> {
+        send_request(Request::Status, |frame| {
+            Syscall::ipc_send(self.connection, frame).map_err(|_| ())
+        })
+    }
+
     pub fn send_ip(
         &mut self,
         destination: [u8; IPV4_BYTES],
@@ -196,6 +211,14 @@ impl Ip {
     }
 }
 
+fn send_request(
+    request: Request,
+    mut send: impl FnMut(&[u8; wire::FRAME_BYTES]) -> Result<(), ()>,
+) -> Result<(), ClientError> {
+    let frame = request.encode().map_err(ClientError::Ip)?;
+    send(&frame).map_err(|_| ClientError::Transport)
+}
+
 fn dispatch_push(frame: &[u8; wire::FRAME_BYTES]) -> Result<IpEvent, ClientError> {
     match Reply::decode(frame).map_err(ClientError::Ip)? {
         Reply::PushDatagram {
@@ -221,7 +244,92 @@ fn dispatch_push(frame: &[u8; wire::FRAME_BYTES]) -> Result<IpEvent, ClientError
             destination,
             reason,
         }),
-        Reply::Err { error } => Err(ClientError::Ip(error)),
-        _ => Err(ClientError::Protocol),
+        Reply::Ack => Ok(IpEvent::Ack),
+        Reply::Status(status) => Ok(IpEvent::Status(status)),
+        Reply::Err { error } => Ok(IpEvent::Error(error)),
+        Reply::Neigh { .. } => Err(ClientError::Protocol),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cell::RefCell;
+
+    const ADDR: [u8; IPV4_BYTES] = [10, 0, 2, 15];
+
+    fn frame_of(reply: Reply) -> [u8; wire::FRAME_BYTES] {
+        reply.encode().expect("reply encodes")
+    }
+
+    #[test]
+    fn dispatch_returns_ack_status_and_error_replies_as_events() {
+        assert_eq!(
+            dispatch_push(&frame_of(Reply::Ack)).expect("ack"),
+            IpEvent::Ack
+        );
+        let status = wire::Status {
+            link: true,
+            configured: false,
+            address: ADDR,
+            prefix_len: 0,
+            gateway: None,
+            mac: [0; 6],
+            counters: wire::StatusCounters::default(),
+        };
+        assert_eq!(
+            dispatch_push(&frame_of(Reply::Status(status))).expect("status"),
+            IpEvent::Status(status)
+        );
+        assert_eq!(
+            dispatch_push(&frame_of(Reply::Err {
+                error: IpError::Claimed
+            }))
+            .expect("error reply is an event"),
+            IpEvent::Error(IpError::Claimed)
+        );
+    }
+
+    #[test]
+    fn dispatch_still_returns_unreachable_pushes() {
+        assert_eq!(
+            dispatch_push(&frame_of(Reply::PushUnreachable {
+                destination: ADDR,
+                reason: wire::UnreachableReason::NoRoute,
+            }))
+            .expect("unreachable"),
+            IpEvent::Unreachable {
+                destination: ADDR,
+                reason: wire::UnreachableReason::NoRoute,
+            }
+        );
+    }
+
+    #[test]
+    fn send_only_requests_post_exactly_one_frame_and_nothing_else() {
+        let sent: RefCell<Vec<[u8; wire::FRAME_BYTES]>> = RefCell::new(Vec::new());
+        send_request(Request::SubscribeProtocol { protocol: 6 }, |frame| {
+            sent.borrow_mut().push(*frame);
+            Ok(())
+        })
+        .expect("send");
+        send_request(Request::Status, |frame| {
+            sent.borrow_mut().push(*frame);
+            Ok(())
+        })
+        .expect("send");
+        let frames = sent.into_inner();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(
+            Request::decode(&frames[0]),
+            Ok(Request::SubscribeProtocol { protocol: 6 })
+        );
+        assert_eq!(Request::decode(&frames[1]), Ok(Request::Status));
+    }
+
+    #[test]
+    fn send_only_reports_a_transport_failure() {
+        let result = send_request(Request::Status, |_| Err(()));
+        assert!(matches!(result, Err(ClientError::Transport)));
     }
 }

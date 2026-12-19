@@ -16,6 +16,7 @@ pub const CONFIG: u8 = 0x02;
 pub const NEIGH: u8 = 0x03;
 pub const SUBSCRIBE: u8 = 0x04;
 pub const SEND_IP: u8 = 0x05;
+pub const SUBSCRIBE_PROTOCOL: u8 = 0x06;
 
 pub const REPLY_ACK: u8 = 0x10;
 pub const REPLY_ERROR: u8 = 0x11;
@@ -31,6 +32,7 @@ pub enum IpError {
     NoRoute = 2,
     Oversize = 3,
     Congested = 4,
+    Claimed = 5,
     Protocol = 255,
 }
 
@@ -45,6 +47,7 @@ impl IpError {
             2 => IpError::NoRoute,
             3 => IpError::Oversize,
             4 => IpError::Congested,
+            5 => IpError::Claimed,
             _ => IpError::Protocol,
         }
     }
@@ -84,7 +87,9 @@ impl From<IpError> for UnreachableReason {
             IpError::NotConfigured => UnreachableReason::NotConfigured,
             IpError::NoRoute => UnreachableReason::NoRoute,
             IpError::Oversize => UnreachableReason::Oversize,
-            IpError::Congested | IpError::Protocol => UnreachableReason::Congested,
+            IpError::Congested | IpError::Claimed | IpError::Protocol => {
+                UnreachableReason::Congested
+            }
         }
     }
 }
@@ -128,6 +133,9 @@ pub enum Request {
     Neigh,
     Subscribe {
         icmp_kind: u8,
+    },
+    SubscribeProtocol {
+        protocol: u8,
     },
     SendIp {
         destination: [u8; IPV4_BYTES],
@@ -209,6 +217,10 @@ impl Request {
                 frame[0] = SUBSCRIBE;
                 frame[1] = *icmp_kind;
             }
+            Request::SubscribeProtocol { protocol } => {
+                frame[0] = SUBSCRIBE_PROTOCOL;
+                frame[1] = *protocol;
+            }
             Request::SendIp {
                 destination,
                 protocol,
@@ -259,6 +271,12 @@ impl Request {
                 zero_tail(frame, 2)?;
                 Ok(Request::Subscribe {
                     icmp_kind: frame[1],
+                })
+            }
+            SUBSCRIBE_PROTOCOL => {
+                zero_tail(frame, 2)?;
+                Ok(Request::SubscribeProtocol {
+                    protocol: frame[1],
                 })
             }
             SEND_IP => {
@@ -519,6 +537,7 @@ mod tests {
         assert_eq!(NEIGH, 0x03);
         assert_eq!(SUBSCRIBE, 0x04);
         assert_eq!(SEND_IP, 0x05);
+        assert_eq!(SUBSCRIBE_PROTOCOL, 0x06);
         assert_eq!(REPLY_ACK, 0x10);
         assert_eq!(REPLY_ERROR, 0x11);
         assert_eq!(REPLY_STATUS, 0x12);
@@ -529,7 +548,7 @@ mod tests {
         assert_eq!(MAX_IP_PAYLOAD_BYTES, 1480);
         assert_eq!(NEIGH_STRIDE_BYTES, 24);
         assert_eq!(KIND_ALL, 255);
-        let opcodes = [STATUS, CONFIG, NEIGH, SUBSCRIBE, SEND_IP];
+        let opcodes = [STATUS, CONFIG, NEIGH, SUBSCRIBE, SEND_IP, SUBSCRIBE_PROTOCOL];
         let tags = [
             REPLY_ACK,
             REPLY_ERROR,
@@ -552,10 +571,11 @@ mod tests {
         assert_eq!(IpError::NoRoute.to_byte(), 2);
         assert_eq!(IpError::Oversize.to_byte(), 3);
         assert_eq!(IpError::Congested.to_byte(), 4);
+        assert_eq!(IpError::Claimed.to_byte(), 5);
         assert_eq!(IpError::Protocol.to_byte(), 255);
         assert_eq!(IpError::from_byte(0), IpError::Protocol);
         assert_eq!(IpError::from_byte(99), IpError::Protocol);
-        for code in 1..=4u8 {
+        for code in 1..=5u8 {
             let error = IpError::from_byte(code);
             assert_eq!(error.to_byte(), code);
         }
@@ -584,6 +604,10 @@ mod tests {
             UnreachableReason::from(IpError::Congested),
             UnreachableReason::Congested
         );
+        assert_eq!(
+            UnreachableReason::from(IpError::Claimed),
+            UnreachableReason::Congested
+        );
     }
 
     #[test]
@@ -608,6 +632,9 @@ mod tests {
             Request::Neigh,
             Request::Subscribe { icmp_kind: 0 },
             Request::Subscribe { icmp_kind: 255 },
+            Request::SubscribeProtocol { protocol: 6 },
+            Request::SubscribeProtocol { protocol: 0 },
+            Request::SubscribeProtocol { protocol: 255 },
             Request::SendIp {
                 destination: GW,
                 protocol: 1,
@@ -664,7 +691,13 @@ mod tests {
         let mut frame = Request::Subscribe { icmp_kind: 3 }.encode().unwrap();
         frame[2] = 1;
         assert_eq!(Request::decode(&frame), Err(IpError::Protocol));
-        for opcode in [0u8, 6, 0x0f, 0x10, 0xff] {
+        let mut frame = Request::SubscribeProtocol { protocol: 6 }.encode().unwrap();
+        assert_eq!(frame[0], SUBSCRIBE_PROTOCOL);
+        assert_eq!(frame[1], 6);
+        assert!(frame[2..].iter().all(|byte| *byte == 0));
+        frame[2] = 1;
+        assert_eq!(Request::decode(&frame), Err(IpError::Protocol));
+        for opcode in [0u8, 7, 0x0f, 0x10, 0xff] {
             let mut frame = [0u8; FRAME_BYTES];
             frame[0] = opcode;
             assert_eq!(Request::decode(&frame), Err(IpError::Protocol));
@@ -736,6 +769,9 @@ mod tests {
             Reply::Ack,
             Reply::Err {
                 error: IpError::NotConfigured,
+            },
+            Reply::Err {
+                error: IpError::Claimed,
             },
             Reply::Err {
                 error: IpError::Protocol,

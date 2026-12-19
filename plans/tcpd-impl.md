@@ -21,6 +21,20 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M3 the plan's `MockLink` is implemented as a `Harness` in the core's `#[cfg(test)]` module: a mock peer that encodes with the real codec and decodes our output with it, draining `Core::output()` between exchanges. Same role, plan's intent kept.
 - M3 the M3 commit ships a placeholder `main.rs` (bind `"TCP"`, print `[TCPD] bound TCP`, sleep): the plan's M3 crate shape is lib plus `test = false` bin, but the daemon body is M5's; the placeholder compiles for both arch surfaces and nothing starts `tcpd` before M5.
 
+### M4 design review (wire change; `design-review` run before code)
+
+Applicable invariants and the code that keeps them true (`docs/architecture/network-and-ip.md`, `docs/architecture/design-review-checklist.md` §1, §2, §5):
+
+- A pushed `UserDataHandle` stays parked per owner until the client's next request — `push_datagram` keeps `hold_push`/`release_neigh_for` untouched; only the recipient choice changes.
+- The serve loop retains its accept futures — M4 does not touch the loop shape, only the dispatch arm and the fan-out predicate.
+- `protocol/ip` holds numbers and layouts only — `SubscribeProtocol` is a tag plus one byte; the claim *policy* lives in `apps/ipd/src/subscribers.rs`, never in the wire crate.
+- Size budget: the new request frame uses 2 of 60 bytes (`frame[0] = SUBSCRIBE_PROTOCOL`, `frame[1] = protocol`, zero tail enforced); the remaining 58 bytes stay free for the next consumer.
+- One predicate routes both directions — the `subscribers` predicate routes delivery and the claim table routes release: `drop_connection` frees the claim exactly when the delivery path drops the connection on `ConnectionNotFound`.
+- Additive wire: the existing `Subscribe` frame and every existing client are unchanged; `IpError::Claimed = 5` is a new code on an existing enum, decoded by `from_byte`, and `Claimed` maps to `Congested` in `From<IpError> for UnreachableReason` so the mapping stays total.
+- Stop-and-ask check: the `protocol/ip` wire change is pre-approved by the maintainer for this plan (`plans/tcpd.md`, "Not changed" paragraph); no other trigger fires (no new dependency, no 486 widening, no invariant break).
+- M4 the plan's client tests ask for "a fake transport where the client can be separated"; implemented as function seams rather than a trait: `send_request` takes a sink closure and has no receive in its signature (so "posts no receive" is structural, and the host test counts frames), and `dispatch_push` stays a pure frame→event function the host tests call directly. The `PushDatagram` branch drains a data object through `Syscall` and stays host-untestable; the guest suites cover it.
+- M4 `PushUnreachable` keeps reaching every subscriber, claimants included: the plan's "no ICMP" rule is about ICMP datagram pushes, and the unreachable notice is what M5's daemon feeds to `Core::on_unreachable`; today's behaviour is unchanged.
+
 ## Milestones
 
 ### M0 — pin the behaviour
@@ -91,6 +105,24 @@ Gate:
 
 - `cargo test -p tcpd` → 26 passed, 0 failed (5 buffer + 21 core transcripts).
 - Gate `cargo xtask check` (suite `check-m3`, `--no-quiet`): **PASS, exit=0, head 9c60777, 16 s**, `DIRTY-TREE` — the dirty tree held exactly the M3 change (the crate, the workspace and arch-rules lines, and this log), run twice, the second after the final edit. Log: `target/suite-logs/check-m3.log`. The M1–M3 group gate is judged here, per the plan.
+
+### M4 — the `ipd` protocol claim
+
+M3 commit: `855d6a4` (friction lines `e869452`).
+
+Edits:
+
+- `protocol/ip/src/wire.rs`: `SUBSCRIBE_PROTOCOL = 0x06`; `Request::SubscribeProtocol { protocol }` (`frame[1] = protocol`, zero tail from byte 2 enforced both ways); `IpError::Claimed = 5` with the `from_byte` arm and the `From<IpError> for UnreachableReason` arm (mapped to `Congested`, keeping the mapping total). Tests: the new frame round trips at three protocol values, pins its two-byte image and refuses a dirty tail; opcode 6 left the refused-opcode list and 7 entered it; the error-code totality loop now spans 1..=5; `Claimed` pins in the mapping test and the error-reply round trip.
+- `protocol/ip/src/client.rs`: `IpEvent` gains `Ack`, `Status(Status)` and `Error(IpError)`; `dispatch_push` returns them for the matching replies instead of failing them as `ClientError` (`Reply::Neigh` stays a protocol error); `Ip::request_claim(protocol)` and `Ip::request_status()` are send-only — both go through the `send_request` seam, which encodes one frame and hands it to a sink and has no receive in its signature, so "posts no receive" is structural. Four host tests: the three new events decode, unreachable pushes still decode, the send-only path posts exactly the right frames and nothing else, and a sink failure surfaces as `Transport`.
+- `apps/ipd/src/subscribers.rs` (new library type, generic over the connection identity): `Subscribers<C>` with `subscribe`, `claim` (second claimant of a claimed protocol gets `Claimed`; the same connection re-claiming is idempotent; a claim creates the entry with `KIND_ALL`), `recipients(protocol, icmp_kind)` (a claimant receives only its protocol and no ICMP; `KIND_ALL` still receives everything), `every`, `drop_connection` (frees the claim) and `is_empty`. Six host tests, including the M0 routing pin now exercisable for the first time: a specific-kind subscriber gets no non-ICMP datagram while `KIND_ALL` does.
+- `apps/ipd/src/main.rs`: the `Subscriber` struct is gone; the daemon holds a `Subscribers<UserConnectionHandle>`; a `SubscribeProtocol` dispatch arm answers `Ack` or `Err(Claimed)`; `push_datagram` chooses recipients through the library predicate and drops a connection whose send answers `ConnectionNotFound` (freeing its claim); `push_unreachable` keeps reaching every subscriber and drops dead connections the same way.
+- `apps/ip/src/main.rs`: an arm for the three new `IpEvent` variants (ignored by the ping loop).
+
+Gate:
+
+- `cargo test -p ip-protocol` → 22 passed (18 wire + 4 client). `cargo test -p ipd` → 47 passed (41 baseline + 6 subscribers). `cargo test -p ip` compiles with the new arm.
+- Gate `cargo xtask check` (suite `check-m4`, `--no-quiet`): **PASS, exit=0, head e869452, 18 s**, `DIRTY-TREE` — the dirty tree held exactly the M4 change. Log: `target/suite-logs/check-m4.log`.
+- QEMU: (filled in below after the by-hand runs).
 
 ## V — merge evidence
 
