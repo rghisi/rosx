@@ -7,6 +7,19 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
+- M0 routing pin: settled as the plan's fallback — the routing sits in the `test = false` ipd binary and is not host-exercisable, so M4's `subscribers` type is its first pin (see the M0 entry).
+- M3 core API shape: `set_local` returns `Vec<Notice>` (the abort notices it causes); `send`, `recv` and `abort` return `Option` (None = no live connection for this client, which the daemon maps to `BadConnection`); `close` returns bool. Added `set_attended(owner, attended, now_ms)`, which the plan's API sketch omitted but idle reaping needs: the daemon marks an owner attended while a request is outstanding, and `tick` reaps unattended connections idle for 300 s (`docs/decisions/tcpd-reaps-unattended-connections.md`).
+- M3 RST plausibility: a RST aborts when `ack == send_nxt || seq == rcv_nxt || the payload overlaps rcv_nxt`; an implausible RST is ignored.
+- M3 `on_unreachable` aborts every connection to the reported destination with `Unreachable`.
+- M3 `LastAck` behaves as TimeWait: it expires at 30 s and carries no ACK-retransmit timer in v1.
+- M3 zero-window probe: an empty ACK at sequence `send_una - 1`, on the same backoff as data retransmits.
+- M3 retransmit schedule: packets at +1 s, +3 s, +7 s, +15 s, +23 s (RTO 1 s doubling, capped at 8 s), `Closed(Timeout)` at +31 s when the sixth deadline passes with `retransmits == 5`.
+- M3 the three-way handshake sends an explicit ACK after the SYN-ACK; `recv` takes no `now_ms` (activity is tracked through `set_attended` and `send`).
+- M3 a FIN consumes one sequence number (`send_nxt` advances when it is sent), and data segments carry `Flags::ACK` only — no PSH, because v1 has no message-boundary semantics for a receiver to push.
+- M3 the peer's advertised MSS is ignored (v1 pins MSS 1460): the core stores no `peer_mss`.
+- M3 `apps/tcpd/Cargo.toml` differs from the `ipd` shape in one way: `usrlib` is an unconditional dependency (plus the `target_os = "none"` section that adds the `runtime` feature), because the core's host tests consume `usrlib::random::Pcg32`; `ipd` needs no host-visible usrlib.
+- M3 the plan's `MockLink` is implemented as a `Harness` in the core's `#[cfg(test)]` module: a mock peer that encodes with the real codec and decodes our output with it, draining `Core::output()` between exchanges. Same role, plan's intent kept.
+- M3 the M3 commit ships a placeholder `main.rs` (bind `"TCP"`, print `[TCPD] bound TCP`, sleep): the plan's M3 crate shape is lib plus `test = false` bin, but the daemon body is M5's; the placeholder compiles for both arch surfaces and nothing starts `tcpd` before M5.
 
 ## Milestones
 
@@ -61,6 +74,23 @@ Edits:
 Gate:
 
 - `cargo test -p net-protocol` → 71 passed, 0 failed (60 baseline + 11 new). The new tests pin: the SYN-with-MSS round trip; an odd-payload data segment checksumming and decoding; a flipped payload byte and flipped pseudo-header address bytes each failing with `BadChecksum`; data offsets 0/1/4 refused with `BadOffset`; truncation at every length of a 24-byte SYN erroring without panic; unknown and malformed options (skipped / `BadOption`); the sequence functions agreeing across the 2^32 wrap (including 1000 wrap-point pairs); the 1480-byte ceiling encoding at 1480 and refusing 1481, with and without the MSS option; and a pinned plain-ACK wire image. `cargo xtask check` is judged at the M1–M3 head, per the plan.
+
+### M3 — the TCP core
+
+M2 commit: `9c60777`.
+
+Edits:
+
+- `apps/tcpd/Cargo.toml`: the `ipd` shape (lib plus `test = false` bin), with `usrlib` unconditional so the host tests see `Pcg32` (decision above); `"apps/tcpd"` in the workspace `members`; `tcpd: ip-protocol net-protocol tcp-protocol system usrlib` in `xtask/arch-rules.txt` (the `tcp-protocol` arrow names M5's crate and is inert until it exists; `tcp` and `tcp-protocol` rules land with those crates because a rule may not name a crate that is not in the workspace).
+- `apps/tcpd/src/buffer.rs`: `RingBuffer` — fixed 8 KiB arrays, `push`/`pop`/`consume`/`copy_front`/`copy_range`, wrap-safe across the array end, plus 5 host tests.
+- `apps/tcpd/src/connection.rs`: `Connection` (state, owner, ports, addresses, the two buffers, the sequence window, FIN bookkeeping, RTO/retransmit and TimeWait fields, `attended`/`last_client_ms`), `State`, `CloseReason`, and the plan's constants (MSS 1460, 8 connections, ephemeral base 49152 span 16384, RTO 1 s capped 8 s, 5 retransmits, TimeWait 30 s, idle reap 300 s).
+- `apps/tcpd/src/core.rs`: the state machine — `connect` (ISN and ephemeral port from the generator, SYN out), `on_segment` (decode, four-tuple match, RST rule, SYN-ACK completion with an explicit ACK, ACK processing with send-buffer consumption and `Writable`, in-order delivery with overlap trimming, duplicate ACKs otherwise, FIN delivery to `CloseWait`/EOF), `send`/`recv`/`close`/`abort`/`abort_owner`/`set_attended`, `set_local` (aborts every connection with `Reset`), `on_unreachable`, `tick` (backed-off retransmits — SYN, data, FIN, zero-window probe — TimeWait/LastAck expiry, idle reap), `next_deadline`, and `output()`. Pumping chunks data within the peer window (capped at 4×MSS), sends the FIN once queued data has left the buffer, and arms the stall timer. 21 transcript tests over the mock link assert exact segments: handshake and generator ISN; data both ways; the lost-data and lost-SYN schedules with the +31 s abort; RST-as-Refused and RST-as-Reset; EOF after buffered data; local close through TimeWait to slot release; out-of-order drop and duplicate ACK; overlap trimming; the receive window following the buffer and the zero-window probe; partial send acceptance; the RST to an unknown four-tuple; the ninth connect; `set_local` aborting all; `abort_owner` scoping; the 300 s idle reap; sequence wrap mid-transfer; port selection skipping in-use ports and wrapping; and `next_deadline` tracking the earliest timer.
+- `apps/tcpd/src/main.rs`: the placeholder daemon (decision above).
+
+Gate:
+
+- `cargo test -p tcpd` → 26 passed, 0 failed (5 buffer + 21 core transcripts).
+- Gate `cargo xtask check` (suite `check-m3`, `--no-quiet`): **PASS, exit=0, head 9c60777, 16 s**, `DIRTY-TREE` — the dirty tree held exactly the M3 change (the crate, the workspace and arch-rules lines, and this log), run twice, the second after the final edit. Log: `target/suite-logs/check-m3.log`. The M1–M3 group gate is judged here, per the plan.
 
 ## V — merge evidence
 
