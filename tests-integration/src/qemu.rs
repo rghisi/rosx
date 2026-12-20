@@ -32,7 +32,7 @@ const MBR_ENTRY_BYTES: usize = 16;
 pub struct QemuSession {
     child: Mutex<Child>,
     io: ConsoleIo,
-    control: QemuControl,
+    control: Mutex<QemuControl>,
     temp_dir: Option<tempfile::TempDir>,
     cmdline: String,
 }
@@ -248,7 +248,7 @@ impl QemuSession {
         QemuSession {
             child: Mutex::new(child),
             io: console.into_io(output, stderr_tail.clone()),
-            control: QemuControl::new(monitor_socket),
+            control: Mutex::new(QemuControl::new(monitor_socket)),
             temp_dir: Some(temp_dir),
             cmdline: format_command_line(&command),
         }
@@ -285,7 +285,9 @@ impl QemuSession {
     }
 
     pub fn expect_output(&self, substr: &str, timeout: Duration) {
-        self.io.expect_output(substr, timeout);
+        if let Err(message) = self.io.expect_output(substr, timeout) {
+            panic!("{message}\nqemu registers:\n{}", self.diagnostic_registers());
+        }
     }
 
     pub fn expect_disk_boot(&self) {
@@ -297,7 +299,9 @@ impl QemuSession {
     }
 
     pub fn expect_output_since(&self, mark: usize, needle: &str, timeout: Duration) {
-        self.io.expect_output_since(mark, needle, timeout);
+        if let Err(message) = self.io.expect_output_since(mark, needle, timeout) {
+            panic!("{message}\nqemu registers:\n{}", self.diagnostic_registers());
+        }
     }
 
     pub fn wait_until_since(
@@ -306,7 +310,14 @@ impl QemuSession {
         pred: impl Fn(&str) -> bool,
         timeout: Duration,
     ) -> Result<usize, String> {
-        self.io.wait_until_since(mark, pred, timeout)
+        self.io
+            .wait_until_since(mark, pred, timeout)
+            .map_err(|tail| format!("{tail}\nqemu registers:\n{}", self.diagnostic_registers()))
+    }
+
+    fn diagnostic_registers(&self) -> String {
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        control.register_snapshot()
     }
 
     pub fn content_since(&self, mark: usize) -> String {
@@ -314,15 +325,18 @@ impl QemuSession {
     }
 
     pub fn send_key(&mut self, c: char) {
-        self.io.send_key(&mut self.control, c);
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        self.io.send_key(&mut control, c);
     }
 
     pub fn send_text(&mut self, s: &str) {
-        self.io.send_text(&mut self.control, s);
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        self.io.send_text(&mut control, s);
     }
 
     pub fn send_line(&mut self, s: &str) {
-        self.io.send_line(&mut self.control, s);
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        self.io.send_line(&mut control, s);
     }
 
     pub fn run_command(
@@ -332,8 +346,9 @@ impl QemuSession {
         attempts: usize,
         budget: Duration,
     ) -> String {
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
         self.io
-            .run_command(&mut self.control, line, done, attempts, budget)
+            .run_command(&mut control, line, done, attempts, budget)
     }
 }
 
@@ -402,7 +417,8 @@ impl Drop for QemuSession {
 
 impl QemuSession {
     fn quit_qemu(&mut self) {
-        self.control.quit();
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        control.quit();
     }
 
     fn reap_child(&mut self) {

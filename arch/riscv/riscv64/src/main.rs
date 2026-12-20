@@ -60,17 +60,7 @@ fn panic(info: &PanicInfo) -> ! {
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     kernel::platform::output::setup_default_output(&OUTPUT);
-    let blob = fdt_blob(fdt_ptr);
-    let tree = fdt::parse(blob).unwrap_or_else(|error| {
-        panic!("hart {hartid}: the FDT at {fdt_ptr:#x} was rejected: {error:?}")
-    });
-    let mut blocks = memory_blocks(&tree, fdt_ptr, blob.len() as u64);
-    let initrd = tree
-        .initrd()
-        .unwrap_or_else(|| panic!("the FDT carries no initrd window"));
-    let timebase = tree.timebase_frequency();
-    push_free(&mut blocks, fdt_ptr as usize, blob.len() as usize);
-    drop(tree);
+    let (blocks, initrd, timebase) = boot_input(hartid, fdt_ptr);
     kernel::kernel::bootstrap(&blocks, &OUTPUT);
     kprintln!("[KERNEL] Initializing");
     let rom = unsafe { window_at(initrd.start, initrd.size) };
@@ -104,6 +94,19 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     panic!("[KERNEL] Crashed spectacularly, should never reached here.");
 }
 
+fn boot_input(hartid: usize, fdt_ptr: usize) -> (MemoryBlocks, MemoryRegion, u64) {
+    let blob = fdt_blob(fdt_ptr);
+    let tree = fdt::parse(blob).unwrap_or_else(|error| {
+        panic!("hart {hartid}: the FDT at {fdt_ptr:#x} was rejected: {error:?}")
+    });
+    let blocks = memory_blocks(&tree);
+    let initrd = tree
+        .initrd()
+        .unwrap_or_else(|| panic!("the FDT carries no initrd window"));
+    let timebase = tree.timebase_frequency();
+    (blocks, initrd, timebase)
+}
+
 unsafe extern "C" {
     static kernel_phys_end: u8;
 }
@@ -111,7 +114,7 @@ unsafe extern "C" {
 const MAX_RESERVED_REGIONS: usize = 16;
 
 /// A raw window of flat physical RAM the firmware holds for the reader:
-/// the FDT at a1 until the boot's copy, the initrd until `RomRelease`.
+/// the FDT at a1 until the boot parses it, the initrd until `RomRelease`.
 /// See docs/rationale/riscv-machine-seams.md.
 ///
 /// # Safety
@@ -127,7 +130,7 @@ fn fdt_blob(fdt_ptr: usize) -> &'static [u8] {
     unsafe { window_at(fdt_ptr as u64, size as u64) }
 }
 
-fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> MemoryBlocks {
+fn memory_blocks(tree: &fdt::DeviceTree<'_>) -> MemoryBlocks {
     let memory = tree
         .memory()
         .unwrap_or_else(|| panic!("the FDT carries no memory region"));
@@ -142,11 +145,6 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> M
     let mut reserved: [fdt::MemoryRegion; MAX_RESERVED_REGIONS] =
         [MemoryRegion { start: 0, size: 0 }; MAX_RESERVED_REGIONS];
     let mut reserved_count = 0;
-    reserved[reserved_count] = MemoryRegion {
-        start: fdt_ptr as u64,
-        size: blob_len,
-    };
-    reserved_count += 1;
     if let Some(initrd) = initrd {
         reserved[reserved_count] = MemoryRegion {
             start: initrd.start,

@@ -88,4 +88,29 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(&out[..count], &[(0, 50), (60, 40)]);
     }
+
+    #[test]
+    fn a_reserved_region_covering_the_fdt_span_keeps_those_bytes_out_of_the_free_pool() {
+        let fdt = region(400, 100);
+        let covered = [region(fdt.start - 100, fdt.size + 200)];
+        let got = spans(1000, 0, &covered);
+        assert_eq!(got, vec![(0, 300), (600, 400)]);
+        for &(start, size) in &got {
+            let overlaps_fdt = start < (fdt.start + fdt.size) as usize
+                && (start + size) > fdt.start as usize;
+            assert!(!overlaps_fdt, "a free span reaches into the FDT: {start}+{size}");
+        }
+    }
+
+    #[test]
+    fn a_fdt_span_that_no_firmware_region_covers_lands_inside_a_free_span() {
+        let reserved = [region(100, 50), region(700, 50)];
+        let got = spans(1000, 0, &reserved);
+        let fdt = (400usize, 500usize);
+        assert!(
+            got.iter()
+                .any(|&(start, size)| start <= fdt.0 && start + size >= fdt.1),
+            "the FDT span {fdt:?} is inside no free span: {got:?}"
+        );
+    }
 }

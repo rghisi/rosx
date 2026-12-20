@@ -76,9 +76,18 @@ the honest caveat that 0-in-40 bounds the current rate near zero but
 does not prove it zero, and the fifth sighting above shows the family
 is still alive. The stall stays open work below.
 
-Work: when it recurs, first read the transcript for the `[UARTD]`
-anomaly lines `94f0867` added; then capture which side stalled — have
-the guest answer a second, independent channel (a kernel-side counter
-over the console or kstatsd), or run QEMU with `-d int`/chardev
-tracing — and attribute before fixing. It has never been seen in CI;
-the riscv integration job has run this suite many times without it.
+Work: when it recurs, first read the `qemu registers:` block the harness
+now appends to every wait timeout — `QemuSession` sends `info registers`
+over the monitor on timeout and reuses the open connection, because a
+QEMU monitor socket serves one client at a time and a second connection
+is accepted but never answered. `pc` separates the broad sides without
+any guest rebuild: a sane or advancing `pc` under an empty tail means a
+live guest with the input path suspect; an unreachable monitor or a
+wedged `pc` means the guest itself. HMP's `info registers` carries
+`pc` and the GPRs but no CSRs, so `scause`/`sstatus` attribution still
+needs `-d int`. Then read the transcript for the `[UARTD]` anomaly
+lines `94f0867` added; then capture which side stalled — have the guest
+answer a second, independent channel (a kernel-side counter over the
+console or kstatsd), or run QEMU with `-d int`/chardev tracing — and
+attribute before fixing. It has never been seen in CI; the riscv
+integration job has run this suite many times without it.
