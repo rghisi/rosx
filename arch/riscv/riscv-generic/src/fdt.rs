@@ -339,11 +339,6 @@ impl<'a> Walker<'a> {
             "#size-cells" => {
                 self.cells[self.depth - 1].1 = Some(self.cell_u32(value)?);
             }
-            "" if self.depth == 1 && value.len() == RESERVE_ENTRY_BYTES => {
-                let start = u64::from_be_bytes(value[..8].try_into().unwrap());
-                let size = u64::from_be_bytes(value[8..].try_into().unwrap());
-                push_reserved(self, MemoryRegion { start, size })?;
-            }
             "timebase-frequency" if self.depth == 1 || node == b"cpus" => {
                 self.timebase = Some(u64::from(self.cell_u32(value)?));
             }

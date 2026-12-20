@@ -130,7 +130,7 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> M
         .unwrap_or_else(|| panic!("the FDT carries no memory region"));
     let top = memory.start as usize + memory.size as usize;
     let image_end = core::ptr::addr_of!(kernel_phys_end) as usize;
-    let mut cursor = image_end.max(memory.start as usize);
+    let cursor = image_end.max(memory.start as usize);
     let mut blocks = empty_blocks();
     let initrd = tree.initrd();
     push_held(&mut blocks, fdt_ptr as u64, blob_len);
@@ -162,19 +162,9 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> M
         reserved[reserved_count] = *region;
         reserved_count += 1;
     }
-    reserved[..reserved_count].sort_by_key(|region| region.start);
-    for region in &reserved[..reserved_count] {
-        let start = region.start as usize;
-        let end = start + region.size as usize;
-        if start >= cursor {
-            if start > cursor {
-                push_free(&mut blocks, cursor, start - cursor);
-            }
-            cursor = cursor.max(end);
-        }
-    }
-    if cursor < top {
-        push_free(&mut blocks, cursor, top - cursor);
+    for (start, size) in riscv_generic::memmap::free_spans(top, cursor, &reserved[..reserved_count])
+    {
+        push_free(&mut blocks, start, size);
     }
     blocks
 }
