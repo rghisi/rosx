@@ -8,6 +8,9 @@ const INPUT_ATTEMPTS: usize = 5;
 
 #[test]
 fn ip_ping_crosses_slirp() {
+    if !tests_integration::arch::requires_ne2k("ip_ping_crosses_slirp") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_pci();
     session.expect_output("rose>", BOOT_BUDGET);
     start_ipd(&mut session);

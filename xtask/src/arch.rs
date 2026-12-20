@@ -10,7 +10,7 @@ pub const USER_APPS: [&str; 47] = ["pi", "randomd", "echo", "bulk", "pong", "pin
 
 pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfsd", "inputd", "ps2d", "shell", "init"];
 
-pub const RISCV64_APPS: [&str; 6] = ["mount", "vfsd", "inputd", "uartd", "shell", "init"];
+pub const RISCV64_APPS: [&str; 32] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "leaky", "ted", "exiter", "spinner", "mmio"];
 
 pub struct ArchSpec {
     pub facts: &'static PlatformFacts,

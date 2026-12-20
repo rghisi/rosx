@@ -5,7 +5,6 @@ use tests_integration::qemu::QemuSession;
 const BOOT_BUDGET: Duration = Duration::from_secs(120);
 const OP_BUDGET: Duration = Duration::from_secs(60);
 const RELEASE_MARKER: &str = "[ROM] released addr=";
-const PAGE_BYTES: u64 = 4096;
 const FREE_SLACK_KIB: u64 = 24;
 
 fn line_at(transcript: &str, marker: &str) -> String {
@@ -80,9 +79,9 @@ fn rom_is_released_once_after_the_boot_plan() {
         release_addr, boot_addr,
         "the release returns the very region the boot handed over: {release_line} vs {rom_line}"
     );
-    assert!(
-        release_bytes >= boot_size && release_bytes < boot_size + PAGE_BYTES,
-        "the release size is the ROM image page-rounded: ROM {boot_size}, released {release_bytes}"
+    assert_eq!(
+        release_bytes, boot_size,
+        "the release reports the ROM image's own bytes: {release_line} vs {rom_line}"
     );
 
     let last_init = boot
@@ -107,6 +106,7 @@ fn rom_is_released_once_after_the_boot_plan() {
     let pinned_free = match arch::current().facts().name {
         "x86_64" => 127848u64,
         "x86_32" => 128134,
+        "riscv64" => 255900,
         other => panic!("no pinned free-page count for the arch '{other}'"),
     };
     println!("free {free} KiB, released {} KiB", release_bytes / 1024);

@@ -22,7 +22,7 @@ fn requires_unpacked_root(case: &str) -> bool {
         return true;
     }
     eprintln!(
-        "skip {case}: it needs an app set unpacked onto the root, and the riscv64 ram root stays empty until the unpack lands"
+        "skip {case}: it needs an app set unpacked onto the root, and this platform's root carries none"
     );
     false
 }
@@ -57,7 +57,7 @@ fn boot_shell_and_exit_status_share_one_session() {
 fn kernel_boots(session: &mut QemuSession) {
     session.expect_output("[KERNEL] Initializing", BOOT_TIMEOUT);
     session.expect_output("[KERNEL] Starting", BOOT_TIMEOUT);
-    if shared::unpacked_root() {
+    if shared::disk_root() {
         session.expect_disk_boot();
     } else {
         session.expect_output("mount ok device=ram dir=/", BOOT_TIMEOUT);

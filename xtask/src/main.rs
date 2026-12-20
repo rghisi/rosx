@@ -181,7 +181,12 @@ fn run_tests(arch: &ArchSpec, skip_integration: bool) {
         build_kernel(false, arch);
         cmd.env("ROSX_KERNEL_ELF", arch.kernel_elf("release"));
     }
-    if !skip_integration {
+    if !skip_integration
+        && runner_registry::find(arch.name)
+            .expect("registered arches are runnable")
+            .flow_support()
+            .boot_disk
+    {
         boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(arch));
     }
     cmd.arg("test").arg("--workspace");

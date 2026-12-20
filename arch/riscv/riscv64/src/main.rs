@@ -90,6 +90,8 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
         .service("rom:inputd", input_protocol::wire::SERVICE_NAME)
         .service("rom:uartd", input_protocol::wire::SOURCE_NAME_UART)
         .run("rom:mount", &["ram", "/"])
+        .conf("rom:unpack.recipe")
+        .handoff("/bin/shell", &[])
         .handoff("rom:shell", &[]);
     if let Err(error) = kernel.load_elf_program("init", init_elf, boot_plan.encode(), FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");

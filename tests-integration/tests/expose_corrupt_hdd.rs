@@ -18,6 +18,9 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
 
 #[test]
 fn a_corrupt_partition_table_exposes_the_whole_drive_for_rescue() {
+    if !tests_integration::arch::requires_ata("a_corrupt_partition_table_exposes_the_whole_drive_for_rescue") {
+        return;
+    }
     let volume_dir = tempfile::tempdir().expect("tempdir for the corrupt image");
     let disk = volume_dir.path().join("hdd-corrupt.img");
     std::fs::write(&disk, vec![0u8; HDD_BYTES]).expect("create the hdd image");

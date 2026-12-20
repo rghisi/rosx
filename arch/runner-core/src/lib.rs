@@ -70,7 +70,7 @@ pub enum BootMedium {
     Kernel { elf: PathBuf, initrd: PathBuf },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
     Ata,
     Ne2k,

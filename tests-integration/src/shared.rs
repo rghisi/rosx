@@ -16,8 +16,12 @@ const TRANSCRIPT_CAP: usize = 4000;
 const START_ATTEMPTS: usize = 5;
 const START_BUDGET: Duration = Duration::from_secs(60);
 
-pub fn unpacked_root() -> bool {
+pub fn disk_root() -> bool {
     crate::arch::current().supports(Capability::Ata)
+}
+
+pub fn unpacked_root() -> bool {
+    crate::arch::current().flow_support().user_apps
 }
 
 pub fn start_service(session: &mut QemuSession, program: &str, ready: &str) {
@@ -88,7 +92,7 @@ impl SharedSession {
     pub fn spawn(group: &'static str) -> SharedSession {
         let mut session = QemuSession::spawn();
         session.expect_output(PROMPT, BOOT_TIMEOUT);
-        if unpacked_root() {
+        if disk_root() {
             session.expect_disk_boot();
         } else {
             session.expect_output(RAM_ROOT_MOUNT, BOOT_TIMEOUT);
@@ -140,7 +144,7 @@ impl SharedSession {
     pub fn reset(&mut self) {
         if !unpacked_root() {
             eprintln!(
-                "[shared] reset skips the process-drift check: the ram root carries no unpacked app set (no `ps`) until the riscv64 unpack lands"
+                "[shared] reset skips the process-drift check: this platform's root carries no unpacked app set, so there is no `ps` to compare"
             );
             self.session.send_key('\x03');
             return;
