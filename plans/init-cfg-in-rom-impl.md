@@ -133,6 +133,12 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check cargo xtask check` → `PASS m4-check exit=0 head=e2a7b3289711 seconds=25` (DIRTY-TREE: this milestone's own edits; committed next).
 - `bash .claude/skills/plan-feature/scripts/plan-lint.sh plans/init-cfg-in-rom.md` → the two lifecycle rules above fail (deviation recorded); all document-hygiene rules pass.
 
+### V — merge evidence
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify` → **`PASS verify exit=0 head=6720df3cdf6c seconds=556`** on the final head with a clean tree. The log (`target/suite-logs/verify.log`) shows the real stages: the full gate, then build + integration for **all three arches** (x86_64, x86_32, riscv64 — the riscv64 integration stage is part of `verify`), then `boot-test: 26 checkpoints, 0 failures, 0 skipped`, closing with `verify: gate, build, integration on every arch, and boot-test all green`. 366 `test result: ok` lines, zero failures.
+- riscv64 by hand at the same final head (the conf-case targets beyond verify's own coverage): `ROSX_ARCH=riscv64 … cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1` → 9 + 1 passed, exit 0 (the disk_boot cases pass through the `requires_boot_disk` guard; `rom_release` runs for real).
+- The x86 conf-case runs at the identical code state are the M3 entries above (M4 touched docs only); the verify integration stages cover both x86 arches at the final head itself.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
