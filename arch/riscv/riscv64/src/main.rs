@@ -162,8 +162,11 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> M
         reserved[reserved_count] = *region;
         reserved_count += 1;
     }
-    for (start, size) in riscv_generic::memmap::free_spans(top, cursor, &reserved[..reserved_count])
-    {
+    reserved[..reserved_count].sort_unstable_by_key(|region| region.start);
+    let mut spans = [(0, 0); MAX_RESERVED_REGIONS + 1];
+    let span_count =
+        riscv_generic::memmap::free_spans(top, cursor, &reserved[..reserved_count], &mut spans);
+    for &(start, size) in &spans[..span_count] {
         push_free(&mut blocks, start, size);
     }
     blocks

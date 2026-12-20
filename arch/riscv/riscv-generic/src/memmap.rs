@@ -1,27 +1,33 @@
-use alloc::vec::Vec;
-
 use crate::fdt::MemoryRegion;
 
-pub fn free_spans(top: usize, cursor: usize, reserved: &[MemoryRegion]) -> Vec<(usize, usize)> {
-    let mut regions: Vec<MemoryRegion> = reserved.to_vec();
-    regions.sort_by_key(|region| region.start);
-    let mut spans = Vec::new();
+pub fn free_spans(
+    top: usize,
+    cursor: usize,
+    reserved: &[MemoryRegion],
+    out: &mut [(usize, usize)],
+) -> usize {
+    let mut count = 0;
     let mut cursor = cursor;
-    for region in regions {
+    for region in reserved {
         let start = region.start as usize;
         let end = start.saturating_add(region.size as usize);
         if region.size == 0 || start >= top || end <= cursor {
             continue;
         }
         if start > cursor {
-            spans.push((cursor, start - cursor));
+            if count == out.len() {
+                break;
+            }
+            out[count] = (cursor, start - cursor);
+            count += 1;
         }
         cursor = end;
     }
-    if cursor < top {
-        spans.push((cursor, top - cursor));
+    if cursor < top && count < out.len() {
+        out[count] = (cursor, top - cursor);
+        count += 1;
     }
-    spans
+    count
 }
 
 #[cfg(test)]
@@ -32,40 +38,54 @@ mod tests {
         MemoryRegion { start, size }
     }
 
+    fn spans(top: usize, cursor: usize, reserved: &[MemoryRegion]) -> Vec<(usize, usize)> {
+        let mut out = [(0, 0); 16];
+        let count = free_spans(top, cursor, reserved, &mut out);
+        out[..count].to_vec()
+    }
+
     #[test]
     fn a_region_that_straddles_the_cursor_advances_it_to_its_end() {
         let reserved = [region(100, 100), region(150, 150)];
-        assert_eq!(free_spans(1000, 0, &reserved), vec![(0, 100), (300, 700)]);
-        assert_eq!(free_spans(1000, 250, &reserved), vec![(300, 700)]);
+        assert_eq!(spans(1000, 0, &reserved), vec![(0, 100), (300, 700)]);
+        assert_eq!(spans(1000, 250, &reserved), vec![(300, 700)]);
     }
 
     #[test]
     fn overlapping_regions_never_yield_a_free_span_inside_them() {
         let reserved = [region(50, 400), region(100, 100), region(100, 300)];
-        assert_eq!(free_spans(1000, 0, &reserved), vec![(0, 50), (450, 550)]);
-    }
-
-    #[test]
-    fn an_unsorted_reserved_list_is_sorted_before_the_carve() {
-        let reserved = [region(300, 100), region(100, 100)];
-        assert_eq!(free_spans(1000, 0, &reserved), vec![(0, 100), (200, 100), (400, 600)]);
+        assert_eq!(spans(1000, 0, &reserved), vec![(0, 50), (450, 550)]);
     }
 
     #[test]
     fn a_region_past_the_top_or_zero_sized_is_ignored() {
         let reserved = [region(200, 100), region(500, 0), region(900, 200)];
-        assert_eq!(free_spans(1000, 0, &reserved), vec![(0, 200), (300, 600)]);
+        assert_eq!(spans(1000, 0, &reserved), vec![(0, 200), (300, 600)]);
     }
 
     #[test]
     fn a_wrapping_region_size_leaves_only_the_span_before_it() {
         let reserved = [region(100, u64::MAX)];
-        assert_eq!(free_spans(1000, 0, &reserved), vec![(0, 100)]);
+        assert_eq!(spans(1000, 0, &reserved), vec![(0, 100)]);
     }
 
     #[test]
     fn an_empty_reserved_list_leaves_the_whole_tail_free() {
-        assert_eq!(free_spans(1000, 400, &[]), vec![(400, 600)]);
-        assert_eq!(free_spans(400, 400, &[]), Vec::<(usize, usize)>::new());
+        assert_eq!(spans(1000, 400, &[]), vec![(400, 600)]);
+        assert_eq!(spans(400, 400, &[]), Vec::<(usize, usize)>::new());
+    }
+
+    #[test]
+    fn the_output_buffer_caps_the_span_count() {
+        let reserved = [
+            region(50, 10),
+            region(100, 10),
+            region(150, 10),
+            region(200, 10),
+        ];
+        let mut out = [(0, 0); 2];
+        let count = free_spans(1000, 0, &reserved, &mut out);
+        assert_eq!(count, 2);
+        assert_eq!(&out[..count], &[(0, 50), (60, 40)]);
     }
 }
