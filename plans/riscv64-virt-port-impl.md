@@ -461,10 +461,10 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 - `.claude/skills/design-review/references/subsystem-map.tsv`: `riscv64-virt.md` joins the `arch/riscv/riscv-generic/*` and `arch/riscv/riscv64/*` lines.
 - `xtask/src/main.rs`: `verify_command` creates the boot disk and prepares the medium only when `flow_support().boot_disk` — the same fact `build_platform` already branches on. V's `cargo xtask verify` covers all three arches per the plan, and the unconditional disk step would have run the x86-only chain kit for riscv64 (the `chain_bins` panic M7's `run_tests` fix already met once).
 
-**Gates.**
+**Gates.** All rerun clean at head `7467646` after the commit; the earlier same-command runs on the pre-commit tree passed identically.
 
-- `cargo xtask check` → **PASS**, exit 0 (suite `m8-check`, 16 s).
-- The CI recipe for riscv64 runs locally, exactly the job's commands: `cargo xtask build riscv64` then `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=$PWD/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → **PASS**, exit 0, 138 passed / 0 failed (logs `/tmp/opencode/m8-recipe-build.log`, `m8-recipe-test.log`). Both workflow YAMLs parse.
+- `cargo xtask check` → **PASS**, exit 0, head `7467646` (clean tree, suite `m8-check-clean`, 17 s, log `target/suite-logs/m8-check-clean.log`).
+- The CI recipe for riscv64 runs locally, exactly the job's commands: `cargo xtask build riscv64` then `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=$PWD/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → **PASS**, exit 0, head `7467646` (clean tree, suite `m8-riscv-recipe-clean`, 16 s, log `target/suite-logs/m8-riscv-recipe-clean.log`: 138 passed / 0 failed; the pre-commit run logged to `/tmp/opencode/m8-recipe-build.log` and `m8-recipe-test.log` was identical). Both workflow YAMLs parse.
 
 **Review questions (design-review checklist).**
 
