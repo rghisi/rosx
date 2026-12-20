@@ -2,7 +2,7 @@ use crate::handle::TaskHandle;
 use crate::kernel_cell::KernelCell;
 use crate::platform::mmio::MmioRange;
 use crate::ports::driven::ForRevokingMmioGrants;
-use system::error::ErrorCode;
+use system::error::{ErrorCode, ERROR_BIT};
 
 const GRANT_CAPACITY: usize = 8;
 
@@ -105,6 +105,12 @@ impl MmioAuthority {
         raw_len: usize,
     ) -> Result<usize, ErrorCode> {
         let (base, len) = validate(raw_base, raw_len)?;
+        if base
+            .checked_add(len)
+            .is_none_or(|end| end >= ERROR_BIT)
+        {
+            return Err(ErrorCode::MmioRequestInvalid);
+        }
         if !self.pool.iter().any(|entry| entry.contains(base, len)) {
             return Err(ErrorCode::MmioRangeNotInPool);
         }
@@ -334,6 +340,22 @@ mod tests {
         assert_eq!(
             authority.release(handle, UART_BASE, 0),
             Err(ErrorCode::MmioRequestInvalid)
+        );
+    }
+
+    #[test]
+    fn a_range_reaching_the_error_bit_is_refused_even_inside_the_pool() {
+        let high_base: usize = ERROR_BIT - 0x40;
+        let pool: &[MmioRange] = leak_pool(&[MmioRange::new(high_base, 0x80)]);
+        let authority = MmioAuthority::new(pool);
+        let handle = task(19, 0);
+        assert_eq!(
+            authority.acquire(handle, high_base, 0x80),
+            Err(ErrorCode::MmioRequestInvalid)
+        );
+        assert_eq!(
+            authority.acquire(handle, high_base, 0x30),
+            Ok(high_base)
         );
     }
 

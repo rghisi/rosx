@@ -25,7 +25,7 @@ impl MmioWindow {
 
     fn register(&self, offset: usize, width: usize) -> Result<usize, MmioError> {
         let end = offset.checked_add(width).ok_or(MmioError::Invalid)?;
-        if end > self.len {
+        if end > self.len || offset % width != 0 {
             return Err(MmioError::Invalid);
         }
         Ok(self.base + offset)
@@ -100,5 +100,18 @@ mod tests {
         assert_eq!(window.read32(0xFF), Err(MmioError::Invalid));
         assert_eq!(window.write8(0x100, 0), Err(MmioError::Invalid));
         assert_eq!(window.write32(0xFF, 0), Err(MmioError::Invalid));
+    }
+
+    #[test]
+    fn a_misaligned_offset_is_rejected_before_a_pointer_is_formed() {
+        let window = MmioWindow { base: 0x1000_0000, len: 0x100 };
+        assert_eq!(window.register(0x1, 2), Err(MmioError::Invalid));
+        assert_eq!(window.register(0x1, 4), Err(MmioError::Invalid));
+        assert_eq!(window.register(0x3, 4), Err(MmioError::Invalid));
+        assert_eq!(window.register(0x2, 4), Err(MmioError::Invalid));
+        assert_eq!(window.read32(0x1), Err(MmioError::Invalid));
+        assert_eq!(window.write16(0x1, 0), Err(MmioError::Invalid));
+        assert_eq!(window.register(0x0, 1), Ok(0x1000_0000));
+        assert_eq!(window.register(0x4, 4), Ok(0x1000_0004));
     }
 }
