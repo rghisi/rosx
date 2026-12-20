@@ -19,6 +19,7 @@ const CAUSE_S_EXTERNAL: usize = 0x8000_0000_0000_0009;
 
 pub(crate) static SYSTEM_TIME_MS: AtomicU64 = AtomicU64::new(0);
 static TIMEBASE_HZ: AtomicU64 = AtomicU64::new(0);
+static NEXT_DEADLINE: AtomicU64 = AtomicU64::new(0);
 
 pub fn init(timebase_hz: u64) {
     TIMEBASE_HZ.store(timebase_hz, Relaxed);
@@ -28,16 +29,30 @@ pub fn init(timebase_hz: u64) {
 
 pub fn enable_timer() {
     write_sie(read_sie() | SIE_STIE | SIE_SEIE);
-    arm_timer();
+    let deadline = read_time().wrapping_add(tick_delta());
+    NEXT_DEADLINE.store(deadline, Relaxed);
+    let _ = riscv_generic::sbi::set_timer(deadline);
 }
 
-fn arm_timer() {
+fn tick_delta() -> u64 {
     let timebase = TIMEBASE_HZ.load(Relaxed);
     let delta = timebase / TICK_RATE_HZ;
     if delta == 0 {
         panic!("the FDT timebase {timebase} is too small for a {TICK_RATE_HZ} Hz tick");
     }
-    let _ = riscv_generic::sbi::set_timer(read_time() + delta);
+    delta
+}
+
+fn arm_timer() {
+    let now = read_time();
+    let next = NEXT_DEADLINE.load(Relaxed).wrapping_add(tick_delta());
+    let deadline = if next <= now {
+        now.wrapping_add(tick_delta())
+    } else {
+        next
+    };
+    NEXT_DEADLINE.store(deadline, Relaxed);
+    let _ = riscv_generic::sbi::set_timer(deadline);
 }
 
 fn timer_handler(_irq: u32) {
