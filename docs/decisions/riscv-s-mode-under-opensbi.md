@@ -12,7 +12,7 @@ Which privilege level does the riscv64 port run in, and who owns M-mode?
 
 ## Chosen
 
-S-mode under the firmware QEMU `virt` ships by default (OpenSBI v1.3 measured on QEMU 8.2.2). The kernel enters at `0x80200000` with `a0` = hart id and `a1` = FDT. The syscall is `ebreak`, which the firmware delegates to S-mode (`medeleg` bit 3 measured set), so no M-mode code is written.
+S-mode under the firmware QEMU `virt` ships by default (the spikes measured OpenSBI v1.3 on QEMU 8.2.2; every later run, the integration suites and CI run OpenSBI v1.8 on QEMU 10.2.1). The kernel enters at `0x80200000` with `a0` = hart id and `a1` = FDT. The syscall is `ebreak`, which the firmware delegates to S-mode (`medeleg` bit 3 measured set), so no M-mode code is written.
 
 ## Alternatives
 

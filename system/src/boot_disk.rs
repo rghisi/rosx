@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_forty_six_apps_with_unique_names() {
+    fn table_carries_forty_seven_apps_with_unique_names() {
         assert_eq!(APP_DIRECTORIES.len(), 47);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(

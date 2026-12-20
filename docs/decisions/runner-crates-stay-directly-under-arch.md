@@ -46,11 +46,15 @@ directly under `arch/`.
   `plans/riscv64-virt-port.md` (the todo files are deleted with it): the
   boot-medium resolution (`resolve_boot_medium`, `interactive_data_disks`) and
   the device capabilities (`supports`, `Capability`) live in the
-  `PlatformRunner` treaty, and the chain-boot disk builder kit is re-exported
-  by `runner-registry`, so no file outside the runner crates names
-  `x86_runner`. What stays x86-specific on purpose is the builder
-  orchestration in `xtask` (app roster, ROM, stage-chain ISA audits) until a
-  direct-kernel platform's build flow is its first non-x86 caller.
+  `PlatformRunner` treaty. What M1 did **not** do is move the chain-boot disk
+  builder: `runner-registry` re-exports `x86_runner::chain`, so the builder
+  kit is still x86 code — the registry hides the name, it does not remove the
+  coupling. The remaining work (the builder behind the runner or behind an
+  x86-only crate) is tracked in
+  `docs/todo/boot-disk-builder-is-x86-specific.md`, and what stays
+  x86-specific on purpose is the builder orchestration in `xtask` (app
+  roster, ROM, stage-chain ISA audits) until a direct-kernel platform's build
+  flow is its first non-x86 caller.
 - When the revisit trigger fires, the decision is expected to weigh the
   top-level `runner/` shape above, the `Nic::Ne2kIsa`/`Ne2kPci` leak into
   `runner-core` (harness vocabulary that absorbed one family's devices), and
