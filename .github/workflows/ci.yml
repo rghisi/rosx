@@ -103,6 +103,14 @@ jobs:
             target/rosx-i486-user/rom.img
           if-no-files-found: error
 
+      - name: Upload unified boot disk
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosx-x86_32-boot-disk
+          path: target/rosx-i486-boot-disk.img
+          if-no-files-found: error
+
   build-riscv64:
     name: Build Kernel (riscv64)
     runs-on: ubuntu-latest

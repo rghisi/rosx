@@ -64,6 +64,25 @@ PASS check exit=0 head=a836e127adb4 seconds=54
 
 All three **Unverified:** claims are settled. M0 done.
 
+### M1 — x86_32 boot disk artifact
+
+Edit: `.github/workflows/ci.yml` `build-x86_32` gains an `Upload unified boot disk` step after the kernel-ELF-and-ROM upload: `actions/upload-artifact@v4`, `if: github.event_name == 'push'`, `name: rosx-x86_32-boot-disk`, `path: target/rosx-i486-boot-disk.img`, `if-no-files-found: error`. The name matches the artifact `build-artifacts.yml` already uploads, so the release job and the manual workflow agree.
+
+Gate — actionlint is not installable (Decisions taken), so the plan's named fallback ran:
+
+```
+$ python3 -c "import yaml; yaml.safe_load(...)"   # both workflow files
+ci.yml and build-artifacts.yml parse; build-x86_32 carries the two
+push-only uploads: rosx-x86_32 (kernel+ROM) and rosx-x86_32-boot-disk
+(single path, if-no-files-found: error)
+```
+
+```
+$ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+```
+
+Verdict recorded in the next commit (the pre-commit run was on a dirty tree; see below).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
