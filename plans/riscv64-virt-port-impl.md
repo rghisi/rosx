@@ -539,3 +539,7 @@ The review's five required findings, two questions and seven notes, fixed in the
 
 Design-review answers for the round: no stop-and-ask trigger fires on the real changes (`system/` touched only a test name; no protocol/Cargo.toml/arch-rules/486 change); the `uartd → riscv-generic` arrow already existed. The arch doc's claims the round falsifies (FlowSupport shape, tick re-arm, memory carve, board-constant home, grant limit) land in the round's docs commit.
 
+
+Review round | the review round's `free_spans` built a `Vec` and sorted a copy, but `memory_blocks` runs before the memory bootstrap while the allocator is un-backed — the M4 trap in a new disguise: the riscv kernel died at its first allocation and booted into silence (the suite caught it as a 90 s prompt timeout with only OpenSBI output); the carve now writes into a caller-provided fixed buffer and the caller sorts the fixed slice | ENV-TRAP | ~2 rounds
+Review round | head `880c7d9`: `cargo xtask test` PASS exit 0 on riscv64 (`review-riscv`, 65 s, 122 green result lines) and on x86_64 (`review-x86`, 255 s, 122 green result lines); the x86_64 run's first attempt failed `ps_listing` mid-session with an empty capture and did not reproduce on the rerun (flake, not catalogued) | VERDICT | ~0
+
