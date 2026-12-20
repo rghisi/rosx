@@ -79,9 +79,10 @@ push-only uploads: rosx-x86_32 (kernel+ROM) and rosx-x86_32-boot-disk
 
 ```
 $ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+PASS check exit=0 head=8e9f5ff0b0e5 seconds=24
 ```
 
-Verdict recorded in the next commit (the pre-commit run was on a dirty tree; see below).
+Proves: the gate is green on the commit that carries the new upload step. M1 done.
 
 ## V — merge evidence
 
