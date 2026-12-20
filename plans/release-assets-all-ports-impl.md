@@ -6,13 +6,63 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- The log header says `Base: main@63ca205`; the plan and `resume.sh` say the branch is against `main@ca6f913` (the riscv64 port merge). The header line is stale; the branch point is `ca6f913`.
+- `actionlint` and `shellcheck` are not installable on this session's host: no `go`, no `pip`, no `sudo`, no network to `github.com` (curl times out). The M1/M3 gates fall back to their named alternative (a YAML parse); the M2 `shellcheck` gate is recorded as not run, for the cause above.
+- `qemu-system-riscv64` IS installed here, so the plan's "the first release run is the evidence" fallback is not needed: the pinned `virt` command boots the built kernel and ROM to the `rose>` prompt locally (M0 below), which is the command `run.sh` will carry.
+- The multi-path artifact layout question (first **Unverified:** claim) is settled without workflow logs: the single-file case is proven by the existing production flow (the release job today downloads the single-file `rosx-x86_64` artifact and gzips `rosx-boot-disk.img` from the destination root), and M2 stages the riscv64 files into one flat directory before uploading, so the layout stops mattering — the plan's own fallback.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+No tree changes; characterisation on the unchanged head `a836e127adb4`.
+
+Builds (cold `target/` on this host), each `cargo xtask build <arch>` ended with its boot-medium line:
+
+```
+$ ls -l target/rosx-i486-boot-disk.img target/rosx-boot-disk.img target/rosx-riscv64/release/riscv64 target/rosx-riscv64-user/rom.img
+-rw-rw-r-- 1 ghisi ghisi 67108864 Dec 20 23:25 target/rosx-boot-disk.img
+-rw-rw-r-- 1 ghisi ghisi 67108864 Dec 20 23:26 target/rosx-i486-boot-disk.img
+-rw-rw-r-- 1 ghisi ghisi  2344671 Dec 20 23:26 target/rosx-riscv64-user/rom.img
+-rwxrwxr-x 2 ghisi ghisi   400416 Dec 20 23:27 target/rosx-riscv64/release/riscv64
+```
+
+Proves: both arch builds leave the exact paths the workflows upload and the plan names; riscv64 leaves the kernel ELF and ROM where the runner resolves them (`docs/architecture/boot-media-and-harness.md`).
+
+Compressed sizes (the release assets' magnitude):
+
+```
+$ gzip -9 -c target/rosx-i486-boot-disk.img | wc -c   # x86_32 disk
+1416574
+$ gzip -9 -c target/rosx-boot-disk.img | wc -c        # x86_64 disk
+1519851
+```
+
+Proves: each gzipped boot disk is ~1.4–1.5 MiB — comfortably an ordinary release asset.
+
+riscv64 boot of the pinned command (`qemu-system-riscv64` is installed on this host):
+
+```
+$ timeout 60 qemu-system-riscv64 -machine virt -cpu rv64 -smp 1 -m 256M -display none \
+    -chardev stdio,id=rosxcon,signal=off -serial chardev:rosxcon \
+    -kernel <abs>/target/rosx-riscv64/release/riscv64 \
+    -initrd <abs>/target/rosx-riscv64-user/rom.img -no-reboot
+```
+
+The boot log (`target/`-side capture in `~/tmp/opencode/riscv-boot.log`, 98 lines) shows the seven-step plan to `mount ok device=ram dir=/`, `[INIT] handing over to /bin/shell`, the ROSE banner and the `rose>` prompt before the 60 s timeout killed QEMU. Exit 124 is the timeout's, not a failure.
+
+Proves: the pinned `virt` command boots exactly the two files the tarball will carry, unchanged — the second **Unverified:** claim is settled locally, not deferred to the first release run. `run.sh` carries this command.
+
+actionlint / shellcheck: not installable (see Decisions taken). Recorded as the baseline state; M1/M3 use the YAML-parse fallback the plan names.
+
+Gate:
+
+```
+$ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+PASS check exit=0 head=a836e127adb4 seconds=54
+```
+
+All three **Unverified:** claims are settled. M0 done.
 
 ## V — merge evidence
 
