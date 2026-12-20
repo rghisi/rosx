@@ -160,7 +160,12 @@ Proves: the release job's two run-steps produce the three assets from the real b
 $ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
 ```
 
-Verdict recorded in the next commit (the pre-commit run was on a dirty tree). M3 done pending that verdict.
+```
+$ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+PASS check exit=0 head=85d062aaced6 seconds=24
+```
+
+Proves: the gate is green on the commit that carries the new release job. M3 done.
 
 ## V — merge evidence
 
