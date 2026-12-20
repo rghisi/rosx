@@ -38,6 +38,29 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 - **x86_32** — the identical 12-step sequence (`size=647497 files=9`, released `bytes=651264`).
 - **riscv64** — `[ROM] addr=0x88200000 size=2344671 files=33`; `[INIT] boot plan of 7 steps`; `starting rom:vfsd` / `VFS ready`; `starting rom:inputd` / `INPUTD ready`; `starting rom:uartd` / `UART ready`; `running rom:mount` (then `mount ok device=ram dir=/` from the tool); the `conf rom:unpack.recipe` step logs nothing on success; `handing over to /bin/shell`; `[ROM] released addr=0x88200000 bytes=2344671`; `rose>`.
 
+### M1 — ship `init.cfg` in the ROM
+
+**Edits.**
+
+- `arch/x86/x86_64/src/init.cfg` and `arch/x86/x86_32/src/init.cfg` (identical, 407 bytes): the 12-step x86 plan as plan-grammar text, probe strings as the M0 literals (`ATA`, `BLOCKD`, `VFS`, `INPUTD`, `PS2KEYBOARD`, `PCI`, `NE2K`), one `#` header comment. `arch/riscv/riscv64/src/init.cfg` (292 bytes): the 7 riscv64 steps, disk-less, keeping `conf rom:unpack.recipe`. Nothing reads the entries yet.
+- `xtask/src/main.rs`: `INIT_CFG_NAME`, `init_cfg_path` (derives `<kernel_manifest dir>/src/init.cfg` from `PlatformFacts.kernel_manifest`), `read_init_cfg` (a `Result` whose error names the path); `collect_rom_files` takes the init.cfg bytes and always pushes the entry; `pack_rom_with` reads through `read_init_cfg` and fails the build with a message naming the path.
+- Unit tests in `xtask/src/main.rs`: `a_roster_only_rom_carries_the_init_cfg_entry` (a roster-only ROM carries `init.cfg`, byte-verbatim through `encode` + `RomImage::parse`), `a_missing_init_cfg_file_errors_naming_its_path` (a fake platform spec errors naming `arch/absent/src/init.cfg`), `every_registered_platform_ships_its_init_cfg` (all three registered platforms ship a non-empty file). The two existing `collect_rom_files` tests moved to the new signature.
+- Design-review map: added the `xtask/src/*` row (`boot-media-and-harness.md,kstatsd-and-rom.md`, sections 6,7) — the ROM packing in xtask had no owning row; the design-review skill requires adding it in the same commit.
+
+**Decisions taken (design-review invariants applied).**
+
+- Section 6, every consumer in the same commit: the ROM content list has one producer (`pack_rom`); `tests-integration/src/fat_disk.rs::install_initrd_with` parses and re-encodes the *built* ROM, so `init.cfg` flows through with no change. No test pins the ROM entry count (settled at M0).
+- Section 7, documents: no document claim goes false in this commit — `boot-media-and-harness.md`'s "packs the bootstrap ELFs into `rom.img`" was never exhaustive (the `unpack.recipe` entry already coexisted with it), and M4 rewrites the boot docs around the file. Recorded here so the M4 sweep owns it.
+- Stop-and-ask trigger "x86_32 path changed": `arch/x86/x86_32/src/init.cfg` is plan text packed into the ROM — not Rust, not an ELF; the 486 feature floor and the ISA audit are untouched (`check-isa` runs inside the gate and passes).
+- Deviation from the plan's letter: the plan has `collect_rom_files` read the file; the read lives in `read_init_cfg` (returns `Result`) and the bytes are injected into `collect_rom_files`, because a `process::exit` failure path cannot be unit-tested and the plan requires a unit test for it. The behaviour is identical: a missing file fails the build naming the path.
+
+**Gate.**
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → `PASS m1-check exit=0 head=611a65df826f seconds=27`; rerun on the final tree as `m1-check-final`: `PASS exit=0 seconds=25` (both DIRTY-TREE: this milestone's own edits; committed next). The first run passed with the 406-byte files; the final-newline rule then rejected the commit, the files gained their newline (407/407/292 bytes), the ROMs repacked and the gate reran green. `cargo test -p xtask`: 117 passed, 0 failed.
+- `cargo xtask build x86_64`, `x86_32` and `riscv64` all green; the three built ROM images were parsed with the ROSXROM1 format (the format the `system::rom` unit tests pin) and every entry list contains `init.cfg`: `target/rosx-user/rom.img` 10 entries (init.cfg 407 bytes), `target/rosx-i486-user/rom.img` 10 entries (407 bytes), `target/rosx-riscv64-user/rom.img` 34 entries (292 bytes).
+- Size deltas over the M0 baseline: x86_64 682089 → 682513 (+424), x86_32 647497 → 647921 (+424), riscv64 2344671 → 2344980 (+309). All far inside the 24 KiB `FREE_SLACK_KIB`.
+- Sanity boot (not a gate, extra evidence): the rebuilt x86_64 boot disk boots to `rose>` with `[ROM] size=682513 files=10` and the identical 12-step `[INIT]` sequence; the page-rounded release size is unchanged (684032), so free memory is untouched.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -47,3 +70,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | resume.sh could not read PR 239: gh is unauthenticated in this environment; the branch had to be resolved by hand via git fetch pull/239/head plus git ls-remote | ENV-TRAP | a few minutes per resume; blocks the PR body/title update until a token exists
 M0 | a background build chain was assumed killed by its explicit timeout at 10 minutes; it was not — a second identical chain was launched and both ran to completion | ENV-TRAP | one duplicated cold build chain of wall time; harmless because cargo serialises on the target lock
+M1 | the three new init.cfg files were written without a final newline; the pre-commit gate rejected them and the ROMs were packed once with the 406-byte content before the fix | ENV-TRAP | one rejected commit, one ROM repack and two impl-log number corrections
