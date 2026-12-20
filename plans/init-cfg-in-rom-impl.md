@@ -24,7 +24,7 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 8. **riscv64-virt wording.** `rg -n "BootPlan|boot_plan" docs`: no match in `docs/architecture/riscv64-virt.md` (matches are `AGENTS.md:47` and `docs/architecture/boot-plan.md`). But `riscv64-virt.md:19` describes "the seven-step boot plan of `docs/architecture/boot-plan.md`" — M4 rewrites that sentence around `init.cfg`.
 9. **x86_32 plan block.** The `BootPlan` block of `arch/x86/x86_32/src/main.rs` is identical to x86_64's; only the path spellings differ (`system::boot_plan::BootPlan`, `kernel::future::FutureOwner::Kernel`).
 
-**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → `PASS m0-check exit=0 head=6663b9c33db8 seconds=27` (`target/suite-logs/m0-check.log`). The three release kernels and the boot disks were built first with `cargo xtask build x86_64`, `x86_32`, `riscv64` (all green).
+**Gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` → `PASS m0-check exit=0 head=6663b9c33db8 seconds=27` (`target/suite-logs/m0-check.log`); rerun on the edited tree as `m0-check-final`: `PASS exit=0 seconds=25` (DIRTY-TREE: this log's own edit, committed as `d0c4134` — the M0 commit). The three release kernels and the boot disks were built first with `cargo xtask build x86_64`, `x86_32`, `riscv64` (all green).
 
 **Baseline case runs** (prebuilt release kernels, `--test-threads=1`; logs under `/home/ghisi/tmp/opencode/`):
 
@@ -45,3 +45,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | resume.sh could not read PR 239: gh is unauthenticated in this environment; the branch had to be resolved by hand via git fetch pull/239/head plus git ls-remote | ENV-TRAP | a few minutes per resume; blocks the PR body/title update until a token exists
+M0 | a background build chain was assumed killed by its explicit timeout at 10 minutes; it was not — a second identical chain was launched and both ran to completion | ENV-TRAP | one duplicated cold build chain of wall time; harmless because cargo serialises on the target lock
