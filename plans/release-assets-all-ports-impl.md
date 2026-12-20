@@ -167,6 +167,25 @@ PASS check exit=0 head=85d062aaced6 seconds=24
 
 Proves: the gate is green on the commit that carries the new release job. M3 done.
 
+### M4 — docs
+
+Edits:
+
+- `docs/architecture/riscv64-virt.md` CI paragraph: both workflows stage the kernel ELF, ROM and `run.sh` through `.github/package-riscv64.sh` into one flat directory uploaded as `rosx-riscv64`; the release job tars it; the port still has no disk artifact.
+- `docs/architecture/boot-media-and-harness.md`: a new **Release assets** paragraph after the unified-boot-disk paragraph — the three asset names, the push-only x86_32 disk upload (`rosx-x86_32-boot-disk`), the gating (`test`, `build`, `build-x86_32`, `build-riscv64`), what the release deliberately does not have, and the shared staging script.
+- `.github/workflows/build-artifacts.yml` `build-riscv64`: the two-path upload is replaced by the same staging script + single-directory upload as `ci.yml` (keeping the file's `retention-days: 1`), so the manual workflow cannot drift from the release layout. The x86_32 disk upload there already matched `rosx-x86_32-boot-disk`; untouched.
+
+Gate:
+
+```
+$ python3 -c "yaml.safe_load(build-artifacts.yml)"  -> yaml-ok
+$ grep -rn "rosx-boot-disk.img.gz" (docs, workflows)
+only the explanatory comment in ci.yml's release job; no doc still names the old asset
+$ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+```
+
+The docs now name the final asset names. Verdict recorded in the next commit (the pre-commit run was on a dirty tree).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

@@ -99,14 +99,17 @@ jobs:
       - name: Build
         run: cargo xtask build riscv64
 
-      - name: Upload staged kernel and ROM
+      - name: Stage the riscv64 release package
+        run: .github/package-riscv64.sh target/rosx-riscv64/release/riscv64 target/rosx-riscv64-user/rom.img target/riscv64-release
+
+      - name: Upload the riscv64 release package
         # Kernel and ROM are the whole boot medium on this port — there is
         # no boot disk, and QEMU's virt machine loads OpenSBI itself.
+        # run.sh carries the pinned virt command copied from riscv-runner;
+        # the layout matches ci.yml so the manual workflow does not drift.
         uses: actions/upload-artifact@v4
         with:
           name: rosx-riscv64
-          path: |
-            target/rosx-riscv64/release/riscv64
-            target/rosx-riscv64-user/rom.img
+          path: target/riscv64-release
           if-no-files-found: error
           retention-days: 1
