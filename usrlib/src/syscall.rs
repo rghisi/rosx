@@ -1,7 +1,8 @@
 use crate::arch;
 use crate::error::{
     CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcSendError,
-    IrqError, PortError, RomMapError, RomReleaseError, TaskExitError, TaskKillError, WaitsetError,
+    IrqError, MmioError, PortError, RomMapError, RomReleaseError, TaskExitError, TaskKillError,
+    WaitsetError,
 };
 use crate::exit::ExitStatus;
 use crate::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle};
@@ -379,6 +380,24 @@ impl Syscall {
             Ok(())
         } else {
             Err(PortError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn mmio_acquire(base: usize, len: usize) -> Result<usize, MmioError> {
+        let raw = arch::raw_syscall(SyscallNum::MmioAcquire as usize, base, len, 0);
+        if is_token(raw) {
+            Ok(raw)
+        } else {
+            Err(MmioError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn mmio_release(base: usize, len: usize) -> Result<(), MmioError> {
+        let raw = arch::raw_syscall(SyscallNum::MmioRelease as usize, base, len, 0);
+        if is_token(raw) {
+            Ok(())
+        } else {
+            Err(MmioError::from(ErrorCode::from_code(raw)))
         }
     }
 

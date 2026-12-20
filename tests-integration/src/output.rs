@@ -128,6 +128,65 @@ pub fn spawn_reader<R: Read + Send + 'static>(mut reader: R, sink: SharedOutput)
     });
 }
 
+pub struct CrlfNormalizer {
+    pending_cr: bool,
+}
+
+impl CrlfNormalizer {
+    pub fn new() -> CrlfNormalizer {
+        CrlfNormalizer { pending_cr: false }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(bytes.len());
+        for &byte in bytes {
+            if self.pending_cr {
+                self.pending_cr = false;
+                if byte != b'\n' {
+                    out.push(b'\r');
+                }
+            }
+            if byte == b'\r' {
+                self.pending_cr = true;
+            } else {
+                out.push(byte);
+            }
+        }
+        out
+    }
+
+    pub fn finish(&mut self) -> Vec<u8> {
+        if core::mem::take(&mut self.pending_cr) {
+            vec![b'\r']
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+pub fn spawn_crlf_normalizing_reader<R: Read + Send + 'static>(mut reader: R, sink: SharedOutput) {
+    thread::spawn(move || {
+        let mut chunk = [0u8; 1024];
+        let mut normalizer = CrlfNormalizer::new();
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => {
+                    let tail = normalizer.finish();
+                    if !tail.is_empty() {
+                        sink.push(&String::from_utf8_lossy(&tail));
+                    }
+                    break;
+                }
+                Ok(n) => {
+                    let out = normalizer.push(&chunk[..n]);
+                    sink.push(&String::from_utf8_lossy(&out));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
 fn tail_of(stripped: &str, n: usize) -> String {
     let char_count = stripped.chars().count();
     if char_count <= n {
@@ -138,7 +197,7 @@ fn tail_of(stripped: &str, n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SharedOutput, strip_ansi};
+    use super::{CrlfNormalizer, SharedOutput, strip_ansi};
     use std::time::Duration;
 
     #[test]
@@ -212,5 +271,41 @@ mod tests {
     #[test]
     fn trailing_escape_is_dropped() {
         assert_eq!(strip_ansi("abc\x1B"), "abc");
+    }
+
+    #[test]
+    fn a_crlf_pair_normalizes_to_lf() {
+        let mut normalizer = CrlfNormalizer::new();
+        assert_eq!(normalizer.push(b"rose> vfs\r\n"), b"rose> vfs\n");
+        assert_eq!(normalizer.push(b"[MEMORY] Total: 253 MB\r\n"), b"[MEMORY] Total: 253 MB\n");
+    }
+
+    #[test]
+    fn a_lone_carriage_return_survives() {
+        let mut normalizer = CrlfNormalizer::new();
+        assert_eq!(normalizer.push(b"a\rb"), b"a\rb");
+        assert_eq!(normalizer.push(b"\r"), Vec::<u8>::new());
+        assert_eq!(normalizer.push(b"x"), b"\rx");
+    }
+
+    #[test]
+    fn a_pair_split_across_pushes_still_normalizes() {
+        let mut normalizer = CrlfNormalizer::new();
+        assert_eq!(normalizer.push(b"vfs done\r"), b"vfs done");
+        assert_eq!(normalizer.push(b"\nrose> "), b"\nrose> ");
+    }
+
+    #[test]
+    fn a_trailing_lone_cr_is_flushed_by_finish() {
+        let mut normalizer = CrlfNormalizer::new();
+        assert_eq!(normalizer.push(b"done\r"), b"done");
+        assert_eq!(normalizer.finish(), b"\r");
+        assert!(normalizer.finish().is_empty());
+    }
+
+    #[test]
+    fn a_consecutive_cr_pair_keeps_the_first_and_normalizes_the_second() {
+        let mut normalizer = CrlfNormalizer::new();
+        assert_eq!(normalizer.push(b"\r\r\n"), b"\r\n");
     }
 }

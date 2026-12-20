@@ -2,16 +2,23 @@ use std::collections::BTreeSet;
 use std::env;
 use std::time::{Duration, Instant};
 
+use runner_core::Capability;
+
 use crate::qemu::QemuSession;
 
 const PROMPT: &str = "rose>";
 const PS_TABLE_MARKER: &str = "processes,";
+const RAM_ROOT_MOUNT: &str = "mount ok device=ram dir=/";
 const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const PS_TIMEOUT: Duration = Duration::from_secs(30);
 const TRANSCRIPT_CAP: usize = 4000;
 
 const START_ATTEMPTS: usize = 5;
 const START_BUDGET: Duration = Duration::from_secs(60);
+
+pub fn disk_root() -> bool {
+    crate::arch::current().supports(Capability::Ata)
+}
 
 pub fn start_service(session: &mut QemuSession, program: &str, ready: &str) {
     session.run_command(
@@ -81,7 +88,11 @@ impl SharedSession {
     pub fn spawn(group: &'static str) -> SharedSession {
         let mut session = QemuSession::spawn();
         session.expect_output(PROMPT, BOOT_TIMEOUT);
-        session.expect_disk_boot();
+        if disk_root() {
+            session.expect_disk_boot();
+        } else {
+            session.expect_output(RAM_ROOT_MOUNT, BOOT_TIMEOUT);
+        }
         let baseline = take_process_set(&mut session);
         SharedSession {
             group,

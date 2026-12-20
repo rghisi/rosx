@@ -7,6 +7,9 @@ const MULTICAST: &str = "230.0.0.1:19418";
 
 #[test]
 fn ne2k_cli_drives_the_stack_on_one_guest() {
+    if !tests_integration::arch::requires_ne2k("ne2k_cli_drives_the_stack_on_one_guest") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_isa(MULTICAST);
     session.expect_output("rose>", BOOT_BUDGET);
 

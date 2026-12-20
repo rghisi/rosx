@@ -44,6 +44,9 @@ fn quit_to_shell(session: &mut QemuSession) {
 
 #[test]
 fn ted_creates_saves_and_exits_with_clean_buffer() {
+    if !tests_integration::arch::requires_boot_disk("ted_creates_saves_and_exits_with_clean_buffer") {
+        return;
+    }
     let mut session = session_at_prompt();
     launch_ted(&mut session, "ted /hello.txt");
 
@@ -61,6 +64,9 @@ fn ted_creates_saves_and_exits_with_clean_buffer() {
 
 #[test]
 fn ted_shrink_save_rewrites_the_shorter_file() {
+    if !tests_integration::arch::requires_boot_disk("ted_shrink_save_rewrites_the_shorter_file") {
+        return;
+    }
     let mut session = session_at_prompt();
     launch_ted(&mut session, "ted /shrink.txt");
 
@@ -82,6 +88,9 @@ fn ted_shrink_save_rewrites_the_shorter_file() {
 
 #[test]
 fn ted_quit_prompt_answers_no_then_yes() {
+    if !tests_integration::arch::requires_boot_disk("ted_quit_prompt_answers_no_then_yes") {
+        return;
+    }
     let mut session = session_at_prompt();
     launch_ted(&mut session, "ted /guard.txt");
 
@@ -102,6 +111,9 @@ fn ted_quit_prompt_answers_no_then_yes() {
 
 #[test]
 fn ted_creates_a_new_file_from_a_bare_name() {
+    if !tests_integration::arch::requires_boot_disk("ted_creates_a_new_file_from_a_bare_name") {
+        return;
+    }
     let mut session = session_at_prompt();
     launch_ted(&mut session, "ted notes.txt");
 
@@ -119,6 +131,9 @@ fn ted_creates_a_new_file_from_a_bare_name() {
 
 #[test]
 fn ted_save_as_names_an_untitled_buffer() {
+    if !tests_integration::arch::requires_boot_disk("ted_save_as_names_an_untitled_buffer") {
+        return;
+    }
     let mut session = session_at_prompt();
     launch_ted(&mut session, "ted");
 
@@ -138,6 +153,9 @@ fn ted_save_as_names_an_untitled_buffer() {
 
 #[test]
 fn ted_quit_through_the_save_as_prompt_exits_after_saving() {
+    if !tests_integration::arch::requires_boot_disk("ted_quit_through_the_save_as_prompt_exits_after_saving") {
+        return;
+    }
     let mut session = session_at_prompt();
     launch_ted(&mut session, "ted");
 

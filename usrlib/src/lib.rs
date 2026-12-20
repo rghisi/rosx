@@ -16,6 +16,7 @@ pub mod exit;
 pub mod handle;
 pub mod help;
 pub mod ipc;
+pub mod mmio;
 pub mod random;
 pub mod rom;
 pub mod syscall;

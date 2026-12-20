@@ -527,6 +527,7 @@ mod tests {
 
     impl ElfArch for StubElfArch {
         fn apply_relocation(&self, _base: usize, _offset: usize, _info: u64, _addend: i64) {}
+        fn image_loaded(&self, _base: usize, _len: usize) {}
     }
 
     fn program_record_at(record_address: usize) -> ElfProgram {

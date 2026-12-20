@@ -1,11 +1,54 @@
 use std::env;
 
+use runner_core::Capability;
 use runner_core::PlatformRunner;
 
 const DEFAULT_ARCH: &str = "x86_64";
 
 pub fn current() -> &'static dyn PlatformRunner {
     from_selection(env::var("ROSX_ARCH").ok().as_deref())
+}
+
+pub fn requires(capability: Capability, case: &str) -> bool {
+    requires_via(current(), capability, case)
+}
+
+pub fn requires_ne2k(case: &str) -> bool {
+    requires(Capability::Ne2k, case)
+}
+
+pub fn requires_ata(case: &str) -> bool {
+    requires(Capability::Ata, case)
+}
+
+fn requires_via(
+    arch: &'static dyn PlatformRunner,
+    capability: Capability,
+    case: &str,
+) -> bool {
+    if arch.supports(capability) {
+        return true;
+    }
+    eprintln!(
+        "skip {case}: {} does not provide the {capability:?} capability",
+        arch.facts().name
+    );
+    false
+}
+
+pub fn requires_boot_disk(case: &str) -> bool {
+    requires_boot_disk_via(current(), case)
+}
+
+fn requires_boot_disk_via(arch: &'static dyn PlatformRunner, case: &str) -> bool {
+    if arch.flow_support().boot_disk {
+        return true;
+    }
+    eprintln!(
+        "skip {case}: {} has no boot disk, so the disk-boot flow does not exist here",
+        arch.facts().name
+    );
+    false
 }
 
 fn from_selection(value: Option<&str>) -> &'static dyn PlatformRunner {
@@ -41,8 +84,10 @@ pub fn not_ported_to_x86_32() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::from_selection;
-    use super::registry_names;
+    use super::requires_boot_disk_via;
+    use super::requires_via;
+    use super::{from_selection, registry_names};
+    use runner_core::Capability;
 
     #[test]
     fn unset_selection_defaults_to_x86_64() {
@@ -62,7 +107,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "ROSX_ARCH is set to 'mips'; valid values are: x86_64, x86_32"
+        expected = "ROSX_ARCH is set to 'mips'; valid values are: x86_64, x86_32, riscv64"
     )]
     fn unknown_selection_panics_with_the_full_valid_values_text() {
         from_selection(Some("mips"));
@@ -70,7 +115,7 @@ mod tests {
 
     #[test]
     fn the_valid_values_text_is_the_registry_names_in_order() {
-        assert_eq!(registry_names(), "x86_64, x86_32");
+        assert_eq!(registry_names(), "x86_64, x86_32, riscv64");
     }
 
     #[test]
@@ -90,5 +135,17 @@ mod tests {
         assert_eq!(x86_32.kernel_dir_name, "rosx-i486");
         assert_eq!(x86_32.kernel_binary, "rosx-x86_32");
         assert_eq!(x86_32.user_dir_name, "rosx-i486-user");
+    }
+
+    #[test]
+    fn the_guards_answer_per_platform_and_the_skip_names_the_case() {
+        let riscv = from_selection(Some("riscv64"));
+        let x86 = from_selection(Some("x86_64"));
+        assert!(!requires_via(riscv, Capability::Ne2k, "a_case"));
+        assert!(!requires_via(riscv, Capability::Ata, "a_case"));
+        assert!(!requires_boot_disk_via(riscv, "a_case"));
+        assert!(requires_via(x86, Capability::Ne2k, "a_case"));
+        assert!(requires_via(x86, Capability::Ata, "a_case"));
+        assert!(requires_boot_disk_via(x86, "a_case"));
     }
 }

@@ -15,7 +15,8 @@ RosX is a hobby operating system written in Rust, with minimal assembly. It star
 | --- | --- |
 | x86_64 | Complete; the bootstrap platform |
 | x86_32 | Complete; the 486 is a maintained baseline |
-| ARM, RISC-V, m68k, PlayStation 1, Mega Drive | Future; no `arch/` directories yet |
+| RISC-V | `riscv64` boots to the shell on QEMU `virt` under OpenSBI (ramfs root, no block driver); in progress under `plans/riscv64-virt-port.md` |
+| ARM, m68k, PlayStation 1, Mega Drive | Future; no `arch/` directories yet |
 | Kernel | Preemptive MLFQ scheduling, IPC and futures, ELF user space |
 | Storage | Block layer, VFS, FAT/RxFS/RAM filesystems, ROM initrd boot |
 | Network | Ethernet (NE2000), ARP, IP |
@@ -39,6 +40,7 @@ git clone https://github.com/rghisi/rosx.git
 cd rosx
 cargo xtask run             # build and boot x86_64 in QEMU to the shell prompt
 cargo xtask run x86_32      # the same on the 32-bit port
+cargo xtask run riscv64     # the same on the RISC-V port (QEMU virt, direct kernel boot)
 cargo xtask check           # the gate
 cargo xtask verify          # gate + full integration on both architectures
 cargo xtask help            # every subcommand
@@ -70,6 +72,12 @@ qemu-system-i386 -cpu 486 -drive format=raw,file=rosx-i486-boot-disk.img -debugc
 - `-debugcon stdio` carries console output over QEMU's debug port into your terminal; keyboard input goes to the VGA window.
 - `-cpu 486` is the x86_32 baseline.
 - `-no-reboot -no-shutdown` makes a guest panic halt visibly.
+
+The `riscv64` artifacts are a kernel ELF and a ROM image pair — there is no boot disk on that port (its root is a ramfs unpacked from the ROM), and QEMU's `virt` machine loads OpenSBI itself:
+
+```bash
+qemu-system-riscv64 -machine virt -kernel riscv64 -initrd rom.img
+```
 
 To try the block and filesystem stack, attach a second disk with `-drive if=ide,index=1,media=disk,format=raw,file=hdd.img` (create it with `truncate -s 50M hdd.img`), then in the shell run `ata list`, `attach <dev-id> ATA 1`, `format <dev-id>`, `mkdir <dir>`, `mount <dev-id> <dir>`, `ls <dir>`.
 

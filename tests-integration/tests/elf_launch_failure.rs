@@ -39,6 +39,9 @@ fn proves_the_system_is_up(session: &mut QemuSession, code: &str) {
 
 #[test]
 fn launching_a_text_file_reports_a_failed_launch_and_the_system_stays_up() {
+    if !tests_integration::arch::requires_boot_disk("launching_a_text_file_reports_a_failed_launch_and_the_system_stays_up") {
+        return;
+    }
     if let Some(reason) = skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -61,6 +64,9 @@ fn launching_a_text_file_reports_a_failed_launch_and_the_system_stays_up() {
 
 #[test]
 fn launching_a_corrupt_elf_fails_at_the_syscall_with_a_kernel_diagnostic() {
+    if !tests_integration::arch::requires_boot_disk("launching_a_corrupt_elf_fails_at_the_syscall_with_a_kernel_diagnostic") {
+        return;
+    }
     if let Some(reason) = skip_reason() {
         eprintln!("skipped: {reason}");
         return;

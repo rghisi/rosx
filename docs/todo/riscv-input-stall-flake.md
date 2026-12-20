@@ -1,0 +1,126 @@
+---
+priority: normal
+date: 2026-12-20
+trigger: an integration suite times out waiting for input-driven output again (the sixth sighting was on x86_32, not riscv64)
+---
+
+# The riscv64 integration console stalls on the first command after boot
+
+While chasing the CRLF race in `ipc_vfs` (fixed in the harness by
+normalizing the firmware console's CRLF at the `UartStdio` boundary),
+one of 30 local runs failed differently: the guest booted, the shell
+prompt appeared, the harness sent `vfs\n`, the transcript ended at
+`rose> vf` — the shell echoed `v` and `f`, then nothing for 180 s.
+
+The family was caught three more times later the same day, after the
+uartd clear-path fix (`94f0867`): the `ctrl_c` suite (baseline `ps`
+mark 3884), a `ctrl_c` single-case loop (1 of 8, mark 3880), and the
+`ipc_vfs` suite (the `vfs` command, transcript ending at a fully
+echoed `rose> vfs`). Every observation shares one trait: the first
+command after boot. Two harness details fit every tail: `send_line`
+acks each character until its echo arrives, but Enter (`\n`) is
+fire-and-forget — a drop there leaves the shell holding the line
+forever — and the transcripts end cleanly, with no panic, no
+`[UARTD]` line and an empty QEMU stderr.
+
+A fifth sighting arrived during the third review round, on the FDT
+fix (`8ecdbbc`): the `ipc_bulk` suite timed out after 180 s waiting
+for `BULK Done` with a completely empty output tail — not even the
+`bulk` line echoed, and this one was not the first command after boot
+(the `/srv/echo` service had already run). The full-suite rerun
+against the same kernel passed 143/0, so the tail stays empty and the
+failure stays unreproduced; the empty-tail variant widens the family
+beyond the echoed-command tails above.
+
+A sixth sighting arrived during the fifth review round, on x86_32:
+`vfs_hdd_flow`'s `register_format_and_carve_directories_on_the_hard_disk_volume`
+timed out after 60 s waiting for `rose>` after a mid-sequence mark —
+deep into a run of commands, with an empty output tail and an empty
+stderr. Two facts narrow it. First, the shape: `send_text` echo-acks
+every character and would have panicked before the wait if an echo
+had been missing, so the failing wait is the helper's second phase —
+the command's reply arrived, the prompt after it never did. Second,
+the platform: x86_32 injects keys over the QEMU monitor and reads
+output from the debugcon, a different injection and output path than
+riscv64's stdio UART pair — the shared suspects are the guest shell
+and kernel, or QEMU itself, not either arch's input driver. The new
+`qemu registers:` block attributed it on the spot: the guest was
+alive and idle (`HLT=1`, `EIP` in kernel text, `A20=1`, `CPL=0`), so
+the side that stalled is the guest's, not the harness's. The single
+case then passed 3/3 on rerun against the same kernel, and the
+clean-tree full-suite rerun passed 147/0 — the sighting stays
+unattributed, and the family is no longer riscv-only.
+
+The fix's own log lines rule the fix out: none of the failure
+transcripts carries an `[UARTD] event message refused` or
+`event did not decode` line, so the new anomaly path never ran; the
+stall happens on the happy path, byte-identical to the code that
+passed the same suites an hour earlier. The rate, though, is higher
+than the pre-fix ~1/30 (two consecutive suite failures), and the
+only guest delta is that fix — so either host state moved, or a
+latent timing race now wins more often under the new code layout.
+One kernel hole was checked and ruled out for this signature:
+`deliver_irq_event` ignores a failed delivery while `dispatch_via`
+keeps the line masked, so a congested event mailbox would strand
+input — but `MAILBOX_DEPTH` is 32 and acked sequential keystrokes
+cannot fill it. The hole is still real for an event flood.
+
+Half-attributed: the review's second round found a guest path that
+fits the `rose> vf` signature exactly: the old `serve` loop drained
+and cleared only when the event message arrived and decoded to
+`UART0_IRQ` — a failed fetch or a decode mismatch skipped `irq_clear`,
+and the kernel keeps a level line masked until the driver clears it,
+so input stops after the first keystrokes. `94f0867` closes that path:
+every dispatched event drains and clears, and both anomaly paths log
+their own cause, so a recurrence names the path or rules it out.
+(The queued-mailbox delivery itself is sound: a byte arriving during
+the event-consume gap re-fires the line after the unmask instead of
+being lost.) Still not ruled out: a QEMU `-chardev stdio` stdin drop
+(the un-acked `\n` above is one instance of it), the harness output
+reader dying (`Err(_) => break`), or a guest output path stalling
+after the echo.
+
+Third review round A/B (the reviewer's request): the same `ctrl_c`
+test (five cases, one fresh QEMU boot per invocation) ran 8 then 32
+times per kernel, back-to-back, in one quiet host state — old kernel
+`a4455a7` (pre-`94f0867`, its own ROM resolved from the ELF path)
+first, then the round's kernel `8ecdbbc`, same harness binary both
+times. Counts: old 40/40 passed, new 40/40 passed — zero stalls on
+either kernel. Neither side reproduces the elevated rate in this host
+state, so the decision rule's premise (a rate to attribute) is gone:
+the difference between rounds tracks the host state, not the guest,
+and the original 1/30 sighting predates `94f0867` outright. The A/B
+removes `94f0867` from the candidate list as a rate amplifier — with
+the honest caveat that 0-in-40 bounds the current rate near zero but
+does not prove it zero, and the fifth sighting above shows the family
+is still alive. The stall stays open work below.
+
+Work: when it recurs, first read the `qemu registers:` block the harness
+appends to the panic-path timeouts — `QemuSession::expect_output` and
+`expect_output_since` panic with it, and a polling caller that wants the
+dump on its terminal failure opts in with `wait_until_since_or_dump`
+(the bare `wait_until_since` stays dump-free because several tests use
+it as a normal poll step). `QemuSession` sends `info registers` over
+the monitor and reuses the open connection, because a QEMU monitor
+socket serves one client at a time and a second connection is accepted
+but never answered. What the block carries was verified on purpose —
+a deliberate 5 s timeout on a booted riscv64 guest, two snapshots,
+captured in the impl log's fifth-round section: QEMU 10.2.1's riscv64
+HMP reply carries `pc`, the GPRs, the FP registers and the machine and
+supervisor CSRs (`scause`, `sepc`, `stvec`, `mstatus`, `satp`, …), and
+the x86_64 reply carries `RIP`, the GPRs, `CR0`–`CR4` and the `HLT`
+flag — far more than `pc` alone, so no `-d int` round is needed for
+first attribution. The measured caveat: both riscv64 snapshots showed
+the same `pc` (`0x8020049e`, `Cpu::halt + 4`, the instruction after
+`wfi`) — a constant `pc` is what a live idle guest looks like, with
+`scause` showing the pending supervisor external interrupt. So the
+attribution reads `pc` against the kernel's symbol map plus the
+interrupt state: a `pc` inside a known idle symbol under an empty tail
+means a live guest with the input path suspect; a `pc` outside any
+symbol, or an unreachable monitor, means the guest itself. Then read
+the transcript for the `[UARTD]` anomaly
+lines `94f0867` added; then capture which side stalled — have the guest
+answer a second, independent channel (a kernel-side counter over the
+console or kstatsd), or run QEMU with `-d int`/chardev tracing — and
+attribute before fixing. It has never been seen in CI; the riscv
+integration job has run this suite many times without it.

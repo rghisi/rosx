@@ -2,14 +2,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
+use runner_registry::chain;
 use rxpart::mbr::ENTRY_COUNT;
 use rxpart::mbr::Entry;
 use rxpart::mbr::SECTOR_BYTES;
-use x86_runner::chain;
 
-pub use x86_runner::chain::PARTITION_START_LBA;
-pub use x86_runner::chain::STAGE2_HEADER_MAGIC;
-pub use x86_runner::chain::STAGE2_IMAGE_LBA;
+pub use runner_registry::chain::PARTITION_START_LBA;
+pub use runner_registry::chain::STAGE2_HEADER_MAGIC;
+pub use runner_registry::chain::STAGE2_IMAGE_LBA;
 
 use crate::arch::ArchSpec;
 use crate::check_isa::on_path;

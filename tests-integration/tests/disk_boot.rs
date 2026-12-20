@@ -60,6 +60,9 @@ fn build_boot_disk(staging: &Path, with_apps: bool) -> FatDisk {
 
 #[test]
 fn boot_disk_mounts_the_root_and_hands_off_the_disk_shell() {
+    if !tests_integration::arch::requires_boot_disk("boot_disk_mounts_the_root_and_hands_off_the_disk_shell") {
+        return;
+    }
     if let Some(reason) = skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -100,6 +103,9 @@ fn boot_disk_mounts_the_root_and_hands_off_the_disk_shell() {
 
 #[test]
 fn a_conf_file_runs_its_steps_and_nests_into_another_conf() {
+    if !tests_integration::arch::requires_boot_disk("a_conf_file_runs_its_steps_and_nests_into_another_conf") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -139,6 +145,9 @@ fn a_conf_file_runs_its_steps_and_nests_into_another_conf() {
 
 #[test]
 fn a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell() {
+    if !tests_integration::arch::requires_boot_disk("a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -154,6 +163,9 @@ fn a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell() {
 
 #[test]
 fn a_conf_handoff_ends_init_before_the_plans_own_handoff() {
+    if !tests_integration::arch::requires_boot_disk("a_conf_handoff_ends_init_before_the_plans_own_handoff") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -179,6 +191,9 @@ fn a_conf_handoff_ends_init_before_the_plans_own_handoff() {
 
 #[test]
 fn an_oversized_conf_is_refused_and_the_plan_continues() {
+    if !tests_integration::arch::requires_boot_disk("an_oversized_conf_is_refused_and_the_plan_continues") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -204,6 +219,9 @@ fn built_boot_disk() -> Option<PathBuf> {
 
 #[test]
 fn the_built_boot_disk_boots_to_the_disk_shell() {
+    if !tests_integration::arch::requires_boot_disk("the_built_boot_disk_boots_to_the_disk_shell") {
+        return;
+    }
     if arch::current().facts().name != "x86_32" || !tools_available() {
         eprintln!("skipped: the built boot disk belongs to the x86_32 flow with mtools");
         return;
@@ -228,6 +246,9 @@ fn the_built_boot_disk_boots_to_the_disk_shell() {
 
 #[test]
 fn a_mounted_root_without_a_shell_falls_back_to_the_rom_shell() {
+    if !tests_integration::arch::requires_boot_disk("a_mounted_root_without_a_shell_falls_back_to_the_rom_shell") {
+        return;
+    }
     if let Some(reason) = skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -264,6 +285,9 @@ fn a_mounted_root_without_a_shell_falls_back_to_the_rom_shell() {
 
 #[test]
 fn a_disk_without_an_initrd_panics_naming_the_missing_rom() {
+    if !tests_integration::arch::requires_boot_disk("a_disk_without_an_initrd_panics_naming_the_missing_rom") {
+        return;
+    }
     if !tools_available() {
         eprintln!("skipped: mtools not installed, skipping the absent-initrd flow");
         return;

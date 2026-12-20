@@ -9,13 +9,21 @@ removes the copies, so the only thing standing between `init` and freed memory i
 mapping the kernel hands out and can take back.
 
 ## Invariants relied on
-- The image's pages are a single `BlockUse::Held` block from `bootinfo::usable_blocks`.
-  The allocator never threads a `Held` block onto the free list, so nothing can allocate
-  under the ROM while any map could exist.
+- The image's pages are a single `BlockUse::Held` block — from `bootinfo::usable_blocks`
+  on x86, the FDT's initrd window on riscv64. The allocator never threads a `Held`
+  block onto the free list, so nothing can allocate under the ROM while any map could
+  exist.
 - `kernel::rom` owns the lifecycle `Held → Mapped(owner group) → Released`
   (`Lifecycle` in `kernel/src/rom.rs`). `RomMap` records the caller's group once and is
   idempotent for that group; `RomRelease` flips the held block to `Free` (coalesced by
   `insert_free_block`) exactly once, for the owner only, and moves to `Released`.
+  `release_held` returns every held block, and the image is the only held block on every
+  platform: riscv64's FDT blob is boot input, not held RAM — the parse lives in
+  `boot_input`, whose blob and tree bindings die at return before the kernel starts, and
+  the FDT's bytes rejoin the free pool through the `free_spans` walk that honours every
+  firmware-reserved region (`arch/riscv/riscv64/src/main.rs`) — so the `[ROM] released bytes=` line
+  and the syscall's answer report the allocator's sum, the image's own page-rounded block
+  and no other.
   Every refusal carries a distinct `ErrorCode` (`RomReleased`, `RomNotOwner`,
   `RomAlreadyReleased`) and mutates nothing. After `Released`, `image()` serves an empty
   slice so even the kernel cannot read the freed bytes.

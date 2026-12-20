@@ -186,6 +186,9 @@ fn inject_until_witnessed(socket: &UdpSocket, frame: &[u8], accepted: fn(&[u8]) 
 
 #[test]
 fn injected_frames_are_answered_by_ipd() {
+    if !tests_integration::arch::requires_ne2k("injected_frames_are_answered_by_ipd") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_isa(MULTICAST);
     session.expect_output("rose>", BOOT_BUDGET);
     start_ipd(&mut session);
