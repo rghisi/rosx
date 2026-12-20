@@ -70,6 +70,15 @@ impl Plic {
         Ok(())
     }
 
+    pub fn disable(&self, context: u32, source: u32) -> Result<(), PlicError> {
+        self.check_source(source)?;
+        self.check_context(context)?;
+        let offset = ENABLE_BASE + source as usize * 4 + (context as usize / 32) * 4;
+        let bit = 1u32 << (context % 32);
+        self.write(offset, self.read(offset) & !bit);
+        Ok(())
+    }
+
     pub fn set_threshold(&self, context: u32, threshold: u32) -> Result<(), PlicError> {
         self.check_context(context)?;
         self.write(
@@ -123,6 +132,18 @@ mod tests {
         assert_eq!(plic.enable(0, 10), Ok(()));
         let word = u32::from_le_bytes(regs[ENABLE_BASE + 40..ENABLE_BASE + 44].try_into().unwrap());
         assert_eq!(word, (1 << 1) | 1);
+    }
+
+    #[test]
+    fn disable_clears_only_its_own_contexts_bit() {
+        let mut regs = frame();
+        let plic = Plic { regs: regs.as_mut_ptr() };
+        assert_eq!(plic.enable(0, 10), Ok(()));
+        assert_eq!(plic.enable(1, 10), Ok(()));
+        assert_eq!(plic.disable(1, 10), Ok(()));
+        let word = u32::from_le_bytes(regs[ENABLE_BASE + 40..ENABLE_BASE + 44].try_into().unwrap());
+        assert_eq!(word, 1);
+        assert_eq!(plic.disable(0, 0), Err(PlicError::SourceOutOfRange));
     }
 
     #[test]

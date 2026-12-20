@@ -3,13 +3,39 @@
 
 extern crate alloc;
 
+mod cpu;
+mod elf_arch;
+mod interrupt_controller;
+mod interrupts;
+mod virt;
+
+use crate::cpu::{Riscv64, RiscvPortIo};
+use crate::elf_arch::Riscv64ElfArch;
 use core::panic::PanicInfo;
+use kernel::future::FutureOwner;
+use kernel::kernel::Kernel;
 use kernel::kprintln;
 use kernel::memory::{BlockUse, MemoryBlock, MemoryBlocks};
+use kernel::platform::mmio::MmioRange;
 use kernel::platform::output::KernelOutput;
+use kernel::platform::portio::PortRange;
+use kernel::scheduler::mlfq_strategy::MlfqStrategy;
+use kernel::Platform;
 use riscv_generic::fdt::{self, MemoryRegion};
+use system::boot_plan::BootPlan;
 
 core::arch::global_asm!(include_str!("boot.S"));
+
+struct Riscv64Platform;
+
+impl Platform for Riscv64Platform {
+    type Cpu = Riscv64;
+    type ElfArch = Riscv64ElfArch;
+    type PortIo = RiscvPortIo;
+    type Algorithm = MlfqStrategy;
+    const PORT_POOL: &'static [PortRange] = &[];
+    const MMIO_POOL: &'static [MmioRange] = &[];
+}
 
 struct SbiConsole;
 
@@ -50,8 +76,23 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
         initrd.size,
         files
     );
-    let _ = riscv_generic::sbi::shutdown();
-    panic!("[KERNEL] the firmware refused to shutdown");
+    kernel::rom::init(rom);
+    let mut kernel = Kernel::new::<Riscv64Platform>();
+    interrupts::init(tree.timebase_frequency());
+    kernel.setup();
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
+    let boot_plan = BootPlan::new()
+        .service("rom:vfsd", vfs_protocol::wire::SERVICE_NAME)
+        .service("rom:inputd", input_protocol::wire::SERVICE_NAME)
+        .run("rom:mount", &["ram", "/"])
+        .handoff("rom:shell", &[]);
+    if let Err(error) = kernel.load_elf_program("init", init_elf, boot_plan.encode(), FutureOwner::Kernel) {
+        panic!("init ELF rejected: {error:?}");
+    }
+    kprintln!("[KERNEL] Starting");
+    kernel.start();
+    panic!("[KERNEL] Crashed spectacularly, should never reached here.");
 }
 
 unsafe extern "C" {
@@ -85,13 +126,26 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> M
     let image_end = core::ptr::addr_of!(kernel_phys_end) as usize;
     let mut cursor = image_end.max(memory.start as usize);
     let mut blocks = empty_blocks();
+    let initrd = tree.initrd();
     push_held(&mut blocks, fdt_ptr as u64, blob_len);
-    if let Some(initrd) = tree.initrd() {
+    if let Some(initrd) = initrd {
         push_held(&mut blocks, initrd.start, initrd.size);
     }
     let mut reserved: [fdt::MemoryRegion; MAX_RESERVED_REGIONS] =
         [MemoryRegion { start: 0, size: 0 }; MAX_RESERVED_REGIONS];
     let mut reserved_count = 0;
+    reserved[reserved_count] = MemoryRegion {
+        start: fdt_ptr as u64,
+        size: blob_len,
+    };
+    reserved_count += 1;
+    if let Some(initrd) = initrd {
+        reserved[reserved_count] = MemoryRegion {
+            start: initrd.start,
+            size: initrd.size,
+        };
+        reserved_count += 1;
+    }
     for region in tree.reserved() {
         if (region.start as usize) >= top || region.size == 0 {
             continue;

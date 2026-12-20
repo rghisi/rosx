@@ -19,7 +19,7 @@ static RISCV64_FACTS: PlatformFacts = PlatformFacts {
     user_target_spec: "arch/riscv/riscv64/rosx-riscv64-user.json",
     kernel_dir_name: "rosx-riscv64",
     kernel_binary: "riscv64",
-    user_dir_name: "riscv64-user",
+    user_dir_name: "rosx-riscv64-user",
 };
 
 fn rom_image(kernel_elf: &Path, facts: &PlatformFacts) -> Option<PathBuf> {
@@ -66,7 +66,7 @@ impl PlatformRunner for RiscvRunner {
 
     fn flow_support(&self) -> FlowSupport {
         FlowSupport {
-            user_apps: false,
+            user_apps: true,
             boot_disk: false,
             integration: false,
         }
@@ -163,7 +163,7 @@ mod tests {
         );
         assert_eq!(facts.kernel_dir_name, "rosx-riscv64");
         assert_eq!(facts.kernel_binary, "riscv64");
-        assert_eq!(facts.user_dir_name, "riscv64-user");
+        assert_eq!(facts.user_dir_name, "rosx-riscv64-user");
     }
 
     #[test]
@@ -256,11 +256,11 @@ mod tests {
     }
 
     #[test]
-    fn the_m4_flow_supports_nothing_yet() {
+    fn the_m5_flow_supports_user_apps_but_no_disk_and_no_integration() {
         assert_eq!(
             RISCV64.flow_support(),
             FlowSupport {
-                user_apps: false,
+                user_apps: true,
                 boot_disk: false,
                 integration: false,
             }
@@ -272,7 +272,7 @@ mod tests {
         let kernel = Path::new("/build/target/rosx-riscv64/release/riscv64");
         assert_eq!(
             rom_image(kernel, RISCV64.facts()),
-            Some(PathBuf::from("/build/target/riscv64-user/rom.img"))
+            Some(PathBuf::from("/build/target/rosx-riscv64-user/rom.img"))
         );
         assert_eq!(rom_image(Path::new("/riscv64"), RISCV64.facts()), None);
     }
@@ -293,12 +293,12 @@ mod tests {
                 "the riscv64 ROM {} does not exist; run `cargo xtask build riscv64` first",
                 dir
                     .path()
-                    .join("target/riscv64-user/rom.img")
+                    .join("target/rosx-riscv64-user/rom.img")
                     .display()
             )
         );
 
-        let initrd = dir.path().join("target/riscv64-user/rom.img");
+        let initrd = dir.path().join("target/rosx-riscv64-user/rom.img");
         std::fs::create_dir_all(initrd.parent().unwrap()).expect("rom tree");
         std::fs::write(&initrd, b"rom").expect("rom");
         match RISCV64
@@ -307,7 +307,7 @@ mod tests {
         {
             BootMedium::Kernel { elf, initrd } => {
                 assert_eq!(elf, kernel);
-                assert_eq!(initrd, dir.path().join("target/riscv64-user/rom.img"));
+                assert_eq!(initrd, dir.path().join("target/rosx-riscv64-user/rom.img"));
             }
             BootMedium::Disk(path) => panic!("riscv64 must answer a kernel, got {path:?}"),
         }

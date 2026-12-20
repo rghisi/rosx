@@ -18,6 +18,8 @@ board-fixed physical address). Each needs `unsafe` at exactly one point.
 - `csr`'s macro generates one accessor pair per address from CSR *names* (LLVM rejects
   hex CSR operands in inline asm), so every generated function touches exactly one
   supervisor CSR; the M-mode CSRs are unreachable from S-mode and are never named here.
+  `scause` and `stval` get a read-only macro because they carry no meaningful S-mode
+  write; `time` is the one read-only counter (`read_time`, safe by firmware delegation).
 - `fdt::parse` never allocates: it runs before the memory bootstrap, while the
   kernel's global allocator is still un-backed, so its reserved-region and SoC-device
   lists are fixed-capacity arrays with explicit overflow errors.

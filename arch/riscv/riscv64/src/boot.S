@@ -16,9 +16,10 @@ _start:
     addi t0, t0, 8
     j 1b
 2:
-    /* M4 has no trap handler yet: a trap parks the hart instead of running
-       on a corrupt state (M5 replaces this with trap.S). */
-    la t0, trap_park
+    /* trap_vector carries the .balign 4 that keeps stvec[1:0] = 0b00
+       (direct mode); a 2-byte-aligned target lands in reserved mode and
+       re-enters forever (M0 spike lesson). */
+    la t0, trap_vector
     csrw stvec, t0
 
     call kernel_main
@@ -26,10 +27,3 @@ _start:
 park:
     wfi
     j park
-
-    /* stvec[1:0] must be 0b00 (direct mode); a 2-byte-aligned handler would
-       land in reserved mode and re-enter forever (M0 spike lesson). */
-    .align 2
-trap_park:
-    wfi
-    j trap_park

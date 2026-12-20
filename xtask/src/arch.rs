@@ -10,6 +10,8 @@ pub const USER_APPS: [&str; 46] = ["pi", "randomd", "echo", "bulk", "pong", "pin
 
 pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfsd", "inputd", "ps2d", "shell", "init"];
 
+pub const RISCV64_APPS: [&str; 5] = ["mount", "vfsd", "inputd", "shell", "init"];
+
 pub struct ArchSpec {
     pub facts: &'static PlatformFacts,
     pub rom_apps: &'static [&'static str],
@@ -26,9 +28,14 @@ impl Deref for ArchSpec {
 static ALL_SPECS: OnceLock<Vec<ArchSpec>> = OnceLock::new();
 
 fn spec_of(runner: &'static dyn PlatformRunner) -> ArchSpec {
+    let facts = runner.facts();
     ArchSpec {
-        facts: runner.facts(),
-        rom_apps: &BOOTSTRAP_APPS,
+        rom_apps: if facts.name == "riscv64" {
+            &RISCV64_APPS
+        } else {
+            &BOOTSTRAP_APPS
+        },
+        facts,
     }
 }
 

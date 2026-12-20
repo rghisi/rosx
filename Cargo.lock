@@ -477,9 +477,11 @@ dependencies = [
 name = "riscv64"
 version = "0.1.0"
 dependencies = [
+ "input-protocol",
  "kernel",
  "riscv-generic",
  "system",
+ "vfs-protocol",
 ]
 
 [[package]]

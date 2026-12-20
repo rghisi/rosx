@@ -9,6 +9,7 @@ pub const SATP: usize = 0x180;
 
 pub const SSTATUS_SIE: usize = 1 << 1;
 pub const SSTATUS_SPIE: usize = 1 << 5;
+pub const SIE_STIE: usize = 1 << 5;
 pub const SIE_SEIE: usize = 1 << 9;
 pub const SIP_SSIP: usize = 1 << 1;
 pub const SIP_STIP: usize = 1 << 5;
@@ -35,9 +36,6 @@ pub fn sip_pending_timer(mask: usize) -> bool {
     mask & SIP_STIP != 0
 }
 
-/// One supervisor CSR pair. The CSR address is an instruction immediate, so
-/// each accessor is generated per address; the M-mode CSRs are not reachable
-/// from S-mode at all. See docs/rationale/riscv-machine-seams.md.
 macro_rules! supervisor_csr {
     ($read:ident, $write:ident, $csr:ident) => {
         #[cfg(target_arch = "riscv64")]
@@ -66,6 +64,37 @@ supervisor_csr!(read_sie, write_sie, sie);
 supervisor_csr!(read_stvec, write_stvec, stvec);
 supervisor_csr!(read_stimecmp, write_stimecmp, stimecmp);
 supervisor_csr!(read_satp, write_satp, satp);
+
+macro_rules! supervisor_csr_read {
+    ($read:ident, $csr:ident) => {
+        #[cfg(target_arch = "riscv64")]
+        pub fn $read() -> usize {
+            let value: usize;
+            unsafe {
+                core::arch::asm!(concat!("csrr {0}, ", stringify!($csr)), out(reg) value);
+            }
+            value
+        }
+    };
+}
+
+supervisor_csr_read!(read_scause, scause);
+supervisor_csr_read!(read_stval, stval);
+
+/// The free-running `time` CSR: the platform timebase counter the SBI timer
+/// derives from. See docs/rationale/riscv-machine-seams.md.
+///
+/// # Safety
+/// `time` is a read-only counter every hart exposes once the firmware has
+/// delegated the counter; reading it cannot fault or block.
+#[cfg(target_arch = "riscv64")]
+pub fn read_time() -> u64 {
+    let value: u64;
+    unsafe {
+        core::arch::asm!("csrr {0}, time", out(reg) value);
+    }
+    value
+}
 
 #[cfg(test)]
 mod tests {
