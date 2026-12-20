@@ -84,6 +84,44 @@ PASS check exit=0 head=8e9f5ff0b0e5 seconds=24
 
 Proves: the gate is green on the commit that carries the new upload step. M1 done.
 
+### M2 — riscv64 package
+
+Edits:
+
+- `.github/package-riscv64.sh` (new, executable): stages the three payload files into one flat directory — the kernel ELF as `riscv64`, the ROM as `rom.img`, and `.github/riscv64-run.sh` copied as `run.sh` (chmod +x). Refuses a missing input naming the build command that produces it; usage error exits 2, missing file exits 1.
+- `.github/riscv64-run.sh` (new, executable): the `run.sh` template. Resolves its own directory, `exec`s the pinned `virt` command (`-machine virt -cpu rv64 -smp 1 -m 256M -display none -chardev stdio,id=rosxcon,signal=off -serial chardev:rosxcon -kernel riscv64 -initrd rom.img -no-reboot`), appends `"$@"` last, and names `arch/riscv/riscv-runner/src/lib.rs` as the command's source.
+- `.github/workflows/ci.yml` `build-riscv64`: the two-path `rosx-riscv64` upload is replaced by a push-only `Stage the riscv64 release package` step (`.github/package-riscv64.sh target/rosx-riscv64/release/riscv64 target/rosx-riscv64-user/rom.img target/riscv64-release`) and an `Upload the riscv64 release package` step uploading that single flat directory as `rosx-riscv64`. Staging where the files are built keeps the release job a pure download-tar-publish step and makes the artifact layout matter-free (Decisions taken).
+- `docs/todo/release-run-sh-drifts-from-the-riscv-runner.md` (new): the out-of-scope drift check between the template and the runner, with its trigger.
+
+Gate — script run against the M0 build:
+
+```
+$ .github/package-riscv64.sh target/rosx-riscv64/release/riscv64 target/rosx-riscv64-user/rom.img target/riscv64-release
+$ ls -l target/riscv64-release/
+-rwxrwxr-x 400416 riscv64
+-rw-rw-r-- 2344671 rom.img
+-rwxrwxr-x     830 run.sh
+```
+
+Exactly the three required files. Error paths: bare call prints usage, exits 2; a missing kernel names the path and the build command, exits 1.
+
+Boot of the staged package with its own `run.sh` (QEMU is available):
+
+```
+$ timeout 60 ./target/riscv64-release/run.sh
+... (rose> prompt reached; exit 124 is the timeout, not a failure)
+```
+
+Proves: the tarball's payload boots from the flat layout — unpack, `./run.sh`, shell — with the exact command the runner carries.
+
+`shellcheck`: not installed on this host (Decisions taken); recorded as not run. YAML parse of `ci.yml` shows `build-riscv64` with the stage step and the single-directory upload.
+
+```
+$ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+```
+
+Verdict recorded in the next commit (the pre-commit run was on a dirty tree).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
