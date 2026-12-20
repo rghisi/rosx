@@ -3,20 +3,38 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use vfs_protocol::client::{Vfs, MODE_CREATE, MODE_WRITE};
 
 const READ_CHUNK_BYTES: usize = 4096;
 
+const SPEC: Spec = Spec {
+    name: "cp",
+    summary: "copy a file to a new path on the mounted filesystem",
+    usage: &["cp <source> <target>"],
+    commands: &[],
+    examples: &["cp notes.txt backup.txt"],
+};
+
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
         &arguments[1..]
     };
+    if requested.is_empty() {
+        println!("{}", help::render(&SPEC, help::Topic::Overview));
+        return;
+    }
     let [source, target] = requested else {
-        println!("usage: cp <source> <target>");
+        println!("{}", help::usage_error(&SPEC));
         return;
     };
     let Ok(vfs) = Vfs::connect() else {

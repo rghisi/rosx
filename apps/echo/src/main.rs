@@ -2,6 +2,8 @@
 
 extern crate alloc;
 
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::{ipc_send_value, receive_data};
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -37,7 +39,20 @@ impl BulkEchoServer {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "echo",
+    summary: "the bulk echo service, service BULKECHO; client: bulk; started by init, do not run by hand",
+    usage: &["echo"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[IPC Server] BulkEcho");
     let server = BulkEchoServer;
     server.run();

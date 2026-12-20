@@ -15,6 +15,8 @@ use tcpd::server::{Action, Server};
 use usrlib::handle::{
     UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle,
 };
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -305,7 +307,20 @@ impl Daemon {
     }
 }
 
+const SPEC: Spec = Spec {
+    name: "tcpd",
+    summary: "the TCP daemon, service TCP; client: tcp; started by init, do not run by hand",
+    usage: &["tcpd"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[TCPD] tcp daemon");
     let ip = match Ip::connect() {
         Ok(ip) => ip,

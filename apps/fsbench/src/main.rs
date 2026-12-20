@@ -2,6 +2,8 @@
 
 extern crate alloc;
 
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use vfs_protocol::client::Vfs;
 
@@ -16,8 +18,20 @@ const PHASE_READS: u32 = 2;
 const PHASE_DIRS: u32 = 3;
 const PHASES_ALL: u32 = PHASE_DIRS;
 
+const SPEC: Spec = Spec {
+    name: "fsbench",
+    summary: "run the filesystem benchmark phases and report their rates",
+    usage: &["fsbench [dir] [phases]"],
+    commands: &[],
+    examples: &["fsbench", "fsbench /fsbrun 2"],
+};
+
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let dir = arguments
         .get(1)
         .map_or(alloc::string::String::from(DEFAULT_RUN_DIR), |arg| alloc::string::String::from(*arg));

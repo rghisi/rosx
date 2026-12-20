@@ -5,6 +5,8 @@ extern crate alloc;
 use input_protocol::wire;
 use uartd::uart::{UartInput, IER, IER_RX_ENABLED, LSR, LSR_DATA_READY, RBR};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserFutureHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::mmio::MmioWindow;
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -19,7 +21,20 @@ pub const ESCAPE_TIMEOUT_MS: u64 = 50;
 const IRQ_EVENT_TAG: u32 = 1;
 const ESCAPE_TIMER_TAG: u32 = 2;
 
+const SPEC: Spec = Spec {
+    name: "uartd",
+    summary: "the UART input driver, service UART; started by init, do not run by hand",
+    usage: &["uartd"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[UARTD] UART input driver");
     let _probe = bind_probe();
     let events = bind_event_source(UART_IRQ);

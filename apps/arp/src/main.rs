@@ -8,6 +8,8 @@ use net_protocol::arp::{self, ArpError, Operation, Packet};
 use net_protocol::client::Ne2k;
 use net_protocol::ethernet::{self, MAC_BYTES};
 use net_protocol::ipv4::IPV4_BYTES;
+use usrlib::help;
+use usrlib::help::{Command, Spec};
 use usrlib::syscall::Syscall;
 use usrlib::println;
 
@@ -15,6 +17,40 @@ const DEFAULT_WATCH_SECONDS: u64 = 10;
 const DEFAULT_RESPOND_SECONDS: u64 = 10;
 const WHO_HAS_TIMEOUT_MS: u64 = 5_000;
 const POLL_INTERVAL_MS: u64 = 10;
+
+const SPEC: Spec = Spec {
+    name: "arp",
+    summary: "send and answer ARP queries on the Ethernet link",
+    usage: &[
+        "arp watch [secs]",
+        "arp who-has <tip> [from <sip>]",
+        "arp respond <ip> [secs]",
+        "arp announce <ip>",
+    ],
+    commands: &[
+        Command {
+            name: "watch",
+            usage: "[secs]",
+            summary: "print every ARP packet seen for <secs> seconds",
+        },
+        Command {
+            name: "who-has",
+            usage: "<tip> [from <sip>]",
+            summary: "ask which hardware address owns a tip",
+        },
+        Command {
+            name: "respond",
+            usage: "<ip> [secs]",
+            summary: "answer ARP queries for <ip> for <secs> seconds",
+        },
+        Command {
+            name: "announce",
+            usage: "<ip>",
+            summary: "send one gratuitous ARP announcement for <ip>",
+        },
+    ],
+    examples: &["arp who-has 10.0.2.15", "arp announce 10.0.2.15"],
+};
 
 fn format_mac(mac: [u8; MAC_BYTES]) -> String {
     let mut rendered = String::new();
@@ -244,6 +280,10 @@ fn parse_ipv4(text: &str) -> Option<[u8; IPV4_BYTES]> {
 
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let requested: &[&str] = if arguments.is_empty() {
         &[]
     } else {
@@ -263,7 +303,7 @@ fn main() {
         }
         Some("who-has") => {
             let Some(target_text) = requested.get(1).copied() else {
-                println!("arp usage: arp who-has <tip> [from <sip>]");
+                println!("{}", help::usage_error(&SPEC));
                 return;
             };
             let Some(target_ip) = parse_ipv4(target_text) else {
@@ -289,7 +329,7 @@ fn main() {
         }
         Some("respond") => {
             let Some(ip_text) = requested.get(1).copied() else {
-                println!("arp usage: arp respond <ip> [secs]");
+                println!("{}", help::usage_error(&SPEC));
                 return;
             };
             let Some(my_ip) = parse_ipv4(ip_text) else {
@@ -304,7 +344,7 @@ fn main() {
         }
         Some("announce") => {
             let Some(ip_text) = requested.get(1).copied() else {
-                println!("arp usage: arp announce <ip>");
+                println!("{}", help::usage_error(&SPEC));
                 return;
             };
             let Some(my_ip) = parse_ipv4(ip_text) else {
@@ -313,10 +353,7 @@ fn main() {
             };
             announce(&nic, my_ip);
         }
-        Some(subcommand) => println!("arp unknown subcommand: {subcommand}"),
-        None => println!(
-            "arp usage: arp watch [secs] | arp who-has <tip> [from <sip>] | arp respond <ip> [secs] | arp announce <ip>"
-        ),
+        Some(_) | None => println!("{}", help::usage_error(&SPEC)),
     }
     nic.disconnect();
 }

@@ -27,3 +27,21 @@ If empty captures become the pattern, split the diagnosis in `QemuSession` —
 check the child's exit status and the capture file's existence once before settling
 into the 60 s wait, and surface whichever it is in the panic instead of two empty
 tails.
+
+## Tally
+
+Four occurrences as of 2026-12-19 (the first is the one above; positions in the
+suite are the alphabetical run order; every occurrence recovered on rerun):
+
+| # | Date | Runner | Head | Case | Guest-output state |
+|---|---|---|---|---|---|
+| 1 | 2026-12-07 | CI shared runner, x86_64 | `4171a6e` (PR #212) | `vfs_hdd_flow` | empty capture, empty stderr — silent VM |
+| 2 | 2026-12-19 | local verify, x86_64 | `7da0e54` (PR #235) | `vfs_hdd_flow` | not recorded (log superseded by rerun) |
+| 3 | 2026-12-19 | CI, x86_64 (run 50524187679) | `854cbc9` (PR #235) | `vfs_hdd_flow` (`register_format_and_carve_directories_on_the_hard_disk_volume`) | empty capture, empty stderr — silent VM |
+| 4 | 2026-12-19 | local verify, x86_64 | `1551e89` (PR #235) | `partitioned_hdd_flow` (`slices_are_first_class_devices_on_a_partitioned_disk`) | empty capture, empty stderr — silent VM |
+
+Empty captures are now the pattern (3 of 3 recorded states silent; occurrence 2
+unrecorded), which points at the `QemuSession` diagnosis split above. The larger
+help-string ROM of PR #235 is not a factor: boot-to-prompt medians there are
+1.57s x86_64 / 1.47s x86_32 (`boot_to_prompt_distribution`, 8 samples per arch),
+~1/40 of the 60 s window.
