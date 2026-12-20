@@ -184,7 +184,14 @@ only the explanatory comment in ci.yml's release job; no doc still names the old
 $ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
 ```
 
-The docs now name the final asset names. Verdict recorded in the next commit (the pre-commit run was on a dirty tree).
+The docs now name the final asset names.
+
+```
+$ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+PASS check exit=0 head=c3e3b60e55ef seconds=25
+```
+
+Proves: the gate is green on the commit that carries the doc and workflow updates. M4 done.
 
 ## V — merge evidence
 
