@@ -22,7 +22,6 @@ kernel/src/ports/*	scheduling-and-interrupts.md	1
 kernel/src/rom.rs	kstatsd-and-rom.md	2
 kernel/src/kstatsd.rs	kstatsd-and-rom.md	6
 kernel/src/platform/*	boot-media-and-harness.md	1
-system/src/boot_plan.rs	boot-plan.md	5
 system/src/boot_disk.rs	boot-media-and-harness.md	5
 system/src/ipc.rs	ipc-and-futures.md	5
 system/src/syscall_numbers.rs	syscall-edge.md	5

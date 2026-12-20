@@ -32,7 +32,7 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 - x86_32: same with `target/rosx-i486/release/rosx-x86_32` → 8 passed + 1 passed, exit 0.
 - riscv64: same with `target/rosx-riscv64/release/riscv64` → the 8 `disk_boot` cases pass through the `requires_boot_disk` guard (riscv has no boot-disk flow; 0.00 s) and `rom_release` passes for real, exit 0.
 
-**Baseline `[INIT]` sequences.** Manual headless captures on the built boot disks / direct kernel boot, runner-exact commands, the harness `spawn()` topology (no data disks, no NIC), TCG (`/dev/kvm` is not usable for this user). The captures live on the host (`/home/ghisi/tmp/opencode/boot-<arch>.log`); M2 re-captures the same way and compares:
+**Baseline `[INIT]` sequences.** Manual headless captures on the built boot disks / direct kernel boot, runner-exact commands, the harness `spawn()` topology (no data disks, no NIC), TCG (`/dev/kvm` is not usable for this user). The captures live on the host (`/home/ghisi/tmp/opencode/boot-ARCH.log`); M2 re-captures the same way and compares:
 
 - **x86_64** — `[ROM] addr=0xffff80000014e000 size=682089 files=9`; `[INIT] boot plan of 12 steps`; `starting rom:atad` / `ATA ready`; `starting rom:blockd` / `BLOCKD ready`; `running rom:attach`; `starting rom:vfsd` / `VFS ready`; `starting rom:inputd` / `INPUTD ready`; `starting rom:ps2d` / `PS2KEYBOARD ready`; `running rom:mount`; `/init.cfg not available`; `starting /srv/pcid` / `PCI ready`; `starting /srv/ne2kd` / `NE2K service exited before ready`; `handing over to /bin/shell`; `[ROM] released addr=0xffff80000014e000 bytes=684032`; `rose>`.
 - **x86_32** — the identical 12-step sequence (`size=647497 files=9`, released `bytes=651264`).
@@ -79,7 +79,7 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` → `PASS m2-check exit=0 head=3ee8e3ca8acd seconds=25` (DIRTY-TREE: this milestone's own edits; committed next).
 - `cargo xtask build x86_64`, `x86_32`, `riscv64`: all exit 0, zero warnings.
-- Case runs (`ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<prebuilt kernel> cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1`; the four conf cases live in `disk_boot`): x86_64 8 + 1 passed, exit 0; x86_32 8 + 1 passed, exit 0; riscv64 8 passed through the `requires_boot_disk` guard + `rom_release` 1 passed for real, exit 0.
+- Case runs (`ROSX_ARCH=x86_64|x86_32|riscv64 ROSX_KERNEL_ELF=<prebuilt kernel> cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1`; the four conf cases live in `disk_boot`): x86_64 8 + 1 passed, exit 0; x86_32 8 + 1 passed, exit 0; riscv64 8 passed through the `requires_boot_disk` guard + `rom_release` 1 passed for real, exit 0.
 - `[INIT]` captures against the M0 baseline (same manual mechanism, same topology):
   - x86_64: `[INIT] boot config rom:init.cfg`, then the identical 12-step sequence (`size=682769 files=10`, released 684032 — the page-rounded release size is unchanged from the M0 baseline, so free memory is untouched).
   - x86_32: the identical sequence (`size=647861 files=10`, released 651264 — unchanged).
@@ -107,8 +107,31 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` → `PASS m3-check exit=0 head=6c54824e0534 seconds=40` (DIRTY-TREE: this milestone's own edits; committed next). xtask suite 119 passed including the two rewritten recipe tests.
 - `rg -n "boot_plan|BootPlan" system xtask arch tests-integration kernel apps usrlib protocol` → only the `rom_release.rs` test name above; no `system::boot_plan` use anywhere.
 - `cargo xtask build x86_64`, `x86_32`, `riscv64`: all exit 0, zero warnings.
-- Case runs (`ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<prebuilt kernel> cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1`): x86_64 9 + 1 passed, exit 0; x86_32 9 + 1 passed, exit 0; riscv64 9 passed through the `requires_boot_disk` guard (incl. the new case) + `rom_release` 1 passed for real, exit 0. The 9th disk_boot case is the new malformed-lines case; it first failed on my wrong expectation (`[INIT] running /bin/mkdir /fromconf` — `run_tool` logs only the token), corrected and re-run green (Friction below).
+- Case runs (`ROSX_ARCH=x86_64|x86_32|riscv64 ROSX_KERNEL_ELF=<prebuilt kernel> cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1`): x86_64 9 + 1 passed, exit 0; x86_32 9 + 1 passed, exit 0; riscv64 9 passed through the `requires_boot_disk` guard (incl. the new case) + `rom_release` 1 passed for real, exit 0. The 9th disk_boot case is the new malformed-lines case; it first failed on my wrong expectation (`[INIT] running /bin/mkdir /fromconf` — `run_tool` logs only the token), corrected and re-run green (Friction below).
 - Behaviour-invisibility check (extra evidence): the x86_64 `[INIT]` capture is line-for-line identical to the M2 capture except `[ROM] size` 682769 → 682273 — the 496-byte drop is the deleted builder and its `encode` leaving the link; `files=10`, the release size and every step line unchanged.
+
+### M4 — docs and decision record
+
+**Edits.**
+
+- `docs/architecture/boot-plan.md` rewritten around the file: invariants now lead with the argv blob (`b"init\0rom:init.cfg\0"`, one const per port, no builder), the config as plan grammar shipped as the ROM entry `init.cfg` (packed by `cargo xtask build` from `<arch main dir>/src/init.cfg`, missing file fails the build), the grammar's home in `apps/init/src/plan.rs`, no caps on the ROM config (volume conf keeps `MAX_CONF_BYTES`), per-port ownership with accepted drift, and probe literals owned by the file's writer. The Design section keeps the step semantics, the service-watch, the token rules, the failure policy, the conf rules and the 8.3 folding; the twelve-step x86 and seven-step riscv64 plans are now described as the configs' contents.
+- `AGENTS.md`: the invariant line becomes "Boot is plan-driven by the per-port `init.cfg` the kernel hands `init` as its only argument".
+- `docs/architecture/boot-media-and-harness.md`: the plan paragraph opens with the plan being the ROM entry `init.cfg`; the closing riscv64 clause names the seven-step `init.cfg`.
+- `docs/architecture/riscv64-virt.md`: line 8's "ramfs mounted by the boot plan" names the ROM's `init.cfg`; the boot-chain paragraph describes the argv blob and the config's home instead of "the seven-step boot plan".
+- `.claude/skills/design-review/references/subsystem-map.tsv`: the dead `system/src/boot_plan.rs` row is deleted (the existing `apps/init/*` row already maps to boot-plan.md — keep-the-map-true).
+- New `docs/decisions/init-cfg-probes-are-not-checked.md` (`status: open`, `revisit-when: PR #238 changes the service names`): the writer owns probe correctness; a typo shows as `[INIT] <probe> not ready` after the probe budget; the pinning alternatives and why they were rejected are recorded.
+- `docs/todo/init-program-name-as-a-kernel-parameter.md` updated: the name now lives in six literals across the three `main.rs` files (three `rom::program("init")` sites plus three argv blobs); the config token is already data, not policy.
+- Remaining "boot plan" mentions in other docs (text-editor, service-provisioning, isn-source, rom-release decisions) are conceptual — the plan still exists, now as a file — and stay.
+
+**Decisions taken.**
+
+- The M4 gate's `plan-lint.sh … prints plan ok` cannot be met on an executed branch, and the maintainer chose (2026-12-20, asked) to **record the deviation and proceed**: two of its rules encode plan-creation-phase discipline that executing the plan necessarily breaks — "a plan PR carries no code" (the branch carries M0–M3 commits by design) and "a new plan starts with an empty friction log" (the retro skill mandates recording friction). Every other plan-lint check passes: title, header labels, sections, M0/V milestones, gate lines, the Status base sha, and — after fixing my own `<arch>` placeholders in the impl log's command shapes — no placeholder text. No script or gate was changed.
+- `cargo xtask check` also scans the docs indirectly (check-skills validates the map); the map edit keeps `docs-for` and the review flow truthful.
+
+**Gate.**
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check cargo xtask check` → `PASS m4-check exit=0 head=e2a7b3289711 seconds=25` (DIRTY-TREE: this milestone's own edits; committed next).
+- `bash .claude/skills/plan-feature/scripts/plan-lint.sh plans/init-cfg-in-rom.md` → the two lifecycle rules above fail (deviation recorded); all document-hygiene rules pass.
 
 ## V — merge evidence
 
