@@ -364,8 +364,10 @@ fn verify_command() {
         build_apps(spec);
         pack_rom(spec);
         build_kernel(false, spec);
-        create_boot_disk(false, spec);
-        boot_disk::prepare_medium(false, spec);
+        if runner.flow_support().boot_disk {
+            create_boot_disk(false, spec);
+            boot_disk::prepare_medium(false, spec);
+        }
         println!("==> verify stage: integration {}", spec.name);
         run_tests(spec, false);
     }

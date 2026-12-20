@@ -395,7 +395,7 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 
 - `xtask/src/arch.rs`: `RISCV64_APPS` 6→32 — `USER_APPS` minus the fifteen device-chain apps (the plan's thirteen plus `tcpd`/`tcp`, whose plan list stopped one link short of the NIC chain; see Decisions taken).
 - `arch/riscv/riscv64/src/main.rs`: the boot plan grows `.conf("rom:unpack.recipe")` between the mount and the handoff, and the x86 hand-off pair follows — `handoff /bin/shell` (the unpacked copy: its success is the recipe's proof) then `handoff rom:shell` (the fallback). Seven steps. No new recipe code: `carries_ramdisk` has been true since M6.
-- `xtask/src/main.rs`: `run_tests` stages the boot chain only when `flow_support().boot_disk` — `Stage2Flavor::for_arch` panics for riscv64 (no chain is staged for it), so the unconditional call aborted `ROSX_ARCH=riscv64 cargo xtask test` before a single test ran. `boot-artifacts` keeps its panic: there the arch is an explicit request.
+- `xtask/src/main.rs`: `run_tests` stages the boot chain only when `flow_support().boot_disk` — `Stage2Flavor::for_arch` panics for riscv64 (no chain is staged for it), so the unconditional call aborted `ROSX_ARCH=riscv64 cargo xtask test` before a single test ran. `boot-artifacts` keeps its panic: there the arch is an explicit request. (M8 extended the same guard to `verify_command`'s disk step.)
 - `kernel/src/rom.rs`: `[ROM] released bytes=` and the syscall's answer now report the ROM image's own bytes instead of the allocator's sum. `release_held` returns *every* Held block, and riscv64 holds the FDT blob beside the ROM (M4's design), so the line printed 2,115,226 for a 2,105,879-byte image — the line is about the ROM and now names the ROM. Freeing the FDT there is harmless (nothing parses it after arch `main.rs`); `docs/rationale/rom-map-release.md` records both facts in the same commit.
 - `tests-integration/src/shared.rs`: the M6 predicate splits in two — `disk_root()` (= `supports(Capability::Ata)`, the mount-needle choice; riscv's needle stays `mount ok device=ram dir=/` even with an app set) and `unpacked_root()` (= `flow_support().user_apps`, now true on riscv64, so the root-carries-app-set question answers itself from the treaty). `SharedSession::reset` regains the `ps` baseline and drift check on riscv64; the stale "until the unpack lands" skip message goes away.
 - `tests-integration/src/arch.rs`: the shared guards — `requires(capability, case)`, `requires_ne2k`, `requires_ata`, `requires_boot_disk`, each printing `skip <case>: <reason>` and returning false — with runner-parameterized cores (`requires_via`, `requires_boot_disk_via`) so the new unit test pins per-platform answers without touching the process env (no existing test mutates env, and this one must not start).
@@ -447,6 +447,34 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 - `cargo xtask check` → **PASS**, exit 0, head `f80a4d2` (clean tree, suite `m7-check-clean`, 17 s, log `target/suite-logs/m7-check-clean.log`).
 - `ROSX_ARCH=riscv64 cargo xtask test` → **PASS**, exit 0, head `f80a4d2` (clean tree, suite `m7-riscv-test-clean`, 51 s, log `target/suite-logs/m7-riscv-test-clean.log`: 2502 passed, 0 failed, 6 ignored; the fast wall time is the measured ~600 ms boot, the instant guard skips and `--test-threads=1`).
 - `cargo xtask test` (x86_64) → **PASS**, exit 0, head `f80a4d2` (clean tree, suite `m7-x86-test-clean`, 233 s, log `target/suite-logs/m7-x86-test-clean.log`: 2502 passed, 0 failed, 6 ignored).
+
+### M8 — CI and docs
+
+**Edits.**
+
+- `.github/workflows/ci.yml`: two new jobs mirroring the x86 pair — `build-riscv64` (`cargo xtask build riscv64`; uploads the kernel ELF and `rom.img` on push, because kernel + ROM are the whole boot medium and QEMU's `virt` loads OpenSBI itself) and `test-riscv64-integration` (installs `qemu-system-misc`, builds, then `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=… cargo test --no-fail-fast -p tests-integration -- --test-threads=1`, the same shape as the x86_32 job). Neither job installs mtools: the riscv build creates no boot disk and every mtools-touching test guards out before it builds an image.
+- `.github/workflows/build-artifacts.yml`: a `build-riscv64` dispatch job staging the same kernel ELF + ROM pair with the one-day retention the other staged artifacts carry. The `release` job is untouched — it compresses the x86_64 boot disk and riscv64 has no disk to publish.
+- `docs/architecture/riscv64-virt.md` (new): the port's invariants — one hart in S-mode under OpenSBI, the FDT authoritative for RAM/initrd/`timebase` with `virt.rs` for device addresses, FDT-carved memory with the FDT and ROM as held *and* reserved blocks, no disk/NIC (root ramfs + `unpack.recipe`), `ebreak` as the syscall edge, SBI legacy putchar out / `uartd` in, SBI TIME tick at 100 Hz, PLIC claim-then-dispatch at context 1, MMIO grants against the fixed pool, the flat-address-space `RomMap` assumption, the 64-bit `STACK_WORDS` with the tripwire's measured silence, and no ISA audit — each linking its decision, rationale or todo. Design section: the boot chain, the machine seams (including the PLIC-layout episode), the platform treaty and `FlowSupport`, the harness, and the CI shape.
+- `AGENTS.md`: the RISC-V platform-status bullet states what exists now (boots to the shell; no block device, no NIC) and points at the invariants file; the invariants index gains the riscv64 line; the toolchain notes name the riscv target specs and the chain-boot exception (riscv64 chain-boots nothing).
+- `README.md`: the status table gives RISC-V its own row; the quick start gains `cargo xtask run riscv64`; Releases gains the kernel+ROM artifact note with the one-line `qemu-system-riscv64` invocation.
+- `docs/architecture/boot-media-and-harness.md`: the builder-orchestration deferral ("until a direct-kernel platform's build flow … is the first caller") is discharged — `build_platform` branches on `flow_support().boot_disk` and the roster is per-arch.
+- `.claude/skills/design-review/references/subsystem-map.tsv`: `riscv64-virt.md` joins the `arch/riscv/riscv-generic/*` and `arch/riscv/riscv64/*` lines.
+- `xtask/src/main.rs`: `verify_command` creates the boot disk and prepares the medium only when `flow_support().boot_disk` — the same fact `build_platform` already branches on. V's `cargo xtask verify` covers all three arches per the plan, and the unconditional disk step would have run the x86-only chain kit for riscv64 (the `chain_bins` panic M7's `run_tests` fix already met once).
+
+**Gates.**
+
+- `cargo xtask check` → **PASS**, exit 0 (suite `m8-check`, 16 s).
+- The CI recipe for riscv64 runs locally, exactly the job's commands: `cargo xtask build riscv64` then `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=$PWD/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → **PASS**, exit 0, 138 passed / 0 failed (logs `/tmp/opencode/m8-recipe-build.log`, `m8-recipe-test.log`). Both workflow YAMLs parse.
+
+**Review questions (design-review checklist).**
+
+1. *Does each claim in a document match the code?* The new doc's every invariant names code or a record that pins it (FDT carve in `memory_blocks`, PLIC layout in `plic.rs` + its tests, `ebreak` in `trap.S`/`usrlib`, putchar in the decision, tick in `interrupts.rs`, MMIO pool in `virt.rs`, tripwire measured at M7). Two stale claims went false and were fixed in the same commit: AGENTS.md's "kernel crate lands at M4" and boot-media's builder-orchestration deferral.
+2. *Which types does this module name from a lower layer?* No code changed; the doc and the CI jobs name no new arrows. The CI jobs run the same `cargo xtask` entry points CI already trusts.
+3. *Who can call the release path with the wrong route?* Nothing new. The artifact jobs publish what `xtask build` produces; `if-no-files-found: error` makes a missing artifact fail the job rather than publish nothing.
+4. *What does the create-one, release-one loop cost?* CI cost only: the riscv integration job is the suite's measured 51 s plus build, under the same TCG the local runs use (riscv has no KVM on x86 hosts), so the CI number is the local number.
+5. *What was added to `system` or `protocol/*`?* Nothing.
+6. *Which numbers are now old?* AGENTS.md's platform-status bullet and toolchain notes, README's status table and quick start, boot-media's deferral sentence — all updated here. `cargo xtask verify`'s "BOTH arches" phrasing stays: verify remains the x86 pair; the riscv suite reaches merge evidence through V, which runs verify across all registered arches.
+7. *What is the x86_32 cost?* None — the new jobs are additive; no existing job's steps changed.
 
 ## V — merge evidence
 
