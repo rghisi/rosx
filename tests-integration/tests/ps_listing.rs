@@ -1,6 +1,6 @@
 use std::time::Duration;
 use tests_integration::qemu::QemuSession;
-use tests_integration::shared::{self, SharedSession};
+use tests_integration::shared::SharedSession;
 
 const TABLE_TIMEOUT: Duration = Duration::from_secs(30);
 

@@ -5,13 +5,15 @@ edition.workspace = true
 
 [dependencies]
 input-protocol = { path = "../protocol/input" }
-riscv-generic = { path = "../arch/riscv/riscv-generic" }
 rxpart = { path = "../fs/partition" }
 runner-core = { path = "../arch/runner-core" }
 runner-registry = { path = "../arch/runner-registry" }
 system = { path = "../system" }
 tempfile = "3"
 libc = "0.2"
+
+[dev-dependencies]
+riscv-generic = { path = "../arch/riscv/riscv-generic" }
 
 [lints]
 workspace = true
