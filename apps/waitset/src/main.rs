@@ -10,6 +10,8 @@ use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use system::syscall_numbers::SyscallNum;
 use usrlib::error::{CancelError, WaitsetError};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserFutureHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -39,6 +41,14 @@ const CANCEL_TIMER_MS: u64 = 25;
 const CANCEL_SILENCE_MS: u64 = 60;
 const CANCEL_CHILD_FAST_MS: u64 = 30;
 const CANCEL_CHILD_SLOW_MS: u64 = 300;
+
+const SPEC: Spec = Spec {
+    name: "waitset",
+    summary: "exercise waitsets, waitset timers and future cancellation",
+    usage: &["waitset"],
+    commands: &[],
+    examples: &["waitset"],
+};
 const CANCEL_WORKER_TICK_MS: u64 = 10;
 
 static CANCEL_WORKER_STOP: AtomicBool = AtomicBool::new(false);
@@ -507,6 +517,11 @@ fn second_cancel_reports_consumed() -> bool {
 }
 
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let Some((binding, service)) = bind_free_service() else {
         println!("waitset complete: 3 rounds fail");
         return;

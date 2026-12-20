@@ -6,6 +6,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use usrlib::error::DataError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::ipc::{ipc_receive_value, send_data};
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -13,6 +15,14 @@ use usrlib::syscall::Syscall;
 const MAX_DATA_BYTES: usize = 64 * 1024;
 const OBJECT_LENGTHS: [usize; 3] = [32768, 32768, 8192];
 const TOTAL_BYTES: usize = 73728;
+
+const SPEC: Spec = Spec {
+    name: "bulk",
+    summary: "exercise the IPC data-object path against the BULKECHO service",
+    usage: &["bulk"],
+    commands: &[],
+    examples: &["bulk"],
+};
 
 fn payload_for(object_index: usize, length: usize) -> Vec<u8> {
     (0..length).map(|byte_index| (byte_index * 7 + object_index) as u8).collect()
@@ -92,6 +102,11 @@ fn verification_round(connection: UserConnectionHandle) {
 }
 
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     let connection = connect_to_echo();
     probe_oversized_write(connection);
     probe_budget(connection);

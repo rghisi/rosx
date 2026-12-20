@@ -8,6 +8,8 @@ use pcid::enumeration::{
     self, scan_bus, ConfigBus, CONFIG_ADDRESS_PORT, CONFIG_DATA_PORT, CONFIG_PORTS_END,
 };
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -43,7 +45,20 @@ fn data_token(handle: &UserDataHandle) -> u32 {
     u32::from_str_radix(&format!("{}", handle), 16).expect("canonical data token")
 }
 
+const SPEC: Spec = Spec {
+    name: "pcid",
+    summary: "the PCI enumeration service, service PCI; client: pci; started by init, do not run by hand",
+    usage: &["pcid"],
+    commands: &[],
+    examples: &[],
+};
+
 fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
     println!("[PCID] PCI enumeration service");
     if let Err(error) = Syscall::port_acquire(CONFIG_ADDRESS_PORT, CONFIG_PORTS_END) {
         println!("[PCID] configuration ports refused: {error}");

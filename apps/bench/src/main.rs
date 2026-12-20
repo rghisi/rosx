@@ -4,6 +4,8 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use usrlib::help;
+use usrlib::help::{Command, Spec};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -42,8 +44,24 @@ const BENCHMARKS: &[Benchmark] = &[
     },
 ];
 
+const SPEC: Spec = Spec {
+    name: "bench",
+    summary: "run the benchmark scenarios and report their rates",
+    usage: &[
+        "bench",
+        "bench list",
+        "bench [--clock tick|tsc] [scenario...]",
+    ],
+    commands: &[],
+    examples: &["bench", "bench alloc", "bench list"],
+};
+
 fn main() {
     let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render_with(&SPEC, topic, &scenario_commands()));
+        return;
+    }
     let words: &[&str] = if arguments.is_empty() {
         &[]
     } else {
@@ -138,6 +156,17 @@ fn available_names() -> String {
         .map(|benchmark| benchmark.name)
         .collect::<Vec<&str>>()
         .join(", ")
+}
+
+fn scenario_commands() -> Vec<Command> {
+    BENCHMARKS
+        .iter()
+        .map(|benchmark| Command {
+            name: benchmark.name,
+            usage: "",
+            summary: "",
+        })
+        .collect()
 }
 
 fn names_of(selected: &[&'static Benchmark]) -> String {

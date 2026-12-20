@@ -4,12 +4,27 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
+use usrlib::help;
+use usrlib::help::Spec;
 use usrlib::{print, println};
 
 const DIGITS: usize = 20000;
 
+const SPEC: Spec = Spec {
+    name: "pi",
+    summary: "compute digits of pi with the spigot algorithm; a floating-point-free benchmark",
+    usage: &["pi"],
+    commands: &[],
+    examples: &["pi"],
+};
+
 fn main() {
-    println!("args({}): {:?}", usrlib::argc(), usrlib::args());
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
+    println!("args({}): {:?}", usrlib::argc(), arguments);
 
     // We need a slightly larger array to account for the mathematical bounds.
     // The size roughly correlates to (10/3) * N.

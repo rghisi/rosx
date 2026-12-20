@@ -8,6 +8,7 @@ mod boot_disk;
 mod boot_image;
 mod boot_test;
 mod check_arch;
+mod check_help;
 mod check_isa;
 mod check_skills;
 mod check_style;
@@ -265,6 +266,8 @@ fn gate_stages() {
     check_arch_command();
     println!("==> check stage: check-skills");
     check_skills_command();
+    println!("==> check stage: check-help");
+    check_help_command();
     println!("==> check stage: skill-smoke");
     run_skill_smoke();
     println!("==> check stage: check-isa");
@@ -293,6 +296,23 @@ fn check_skills_command() {
         Ok(violations) if violations.is_empty() => println!("==> check-skills: skill files, the AGENTS.md index and SKILLS.md agree"),
         Ok(violations) => {
             eprintln!("check-skills violations:");
+            for violation in &violations {
+                eprintln!("  {violation}");
+            }
+            process::exit(1);
+        }
+    }
+}
+
+fn check_help_command() {
+    match check_help::run(&workspace_root()) {
+        Err(message) => {
+            eprintln!("error: {message}");
+            process::exit(1);
+        }
+        Ok(violations) if violations.is_empty() => println!("==> check-help: every app in APP_DIRECTORIES ships a help spec"),
+        Ok(violations) => {
+            eprintln!("check-help violations:");
             for violation in &violations {
                 eprintln!("  {violation}");
             }
