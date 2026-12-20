@@ -118,9 +118,10 @@ Proves: the tarball's payload boots from the flat layout — unpack, `./run.sh`,
 
 ```
 $ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+PASS check exit=0 head=dbe55dd71b87 seconds=26
 ```
 
-Verdict recorded in the next commit (the pre-commit run was on a dirty tree).
+Proves: the gate is green on the commit that carries the packaging script, the template and the replaced upload. One fix inside M0–M2 was needed and is recorded here rather than as a deviation: the new `docs/todo/` file first failed `check-style` (missing `---` front-matter fence and final newline); the fix landed before the commit. M2 done.
 
 ## V — merge evidence
 
