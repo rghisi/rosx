@@ -123,6 +123,45 @@ PASS check exit=0 head=dbe55dd71b87 seconds=26
 
 Proves: the gate is green on the commit that carries the packaging script, the template and the replaced upload. One fix inside M0–M2 was needed and is recorded here rather than as a deviation: the new `docs/todo/` file first failed `check-style` (missing `---` front-matter fence and final newline); the fix landed before the commit. M2 done.
 
+### M3 — release job
+
+Edit: `.github/workflows/ci.yml` `release`:
+
+- `needs: [test, build, build-x86_32, build-riscv64]` — no integration gating, per the plan.
+- Downloads the three artifacts: `rosx-x86_64` and `rosx-x86_32-boot-disk` (single-file artifacts, flat at the destination — the layout the current release job already proves in production) and `rosx-riscv64` into `riscv64-pkg/`.
+- `Compress the boot disks`: renames `rosx-boot-disk.img` to `rosx-x86_64-boot-disk.img`, gzips both disks with `-9`, renames the x86_32 result to `rosx-x86_32-boot-disk.img.gz`. The old `rosx-boot-disk.img.gz` entry is dropped (the rename breaks fixed-URL fetchers; accepted by the plan, called out in the PR body).
+- `Package the riscv64 tarball`: finds the staged directory by its `run.sh` (`dirname $(find riscv64-pkg -name run.sh -type f -print -quit)`) and tars `riscv64 rom.img run.sh` from there — robust to whether the single-directory artifact unpacks flat or under one directory level, which no reachable run log can settle on this host.
+- `files:` lists exactly `rosx-x86_64-boot-disk.img.gz`, `rosx-x86_32-boot-disk.img.gz`, `rosx-riscv64.tar.gz`.
+
+Gate — actionlint not installable (Decisions taken), YAML-parse fallback:
+
+```
+$ python3 -c "... yaml.safe_load ... release needs"
+release needs: ['test', 'build', 'build-x86_32', 'build-riscv64']
+$ grep -n "files:" -A4 .github/workflows/ci.yml
+315:          files: |
+316-            rosx-x86_64-boot-disk.img.gz
+317-            rosx-x86_32-boot-disk.img.gz
+318-            rosx-riscv64.tar.gz
+```
+
+Simulation of the package and compress steps against the M0/M2 builds, both artifact layouts:
+
+```
+$ tar -tzf rosx-riscv64-flat.tar.gz ; tar -tzf rosx-riscv64-nested.tar.gz
+riscv64 / rom.img / run.sh        (both layouts, identical)
+$ tar -xzf rosx-riscv64-flat.tar.gz -C unpack && timeout 45 ./unpack/run.sh
+rose> reached                     (the tarball boots as shipped)
+```
+
+Proves: the release job's two run-steps produce the three assets from the real build outputs, and the riscv64 asset boots unpacked. The end-to-end proof remains the first release after merge (V lists what to check there).
+
+```
+$ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check
+```
+
+Verdict recorded in the next commit (the pre-commit run was on a dirty tree). M3 done pending that verdict.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

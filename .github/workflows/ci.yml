@@ -262,7 +262,7 @@ jobs:
 
   release:
     name: Create Release
-    needs: [test, build]
+    needs: [test, build, build-x86_32, build-riscv64]
     runs-on: ubuntu-latest
     if: github.event_name == 'push'
     permissions:
@@ -279,12 +279,40 @@ jobs:
         with:
           name: rosx-x86_64
 
-      - name: Compress artifacts
-        run: gzip -9 rosx-boot-disk.img
+      - name: Download x86_32 disk image
+        uses: actions/download-artifact@v4
+        with:
+          name: rosx-x86_32-boot-disk
+
+      - name: Download riscv64 release package
+        uses: actions/download-artifact@v4
+        with:
+          name: rosx-riscv64
+          path: riscv64-pkg
+
+      - name: Compress the boot disks
+        # The x86_64 asset is renamed from rosx-boot-disk.img.gz; anyone
+        # fetching the old name by fixed URL breaks (accepted, plans/
+        # release-assets-all-ports.md).
+        run: |
+          mv rosx-boot-disk.img rosx-x86_64-boot-disk.img
+          gzip -9 rosx-x86_64-boot-disk.img rosx-i486-boot-disk.img
+          mv rosx-i486-boot-disk.img.gz rosx-x86_32-boot-disk.img.gz
+
+      - name: Package the riscv64 tarball
+        # The artifact may unpack flat or under one directory level; find
+        # the staged directory by its run.sh and tar the three payload
+        # files at the tarball root either way.
+        run: |
+          pkg=$(dirname "$(find riscv64-pkg -name run.sh -type f -print -quit)")
+          tar -czf rosx-riscv64.tar.gz -C "$pkg" riscv64 rom.img run.sh
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.date.outputs.date_tag }}
           name: ${{ steps.date.outputs.date_name }}
-          files: rosx-boot-disk.img.gz
+          files: |
+            rosx-x86_64-boot-disk.img.gz
+            rosx-x86_32-boot-disk.img.gz
+            rosx-riscv64.tar.gz
