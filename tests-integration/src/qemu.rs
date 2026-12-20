@@ -97,17 +97,27 @@ impl QemuSession {
 
     fn spawn_with_scratch(scratch_bytes: Option<usize>) -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
-        let boot_disk = boot_master(temp_dir.path());
-        let data_disks = match scratch_bytes {
-            Some(bytes) => {
-                let scratch = temp_dir.path().join("scratch-disk.img");
-                std::fs::write(&scratch, vec![0u8; bytes])
-                    .expect("failed to create scratch disk image");
-                vec![scratch]
+        let command = if crate::arch::current().flow_support().boot_disk {
+            let boot_disk = boot_master(temp_dir.path());
+            let data_disks = match scratch_bytes {
+                Some(bytes) => {
+                    let scratch = temp_dir.path().join("scratch-disk.img");
+                    std::fs::write(&scratch, vec![0u8; bytes])
+                        .expect("failed to create scratch disk image");
+                    vec![scratch]
+                }
+                None => Vec::new(),
+            };
+            headless_command(boot_disk, data_disks, None)
+        } else {
+            if scratch_bytes.is_some() {
+                panic!(
+                    "{} has no boot disk, so a scratch disk is meaningless",
+                    crate::arch::current().facts().name
+                );
             }
-            None => Vec::new(),
+            kernel_command()
         };
-        let command = headless_command(boot_disk, data_disks, None);
         Self::spawn_capturing(
             command,
             temp_dir,
@@ -146,7 +156,7 @@ impl QemuSession {
     fn spawn_capturing(
         mut command: Command,
         temp_dir: tempfile::TempDir,
-        console: Console,
+        mut console: Console,
     ) -> QemuSession {
         let requested = accel::requested();
         if requested == Some(accel::Accel::Kvm) && !accel::kvm_usable() {
@@ -182,8 +192,13 @@ impl QemuSession {
             command.arg(arg);
         }
         let program = command.get_program().to_string_lossy().into_owned();
+        let wants_stdin = console.keys().wants_stdin();
         let mut child = command
-            .stdin(Stdio::null())
+            .stdin(if wants_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -192,6 +207,14 @@ impl QemuSession {
                     "failed to spawn {program}; install QEMU and ensure it is on the PATH: {err}"
                 )
             });
+
+        if wants_stdin {
+            let stdin = child
+                .stdin
+                .take()
+                .expect("a piped stdin must exist for a console that claims it");
+            console.attach_stdin(Box::new(stdin));
+        }
 
         let output = SharedOutput::new();
         console.output().start(&mut child, output.clone());
@@ -340,6 +363,22 @@ fn headless_command(boot_disk: PathBuf, data_disks: Vec<PathBuf>, nic: Option<Ni
     crate::arch::current()
         .qemu_command(&session)
         .expect("the headless session is supported")
+}
+
+fn kernel_command() -> Command {
+    let runner = crate::arch::current();
+    let boot = runner
+        .resolve_boot_medium(&kernel_build::kernel_elf())
+        .unwrap_or_else(|err| {
+            panic!("the runner cannot resolve the boot medium: {err}")
+        });
+    let session = SessionSpec {
+        mode: LaunchMode::Headless,
+        boot,
+        data_disks: Vec::new(),
+        nic: None,
+    };
+    runner.qemu_command(&session).expect("the headless session is supported")
 }
 
 fn stamp_mbr_entry(image: &mut [u8], slot: usize, type_id: u8, start_lba: u32, sector_count: u32) {

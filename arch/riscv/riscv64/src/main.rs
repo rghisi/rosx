@@ -34,7 +34,10 @@ impl Platform for Riscv64Platform {
     type PortIo = RiscvPortIo;
     type Algorithm = MlfqStrategy;
     const PORT_POOL: &'static [PortRange] = &[];
-    const MMIO_POOL: &'static [MmioRange] = &[];
+    const MMIO_POOL: &'static [MmioRange] = &[MmioRange {
+        base: virt::UART0,
+        len: virt::UART0_LEN,
+    }];
 }
 
 struct SbiConsole;
@@ -85,6 +88,7 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     let boot_plan = BootPlan::new()
         .service("rom:vfsd", vfs_protocol::wire::SERVICE_NAME)
         .service("rom:inputd", input_protocol::wire::SERVICE_NAME)
+        .service("rom:uartd", input_protocol::wire::SOURCE_NAME_UART)
         .run("rom:mount", &["ram", "/"])
         .handoff("rom:shell", &[]);
     if let Err(error) = kernel.load_elf_program("init", init_elf, boot_plan.encode(), FutureOwner::Kernel) {

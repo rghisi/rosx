@@ -1,0 +1,26 @@
+[package]
+authors = ["Ricardo Ghisi Tobaldini <rghisi@gmail.com>"]
+name = "uartd"
+publish = false
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "uartd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "uartd"
+bench = false
+test = false
+
+[dependencies]
+input-protocol = { path = "../../protocol/input" }
+riscv-generic = { path = "../../arch/riscv/riscv-generic" }
+system = { path = "../../system" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+usrlib = { path = "../../usrlib", features = ["runtime"] }
+
+[lints]
+workspace = true

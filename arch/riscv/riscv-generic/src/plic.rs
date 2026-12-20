@@ -1,5 +1,6 @@
 pub const PRIORITY_BASE: usize = 0x0000;
-pub const ENABLE_BASE: usize = 0x2080;
+pub const ENABLE_BASE: usize = 0x2000;
+pub const ENABLE_STRIDE: usize = 0x80;
 pub const THRESHOLD_BASE: usize = 0x200000;
 pub const CLAIM_COMPLETE_OFFSET: usize = 0x0004;
 pub const CONTEXT_STRIDE: usize = 0x1000;
@@ -64,8 +65,8 @@ impl Plic {
     pub fn enable(&self, context: u32, source: u32) -> Result<(), PlicError> {
         self.check_source(source)?;
         self.check_context(context)?;
-        let offset = ENABLE_BASE + source as usize * 4 + (context as usize / 32) * 4;
-        let bit = 1u32 << (context % 32);
+        let offset = self.enable_offset(context, source);
+        let bit = 1u32 << (source % 32);
         self.write(offset, self.read(offset) | bit);
         Ok(())
     }
@@ -73,10 +74,14 @@ impl Plic {
     pub fn disable(&self, context: u32, source: u32) -> Result<(), PlicError> {
         self.check_source(source)?;
         self.check_context(context)?;
-        let offset = ENABLE_BASE + source as usize * 4 + (context as usize / 32) * 4;
-        let bit = 1u32 << (context % 32);
+        let offset = self.enable_offset(context, source);
+        let bit = 1u32 << (source % 32);
         self.write(offset, self.read(offset) & !bit);
         Ok(())
+    }
+
+    fn enable_offset(&self, context: u32, source: u32) -> usize {
+        ENABLE_BASE + context as usize * ENABLE_STRIDE + (source as usize / 32) * 4
     }
 
     pub fn set_threshold(&self, context: u32, threshold: u32) -> Result<(), PlicError> {
@@ -123,15 +128,34 @@ mod tests {
     }
 
     #[test]
-    fn enable_sets_the_contexts_bit_in_the_source_word() {
+    fn enable_sets_the_source_bit_on_its_own_context_page() {
         let mut regs = frame();
         let plic = Plic { regs: regs.as_mut_ptr() };
         assert_eq!(plic.enable(1, 10), Ok(()));
-        let word = u32::from_le_bytes(regs[ENABLE_BASE + 40..ENABLE_BASE + 44].try_into().unwrap());
-        assert_eq!(word, 1 << 1);
+        let s_word = u32::from_le_bytes(regs[ENABLE_BASE + ENABLE_STRIDE..ENABLE_BASE + ENABLE_STRIDE + 4].try_into().unwrap());
+        assert_eq!(s_word, 1 << 10);
         assert_eq!(plic.enable(0, 10), Ok(()));
-        let word = u32::from_le_bytes(regs[ENABLE_BASE + 40..ENABLE_BASE + 44].try_into().unwrap());
-        assert_eq!(word, (1 << 1) | 1);
+        let m_word = u32::from_le_bytes(regs[ENABLE_BASE..ENABLE_BASE + 4].try_into().unwrap());
+        let s_word = u32::from_le_bytes(regs[ENABLE_BASE + ENABLE_STRIDE..ENABLE_BASE + ENABLE_STRIDE + 4].try_into().unwrap());
+        assert_eq!(m_word, 1 << 10);
+        assert_eq!(s_word, 1 << 10);
+    }
+
+    #[test]
+    fn the_hart0_s_mode_uart_enable_lands_on_the_characterized_address() {
+        let mut regs = frame();
+        let plic = Plic { regs: regs.as_mut_ptr() };
+        assert_eq!(plic.enable(1, 10), Ok(()));
+        assert_eq!(u32::from_le_bytes(regs[0x2080..0x2084].try_into().unwrap()), 1 << 10);
+    }
+
+    #[test]
+    fn sources_past_the_first_word_land_in_the_next_word_of_the_same_page() {
+        let mut regs = frame();
+        let plic = Plic { regs: regs.as_mut_ptr() };
+        assert_eq!(plic.enable(1, 64), Ok(()));
+        let word = u32::from_le_bytes(regs[ENABLE_BASE + ENABLE_STRIDE + 8..ENABLE_BASE + ENABLE_STRIDE + 12].try_into().unwrap());
+        assert_eq!(word, 1 << 0);
     }
 
     #[test]
@@ -141,8 +165,10 @@ mod tests {
         assert_eq!(plic.enable(0, 10), Ok(()));
         assert_eq!(plic.enable(1, 10), Ok(()));
         assert_eq!(plic.disable(1, 10), Ok(()));
-        let word = u32::from_le_bytes(regs[ENABLE_BASE + 40..ENABLE_BASE + 44].try_into().unwrap());
-        assert_eq!(word, 1);
+        let m_word = u32::from_le_bytes(regs[ENABLE_BASE..ENABLE_BASE + 4].try_into().unwrap());
+        let s_word = u32::from_le_bytes(regs[ENABLE_BASE + ENABLE_STRIDE..ENABLE_BASE + ENABLE_STRIDE + 4].try_into().unwrap());
+        assert_eq!(m_word, 1 << 10);
+        assert_eq!(s_word, 0);
         assert_eq!(plic.disable(0, 0), Err(PlicError::SourceOutOfRange));
     }
 

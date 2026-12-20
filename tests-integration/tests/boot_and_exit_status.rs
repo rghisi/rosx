@@ -1,6 +1,8 @@
 use std::time::Duration;
+
+use runner_core::Capability;
 use tests_integration::qemu::QemuSession;
-use tests_integration::shared::SharedSession;
+use tests_integration::shared::{self, SharedSession};
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -14,6 +16,26 @@ const REPORT_LINES: [&str; 6] = [
     "largest free block:",
     "free blocks:",
 ];
+
+fn requires_unpacked_root(case: &str) -> bool {
+    if shared::unpacked_root() {
+        return true;
+    }
+    eprintln!(
+        "skip {case}: it needs an app set unpacked onto the root, and the riscv64 ram root stays empty until the unpack lands"
+    );
+    false
+}
+
+fn requires_ne2k_service_line(case: &str) -> bool {
+    if tests_integration::arch::current().supports(Capability::Ne2k) {
+        return true;
+    }
+    eprintln!(
+        "skip {case}: the riscv64 boot plan has no NE2K service step"
+    );
+    false
+}
 
 #[test]
 fn boot_shell_and_exit_status_share_one_session() {
@@ -35,10 +57,17 @@ fn boot_shell_and_exit_status_share_one_session() {
 fn kernel_boots(session: &mut QemuSession) {
     session.expect_output("[KERNEL] Initializing", BOOT_TIMEOUT);
     session.expect_output("[KERNEL] Starting", BOOT_TIMEOUT);
-    session.expect_disk_boot();
+    if shared::unpacked_root() {
+        session.expect_disk_boot();
+    } else {
+        session.expect_output("mount ok device=ram dir=/", BOOT_TIMEOUT);
+    }
 }
 
 fn mem_snapshot_reports_its_lines(session: &mut QemuSession) {
+    if !requires_unpacked_root("mem_snapshot_reports_its_lines") {
+        return;
+    }
     let mark = session.mark();
     session.send_line("mem");
     for needle in REPORT_LINES {
@@ -54,6 +83,9 @@ fn shell_banner_and_prompt(session: &mut QemuSession) {
 }
 
 fn nic_less_boot_reports_the_exited_network_service(session: &mut QemuSession) {
+    if !requires_ne2k_service_line("nic_less_boot_reports_the_exited_network_service") {
+        return;
+    }
     session.expect_output("[INIT] NE2K service exited before ready", Duration::from_secs(60));
     session.expect_output("rose>", Duration::from_secs(60));
 }
@@ -67,8 +99,10 @@ fn shell_echoes_keystrokes(session: &mut QemuSession) {
 fn shell_ls_and_unknown_command(session: &mut QemuSession) {
     let after_prompt = session.mark();
     session.send_line("ls");
-    session.expect_output_since(after_prompt, "clear", SHELL_TIMEOUT);
-    session.expect_output_since(after_prompt, "games", SHELL_TIMEOUT);
+    if shared::unpacked_root() {
+        session.expect_output_since(after_prompt, "clear", SHELL_TIMEOUT);
+        session.expect_output_since(after_prompt, "games", SHELL_TIMEOUT);
+    }
     session.expect_output_since(after_prompt, "rose>", SHELL_TIMEOUT);
     let after_ls = session.mark();
     session.send_line("foo");
@@ -76,6 +110,9 @@ fn shell_ls_and_unknown_command(session: &mut QemuSession) {
 }
 
 fn exiting_from_main_is_silently_clean(session: &mut QemuSession) {
+    if !requires_unpacked_root("exiting_from_main_is_silently_clean") {
+        return;
+    }
     let after_bare = session.mark();
     session.send_line("exiter");
     session.expect_output_since(after_bare, "rose>", EXIT_TIMEOUT);
@@ -87,6 +124,9 @@ fn exiting_from_main_is_silently_clean(session: &mut QemuSession) {
 }
 
 fn explicit_exit_reports_its_code_to_the_shell(session: &mut QemuSession) {
+    if !requires_unpacked_root("explicit_exit_reports_its_code_to_the_shell") {
+        return;
+    }
     let after_zero = session.mark();
     session.send_line("exiter 0");
     session.expect_output_since(after_zero, "rose>", EXIT_TIMEOUT);
@@ -102,6 +142,9 @@ fn explicit_exit_reports_its_code_to_the_shell(session: &mut QemuSession) {
 }
 
 fn a_waiting_parent_always_receives_the_clean_seven(session: &mut QemuSession) {
+    if !requires_unpacked_root("a_waiting_parent_always_receives_the_clean_seven") {
+        return;
+    }
     for round in 1..=10 {
         let after = session.mark();
         session.send_line("exiter 7");
@@ -117,6 +160,9 @@ fn a_waiting_parent_always_receives_the_clean_seven(session: &mut QemuSession) {
 }
 
 fn user_panic_reports_an_abnormal_exit_to_the_shell(session: &mut QemuSession) {
+    if !requires_unpacked_root("user_panic_reports_an_abnormal_exit_to_the_shell") {
+        return;
+    }
     let after_panic = session.mark();
     session.send_line("exiter panic");
     session.expect_output_since(after_panic, "exiter panicked", EXIT_TIMEOUT);
@@ -124,6 +170,9 @@ fn user_panic_reports_an_abnormal_exit_to_the_shell(session: &mut QemuSession) {
 }
 
 fn malformed_exit_request_reports_usage_and_the_shell_survives(session: &mut QemuSession) {
+    if !requires_unpacked_root("malformed_exit_request_reports_usage_and_the_shell_survives") {
+        return;
+    }
     let after_usage = session.mark();
     session.send_line("exiter not-a-code");
     session.expect_output_since(after_usage, "usage: exiter [code|panic]", EXIT_TIMEOUT);

@@ -2,16 +2,23 @@ use std::collections::BTreeSet;
 use std::env;
 use std::time::{Duration, Instant};
 
+use runner_core::Capability;
+
 use crate::qemu::QemuSession;
 
 const PROMPT: &str = "rose>";
 const PS_TABLE_MARKER: &str = "processes,";
+const RAM_ROOT_MOUNT: &str = "mount ok device=ram dir=/";
 const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const PS_TIMEOUT: Duration = Duration::from_secs(30);
 const TRANSCRIPT_CAP: usize = 4000;
 
 const START_ATTEMPTS: usize = 5;
 const START_BUDGET: Duration = Duration::from_secs(60);
+
+pub fn unpacked_root() -> bool {
+    crate::arch::current().supports(Capability::Ata)
+}
 
 pub fn start_service(session: &mut QemuSession, program: &str, ready: &str) {
     session.run_command(
@@ -81,8 +88,16 @@ impl SharedSession {
     pub fn spawn(group: &'static str) -> SharedSession {
         let mut session = QemuSession::spawn();
         session.expect_output(PROMPT, BOOT_TIMEOUT);
-        session.expect_disk_boot();
-        let baseline = take_process_set(&mut session);
+        if unpacked_root() {
+            session.expect_disk_boot();
+        } else {
+            session.expect_output(RAM_ROOT_MOUNT, BOOT_TIMEOUT);
+        }
+        let baseline = if unpacked_root() {
+            take_process_set(&mut session)
+        } else {
+            BTreeSet::new()
+        };
         SharedSession {
             group,
             session,
@@ -123,6 +138,13 @@ impl SharedSession {
     }
 
     pub fn reset(&mut self) {
+        if !unpacked_root() {
+            eprintln!(
+                "[shared] reset skips the process-drift check: the ram root carries no unpacked app set (no `ps`) until the riscv64 unpack lands"
+            );
+            self.session.send_key('\x03');
+            return;
+        }
         let mark = self.session.mark();
         self.session.send_key('\x03');
         self.session.send_line("ps");

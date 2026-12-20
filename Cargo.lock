@@ -709,6 +709,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "libc",
+ "riscv-generic",
  "runner-core",
  "runner-registry",
  "rxpart",
@@ -728,6 +729,16 @@ dependencies = [
 name = "threads"
 version = "0.1.0"
 dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
+name = "uartd"
+version = "0.1.0"
+dependencies = [
+ "input-protocol",
+ "riscv-generic",
  "system",
  "usrlib",
 ]

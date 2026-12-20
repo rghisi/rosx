@@ -56,6 +56,7 @@ apps/arp/*	network-and-ip.md	1
 apps/pcid/*	network-and-ip.md	1
 apps/inputd/*	input.md	1,2
 apps/ps2d/*	input.md	1
+apps/uartd/*	input.md	1
 apps/shell/*	shell.md	1
 apps/ted/*	text-editor.md	1
 apps/init/*	boot-plan.md,kstatsd-and-rom.md	1

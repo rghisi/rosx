@@ -40,14 +40,20 @@ from anything but the board base, or skipping a bounds check, reads or writes me
 that is not the PLIC.
 
 ## Evidence
-The PLIC layout (priority `0x0+4*source`, enable `0x2080`, threshold `0x200000`,
-claim/complete `+4`) was verified on QEMU 10.2.1 with OpenSBI v1.8 during the plan's M0
-spike: a claim at context 1 returned source 10 after an injected UART byte. The host
-unit tests build the `Plic` over a heap register image; the `ecall`/CSR blocks are
-compiled only for `riscv64` targets. M4's boot verified the console EID by contrast:
-EID `0x10` trapped to OpenSBI and printed nothing (QEMU `-d int` showed the ecall
-looping), EID `1` printed every character, and the allocation-free `fdt` parse was
-pinned by the "MemoryManager not bootstrapped" panic it replaced.
+The PLIC layout (priority `0x0+4*source`, enable `0x2000 + context*0x80 + (source/32)*4`
+with the source as a bit, threshold `0x200000`, claim/complete `+4`) was verified on
+QEMU 10.2.1 with OpenSBI v1.8 during the plan's M0 spike: a claim at context 1
+returned source 10 after an injected UART byte, and the hart-0 S-mode enable for
+source 10 is bit 10 of the word at `0x0c002080`. M6 initially implemented the enable
+region source-major with base `0x2080`; QEMU computed that write as an out-of-range
+word and dropped it, so no external interrupt ever fired until the layout was
+corrected to the context-major pages QEMU's `sifive_plic.c` and `virt.h`
+(`VIRT_PLIC_ENABLE_STRIDE 0x80`) define. The host unit tests build the `Plic` over a
+heap register image; the `ecall`/CSR blocks are compiled only for `riscv64` targets.
+M4's boot verified the console EID by contrast: EID `0x10` trapped to OpenSBI and
+printed nothing (QEMU `-d int` showed the ecall looping), EID `1` printed every
+character, and the allocation-free `fdt` parse was pinned by the "MemoryManager not
+bootstrapped" panic it replaced.
 
 ## Status
 verified

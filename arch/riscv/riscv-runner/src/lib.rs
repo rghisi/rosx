@@ -68,7 +68,7 @@ impl PlatformRunner for RiscvRunner {
         FlowSupport {
             user_apps: true,
             boot_disk: false,
-            integration: false,
+            integration: true,
         }
     }
 
@@ -256,13 +256,13 @@ mod tests {
     }
 
     #[test]
-    fn the_m5_flow_supports_user_apps_but_no_disk_and_no_integration() {
+    fn the_m6_flow_supports_user_apps_and_integration_but_no_disk() {
         assert_eq!(
             RISCV64.flow_support(),
             FlowSupport {
                 user_apps: true,
                 boot_disk: false,
-                integration: false,
+                integration: true,
             }
         );
     }
