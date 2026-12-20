@@ -23,6 +23,15 @@ fire-and-forget — a drop there leaves the shell holding the line
 forever — and the transcripts end cleanly, with no panic, no
 `[UARTD]` line and an empty QEMU stderr.
 
+A fifth sighting arrived during the third review round, on the FDT
+fix (`8ecdbbc`): the `ipc_bulk` suite timed out after 180 s waiting
+for `BULK Done` with a completely empty output tail — not even the
+`bulk` line echoed, and this one was not the first command after boot
+(the `/srv/echo` service had already run). The full-suite rerun
+against the same kernel passed 143/0, so the tail stays empty and the
+failure stays unreproduced; the empty-tail variant widens the family
+beyond the echoed-command tails above.
+
 The fix's own log lines rule the fix out: none of the failure
 transcripts carries an `[UARTD] event message refused` or
 `event did not decode` line, so the new anomaly path never ran; the
@@ -51,6 +60,21 @@ being lost.) Still not ruled out: a QEMU `-chardev stdio` stdin drop
 (the un-acked `\n` above is one instance of it), the harness output
 reader dying (`Err(_) => break`), or a guest output path stalling
 after the echo.
+
+Third review round A/B (the reviewer's request): the same `ctrl_c`
+test (five cases, one fresh QEMU boot per invocation) ran 8 then 32
+times per kernel, back-to-back, in one quiet host state — old kernel
+`a4455a7` (pre-`94f0867`, its own ROM resolved from the ELF path)
+first, then the round's kernel `8ecdbbc`, same harness binary both
+times. Counts: old 40/40 passed, new 40/40 passed — zero stalls on
+either kernel. Neither side reproduces the elevated rate in this host
+state, so the decision rule's premise (a rate to attribute) is gone:
+the difference between rounds tracks the host state, not the guest,
+and the original 1/30 sighting predates `94f0867` outright. The A/B
+removes `94f0867` from the candidate list as a rate amplifier — with
+the honest caveat that 0-in-40 bounds the current rate near zero but
+does not prove it zero, and the fifth sighting above shows the family
+is still alive. The stall stays open work below.
 
 Work: when it recurs, first read the transcript for the `[UARTD]`
 anomaly lines `94f0867` added; then capture which side stalled — have
