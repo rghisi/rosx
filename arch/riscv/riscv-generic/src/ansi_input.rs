@@ -12,6 +12,7 @@ enum State {
     Normal,
     Escape,
     Csi,
+    Ss3,
 }
 
 #[derive(Debug, Clone)]
@@ -29,6 +30,7 @@ impl AnsiInput {
             State::Normal => self.normal(byte),
             State::Escape => self.escape(byte),
             State::Csi => self.csi(byte),
+            State::Ss3 => self.ss3(byte),
         }
     }
 
@@ -63,6 +65,10 @@ impl AnsiInput {
                 self.state = State::Csi;
                 None
             }
+            b'O' => {
+                self.state = State::Ss3;
+                None
+            }
             BYTE_ESC => None,
             _ => {
                 self.state = State::Normal;
@@ -72,6 +78,26 @@ impl AnsiInput {
     }
 
     fn csi(&mut self, byte: u8) -> Option<char> {
+        match byte {
+            0x40..=0x7E => {
+                self.state = State::Normal;
+                match byte {
+                    b'A' => Some(KEY_ARROW_UP),
+                    b'B' => Some(KEY_ARROW_DOWN),
+                    b'C' => Some(KEY_ARROW_RIGHT),
+                    b'D' => Some(KEY_ARROW_LEFT),
+                    _ => None,
+                }
+            }
+            0x20..=0x3F => None,
+            _ => {
+                self.state = State::Normal;
+                self.normal(byte)
+            }
+        }
+    }
+
+    fn ss3(&mut self, byte: u8) -> Option<char> {
         self.state = State::Normal;
         match byte {
             b'A' => Some(KEY_ARROW_UP),
@@ -126,6 +152,22 @@ mod tests {
     fn an_unknown_csi_sequence_is_swallowed() {
         assert_eq!(decode(b"\x1b[Z"), Vec::<char>::new());
         assert_eq!(decode(b"a\x1b[zb"), vec!['a', 'b']);
+    }
+
+    #[test]
+    fn a_csi_sequence_with_parameters_keeps_its_state_until_the_final_byte() {
+        assert_eq!(decode(b"\x1b[3~"), Vec::<char>::new());
+        assert_eq!(decode(b"\x1b[1;5C"), vec![KEY_ARROW_RIGHT]);
+        assert_eq!(decode(b"x\x1b[20~y"), vec!['x', 'y']);
+    }
+
+    #[test]
+    fn the_ss3_sequences_become_the_arrow_sentinels() {
+        assert_eq!(decode(b"\x1bOA"), vec![KEY_ARROW_UP]);
+        assert_eq!(decode(b"\x1bOB"), vec![KEY_ARROW_DOWN]);
+        assert_eq!(decode(b"\x1bOC"), vec![KEY_ARROW_RIGHT]);
+        assert_eq!(decode(b"\x1bOD"), vec![KEY_ARROW_LEFT]);
+        assert_eq!(decode(b"\x1bOZ"), Vec::<char>::new());
     }
 
     #[test]
