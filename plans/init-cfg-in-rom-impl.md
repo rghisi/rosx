@@ -61,6 +61,30 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 - Size deltas over the M0 baseline: x86_64 682089 → 682513 (+424), x86_32 647497 → 647921 (+424), riscv64 2344671 → 2344980 (+309). All far inside the 24 KiB `FREE_SLACK_KIB`.
 - Sanity boot (not a gate, extra evidence): the rebuilt x86_64 boot disk boots to `rose>` with `[ROM] size=682513 files=10` and the identical 12-step `[INIT]` sequence; the page-rounded release size is unchanged (684032), so free memory is untouched.
 
+### M2 — switch the ports to `init <config>`
+
+**Edits.**
+
+- `apps/init/src/main.rs`: `run_plan` now reads `args[1]` — a missing argument prints the help overview (the required-argument rule, the `apps/mount` pattern), otherwise it prints `[INIT] boot config <token>` and runs the token through the existing `run_conf` machinery (`rom:` token → ROM entry, `/path` → volume, both as today). `SPEC.usage` is `init <config>`. The argv-step path is gone, so `run_steps` takes `origin: &str` instead of `Option<&str>` — the `None` branch had no caller left (no production surface without a caller). The failure policy is unchanged: log-and-continue, a failed `handoff` falls through, and `plan exhausted without a successful hand-off` still ends a plan with no successful hand-off. No step or byte cap on the ROM config (a mapped ROM entry); the disk `/init.cfg` keeps `MAX_CONF_BYTES`.
+- The three arch `main.rs` files (`arch/x86/x86_64/`, `arch/x86/x86_32/`, `arch/riscv/riscv64/`): the `BootPlan` blocks are gone; each port holds `const INIT_ARGV: &[u8] = b"init\0rom:init.cfg\0";` and passes `INIT_ARGV.to_vec()` to `load_elf_program`. The `BootPlan` imports are dropped. The grammar still sits in `system`.
+- The three port `Cargo.toml` files: the protocol deps whose only users were the dropped probe constants are removed — `ata-protocol`, `block-protocol`, `pci-protocol`, `vfs-protocol` on both x86 ports, and `input-protocol` + `vfs-protocol` on riscv64. `input-protocol` stays on both x86 ports: `src/interrupts.rs` still uses it to deliver PS/2 scancodes. `Cargo.lock` drops the removed edges.
+
+**Decisions taken.**
+
+- The unused-dependency removals go beyond the plan's letter ("drop the `BootPlan` import"): the toolchain warned on every build once the probe constants were gone, and a dead dep with a warning is worse than none. The removals are arrow-removals only; `arch-rules.txt` is untouched and `check-arch` passes. The compiler — not a grep of `main.rs` — decided each removal: the first attempt over-removed `input-protocol` on the x86 ports and the build named `interrupts.rs` as the remaining user; the manifests were corrected and all three builds then passed with zero warnings.
+- The banner change (`boot plan of N steps` → `boot config <token>`) is the plan's Design, settled safe at M0 (no test matches the old text).
+- The plan's M2 gate compares `[INIT]` sequences to the M0 baseline; the banner line differs by design, so the comparison holds for every other line.
+
+**Gate.**
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` → `PASS m2-check exit=0 head=3ee8e3ca8acd seconds=25` (DIRTY-TREE: this milestone's own edits; committed next).
+- `cargo xtask build x86_64`, `x86_32`, `riscv64`: all exit 0, zero warnings.
+- Case runs (`ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<prebuilt kernel> cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1`; the four conf cases live in `disk_boot`): x86_64 8 + 1 passed, exit 0; x86_32 8 + 1 passed, exit 0; riscv64 8 passed through the `requires_boot_disk` guard + `rom_release` 1 passed for real, exit 0.
+- `[INIT]` captures against the M0 baseline (same manual mechanism, same topology):
+  - x86_64: `[INIT] boot config rom:init.cfg`, then the identical 12-step sequence (`size=682769 files=10`, released 684032 — the page-rounded release size is unchanged from the M0 baseline, so free memory is untouched).
+  - x86_32: the identical sequence (`size=647861 files=10`, released 651264 — unchanged).
+  - riscv64: `[INIT] boot config rom:init.cfg`, then the identical 7-step sequence (`size=2345052 files=34`, released 2345052).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -71,3 +95,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | resume.sh could not read PR 239: gh is unauthenticated in this environment; the branch had to be resolved by hand via git fetch pull/239/head plus git ls-remote | ENV-TRAP | a few minutes per resume; blocks the PR body/title update until a token exists
 M0 | a background build chain was assumed killed by its explicit timeout at 10 minutes; it was not — a second identical chain was launched and both ran to completion | ENV-TRAP | one duplicated cold build chain of wall time; harmless because cargo serialises on the target lock
 M1 | the three new init.cfg files were written without a final newline; the pre-commit gate rejected them and the ROMs were packed once with the 406-byte content before the fix | ENV-TRAP | one rejected commit, one ROM repack and two impl-log number corrections
+M2 | the first dependency removal dropped input-protocol from both x86 ports, but src/interrupts.rs still uses it; the build caught it and the manifests were corrected | MISSING-FACT | one failed build round; the grep that scoped the removal covered only main.rs, not the whole port crate
+M2 | piping cargo xtask check through head -20 killed the run with SIGPIPE (exit 134) and looked like a gate failure; the unpiped rerun was green | ENV-TRAP | one wasted gate run and a moment of false alarm
