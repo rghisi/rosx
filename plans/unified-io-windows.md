@@ -11,7 +11,7 @@ A. One grant table over `IoRange { space, base, len }` replaces `PortAuthority` 
 B. One syscall pair, `IoAcquire(base, len, out_ptr)` and `IoRelease(base, len)`, replaces `PortAcquire`/`PortRelease` (38/39) and `MmioAcquire`/`MmioRelease` (46/47). The grant answers `{ base, space }` through the out-pointer and returns 0, so the `ERROR_BIT` ceiling on the base disappears.
 C. `usrlib::io::IoWindow` replaces `MmioWindow` and the drivers' private port wrappers: one `read8/16/32`, `write8/16/32` surface that dispatches on the space. Non-x86 arches share one `NoPortIo`.
 
-What does not change: `PortIn`/`PortOut`/`PortInBlock`/`PortOutBlock` and the `PortIo` HAL trait (the mediated access path), `IrqSubscribe`/`IrqClear`, the IPC and future wires, `protocol/*`, the 486 floor, the boot plans. New `unsafe`: none expected (`IoWindow` keeps `MmioWindow`'s two volatile blocks). Approvals: the direction was approved on 2026-12-20; the exact `system` values of M3 are confirmed with the maintainer before that commit.
+What does not change: `PortIn`/`PortOut`/`PortInBlock`/`PortOutBlock` and the `PortIo` HAL trait (the mediated access path), `IrqSubscribe`/`IrqClear`, the IPC and future wires, `protocol/*`, the 486 floor, the boot plans. New `unsafe`: none expected (`IoWindow` keeps `MmioWindow`'s two volatile blocks). Approvals: the direction was approved on 2026-12-20; the M3 numbers, `IoSpace` values and out-struct were approved on 2026-12-20, and only the five `Io*` error code values are confirmed with the maintainer at M3.
 
 ## Today
 
@@ -32,7 +32,7 @@ What does not change: `PortIn`/`PortOut`/`PortInBlock`/`PortOutBlock` and the `P
 
 **Pool invariant.** No `Port` entry overlaps a `Memory` entry numerically. A unit test over every arch's `IO_POOL` (x86_64, x86_32, riscv64) pins it; the test lives with the pool consts it checks.
 
-**Wire (`system`, confirmed at M3).** `IoAcquire = 48`, `IoRelease = 49`; 38/39/46/47 are retired (`TryFrom` answers `Err`). `IoSpace` crosses the wire as `Port = 0`, `Memory = 1`. The out-struct is `#[repr(C)] IoGrant { base: usize, space: usize }`. `ErrorCode` gains `IoAccessDenied`, `IoRequestInvalid`, `IoRangeNotInPool`, `IoRangeBusy`, `IoGrantTableFull`, taking the places of the ten `Port*`/`Mmio*` codes in the `0x05xx` band; the exact values are chosen at M3. The kernel writes the out-struct through a new `UserMemory` method, so the adapter stays the only dereference site (`docs/architecture/syscall-edge.md`).
+**Wire (`system`, numbers and layout approved 2026-12-20).** `IoAcquire = 48`, `IoRelease = 49`; 38/39/46/47 are retired (`TryFrom` answers `Err`). `IoSpace` crosses the wire as `Port = 0`, `Memory = 1`. The out-struct is `#[repr(C)] IoGrant { base: usize, space: usize }`. `ErrorCode` gains `IoAccessDenied`, `IoRequestInvalid`, `IoRangeNotInPool`, `IoRangeBusy`, `IoGrantTableFull`, taking the places of the ten `Port*`/`Mmio*` codes in the `0x05xx` band; the exact values are chosen at M3. The kernel writes the out-struct through a new `UserMemory` method, so the adapter stays the only dereference site (`docs/architecture/syscall-edge.md`).
 
 **User space.** `usrlib::io::IoWindow { base, len, space }` with `acquire_port(base, len)` and `acquire_memory(base, len)` that refuse a grant of the other space with `IoError::WrongSpace`, and `read8/16/32`, `write8/16/32`, bounds- and alignment-checked as `MmioWindow` is today. The `Memory` path is `MmioWindow`'s volatile access; the `Port` path calls `Syscall::port_in`/`port_out` at `base + offset`. `Drop` releases the grant. `IoError` replaces `PortError` and `MmioError`. The block variants stay on `Syscall::port_in_words`/`port_out_words`.
 
@@ -56,8 +56,8 @@ Gate: `cargo xtask check`; `cargo test -p kernel -- --test-threads=1` with the M
 Add `NoPortIo` to `kernel/src/platform/portio.rs` with a unit test pinning that riscv64's pool lists no `Port` entry, which is what makes it unreachable. riscv64 drops `RiscvPortIo` and names `NoPortIo`. The `Platform::PortIo` bound stays.
 Gate: `cargo xtask check`; `cargo xtask build riscv64` boots to the shell (integration `riscv64` smoke through `cargo xtask test`).
 
-### M3 — the wire (`system`; stop and confirm values first)
-`system`: `IoAcquire`/`IoRelease` numbers, the `IoGrant` layout, `IoSpace` wire values and the five `Io*` error codes with round-trip tests; the old numbers and codes leave the enum. Ask the maintainer to confirm the values before the commit.
+### M3 — the wire (`system`; numbers and layout approved, confirm the error code values)
+`system`: `IoAcquire`/`IoRelease` numbers, the `IoGrant` layout, `IoSpace` wire values and the five `Io*` error codes with round-trip tests; the old numbers and codes leave the enum. Ask the maintainer to confirm the five error code values before the commit.
 Gate: `cargo test -p system`. Removing the old numbers breaks the kernel and user space until M4 and M5 land, and every commit must pass `cargo xtask check`, so M3, M4 and M5 are one commit; the impl file keeps them as three milestones.
 
 ### M4 — kernel: the unified authority and syscall domain

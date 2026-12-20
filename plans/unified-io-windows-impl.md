@@ -6,7 +6,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- 2026-12-20: the maintainer approved the M3 wire values: `IoAcquire = 48`, `IoRelease = 49` (38/39/46/47 retired), `IoSpace` as `Port = 0` and `Memory = 1`, and the out-struct `#[repr(C)] IoGrant { base: usize, space: usize }`. The five `Io*` error code values stay open until M3 and are confirmed then.
 
 ## Milestones
 
