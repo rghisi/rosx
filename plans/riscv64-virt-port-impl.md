@@ -322,7 +322,11 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 - `usrlib/src/arch/riscv64.rs:3` — the `ebreak` syscall stub asm carrying the syscall register contract (`a7` number, `a0..a2` args, `a0` result); no safe Rust path to a trap instruction.
 - `usrlib/src/runtime.rs:38` — the argv `CStr` walk (re-typed to `core::ffi::c_char`): `argc`/`argv` are kernel-provided at fixed user addresses and the walk is bounded by `argc`.
 
-**Gates.** Pre-commit runs, all PASS on the dirty tree (head `7bab1de` + these edits): `m5-check` (`cargo xtask check`, 31 s), `m5-crates` (`cargo test -p riscv-generic -p riscv-runner -p runner-registry` — 29 + 10 + 2 passing), `m5-build` (`cargo xtask build riscv64` — kernel recompiled, ROM packed, medium resolved). By-hand boot after the build: `[INIT] boot plan of 4 steps`, the `rose>` prompt, zero `[IRQGUARD]` lines, no panic, the stack watermark tripwire silent (`m5-boot9.log`). The clean-head reruns are cited in the follow-up bookkeeping commit, as on M2–M4.
+**Gates.** All rerun clean at head `7164f90` after the commit; the earlier same-command runs on the pre-commit tree passed identically (`m5-check` 31 s, `m5-crates`, `m5-build`). The by-hand M5 line: the rebuilt kernel booted to the `rose>` prompt with `[INIT] boot plan of 4 steps`, zero `[IRQGUARD]` lines, no panic, and the stack watermark tripwire silent (two captures, `m5-boot9.log` pre-commit and `m5-boot10.log` on the committed head, identical). kstatsd is silent by design (an IPC service that binds and waits) and the boot completing without panic is its liveness evidence.
+
+- `cargo xtask check` → **PASS**, exit 0, head `7164f90` (clean tree, suite `m5-check-clean`, 17 s, log `target/suite-logs/m5-check-clean.log`).
+- `cargo test -p riscv-generic -p riscv-runner -p runner-registry` → **PASS**, exit 0, head `7164f90` (clean tree, suite `m5-crates-clean`, log `target/suite-logs/m5-crates-clean.log`: 29 + 10 + 2 passing across the three crates).
+- `cargo xtask build riscv64` → **PASS** (clean tree, suite `m5-build-clean`, log `target/suite-logs/m5-build-clean.log`: kernel recompiled, ROM packed, medium resolved; the boot above ran its output).
 
 **Review questions (design-review checklist).**
 
