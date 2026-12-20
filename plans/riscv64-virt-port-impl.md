@@ -478,7 +478,9 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`cargo xtask verify` → **PASS**, exit 0, head `95f35e9` (clean tree, suite `v-verify`, 484 s, log `target/suite-logs/v-verify.log`): the gate stages, then build + integration on x86_64, x86_32 **and riscv64**, then the boot-test — 366 green `test result` lines, zero failures, and the closing `verify: gate, build, integration on every arch, and boot-test all green`. The riscv64 leg is why M8 guarded `verify_command`'s disk step on `flow_support().boot_disk`; without it the x86-only chain kit would have run for a platform with no disk.
+
+No claim is made about real RISC-V hardware: every fact above comes from QEMU 10.2.1 / OpenSBI v1.8 on one `-machine virt`, `-m 256M`, one hart. The four `docs/todo/` items (virtio-blk, networking, sifive_u, SMP) and the untracked gaps (MMU/U-mode, SBI DBCN, real-hardware boot, a riscv `check-isa` audit) stand as recorded.
 
 ## Friction log
 
