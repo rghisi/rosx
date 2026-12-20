@@ -13,7 +13,7 @@ How does a driver claim device registers when one family reaches them through a 
 
 ## Chosen
 
-One grant pair, `IoAcquire(base, len, out_ptr)` and `IoRelease(base, len)`, replaces `PortAcquire`/`PortRelease` (38/39) and `MmioAcquire`/`MmioRelease` (45/46). The requests carry no space: three argument registers hold `base`, `len` and the out-pointer.
+One grant pair, `IoAcquire(base, len, out_ptr)` and `IoRelease(base, len)`, replaces `PortAcquire`/`PortRelease` (38/39) and `MmioAcquire`/`MmioRelease` (46/47). The requests carry no space: three argument registers hold `base`, `len` and the out-pointer.
 
 - **The pool names the space.** `Platform::PORT_POOL` and `Platform::MMIO_POOL` merge into `Platform::IO_POOL: &'static [IoRange]`, where `IoRange { space: IoSpace, base: usize, len: usize }` and `IoSpace` is `Port` or `Memory`. The kernel finds the one pool entry that contains the request; that entry gives the space. A request that straddles two entries, or lies in none, is refused as today.
 - **Pools are disjoint across spaces.** No `Port` entry may overlap a `Memory` entry numerically. On x86 this holds by construction: ports sit in `0..=0xFFFF`, device memory above 1 MiB, and the low 64 KiB of memory is never device MMIO. A unit test over every arch's pool enforces it; a violation fails the build of the test suite, not a runtime request.
