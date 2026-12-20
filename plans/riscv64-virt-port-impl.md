@@ -442,11 +442,11 @@ The first S-timer trap (`sepc 0x80201a90`, before `first arm`) is OpenSBI's pend
 6. *Which numbers are now old?* `RISCV64_APPS` 6→32 (pinned taxonomy tests updated); the plan's "38 files" is now 40 (noted above); the M6 reset-skip message (deleted); `ps_listing`'s vfsd case name and cap; the `rom_release` pin table gains riscv64.
 7. *What is the x86_32 cost?* None — the guards answer true for both x86 arches, the x86 suite is byte-identical in behavior (234 s, 2502 passed), and the kernel change prints the image's own bytes where it previously printed the page-rounded block — the one x86-visible change, pinned by the tightened `rom_release` assert on both arches.
 
-**Gates.** All rerun clean at head `<M7 head>` after the commit; the earlier same-command runs on the pre-commit tree passed identically.
+**Gates.** All rerun clean at head `f80a4d2` after the commit; the earlier same-command runs on the pre-commit tree passed identically.
 
-- `cargo xtask check` → **PASS**, exit 0 (suite `m7-check`, 17 s).
-- `ROSX_ARCH=riscv64 cargo xtask test` → **PASS**, exit 0 (suite `m7-riscv-test`, 55 s: 2502 passed, 0 failed, 6 ignored; the fast wall time is the measured ~600 ms boot, the instant guard skips and `--test-threads=1`).
-- `cargo xtask test` (x86_64) → **PASS**, exit 0 (suite `m7-x86-test`, 234 s: 2502 passed, 0 failed, 6 ignored).
+- `cargo xtask check` → **PASS**, exit 0, head `f80a4d2` (clean tree, suite `m7-check-clean`, 17 s, log `target/suite-logs/m7-check-clean.log`).
+- `ROSX_ARCH=riscv64 cargo xtask test` → **PASS**, exit 0, head `f80a4d2` (clean tree, suite `m7-riscv-test-clean`, 51 s, log `target/suite-logs/m7-riscv-test-clean.log`: 2502 passed, 0 failed, 6 ignored; the fast wall time is the measured ~600 ms boot, the instant guard skips and `--test-threads=1`).
+- `cargo xtask test` (x86_64) → **PASS**, exit 0, head `f80a4d2` (clean tree, suite `m7-x86-test-clean`, 233 s, log `target/suite-logs/m7-x86-test-clean.log`: 2502 passed, 0 failed, 6 ignored).
 
 ## V — merge evidence
 
