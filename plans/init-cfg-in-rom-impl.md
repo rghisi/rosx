@@ -1,6 +1,6 @@
 # Init config in the ROM — implementation evidence log
 
-Parent document: `plans/init-cfg-in-rom.md`. Base: `main@32f3a7f`. Running log of every milestone gate: what was run, what it printed, what it proved.
+Parent document: `plans/init-cfg-in-rom.md`. Base: `main@ca6f913`. Running log of every milestone gate: what was run, what it printed, what it proved.
 
 Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10-02).
 
