@@ -109,16 +109,24 @@ fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
                 if let Some(timer) = escape_timer.take() {
                     let _ = Syscall::future_cancel(timer);
                 }
-                if let Ok(received) = Syscall::wait_for_message(child) {
-                    if system::irq::event_of(received.data()) == Some(UART0_IRQ) {
-                        drain(window, &mut input, &mut inputd);
-                        if let Err(error) = Syscall::irq_clear(UART0_IRQ) {
-                            println!("[UARTD] irq clear refused ({error})");
-                        }
-                        if input.pending_escape() {
-                            escape_timer = Syscall::timer_start(ESCAPE_TIMEOUT_MS);
+                match Syscall::wait_for_message(child) {
+                    Ok(received) => {
+                        if system::irq::event_of(received.data()) != Some(UART0_IRQ) {
+                            println!(
+                                "[UARTD] event did not decode to irq {UART0_IRQ}; draining and clearing anyway"
+                            );
                         }
                     }
+                    Err(error) => {
+                        println!("[UARTD] event message refused ({error}); draining and clearing anyway");
+                    }
+                }
+                drain(window, &mut input, &mut inputd);
+                if let Err(error) = Syscall::irq_clear(UART0_IRQ) {
+                    println!("[UARTD] irq clear refused ({error})");
+                }
+                if input.pending_escape() {
+                    escape_timer = Syscall::timer_start(ESCAPE_TIMEOUT_MS);
                 }
             }
             Ok((_, ESCAPE_TIMER_TAG)) => {
