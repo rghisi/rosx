@@ -634,7 +634,7 @@ mod tests {
     };
 
     #[test]
-    fn a_roster_beyond_the_bootstrap_packs_a_recipe_that_parses_from_the_image() {
+    fn a_roster_beyond_the_bootstrap_packs_a_recipe_of_mkdir_and_copy_lines() {
         let files = collect_rom_files(
             &BEYOND_BOOTSTRAP,
             b"service rom:vfsd VFS\n".to_vec(),
@@ -653,17 +653,22 @@ mod tests {
         let text =
             core::str::from_utf8(&image[recipe.offset..recipe.offset + recipe.len])
                 .expect("the recipe is text");
-        let steps: Vec<_> = system::boot_plan::conf_lines(text)
-            .map(|(_, line)| system::boot_plan::parse_step(line))
-            .collect();
-        assert!(!steps.is_empty(), "the packed recipe has lines");
-        assert!(steps.iter().all(Result::is_ok), "every packed line parses: {steps:?}");
-        assert!(
-            steps
-                .iter()
-                .any(|step| matches!(step, Ok(system::boot_plan::Step::Copy { .. }))),
-            "the recipe copies the roster: {steps:?}"
-        );
+        let mut copies = 0;
+        for (number, line) in text.lines().enumerate() {
+            match line.split_once(' ') {
+                Some(("mkdir", path)) => assert!(path.starts_with('/'), "line {number} {line:?}"),
+                Some(("copy", rest)) => {
+                    let (source, destination) = rest
+                        .split_once(' ')
+                        .unwrap_or_else(|| panic!("line {number} {line:?} has no destination"));
+                    assert!(source.starts_with("rom:"), "line {number} {line:?}");
+                    assert!(destination.starts_with('/'), "line {number} {line:?}");
+                    copies += 1;
+                }
+                other => panic!("line {number} {line:?} has neither shape: {other:?}"),
+            }
+        }
+        assert_eq!(copies, BEYOND_BOOTSTRAP.len(), "the packed recipe copies the roster");
     }
 
     #[test]

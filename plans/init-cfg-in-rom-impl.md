@@ -85,6 +85,31 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
   - x86_32: the identical sequence (`size=647861 files=10`, released 651264 — unchanged).
   - riscv64: `[INIT] boot config rom:init.cfg`, then the identical 7-step sequence (`size=2345052 files=34`, released 2345052).
 
+### M3 — move the grammar out of `system`
+
+**Edits.**
+
+- `system/src/boot_plan.rs` is deleted (`git rm`); `pub mod boot_plan` (with its `#[cfg(feature = "alloc")]`) leaves `system/src/lib.rs`.
+- `apps/init/src/plan.rs` is the new home: `Program`/`parse_program`, `Step`/`PlanError`/`parse_step`, `conf_lines`, the private `parse_program_name`/`parse_name_and_arguments` helpers and `MAX_CONF_BYTES`, moved code-for-code from the original except the deletions below. Deleted: the `BootPlan` builder and `encode`, `INIT_ARGV0`, `MAX_PLAN_STEPS`, `MAX_PLAN_BYTES`, the `crate::args` import they needed, and the six `VERB_*` constants (`parse_step` matches on the literals `"service"`/`"run"`/`"handoff"`/`"conf"`/`"mkdir"`/`"copy"` directly; `ROM_SOURCE_PREFIX` stays, now private). `main.rs` imports the grammar from `crate::plan`.
+- `xtask/src/rom_recipe.rs`: own `const VERB_MKDIR`/`VERB_COPY` strings; its recipe test asserts on the line text (`mkdir /d`, `copy rom:<app> <dest>`, one copy per roster app) instead of `parse_step`.
+- `xtask/src/main.rs`: the packed-recipe test asserts the same text shape from the image bytes instead of parsing.
+- `tests-integration/tests/disk_boot.rs`: the `system::boot_plan::MAX_CONF_BYTES` import is replaced by `const CONF_REFUSAL_LIMIT_BYTES: usize = 4096` (named for the rule it tests); a new case `a_conf_file_with_malformed_lines_logs_each_line_and_the_plan_continues` seeds `/init.cfg` with a comment, a blank line, an unknown verb, a short `service` line and a good `run` line, and pins: `[INIT] /init.cfg:3 malformed step` (line numbering across comments and blanks — the `conf_lines` behaviour), `[INIT] /init.cfg:4 malformed step` (per-line rejection), the good line still running to completion (`[INIT] running /bin/mkdir` then `mkdir ok /fromconf`), and the plan continuing to hand-off (log-and-continue).
+- Grammar unit tests: M0 fallback executed (recorded in the plan) — `apps/init` has no host test path, so the surviving coverage is the boot cases above plus riscv64's real `unpack.recipe` consumption; the per-variant `Malformed` granularity gap is recorded in the plan.
+
+**Decisions taken.**
+
+- The `VERB_*` constants are inlined as literals in `parse_step` rather than moved: with the builder gone their only use was the match itself, and one-use string constants beside the match they label add indirection, not meaning. This deviates from "code moved unchanged apart from deletions" in the narrowest possible way (six identifiers → the same six string literals); recorded here.
+- `rom_release.rs`'s test *name* `rom_is_released_once_after_the_boot_plan` keeps its wording: the M3 gate forbids `system::boot_plan` *uses*, and a test name is not one; the name still describes what the test does (ROM released once after the boot sequence).
+- `xtask/arch-rules.txt` untouched: no dependency arrow changed — `xtask` still depends on `system` (`boot_disk`, `rom`), `apps/init` deps unchanged, the removed port deps were M2's.
+
+**Gate.**
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` → `PASS m3-check exit=0 head=6c54824e0534 seconds=40` (DIRTY-TREE: this milestone's own edits; committed next). xtask suite 119 passed including the two rewritten recipe tests.
+- `rg -n "boot_plan|BootPlan" system xtask arch tests-integration kernel apps usrlib protocol` → only the `rom_release.rs` test name above; no `system::boot_plan` use anywhere.
+- `cargo xtask build x86_64`, `x86_32`, `riscv64`: all exit 0, zero warnings.
+- Case runs (`ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<prebuilt kernel> cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1`): x86_64 9 + 1 passed, exit 0; x86_32 9 + 1 passed, exit 0; riscv64 9 passed through the `requires_boot_disk` guard (incl. the new case) + `rom_release` 1 passed for real, exit 0. The 9th disk_boot case is the new malformed-lines case; it first failed on my wrong expectation (`[INIT] running /bin/mkdir /fromconf` — `run_tool` logs only the token), corrected and re-run green (Friction below).
+- Behaviour-invisibility check (extra evidence): the x86_64 `[INIT]` capture is line-for-line identical to the M2 capture except `[ROM] size` 682769 → 682273 — the 496-byte drop is the deleted builder and its `encode` leaving the link; `files=10`, the release size and every step line unchanged.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -97,3 +122,6 @@ M0 | a background build chain was assumed killed by its explicit timeout at 10 m
 M1 | the three new init.cfg files were written without a final newline; the pre-commit gate rejected them and the ROMs were packed once with the 406-byte content before the fix | ENV-TRAP | one rejected commit, one ROM repack and two impl-log number corrections
 M2 | the first dependency removal dropped input-protocol from both x86 ports, but src/interrupts.rs still uses it; the build caught it and the manifests were corrected | MISSING-FACT | one failed build round; the grep that scoped the removal covered only main.rs, not the whole port crate
 M2 | piping cargo xtask check through head -20 killed the run with SIGPIPE (exit 134) and looked like a gate failure; the unpiped rerun was green | ENV-TRAP | one wasted gate run and a moment of false alarm
+M3 | plan-status.sh named M4 as next because the M0 and M2 commit messages mention M3, so the table counted them as M3 hits; the plan order and the empty M3 impl entry are authoritative | PLAN-DEFECT | one status misread; the milestone was executed in plan order anyway
+M3 | the new malformed-lines case expected '[INIT] running /bin/mkdir /fromconf', but run_tool logs only the token ('[INIT] running /bin/mkdir'); the case failed on a 120s timeout instead of the assertion | MISSING-FACT | one failed case run plus a killed rerun across arches; the captured boot log showed the real format and the expectation was corrected
+M3 | pkill -f 'cargo test -p tests-integration' also matched the invoking shell's own command line (it contained the literal pattern) and killed the cleanup command with it | ENV-TRAP | no damage — the target processes died too — but the pattern must not appear literally in the killing command

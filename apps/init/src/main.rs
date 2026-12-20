@@ -2,9 +2,11 @@
 
 extern crate alloc;
 
+mod plan;
+
 use alloc::string::String;
 use alloc::vec::Vec;
-use system::boot_plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF_BYTES};
+use crate::plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF_BYTES};
 use system::rom::RomImage;
 use usrlib::handle::UserFutureHandle;
 use usrlib::help;
