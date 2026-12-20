@@ -1,7 +1,7 @@
 ---
 priority: normal
 date: 2026-12-20
-trigger: the riscv64 integration suite times out waiting for input-driven output again
+trigger: an integration suite times out waiting for input-driven output again (the sixth sighting was on x86_32, not riscv64)
 ---
 
 # The riscv64 integration console stalls on the first command after boot
@@ -31,6 +31,25 @@ for `BULK Done` with a completely empty output tail — not even the
 against the same kernel passed 143/0, so the tail stays empty and the
 failure stays unreproduced; the empty-tail variant widens the family
 beyond the echoed-command tails above.
+
+A sixth sighting arrived during the fifth review round, on x86_32:
+`vfs_hdd_flow`'s `register_format_and_carve_directories_on_the_hard_disk_volume`
+timed out after 60 s waiting for `rose>` after a mid-sequence mark —
+deep into a run of commands, with an empty output tail and an empty
+stderr. Two facts narrow it. First, the shape: `send_text` echo-acks
+every character and would have panicked before the wait if an echo
+had been missing, so the failing wait is the helper's second phase —
+the command's reply arrived, the prompt after it never did. Second,
+the platform: x86_32 injects keys over the QEMU monitor and reads
+output from the debugcon, a different injection and output path than
+riscv64's stdio UART pair — the shared suspects are the guest shell
+and kernel, or QEMU itself, not either arch's input driver. The new
+`qemu registers:` block attributed it on the spot: the guest was
+alive and idle (`HLT=1`, `EIP` in kernel text, `A20=1`, `CPL=0`), so
+the side that stalled is the guest's, not the harness's. The single
+case then passed 3/3 on rerun against the same kernel, and the
+clean-tree full-suite rerun passed 147/0 — the sighting stays
+unattributed, and the family is no longer riscv-only.
 
 The fix's own log lines rule the fix out: none of the failure
 transcripts carries an `[UARTD] event message refused` or

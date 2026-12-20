@@ -612,3 +612,79 @@ Fourth review round | `kstatsd-and-rom.md` still claimed the release line report
 Fourth review round | a QEMU monitor socket serves exactly one client at a time — a second concurrent connection is accepted but never answered (verified against QEMU 10.2.1); the timeout register snapshot reuses the open connection instead of opening a fresh one | ENV-TRAP | ~1 round
 Fourth review round | the round's first riscv launch sat in quiet-host until a leftover experiment QEMU was killed, and `quiet-host.sh`'s load check is dead on gawk 5.3.2 (`-v load=` collides with a gawk builtin name) — the verdict still comes from the pgrep check and the log files, but the load average never gates; noted for the maintainer, not fixed in this PR | ENV-TRAP | ~1 round
 Fourth review round | head `029d79a`: riscv64 PASS (`riscv64-suite-4`, 147/0, 20 s), x86_64 PASS (`x86_64-suite-4`, 220 s, 147/0), x86_32 PASS (`x86_32-suite-4`, 224 s, 147/0) — sequential quiet host, every suite running the four new tests that prove the harness binary carries the fix | VERDICT | ~1 round
+
+## Fifth review round (PR #232, comments on `59efe75`)
+
+Two comments — one required, one question — fixed in `7a01138` and this round's record.
+
+- **The dump rode on every polling timeout** (required, `qemu.rs:315`): round 4 appended the register snapshot to `wait_until_since`'s `Err`, but several tests use that timeout as a normal poll step — `reap_pass_until` every 400 ms for 15 s, `ted_edit`'s keystroke retry per timeout, `ipc_wake_latency`'s `let _`. Each failed poll paid a monitor round trip, and the command interrupts the vCPU, which a latency or ordering test can see as an extra stop. Fixed as instructed: `wait_until_since` is back to the bare passthrough, the dumps stay on the `expect_output`/`expect_output_since` panic paths, and the new `wait_until_since_or_dump` is the opt-in for a caller that wants the dump on terminal failure. The new method got one real caller in the same commit — `reap_pass_until`'s terminal panic takes it as a zero-timeout check (the stall family's most failure-prone panic path, and the repo rule leaves no production API without a caller).
+- **The question asked for a real timeout's block** (todo:26): the reviewer was right that the three unit tests use a fake monitor with a canned reply — not evidence for QEMU 10.2.1 — and the capture corrected a second round-4 claim. A deliberate timeout was run on a booted riscv64 session (throwaway test, removed after capture): boot to the `rose>` prompt, then `expect_output("never-printed-marker", 5 s)` twice, ~10 s apart, catching each panic. The captured block (readline echo stripped) is pasted below. Findings:
+  1. **`pc` does not change between the two snapshots** — in fact the two register blocks are byte-identical (`diff` clean). `pc = sepc = 0x8020049e`, which the running kernel ELF disassembles to `Riscv64::Cpu::halt + 4`, the instruction right after `wfi`; `scause = 0x8000000000000005` is the pending supervisor external interrupt. The idle guest is parked in `halt` and the monitor's async stop catches the same instruction every time. So "a wedged `pc` means the guest" was wrong as written; the todo's rule now reads `pc` against the kernel's symbol map plus the interrupt state — a `pc` inside a known idle symbol under an empty tail means a live guest with the input path suspect, and a `pc` outside any symbol or an unreachable monitor means the guest.
+  2. **The "no CSRs" claim was wrong.** QEMU 10.2.1's riscv64 HMP `info registers` carries `pc`, all 31 GPRs, `fcsr` and the 32 FP registers, and the machine/supervisor CSRs (`mhartid`, `mstatus`, `hstatus`, `vsstatus`, `mip`, `mie`, `mideleg`, `hideleg`, `medeleg`, `hedeleg`, `mtvec`, `stvec`, `vstvec`, `mepc`, `sepc`, `vsepc`, `mcause`, `scause`, `vscause`, `mtval`, `stval`, `htval`, `mtval2`, `mscratch`, `sscratch`, `satp`) — so first attribution needs no `-d int` round. An x86_64 capture (one deliberate timeout, same shape) agrees in kind: `RIP`, the GPRs, `CR0`–`CR4`, the segment registers and the `HLT=1` flag. The todo's Work section states both corrected facts.
+
+Snapshot 1 of 2 (snapshot 2 identical but for the marker; the first line under `qemu registers:` is the monitor's readline echo of the command, not state):
+
+```text
+qemu registers:
+CPU#0
+ V      =   0
+ pc       000000008020049e
+ mhartid  0000000000000000
+ mstatus  8000000a000060a2
+ hstatus  0000000200000000
+ vsstatus 0000000a00000000
+ mip      0000000000000000
+ mie      00000000000002a8
+ mideleg  0000000000001666
+ hideleg  0000000000000000
+ medeleg  0000000000f4b509
+ hedeleg  0000000000000000
+ mtvec    00000000800004f8
+ stvec    000000008020009c
+ vstvec   0000000000000000
+ mepc     0000000080202b9a
+ sepc     000000008020049e
+ vsepc    0000000000000000
+ mcause   0000000000000009
+ scause   8000000000000005
+ vscause  0000000000000000
+ mtval    0000000000000000
+ stval    0000000000000000
+ htval    0000000000000000
+ mtval2   0000000000000000
+ mscratch 0000000080046000
+ sscratch 0000000000000000
+ satp     0000000000000000
+ x0/zero  0000000000000000 x1/ra    000000008021dbd0 x2/sp    00000000802685e0 x3/gp    0000000000000000
+ x4/tp    0000000080046000 x5/t0    0000000080244fa0 x6/t1    0000000000000002 x7/t2    0000000000000007
+ x8/s0    0000000000000001 x9/s1    0000000080224cf0 x10/a0   0000000000000001 x11/a1   000000008020049a
+ x12/a2   0000000000000001 x13/a3   0000000080268588 x14/a4   0000000080200418 x15/a5   0000000000000001
+ x16/a6   0000000000000006 x17/a7   00000000802269c8 x18/s2   0000000080200476 x19/s3   0000000000000000
+ x20/s4   0000000000000000 x21/s5   0000000000000000 x22/s6   0000000000000000 x23/s7   0000000000000000
+ x24/s8   0000000000000000 x25/s9   0000000000000000 x26/s10  0000000000000000 x27/s11  0000000000000000
+ x28/t3   0000000080244fa0 x29/t4   0000000000000008 x30/t5   00000000000000f4 x31/t6   ffffffffffffff8f
+ fcsr     0000000000000000
+ f0/ft0   ffffffff00000000 f1/ft1   ffffffff00000000 f2/ft2   ffffffff00000000 f3/ft3   ffffffff00000000
+ f4/ft4   ffffffff00000000 f5/ft5   ffffffff00000000 f6/ft6   ffffffff00000000 f7/ft7   ffffffff00000000
+ f8/fs0   ffffffff00000000 f9/fs1   ffffffff00000000 f10/fa0  ffffffff00000000 f11/fa1  ffffffff00000000
+ f12/fa2  ffffffff00000000 f13/fa3  ffffffff00000000 f14/fa4  ffffffff00000000 f15/fa5  ffffffff00000000
+ f16/fa6  ffffffff00000000 f17/fa7  ffffffff00000000 f18/fs2  ffffffff00000000 f19/fs3  ffffffff00000000
+ f20/fs4  ffffffff00000000 f21/fs5  ffffffff00000000 f22/fs6  ffffffff00000000 f23/fs7  ffffffff00000000
+ f24/fs8  ffffffff00000000 f25/fs9  ffffffff00000000 f26/fs10 ffffffff00000000 f27/fs11 ffffffff00000000
+ f28/ft8  ffffffff00000000 f29/ft9  ffffffff00000000 f30/ft10 ffffffff00000000 f31/ft11 ffffffff00000000
+```
+
+Design-review answers for the round: 1 (no new dependencies; harness and docs only), 2 (no trait boundary moves; the dump stays owned by `QemuSession` through `QemuControl`), 3 (the change removes work: a failed poll no longer costs a monitor round trip), 4 (no unsafe touched), 5 (no wire format; `wait_until_since`'s `Err` string keeps its tail-only shape), 7 (this section and the corrected todo). No stop-and-ask trigger fires.
+
+Suite verdicts for the round (head `7a01138`, clean tree, sequential, quiet host; kernel sources untouched by the round, so the round-4/current binaries are fingerprint-correct):
+
+- riscv64 (`riscv64-suite-5`): PASS exit 0, 147 passed / 0 failed, 27 s, `--no-fail-fast`.
+- x86_64 (`x86_64-suite-5`): PASS exit 0, 147 passed / 0 failed, 220 s; `rom_release` green.
+- x86_32 (`x86_32-suite-5`): **FAIL** exit 101 — one case, `vfs_hdd_flow::register_format_and_carve_directories_on_the_hard_disk_volume`, timed out after 60 s waiting for `rose>` after a mid-sequence mark, empty tail and empty stderr. This run also carried a DIRTY-TREE marker (the impl log was edited while it ran); the head stamp `7a01138` is what the binaries were built from. The failure is a stall-family sighting — the sixth, and the first off riscv64 — and the round's own dump attributed it on the spot: the guest was alive and idle (`HLT=1`, `EIP=00100a7b` in kernel text, `A20=1`, `CPL=0`). The shape narrows it further: `send_text` echo-acks every character and panics before the wait if an echo is missing, so the failing wait is the helper's second phase — the command's reply arrived and the prompt after it never did. x86_32 injects over the monitor and reads the debugcon, a different path than riscv64's stdio UART pair, so the shared suspects are the guest shell and kernel or QEMU itself, not either arch's input driver. The single case passed 3/3 on rerun against the same kernel (diagnostic, not a verdict), and the clean-tree full suite (`x86_32-suite-5b`) then PASSed exit 0, 147 passed / 0 failed, 224 s at the same head. The sighting and its attribution are recorded in the todo; the family is no longer riscv-only and stays open work.
+
+Fifth review round | round 4 wired the register dump into every `wait_until_since` timeout, which is a normal poll step in several tests — a failed poll paid a monitor round trip and the command interrupts the vCPU; the dump now lives on the panic paths, with `wait_until_since_or_dump` as the opt-in and `reap_pass_until`'s terminal panic as its first caller | TASK | ~1 round
+Fifth review round | the round-4 claim "HMP's `info registers` carries `pc` and the GPRs but no CSRs" was written from the command's name, not a capture — the deliberate-timeout capture shows the riscv64 reply carries the machine and supervisor CSRs beside `pc` and the registers, and the x86_64 reply carries `CR0`–`CR4` and the `HLT` flag; a claim about tool output needs a captured example before it lands in a doc | TASK | ~1 round
+Fifth review round | the todo's "a wedged `pc` means the guest" was wrong as written: both snapshots held the same `pc` at `Cpu::halt + 4`, right after `wfi` — a constant `pc` is what a live idle guest looks like; the rule now reads `pc` against the symbol map plus the interrupt state | TASK | ~1 round
+Fifth review round | the impl log was edited while the x86_32 suite ran, stamping its verdict DIRTY-TREE; the suite was rerun on a clean tree (`x86_32-suite-5b`) and the edit is now committed — edit docs after the suite finishes, or stash | ENV-TRAP | ~1 round
+Fifth review round | the stall family's sixth sighting arrived on x86_32 mid-`vfs_hdd_flow` — reply arrived, prompt never did, guest alive in `HLT=1`; nonreproducing (3/3 rerun, full suite 147/0); recorded in the todo with the narrowing (x86 monitor/debugcon vs riscv stdio UART: the shared suspects are the guest and QEMU, not either input driver) | TASK | ~1 round
+Fifth review round | head `7a01138`: riscv64 PASS (`riscv64-suite-5`, 147/0, 27 s), x86_64 PASS (`x86_64-suite-5`, 220 s, 147/0), x86_32 PASS (`x86_32-suite-5b`, 224 s, 147/0) after one nonreproducing `vfs_hdd_flow` stall-family failure in the first run (`x86_32-suite-5`) | VERDICT | ~1 round
