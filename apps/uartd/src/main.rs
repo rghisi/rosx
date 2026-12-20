@@ -3,6 +3,7 @@
 extern crate alloc;
 
 use input_protocol::wire;
+use riscv_generic::virt::{UART0, UART0_IRQ, UART0_LEN};
 use uartd::uart::{UartInput, IER, IER_RX_ENABLED, LSR, LSR_DATA_READY, RBR};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserFutureHandle};
 use usrlib::help;
@@ -11,9 +12,6 @@ use usrlib::mmio::MmioWindow;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
-const UART_BASE: usize = 0x1000_0000;
-const UART_LEN: usize = 0x100;
-const UART_IRQ: u32 = 10;
 const CONNECT_ATTEMPTS: usize = 50;
 const CONNECT_RETRY_DELAY_MS: u64 = 100;
 const IDLE_DELAY_MS: u64 = 10;
@@ -37,8 +35,8 @@ fn main() {
     }
     println!("[UARTD] UART input driver");
     let _probe = bind_probe();
-    let events = bind_event_source(UART_IRQ);
-    match MmioWindow::acquire(UART_BASE, UART_LEN) {
+    let events = bind_event_source(UART0_IRQ);
+    match MmioWindow::acquire(UART0, UART0_LEN) {
         Ok(window) => {
             if let Err(error) = window.write8(IER, IER_RX_ENABLED) {
                 println!("[UARTD] receive interrupt refused ({error})");
@@ -112,9 +110,9 @@ fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
                     let _ = Syscall::future_cancel(timer);
                 }
                 if let Ok(received) = Syscall::wait_for_message(child) {
-                    if system::irq::event_of(received.data()) == Some(UART_IRQ) {
+                    if system::irq::event_of(received.data()) == Some(UART0_IRQ) {
                         drain(window, &mut input, &mut inputd);
-                        if let Err(error) = Syscall::irq_clear(UART_IRQ) {
+                        if let Err(error) = Syscall::irq_clear(UART0_IRQ) {
                             println!("[UARTD] irq clear refused ({error})");
                         }
                         if input.pending_escape() {
