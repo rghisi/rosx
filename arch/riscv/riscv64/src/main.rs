@@ -64,12 +64,15 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     let tree = fdt::parse(blob).unwrap_or_else(|error| {
         panic!("hart {hartid}: the FDT at {fdt_ptr:#x} was rejected: {error:?}")
     });
-    let blocks = memory_blocks(&tree, fdt_ptr, blob.len() as u64);
-    kernel::kernel::bootstrap(&blocks, &OUTPUT);
-    kprintln!("[KERNEL] Initializing");
+    let mut blocks = memory_blocks(&tree, fdt_ptr, blob.len() as u64);
     let initrd = tree
         .initrd()
         .unwrap_or_else(|| panic!("the FDT carries no initrd window"));
+    let timebase = tree.timebase_frequency();
+    push_free(&mut blocks, fdt_ptr as usize, blob.len() as usize);
+    drop(tree);
+    kernel::kernel::bootstrap(&blocks, &OUTPUT);
+    kprintln!("[KERNEL] Initializing");
     let rom = unsafe { window_at(initrd.start, initrd.size) };
     let files = kernel::rom::validate(rom)
         .unwrap_or_else(|error| panic!("initrd is not a ROM image: {error:?}"));
@@ -81,7 +84,7 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     );
     kernel::rom::init(rom);
     let mut kernel = Kernel::new::<Riscv64Platform>();
-    interrupts::init(tree.timebase_frequency());
+    interrupts::init(timebase);
     kernel.setup();
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
@@ -107,8 +110,8 @@ unsafe extern "C" {
 
 const MAX_RESERVED_REGIONS: usize = 16;
 
-/// A raw window of flat physical RAM the firmware holds for the kernel's
-/// whole life: the FDT at a1, the initrd the FDT names.
+/// A raw window of flat physical RAM the firmware holds for the reader:
+/// the FDT at a1 until the boot's copy, the initrd until `RomRelease`.
 /// See docs/rationale/riscv-machine-seams.md.
 ///
 /// # Safety
@@ -133,7 +136,6 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> M
     let cursor = image_end.max(memory.start as usize);
     let mut blocks = empty_blocks();
     let initrd = tree.initrd();
-    push_held(&mut blocks, fdt_ptr as u64, blob_len);
     if let Some(initrd) = initrd {
         push_held(&mut blocks, initrd.start, initrd.size);
     }
@@ -163,11 +165,14 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>, fdt_ptr: usize, blob_len: u64) -> M
         reserved_count += 1;
     }
     reserved[..reserved_count].sort_unstable_by_key(|region| region.start);
-    let mut spans = [(0, 0); MAX_RESERVED_REGIONS + 1];
+    let mut spans = [(0, 0); MAX_RESERVED_REGIONS + 2];
     let span_count =
         riscv_generic::memmap::free_spans(top, cursor, &reserved[..reserved_count], &mut spans);
     if span_count == spans.len() {
-        panic!("the memory map needs more than {} free spans", spans.len());
+        panic!(
+            "the memory map needs more than {} free spans",
+            MAX_RESERVED_REGIONS + 1
+        );
     }
     for &(start, size) in &spans[..span_count] {
         push_free(&mut blocks, start, size);

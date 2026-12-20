@@ -17,11 +17,12 @@ mapping the kernel hands out and can take back.
   (`Lifecycle` in `kernel/src/rom.rs`). `RomMap` records the caller's group once and is
   idempotent for that group; `RomRelease` flips the held block to `Free` (coalesced by
   `insert_free_block`) exactly once, for the owner only, and moves to `Released`.
-  `release_held` returns every held block, so a platform holding firmware data beyond
-  the image (riscv64 holds the FDT blob) frees it here too — harmless, since nothing
-  parses the FDT after arch `main.rs`. The `[ROM] released bytes=` line and the syscall's
-  answer report the image's own bytes, not the allocator's sum, so the line names the ROM
-  and no other block.
+  `release_held` returns every held block, and the image is the only held block on every
+  platform: riscv64's FDT blob is boot input, not held RAM — the boot copies what it needs
+  from the FDT, returns the blob to the free pool and drops the `DeviceTree` before the
+  kernel starts (`arch/riscv/riscv64/src/main.rs`) — so the `[ROM] released bytes=` line
+  and the syscall's answer report the allocator's sum, the image's own page-rounded block
+  and no other.
   Every refusal carries a distinct `ErrorCode` (`RomReleased`, `RomNotOwner`,
   `RomAlreadyReleased`) and mutates nothing. After `Released`, `image()` serves an empty
   slice so even the kernel cannot read the freed bytes.

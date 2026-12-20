@@ -102,10 +102,8 @@ pub fn map(caller: GroupId) -> Result<RomRef, ErrorCode> {
 
 pub fn release(caller: GroupId) -> Result<usize, ErrorCode> {
     LIFECYCLE.claim_release(caller.value())?;
-    let image = ROM_IMAGE.get().copied().unwrap_or(&[]);
-    let address = image.as_ptr() as usize;
-    let bytes = image.len();
-    crate::memory::memory_manager::MEMORY_MANAGER.release_held();
+    let address = ROM_IMAGE.get().copied().unwrap_or(&[]).as_ptr() as usize;
+    let bytes = crate::memory::memory_manager::MEMORY_MANAGER.release_held();
     crate::kprintln!("[ROM] released addr=0x{:x} bytes={}", address, bytes);
     Ok(bytes)
 }
