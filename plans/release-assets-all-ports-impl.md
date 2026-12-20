@@ -195,8 +195,27 @@ Proves: the gate is green on the commit that carries the doc and workflow update
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`cargo xtask verify` was NOT run, by the plan's own decision: nothing in this branch touches the kernel, `system/`, `protocol/*`, the harness or boot code — the diff is two workflow files, one new workflow-side script, one `run.sh` template, two docs and this log. The evidence the plan asks for:
+
+```
+suite: check
+head:  03306f879b52
+exit:  0
+elapsed: 26 s
+verdict: PASS check exit=0 head=03306f879b52 seconds=26
+```
+
+Build and boot evidence it rests on: M0's three `cargo xtask build` runs on this host (all files at the workflow's paths), the manual pinned-`virt` boot to `rose>`, the staged-package boot through `run.sh` (M2) and the unpacked-tarball boot (M3). Sizes: gzipped x86_64 disk 1519851 B, gzipped x86_32 disk 1416574 B.
+
+The release job runs only on `push` to `main`, so the end-to-end proof is the first release after merge. Check there:
+
+1. The release carries exactly three assets: `rosx-x86_64-boot-disk.img.gz`, `rosx-x86_32-boot-disk.img.gz`, `rosx-riscv64.tar.gz`.
+2. The two disk gzips unpack to 67108864-byte images and boot (x86_64 via any QEMU IDE attach, x86_32 likewise — both are the same unified-disk recipe M0 built).
+3. `tar -tzf rosx-riscv64.tar.gz` lists `riscv64`, `rom.img`, `run.sh`; unpacking and `./run.sh` reaches the `rose>` prompt (the command M2/M3 proved on this host; the CI runner's `qemu-system-riscv64` version may differ).
 
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M2 | the file-writing tool dropped the final newline of the new docs/todo file and check-style failed the first M2 gate run (front-matter fence missed too); fixed before commit | ENV-TRAP | one failed gate run plus a re-run
+M0-M4 | no network on the host for most of the session: git push and gh api failed until after M4; commits accumulated locally and pushed in one batch | ENV-TRAP | several push retries; verdicts pushed late
+M0 | actionlint and shellcheck not installable (no go/pip/sudo/network); the plan's named YAML-parse fallback ran instead | ENV-TRAP | gates cover YAML structure only, not actionlint's semantics
