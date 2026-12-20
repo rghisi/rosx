@@ -77,15 +77,29 @@ does not prove it zero, and the fifth sighting above shows the family
 is still alive. The stall stays open work below.
 
 Work: when it recurs, first read the `qemu registers:` block the harness
-now appends to every wait timeout — `QemuSession` sends `info registers`
-over the monitor on timeout and reuses the open connection, because a
-QEMU monitor socket serves one client at a time and a second connection
-is accepted but never answered. `pc` separates the broad sides without
-any guest rebuild: a sane or advancing `pc` under an empty tail means a
-live guest with the input path suspect; an unreachable monitor or a
-wedged `pc` means the guest itself. HMP's `info registers` carries
-`pc` and the GPRs but no CSRs, so `scause`/`sstatus` attribution still
-needs `-d int`. Then read the transcript for the `[UARTD]` anomaly
+appends to the panic-path timeouts — `QemuSession::expect_output` and
+`expect_output_since` panic with it, and a polling caller that wants the
+dump on its terminal failure opts in with `wait_until_since_or_dump`
+(the bare `wait_until_since` stays dump-free because several tests use
+it as a normal poll step). `QemuSession` sends `info registers` over
+the monitor and reuses the open connection, because a QEMU monitor
+socket serves one client at a time and a second connection is accepted
+but never answered. What the block carries was verified on purpose —
+a deliberate 5 s timeout on a booted riscv64 guest, two snapshots,
+captured in the impl log's fifth-round section: QEMU 10.2.1's riscv64
+HMP reply carries `pc`, the GPRs, the FP registers and the machine and
+supervisor CSRs (`scause`, `sepc`, `stvec`, `mstatus`, `satp`, …), and
+the x86_64 reply carries `RIP`, the GPRs, `CR0`–`CR4` and the `HLT`
+flag — far more than `pc` alone, so no `-d int` round is needed for
+first attribution. The measured caveat: both riscv64 snapshots showed
+the same `pc` (`0x8020049e`, `Cpu::halt + 4`, the instruction after
+`wfi`) — a constant `pc` is what a live idle guest looks like, with
+`scause` showing the pending supervisor external interrupt. So the
+attribution reads `pc` against the kernel's symbol map plus the
+interrupt state: a `pc` inside a known idle symbol under an empty tail
+means a live guest with the input path suspect; a `pc` outside any
+symbol, or an unreachable monitor, means the guest itself. Then read
+the transcript for the `[UARTD]` anomaly
 lines `94f0867` added; then capture which side stalled — have the guest
 answer a second, independent channel (a kernel-side counter over the
 console or kstatsd), or run QEMU with `-d int`/chardev tracing — and

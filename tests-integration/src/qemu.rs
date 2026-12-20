@@ -310,6 +310,15 @@ impl QemuSession {
         pred: impl Fn(&str) -> bool,
         timeout: Duration,
     ) -> Result<usize, String> {
+        self.io.wait_until_since(mark, pred, timeout)
+    }
+
+    pub fn wait_until_since_or_dump(
+        &self,
+        mark: usize,
+        pred: impl Fn(&str) -> bool,
+        timeout: Duration,
+    ) -> Result<usize, String> {
         self.io
             .wait_until_since(mark, pred, timeout)
             .map_err(|tail| format!("{tail}\nqemu registers:\n{}", self.diagnostic_registers()))
