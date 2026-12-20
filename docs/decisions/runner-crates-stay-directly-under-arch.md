@@ -1,5 +1,5 @@
 ---
-status: open
+status: decided
 date: 2026-12-16
 revisit-when: the first non-x86 port starts (the RISC-V port), when the registry gains a second family and the placement question stops being theoretical
 ---
@@ -42,10 +42,30 @@ directly under `arch/`.
 - `arch/` holds families plus these two crates; the qualified rule in
   `AGENTS.md` and `docs/architecture/boot-media-and-harness.md` is the live
   contract, so a new family follows it without moving these crates.
-- The residual coupling stays where the todos record it:
-  `docs/todo/boot-disk-builder-is-x86-specific.md` and
-  `docs/todo/runner-direct-kernel-and-capabilities.md`.
+- The coupling the two 2026-12-13 todos recorded is resolved by M1 of
+  `plans/riscv64-virt-port.md` (the todo files are deleted with it): the
+  boot-medium resolution (`resolve_boot_medium`, `interactive_data_disks`) and
+  the device capabilities (`supports`, `Capability`) live in the
+  `PlatformRunner` treaty. What M1 did **not** do is move the chain-boot disk
+  builder: `runner-registry` re-exports `x86_runner::chain`, so the builder
+  kit is still x86 code — the registry hides the name, it does not remove the
+  coupling. The remaining work (the builder behind the runner or behind an
+  x86-only crate) is tracked in
+  `docs/todo/boot-disk-builder-is-x86-specific.md`, and what stays
+  x86-specific on purpose is the builder orchestration in `xtask` (app
+  roster, ROM, stage-chain ISA audits) until a direct-kernel platform's build
+  flow is its first non-x86 caller.
 - When the revisit trigger fires, the decision is expected to weigh the
   top-level `runner/` shape above, the `Nic::Ne2kIsa`/`Ne2kPci` leak into
   `runner-core` (harness vocabulary that absorbed one family's devices), and
   the rename cost landing on #222's fresh paths.
+
+## Revisit (2026-12-19, M3 of `plans/riscv64-virt-port.md`)
+
+The trigger fired: the registry gained its second family. `arch/riscv/`
+follows the family rule — `riscv-generic` and `riscv-runner` sit under it,
+the two family-agnostic crates stay directly under `arch/`, and nothing had
+to move for the second family to register. The chosen default survived its
+test; the decision is settled at "stay". The top-level `runner/` alternative
+and the `Nic` leak stay recorded above should a third family or a harness
+vocabulary change ever reopen the question.

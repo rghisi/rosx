@@ -35,7 +35,7 @@ pub fn args() -> Vec<&'static str> {
     }
     (0..argc())
         .filter_map(|index| {
-            unsafe { CStr::from_ptr(argv.add(index as usize).read() as *const i8) }
+            unsafe { CStr::from_ptr(argv.add(index as usize).read() as *const core::ffi::c_char) }
                 .to_str()
                 .ok()
         })

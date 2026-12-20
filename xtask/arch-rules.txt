@@ -26,6 +26,7 @@ ipd: ip-protocol net-protocol usrlib
 kernel: system
 leaky: system usrlib
 mem: system usrlib
+mmio: system usrlib
 mkdir: usrlib vfs-protocol
 mount: usrlib vfs-protocol
 ne2k: net-protocol usrlib
@@ -41,6 +42,9 @@ ps: system usrlib
 ps2d: input-protocol usrlib
 ramfs: fs-core
 randomd: system usrlib
+riscv-generic: input-protocol
+riscv-runner: runner-core tempfile
+riscv64: input-protocol kernel riscv-generic system vfs-protocol
 rm: usrlib vfs-protocol
 rmdir: usrlib vfs-protocol
 rosx: ata-protocol block-protocol bootloader_api input-protocol kernel pci-protocol pic8259 spin system usrlib vfs-protocol volatile x86-generic x86_64
@@ -48,7 +52,7 @@ rosx-boot-common: system
 rosx-stage2: fs-core rosx-boot-common rxfat rxpart system
 rosx-x86_32: ata-protocol block-protocol input-protocol kernel pci-protocol spin system vfs-protocol volatile x86-generic
 runner-core:
-runner-registry: runner-core x86-runner
+runner-registry: runner-core riscv-runner x86-runner
 rxfat: fs-core
 rxfs: fs-core
 rxpart:
@@ -61,9 +65,10 @@ tcp: tcp-protocol usrlib
 tcp-protocol: usrlib
 tcpd: ip-protocol net-protocol tcp-protocol system usrlib
 ted: input-protocol usrlib vfs-protocol
-tests-integration: input-protocol libc rxpart runner-core runner-registry system tempfile x86-runner
+tests-integration: input-protocol libc riscv-generic rxpart runner-core runner-registry system tempfile
 tetris: system usrlib
 threads: system usrlib
+uartd: input-protocol riscv-generic system usrlib
 usrlib: input-protocol system
 vfs: system usrlib vfs-protocol
 vfs-protocol: system usrlib
@@ -71,4 +76,4 @@ vfsd: block-protocol fs-core ramfs rxfat rxfs usrlib vfs-protocol
 waitset: system usrlib
 x86-generic: kernel spin volatile
 x86-runner: runner-core rxpart tempfile
-xtask: libc rxpart runner-core runner-registry system x86-runner
+xtask: libc rxpart runner-core runner-registry system

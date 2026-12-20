@@ -316,6 +316,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mmio"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
 name = "mount"
 version = "0.1.0"
 dependencies = [
@@ -451,6 +459,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "riscv-generic"
+version = "0.1.0"
+dependencies = [
+ "input-protocol",
+]
+
+[[package]]
+name = "riscv-runner"
+version = "0.1.0"
+dependencies = [
+ "runner-core",
+ "tempfile",
+]
+
+[[package]]
+name = "riscv64"
+version = "0.1.0"
+dependencies = [
+ "input-protocol",
+ "kernel",
+ "riscv-generic",
+ "system",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "rm"
 version = "0.1.0"
 dependencies = [
@@ -527,6 +561,7 @@ version = "0.1.0"
 name = "runner-registry"
 version = "0.1.0"
 dependencies = [
+ "riscv-runner",
  "runner-core",
  "x86-runner",
 ]
@@ -674,12 +709,12 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "libc",
+ "riscv-generic",
  "runner-core",
  "runner-registry",
  "rxpart",
  "system",
  "tempfile",
- "x86-runner",
 ]
 
 [[package]]
@@ -694,6 +729,16 @@ dependencies = [
 name = "threads"
 version = "0.1.0"
 dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
+name = "uartd"
+version = "0.1.0"
+dependencies = [
+ "input-protocol",
+ "riscv-generic",
  "system",
  "usrlib",
 ]
@@ -811,5 +856,4 @@ dependencies = [
  "runner-registry",
  "rxpart",
  "system",
- "x86-runner",
 ]

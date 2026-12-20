@@ -1,16 +1,29 @@
 ---
 priority: normal
 date: 2026-12-13
-trigger: the RISC-V port decides its boot medium
+trigger: the first platform that needs a non-chain boot medium, or the second non-x86 family registers
 ---
 
-# The boot-disk builder and the launch resolution are x86-specific
+# The boot-disk builder is x86-specific behind a registry re-export
 
-After `plans/runner-core-and-registry.md`, `xtask` and `tests-integration` still depend on `x86-runner` in two ways:
+PR #232's M1 gave `runner-registry` a `pub use x86_runner::chain`, so
+`xtask/src/boot_disk.rs`, `xtask/src/boot_image.rs` and
+`tests-integration/src/fat_disk.rs` build the x86 chain-boot disk through
+the registry instead of naming `x86_runner` directly. That is an import-path
+change, not the move: the builder kit — partition and stage2 layout
+constants, `Stage2Flavor::for_arch`, the chain assembly — is still x86 code
+in an x86 crate, and the family-agnostic registry now hides the name rather
+than removing the coupling. The plan (M1 of `plans/riscv64-virt-port.md`)
+said the builder moves behind the runner so `xtask` and the harness stop
+naming a family; riscv64 is the first non-x86 caller and it needs no disk
+at all, which is the moment the question stops being theoretical.
 
-- **The builder residue.** `xtask/src/boot_image.rs` and `boot_disk.rs` and `tests-integration/src/fat_disk.rs` use `x86_runner::chain` (partition and stage2 layout constants) and `Stage2Flavor::for_arch` to assemble the x86 chain-boot disk. A RISC-V port has no stage1/stage2, so it either brings its own builder or boots a kernel directly.
-- **The launch coupling.** `prepare_medium` and `interactive_data_disks` in `xtask/src/boot_disk.rs` are launch code, not builder code: they call `x86_runner::run_medium` and `x86_runner::persistent_hdd_data_disks` to resolve the boot disk and the persistent data disk for `cargo xtask run`. The `PlatformRunner` trait has no method that resolves the boot medium, so a second platform must edit this file to launch.
+Work: move the x86 builder behind a `PlatformRunner` method or into an
+x86-only crate the registry hides, so no family-agnostic file assembles a
+chain disk. The launch coupling recorded by the deleted
+`boot-disk-builder-is-x86-specific.md` is already resolved
+(`resolve_boot_medium`, `interactive_data_disks`); what remains is the
+builder.
 
-Work: once the RISC-V boot medium is chosen, move the x86 builder behind the runner (a `prepare_boot_disk` method or an x86-only crate the registry hides) and give the trait a boot-medium resolution (the medium `cargo xtask run` launches and its data disks), so `xtask` and the harness name no family crate. Until then the call sites are fixed and listed by the M3 gate of the plan.
-
-Default until then: the builder and the launch resolution stay in `xtask` and the harness, named as x86 code.
+Default until then: the builder stays in `x86-runner` behind the registry
+re-export, and the re-export is named as x86 knowledge wherever it is read.

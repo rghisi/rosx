@@ -17,6 +17,9 @@ fn run(session: &mut QemuSession, command: &str) -> String {
 
 #[test]
 fn init_mounts_a_ram_volume_and_unpacks_the_rom_recipe_into_it() {
+    if !tests_integration::arch::requires_boot_disk("init_mounts_a_ram_volume_and_unpacks_the_rom_recipe_into_it") {
+        return;
+    }
     if !tools_available() {
         eprintln!("skipped: mtools not installed, skipping the ram volume flow");
         return;

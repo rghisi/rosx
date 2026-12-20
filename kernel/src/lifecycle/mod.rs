@@ -3,7 +3,7 @@ pub(crate) mod adapters;
 use crate::handle::FutureHandle;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForReadingTaskRecords, ForReleasingGroupResources,
-    ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
+    ForRetiringTasks, ForRevokingMmioGrants, ForRevokingPortGrants, ForSettlingCompletions,
 };
 use crate::task::{TaskHandle, TaskState};
 
@@ -18,6 +18,7 @@ pub(crate) struct LifecyclePorts {
     pub(crate) completions: &'static dyn ForSettlingCompletions,
     pub(crate) discarder: &'static dyn ForDiscardingTaskResources,
     pub(crate) ports: &'static dyn ForRevokingPortGrants,
+    pub(crate) mmio: &'static dyn ForRevokingMmioGrants,
     pub(crate) groups: &'static dyn ForReleasingGroupResources,
     pub(crate) scheduler: &'static dyn ForRetiringTasks,
 }
@@ -60,6 +61,7 @@ impl TaskLifecycle {
         self.ports.records.mark_terminated(task);
         self.ports.discarder.discard(task, completion);
         self.ports.ports.revoke(task);
+        self.ports.mmio.revoke(task);
         if let Some(group) = self.ports.records.group(task) {
             if !self.ports.records.group_has_live_members(group) {
                 self.ports.groups.release(group);
@@ -87,6 +89,7 @@ mod tests {
         MarkTerminated(TaskHandle),
         Discard(TaskHandle),
         Revoke(TaskHandle),
+        RevokeMmio(TaskHandle),
         ReleaseGroup(GroupId),
         Retire(TaskHandle),
     }
@@ -117,6 +120,7 @@ mod tests {
             completions: f,
             discarder: f,
             ports: f,
+            mmio: f,
             groups: f,
             scheduler: f,
         })
@@ -165,6 +169,12 @@ mod tests {
         }
     }
 
+    impl ForRevokingMmioGrants for Fake {
+        fn revoke(&self, task: TaskHandle) {
+            self.events.borrow_mut().push(Event::RevokeMmio(task));
+        }
+    }
+
     impl ForReleasingGroupResources for Fake {
         fn release(&self, group: GroupId) {
             self.events.borrow_mut().push(Event::ReleaseGroup(group));
@@ -178,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn terminate_runs_the_five_teardown_steps_in_order() {
+    fn terminate_runs_the_six_teardown_steps_in_order() {
         let f = fake();
         let group = f.group.borrow().unwrap();
         lifecycle(f).terminate(VICTIM, system::exit::clean_status(3).unwrap());
@@ -189,6 +199,7 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
+                Event::RevokeMmio(VICTIM),
                 Event::ReleaseGroup(group),
             ]
         );
@@ -206,6 +217,7 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
+                Event::RevokeMmio(VICTIM),
             ]
         );
     }
@@ -222,6 +234,7 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
+                Event::RevokeMmio(VICTIM),
                 Event::ReleaseGroup(group),
             ]
         );
@@ -239,6 +252,7 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
+                Event::RevokeMmio(VICTIM),
             ]
         );
     }
@@ -298,6 +312,7 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
+                Event::RevokeMmio(VICTIM),
                 Event::ReleaseGroup(group),
                 Event::Retire(VICTIM),
             ]

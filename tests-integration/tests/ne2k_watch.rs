@@ -25,6 +25,9 @@ fn injected_frame() -> Vec<u8> {
 
 #[test]
 fn ne2k_watch_receives_pushed_frame() {
+    if !tests_integration::arch::requires_ne2k("ne2k_watch_receives_pushed_frame") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_isa(MULTICAST);
     session.expect_output("rose>", BOOT_BUDGET);
 

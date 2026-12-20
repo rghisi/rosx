@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use runner_registry::chain;
 use rxpart::mbr::{Entry, ENTRY_COUNT, parse_mbr};
 use system::boot_disk;
-use x86_runner::chain;
 
 const SECTOR_BYTES: usize = 512;
 const BOOT_DISK_BYTES: usize = 16 * 1024 * 1024;

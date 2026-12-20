@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::fmt;
+use std::io::Write;
 use std::time::Duration;
 
 use crate::control::QemuControl;
@@ -14,9 +15,12 @@ pub enum Delivery {
     Direct,
 }
 
+#[derive(Debug)]
 pub enum InjectError {
     Unmappable { c: char },
     MonitorSend { token: String, err: std::io::Error },
+    StdinMissing { c: char },
+    StdinWrite { c: char, err: std::io::Error },
 }
 
 impl fmt::Display for InjectError {
@@ -28,6 +32,12 @@ impl fmt::Display for InjectError {
             InjectError::MonitorSend { token, err } => {
                 write!(f, "monitor command sendkey {token} failed: {err}")
             }
+            InjectError::StdinMissing { c } => {
+                write!(f, "cannot send character {c:?}: the console was never given the child's stdin")
+            }
+            InjectError::StdinWrite { c, err } => {
+                write!(f, "writing character {c:?} to the console stdin failed: {err}")
+            }
         }
     }
 }
@@ -36,6 +46,10 @@ pub trait KeyInjector {
     fn qemu_args(&self) -> Vec<OsString>;
     fn inject(&mut self, control: &mut QemuControl, c: char) -> Result<(), InjectError>;
     fn delivery(&self) -> Delivery;
+    fn wants_stdin(&self) -> bool {
+        false
+    }
+    fn attach_stdin(&mut self, _stdin: Box<dyn Write + Send>) {}
 }
 
 pub struct MonitorSendkey;

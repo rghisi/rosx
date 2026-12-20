@@ -7,6 +7,9 @@ const INPUT_ATTEMPTS: usize = 5;
 
 #[test]
 fn arp_who_has_answers_through_slirp() {
+    if !tests_integration::arch::requires_ne2k("arp_who_has_answers_through_slirp") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_pci();
     session.expect_output("rose>", BOOT_BUDGET);
 

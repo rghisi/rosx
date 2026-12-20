@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use runner_core::BootMedium;
 use runner_core::LaunchMode;
 use runner_core::Nic;
 use runner_core::SessionSpec;
@@ -31,7 +32,7 @@ const MBR_ENTRY_BYTES: usize = 16;
 pub struct QemuSession {
     child: Mutex<Child>,
     io: ConsoleIo,
-    control: QemuControl,
+    control: Mutex<QemuControl>,
     temp_dir: Option<tempfile::TempDir>,
     cmdline: String,
 }
@@ -96,17 +97,27 @@ impl QemuSession {
 
     fn spawn_with_scratch(scratch_bytes: Option<usize>) -> QemuSession {
         let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
-        let boot_disk = boot_master(temp_dir.path());
-        let data_disks = match scratch_bytes {
-            Some(bytes) => {
-                let scratch = temp_dir.path().join("scratch-disk.img");
-                std::fs::write(&scratch, vec![0u8; bytes])
-                    .expect("failed to create scratch disk image");
-                vec![scratch]
+        let command = if crate::arch::current().flow_support().boot_disk {
+            let boot_disk = boot_master(temp_dir.path());
+            let data_disks = match scratch_bytes {
+                Some(bytes) => {
+                    let scratch = temp_dir.path().join("scratch-disk.img");
+                    std::fs::write(&scratch, vec![0u8; bytes])
+                        .expect("failed to create scratch disk image");
+                    vec![scratch]
+                }
+                None => Vec::new(),
+            };
+            headless_command(boot_disk, data_disks, None)
+        } else {
+            if scratch_bytes.is_some() {
+                panic!(
+                    "{} has no boot disk, so a scratch disk is meaningless",
+                    crate::arch::current().facts().name
+                );
             }
-            None => Vec::new(),
+            kernel_command()
         };
-        let command = headless_command(boot_disk, data_disks, None);
         Self::spawn_capturing(
             command,
             temp_dir,
@@ -145,7 +156,7 @@ impl QemuSession {
     fn spawn_capturing(
         mut command: Command,
         temp_dir: tempfile::TempDir,
-        console: Console,
+        mut console: Console,
     ) -> QemuSession {
         let requested = accel::requested();
         if requested == Some(accel::Accel::Kvm) && !accel::kvm_usable() {
@@ -181,8 +192,13 @@ impl QemuSession {
             command.arg(arg);
         }
         let program = command.get_program().to_string_lossy().into_owned();
+        let wants_stdin = console.keys().wants_stdin();
         let mut child = command
-            .stdin(Stdio::null())
+            .stdin(if wants_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -191,6 +207,14 @@ impl QemuSession {
                     "failed to spawn {program}; install QEMU and ensure it is on the PATH: {err}"
                 )
             });
+
+        if wants_stdin {
+            let stdin = child
+                .stdin
+                .take()
+                .expect("a piped stdin must exist for a console that claims it");
+            console.attach_stdin(Box::new(stdin));
+        }
 
         let output = SharedOutput::new();
         console.output().start(&mut child, output.clone());
@@ -224,7 +248,7 @@ impl QemuSession {
         QemuSession {
             child: Mutex::new(child),
             io: console.into_io(output, stderr_tail.clone()),
-            control: QemuControl::new(monitor_socket),
+            control: Mutex::new(QemuControl::new(monitor_socket)),
             temp_dir: Some(temp_dir),
             cmdline: format_command_line(&command),
         }
@@ -261,7 +285,9 @@ impl QemuSession {
     }
 
     pub fn expect_output(&self, substr: &str, timeout: Duration) {
-        self.io.expect_output(substr, timeout);
+        if let Err(message) = self.io.expect_output(substr, timeout) {
+            panic!("{message}\nqemu registers:\n{}", self.diagnostic_registers());
+        }
     }
 
     pub fn expect_disk_boot(&self) {
@@ -273,7 +299,9 @@ impl QemuSession {
     }
 
     pub fn expect_output_since(&self, mark: usize, needle: &str, timeout: Duration) {
-        self.io.expect_output_since(mark, needle, timeout);
+        if let Err(message) = self.io.expect_output_since(mark, needle, timeout) {
+            panic!("{message}\nqemu registers:\n{}", self.diagnostic_registers());
+        }
     }
 
     pub fn wait_until_since(
@@ -285,20 +313,39 @@ impl QemuSession {
         self.io.wait_until_since(mark, pred, timeout)
     }
 
+    pub fn wait_until_since_or_dump(
+        &self,
+        mark: usize,
+        pred: impl Fn(&str) -> bool,
+        timeout: Duration,
+    ) -> Result<usize, String> {
+        self.io
+            .wait_until_since(mark, pred, timeout)
+            .map_err(|tail| format!("{tail}\nqemu registers:\n{}", self.diagnostic_registers()))
+    }
+
+    fn diagnostic_registers(&self) -> String {
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        control.register_snapshot()
+    }
+
     pub fn content_since(&self, mark: usize) -> String {
         self.io.content_since(mark)
     }
 
     pub fn send_key(&mut self, c: char) {
-        self.io.send_key(&mut self.control, c);
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        self.io.send_key(&mut control, c);
     }
 
     pub fn send_text(&mut self, s: &str) {
-        self.io.send_text(&mut self.control, s);
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        self.io.send_text(&mut control, s);
     }
 
     pub fn send_line(&mut self, s: &str) {
-        self.io.send_line(&mut self.control, s);
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        self.io.send_line(&mut control, s);
     }
 
     pub fn run_command(
@@ -308,8 +355,9 @@ impl QemuSession {
         attempts: usize,
         budget: Duration,
     ) -> String {
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
         self.io
-            .run_command(&mut self.control, line, done, attempts, budget)
+            .run_command(&mut control, line, done, attempts, budget)
     }
 }
 
@@ -332,13 +380,29 @@ fn boot_master(dir: &Path) -> PathBuf {
 fn headless_command(boot_disk: PathBuf, data_disks: Vec<PathBuf>, nic: Option<Nic>) -> Command {
     let session = SessionSpec {
         mode: LaunchMode::Headless,
-        boot_disk,
+        boot: BootMedium::Disk(boot_disk),
         data_disks,
         nic,
     };
     crate::arch::current()
         .qemu_command(&session)
         .expect("the headless session is supported")
+}
+
+fn kernel_command() -> Command {
+    let runner = crate::arch::current();
+    let boot = runner
+        .resolve_boot_medium(&kernel_build::kernel_elf())
+        .unwrap_or_else(|err| {
+            panic!("the runner cannot resolve the boot medium: {err}")
+        });
+    let session = SessionSpec {
+        mode: LaunchMode::Headless,
+        boot,
+        data_disks: Vec::new(),
+        nic: None,
+    };
+    runner.qemu_command(&session).expect("the headless session is supported")
 }
 
 fn stamp_mbr_entry(image: &mut [u8], slot: usize, type_id: u8, start_lba: u32, sector_count: u32) {
@@ -362,7 +426,8 @@ impl Drop for QemuSession {
 
 impl QemuSession {
     fn quit_qemu(&mut self) {
-        self.control.quit();
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        control.quit();
     }
 
     fn reap_child(&mut self) {

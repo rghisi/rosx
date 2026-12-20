@@ -23,6 +23,9 @@ fn who_has() -> Vec<u8> {
 
 #[test]
 fn arp_watch_decodes_injected_frame() {
+    if !tests_integration::arch::requires_ne2k("arp_watch_decodes_injected_frame") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_isa(MULTICAST);
     session.expect_output("rose>", BOOT_BUDGET);
 

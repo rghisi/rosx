@@ -18,6 +18,9 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
 
 #[test]
 fn slices_are_first_class_devices_on_a_partitioned_disk() {
+    if !tests_integration::arch::requires_ata("slices_are_first_class_devices_on_a_partitioned_disk") {
+        return;
+    }
     let volume_dir = tempfile::tempdir().expect("tempdir for the partitioned image");
     let disk = volume_dir.path().join("hdd-partitioned.img");
     std::fs::write(&disk, vec![0u8; HDD_BYTES]).expect("create the hdd image");

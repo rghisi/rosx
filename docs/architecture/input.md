@@ -2,8 +2,9 @@
 
 ## Invariants
 
-- Input policy lives in the user-space `inputd` daemon and device semantics in driver daemons (`ps2d`); the kernel delivers opaque event frames only.
+- Input policy lives in the user-space `inputd` daemon and device semantics in driver daemons (`ps2d` on x86, `uartd` on riscv64); the kernel delivers opaque event frames only.
 - The `ps2d` decoder delivers command keys as chars (Ctrl+letter as control codes, Escape as `0x1B`, arrows as sentinels `U+E010..U+E013`); Ctrl+C is `'\x03'`; `inputd` routes it to its single registered watcher as `CONTROL` and never to readers or the char buffer, and without a watcher it is an ordinary char.
+- `uartd` delivers the same vocabulary over the UART: bytes decode through `riscv_generic::ansi_input`, and the lone-escape timeout is `uartd`'s on the waitable timer — an arriving byte cancels the timer, its firing resolves the pending escape to `KEY_ESCAPE`. It never writes the transmit register; the console output stays the kernel's SBI putchar.
 - `UNWATCH` always replies `UNWATCHED`; the ack stays on the wire for stability only — the shell releases its pending control receive with `FutureCancel` and no longer drains the reply (`docs/todo/inputd-unwatch-ack-can-go.md`).
 
 ## Design

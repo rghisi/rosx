@@ -6,7 +6,7 @@ use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
-    ForRetiringTasks, ForRevokingPortGrants, ForSettlingCompletions,
+    ForRetiringTasks, ForRevokingMmioGrants, ForRevokingPortGrants, ForSettlingCompletions,
 };
 use crate::scheduler::{Scheduler, TimerManager};
 use crate::task::{GroupId, TaskHandle, TaskState};
@@ -96,7 +96,7 @@ impl ForRetiringTasks for SchedulerRetirer {
 }
 
 impl TaskLifecycle {
-    pub(crate) fn production(ports: &'static dyn ForRevokingPortGrants) -> Self {
+    pub(crate) fn production(ports: &'static dyn ForRevokingPortGrants, mmio: &'static dyn ForRevokingMmioGrants) -> Self {
         let s = services();
         TaskLifecycle::new(LifecyclePorts {
             records: Box::leak(Box::new(TaskRecords {
@@ -111,6 +111,7 @@ impl TaskLifecycle {
                 timer_manager: s.timer_manager,
             })) as &'static dyn ForDiscardingTaskResources,
             ports,
+            mmio,
             groups: Box::leak(Box::new(GroupReleaser {
                 future_registry: s.future_registry,
                 blocks: s.memory_manager,

@@ -18,6 +18,9 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
 
 #[test]
 fn a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace() {
+    if !tests_integration::arch::requires_ata("a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace") {
+        return;
+    }
     let volume_dir = tempfile::tempdir().expect("tempdir for the scratch image");
     let disk = volume_dir.path().join("hdd-rescan.img");
     std::fs::write(&disk, vec![0u8; HDD_BYTES]).expect("create the hdd image");

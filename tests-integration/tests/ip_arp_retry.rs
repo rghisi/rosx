@@ -11,6 +11,9 @@ const MAX_ELAPSED: Duration = Duration::from_secs(8);
 
 #[test]
 fn an_unanswered_on_link_ping_reports_unreachable_without_other_traffic() {
+    if !tests_integration::arch::requires_ne2k("an_unanswered_on_link_ping_reports_unreachable_without_other_traffic") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_isa("230.0.0.2:19435");
     session.expect_output("rose>", BOOT_BUDGET);
     start_ipd(&mut session);

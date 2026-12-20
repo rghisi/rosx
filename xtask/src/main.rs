@@ -1,5 +1,5 @@
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{self, Command};
 
 mod arch;
@@ -18,6 +18,8 @@ mod rom_recipe;
 mod rust_scan;
 
 use arch::{ArchSpec, USER_APPS};
+use runner_core::BootMedium;
+use runner_core::Capability;
 use runner_core::LaunchMode;
 use runner_core::Nic;
 use runner_core::SessionSpec;
@@ -70,18 +72,30 @@ fn build_kernel(debug: bool, spec: &ArchSpec) {
     run(&mut cmd, &format!("build {} kernel", spec.name));
 }
 
-fn launch(disk: &Path, spec: &ArchSpec) {
+fn launch(boot: BootMedium, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
     let session = SessionSpec {
         mode: LaunchMode::Interactive,
-        boot_disk: disk.to_path_buf(),
-        data_disks: boot_disk::interactive_data_disks(),
-        nic: Some(Nic::Ne2kPci),
+        boot,
+        data_disks: runner.interactive_data_disks(),
+        nic: runner
+            .supports(Capability::Ne2k)
+            .then_some(Nic::Ne2kPci),
     };
     let mut cmd = runner
         .qemu_command(&session)
-        .expect("the interactive x86 session is supported");
+        .expect("the interactive session is supported");
     run(&mut cmd, &format!("boot {} in qemu", spec.name));
+}
+
+fn build_platform(debug: bool, spec: &ArchSpec) {
+    let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
+    build_apps(spec);
+    pack_rom(spec);
+    build_kernel(debug, spec);
+    if runner.flow_support().boot_disk {
+        create_boot_disk(debug, spec);
+    }
 }
 
 fn collect_rom_files(
@@ -102,8 +116,12 @@ fn collect_rom_files(
 }
 
 fn pack_rom(spec: &ArchSpec) {
+    pack_rom_with(spec.rom_apps, spec);
+}
+
+fn pack_rom_with(roster: &[&'static str], spec: &ArchSpec) {
     let release_dir = spec.user_release_dir();
-    let mut files = collect_rom_files(spec.rom_apps, |name| {
+    let mut files = collect_rom_files(roster, |name| {
         let path = release_dir.join(name);
         match std::fs::read(&path) {
             Ok(bytes) => Some(bytes),
@@ -124,6 +142,9 @@ fn pack_rom(spec: &ArchSpec) {
         .collect();
     let image = system::rom::encode(&pairs);
     let rom_path = spec.rom_path();
+    if let Some(parent) = rom_path.parent() {
+        std::fs::create_dir_all(parent).expect("failed to create the ROM directory");
+    }
     std::fs::write(&rom_path, image).expect("failed to write ROM image");
     println!("==> packed ROM image {}", rom_path.display());
 }
@@ -156,7 +177,12 @@ fn run_tests(arch: &ArchSpec, skip_integration: bool) {
         build_kernel(false, arch);
         cmd.env("ROSX_KERNEL_ELF", arch.kernel_elf("release"));
     }
-    if !skip_integration {
+    if !skip_integration
+        && runner_registry::find(arch.name)
+            .expect("registered arches are runnable")
+            .flow_support()
+            .boot_disk
+    {
         boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(arch));
     }
     cmd.arg("test").arg("--workspace");
@@ -345,8 +371,14 @@ fn verify_command() {
         build_apps(spec);
         pack_rom(spec);
         build_kernel(false, spec);
-        create_boot_disk(false, spec);
-        boot_disk::prepare_medium(false, spec);
+        if runner_registry::find(spec.name)
+            .expect("registered arches are runnable")
+            .flow_support()
+            .boot_disk
+        {
+            create_boot_disk(false, spec);
+            boot_disk::prepare_medium(false, spec);
+        }
         println!("==> verify stage: integration {}", spec.name);
         run_tests(spec, false);
     }
@@ -405,7 +437,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32] [--debug] | run [x86_64|x86_32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_32|riscv64] [--debug] | run [x86_64|x86_32|riscv64] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
@@ -458,25 +490,27 @@ fn main() {
         "build" => {
             let (spec, rest) = split_arch(extras);
             let debug = parse_optional_flag(&rest, "--debug");
-            build_apps(spec);
-            pack_rom(spec);
-            build_kernel(debug, spec);
-            create_boot_disk(debug, spec);
+            build_platform(debug, spec);
             boot_disk::prepare_medium(debug, spec);
         }
         "run" => {
             let (spec, rest) = split_arch(extras);
             let debug = parse_optional_flag(&rest, "--debug");
-            build_apps(spec);
-            pack_rom(spec);
-            build_kernel(debug, spec);
-            create_boot_disk(debug, spec);
-            let disk = boot_disk::prepare_medium(debug, spec);
-            launch(&disk, spec);
+            build_platform(debug, spec);
+            let boot = boot_disk::prepare_medium(debug, spec);
+            launch(boot, spec);
         }
         "image" => {
             let (spec, rest) = split_arch(extras);
             let debug = parse_optional_flag(&rest, "--debug");
+            if !runner_registry::find(spec.name)
+                .expect("registered arches are runnable")
+                .flow_support()
+                .boot_disk
+            {
+                eprintln!("{} has no boot disk to make flashable", spec.name);
+                process::exit(2);
+            }
             build_apps(spec);
             pack_rom(spec);
             build_kernel(debug, spec);

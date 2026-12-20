@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use runner_core::BootMedium;
+use runner_core::Capability;
+use runner_core::FlowSupport;
 use runner_core::Nic;
 use runner_core::PlatformRunner;
 use runner_core::SessionSpec;
@@ -80,7 +83,7 @@ fn boot_disk_image(kernel_elf: &Path, facts: &PlatformFacts) -> Option<PathBuf> 
     Some(facts.boot_disk_path(target_dir))
 }
 
-pub fn run_medium(kernel_elf: &Path, facts: &PlatformFacts) -> Result<PathBuf, ImageError> {
+fn run_medium(kernel_elf: &Path, facts: &PlatformFacts) -> Result<PathBuf, ImageError> {
     let disk = boot_disk_image(kernel_elf, facts).ok_or_else(|| {
         ImageError::new(format!(
             "cannot derive the unified boot disk path from {}",
@@ -153,7 +156,34 @@ impl PlatformRunner for X86Runner {
         self.arch.facts()
     }
 
+    fn resolve_boot_medium(&self, kernel_elf: &Path) -> Result<BootMedium, ImageError> {
+        Ok(BootMedium::Disk(run_medium(kernel_elf, self.facts())?))
+    }
+
+    fn interactive_data_disks(&self) -> Vec<PathBuf> {
+        persistent_hdd_data_disks()
+    }
+
+    fn supports(&self, _capability: Capability) -> bool {
+        true
+    }
+
+    fn flow_support(&self) -> FlowSupport {
+        FlowSupport { boot_disk: true }
+    }
+
     fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
+        let boot_disk = match &spec.boot {
+            BootMedium::Disk(disk) => disk,
+            BootMedium::Kernel { elf, initrd } => {
+                return Err(UnsupportedRequest::new(format!(
+                    "{} does not boot a kernel ELF directly; asked for kernel {} with initrd {}",
+                    self.facts().name,
+                    elf.display(),
+                    initrd.display()
+                )));
+            }
+        };
         if spec.data_disks.len() > 1 {
             let asked: Vec<String> = spec
                 .data_disks
@@ -165,7 +195,25 @@ impl PlatformRunner for X86Runner {
                 asked.join(", ")
             )));
         }
-        let mut command = qemu_command(self.arch, &spec.boot_disk, spec.mode);
+        if !spec.data_disks.is_empty() && !self.supports(Capability::Ata) {
+            let asked: Vec<String> = spec
+                .data_disks
+                .iter()
+                .map(|disk| disk.display().to_string())
+                .collect();
+            return Err(UnsupportedRequest::new(format!(
+                "{} has no ATA disk controller; asked for data disks: {}",
+                self.facts().name,
+                asked.join(", ")
+            )));
+        }
+        if spec.nic.is_some() && !self.supports(Capability::Ne2k) {
+            return Err(UnsupportedRequest::new(format!(
+                "{} has no NE2000 network card; asked for a NIC",
+                self.facts().name
+            )));
+        }
+        let mut command = qemu_command(self.arch, boot_disk, spec.mode);
         for disk in &spec.data_disks {
             command.arg("-drive").arg(hdd_drive_arg(disk));
         }
@@ -207,7 +255,7 @@ fn hdd_drive_arg(image: &Path) -> String {
     )
 }
 
-pub fn persistent_hdd_data_disks() -> Vec<PathBuf> {
+fn persistent_hdd_data_disks() -> Vec<PathBuf> {
     match persistent_hdd_image() {
         Some(image) => vec![image],
         None => {
@@ -483,7 +531,7 @@ mod tests {
     ) -> SessionSpec {
         SessionSpec {
             mode,
-            boot_disk: PathBuf::from(boot_disk),
+            boot: BootMedium::Disk(PathBuf::from(boot_disk)),
             data_disks: data_disks.iter().map(|disk| PathBuf::from(*disk)).collect(),
             nic,
         }
@@ -595,6 +643,67 @@ mod tests {
                 && message.contains("/tmp/pin-hdd-b.img"),
             "the refusal must name the request: {message}"
         );
+    }
+
+    #[test]
+    fn trait_path_refuses_a_direct_kernel_boot_by_name() {
+        let spec = SessionSpec {
+            mode: LaunchMode::Headless,
+            boot: BootMedium::Kernel {
+                elf: PathBuf::from("/tmp/pin-kernel.elf"),
+                initrd: PathBuf::from("/tmp/pin-rom.img"),
+            },
+            data_disks: Vec::new(),
+            nic: None,
+        };
+        for runner in [&X86_64, &X86_32] {
+            let err = runner
+                .qemu_command(&spec)
+                .expect_err("a direct kernel boot is refused on x86");
+            let message = err.to_string();
+            assert!(
+                message.contains(runner.facts().name)
+                    && message.contains("/tmp/pin-kernel.elf")
+                    && message.contains("/tmp/pin-rom.img"),
+                "the refusal must name the platform and the request: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_trait_resolves_the_unified_disk_as_the_boot_medium() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let kernel = dir.path().join("target/rosx/release/rosx");
+        std::fs::create_dir_all(kernel.parent().unwrap()).expect("kernel tree");
+        let disk = dir.path().join("target/rosx-boot-disk.img");
+        std::fs::write(&disk, b"mbr").expect("boot disk");
+        match X86_64
+            .resolve_boot_medium(&kernel)
+            .expect("the disk now exists")
+        {
+            BootMedium::Disk(path) => assert_eq!(path, disk),
+            BootMedium::Kernel { .. } => panic!("x86 must resolve the unified disk, not a kernel"),
+        }
+    }
+
+    #[test]
+    fn both_x86_runners_support_every_declared_capability() {
+        for runner in [&X86_64, &X86_32] {
+            assert!(runner.supports(Capability::Ata), "{} lost Ata", runner.facts().name);
+            assert!(runner.supports(Capability::Ne2k), "{} lost Ne2k", runner.facts().name);
+        }
+    }
+
+    #[test]
+    fn both_x86_runners_run_the_full_flow() {
+        for runner in [&X86_64, &X86_32] {
+            assert_eq!(
+                runner.flow_support(),
+                FlowSupport { boot_disk: true },
+                "{} flow moved",
+                runner.facts().name
+            );
+        }
     }
 
     #[test]

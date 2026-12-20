@@ -1,0 +1,20 @@
+[package]
+name = "riscv64"
+version = "0.1.0"
+edition.workspace = true
+build = "build.rs"
+
+[dependencies]
+system = { path = "../../../system" }
+kernel = { path = "../../../kernel" }
+input-protocol = { path = "../../../protocol/input" }
+vfs-protocol = { path = "../../../protocol/vfs" }
+riscv-generic = { path = "../riscv-generic" }
+
+[[bin]]
+name = "riscv64"
+bench = false
+test = false
+
+[lints]
+workspace = true
