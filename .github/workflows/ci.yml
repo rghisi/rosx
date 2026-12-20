@@ -205,7 +205,10 @@ jobs:
             ${{ runner.os }}-cargo-build-
 
       - name: Install QEMU riscv targets
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-misc
+        # ubuntu-latest (26.04) split the riscv emulators out of
+        # qemu-system-misc into their own package; the job needs no other
+        # target, so the dedicated package is the whole requirement.
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-riscv
 
       - name: Build apps, ROM and kernel for riscv64
         run: cargo xtask build riscv64
