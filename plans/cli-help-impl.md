@@ -198,7 +198,7 @@ Commit: `7da0e54`.
 
 `cargo xtask verify` through the `xtask-verify` skill on the final head:
 
-- First run: `FAIL verify exit=101 head=7da0e54f79ec seconds=504` — the pre-existing `vfs_hdd_flow` case timed out waiting for the prompt (first boot after a rebuild; the catalogued slow-boot pattern). The rerun of just that target passed: `PASS verify-rerun-vfs_hdd_flow-x86_64 exit=0 head=7da0e54f79ec seconds=13`. The failed run had not reached x86_32, so the full verify ran again on the same head.
+- First run: `FAIL verify exit=101 head=7da0e54f79ec seconds=504` — the pre-existing `vfs_hdd_flow` case hit its 60s prompt timeout; guest-output state not recorded (the log was superseded by the rerun). This is tally occurrence 2 in `docs/todo/vfs-hdd-flow-silent-vm-on-shared-runner.md`. The rerun of just that target passed: `PASS verify-rerun-vfs_hdd_flow-x86_64 exit=0 head=7da0e54f79ec seconds=13`. The failed run had not reached x86_32, so the full verify ran again on the same head.
 - Verdict: `PASS verify exit=0 head=7da0e54f79ec seconds=478` — the gate, both arches' full integration and the boot test on a clean tree at the final head. This is the merge evidence. The commit that records this verdict touches only `plans/`.
 
 Size delta against M0 (head `a4e029c` → head `7da0e54`, release profile, after the verify run's builds):
@@ -228,7 +228,7 @@ The fix touches `xtask/`, so the `verify` verdict above is stale for merge purpo
 
 Verdict for the review-fix head `1551e89`:
 
-- First run `FAIL verify exit=101 head=1551e89d19b6 seconds=203` — the pre-existing `slices_are_first_class_devices_on_a_partitioned_disk` case hit its 60s boot timeout (slow-boot flake signature). The by-target rerun passed (`PASS verify-rerun-partitioned_hdd_flow-x86_64 exit=0 head=1551e89d19b6 seconds=9`).
+- First run `FAIL verify exit=101 head=1551e89d19b6 seconds=203` — the pre-existing `slices_are_first_class_devices_on_a_partitioned_disk` case hit its 60s boot timeout with a completely silent guest (empty capture and empty stderr tails, log kept); this is tally occurrence 4 in `docs/todo/vfs-hdd-flow-silent-vm-on-shared-runner.md`. The by-target rerun passed (`PASS verify-rerun-partitioned_hdd_flow-x86_64 exit=0 head=1551e89d19b6 seconds=9`).
 - The full rerun is the merge verdict: `PASS verify-rerun exit=0 head=1551e89d19b6 seconds=479` — the gate, both arches' full integration and the boot test on a clean tree.
 
 ## Review round 2
@@ -245,6 +245,10 @@ Tally of the silent-VM / 60s-timeout family (full detail in the todo file):
 3. 2026-12-19, CI x86_64 (run 50524187679, job 155895967626), head `854cbc9`, `vfs_hdd_flow` (`register_format_and_carve_directories_on_the_hard_disk_volume`), timeout after mark 3532, both tails empty; reported red in review round 1, CI green at `f6e6a37`.
 4. 2026-12-19, local verify x86_64, head `1551e89`, `partitioned_hdd_flow` (`slices_are_first_class_devices_on_a_partitioned_disk`), timeout after mark 3731, both tails empty (log kept: `target/suite-logs/verify.log`); by-target rerun passed (9s).
 
+## Review round 3
+
+Review of `cfa7cfb`: no required findings. One note — this log and the PR body called the `7da0e54` and `1551e89` failures "slow boot", disagreeing with the tally (occurrence 4 silent guest, occurrence 2 not recorded). Wording fixed in both places to match the tally: the two failure entries above, the two friction lines, and the Verification section of the PR body.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -255,5 +259,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M1 | check-style rejected the missing final newline in the freshly written exiter/main.rs and help.rs | ENV-TRAP | one gate cycle
 M1 | first m1-check failed on E0308: usrlib::args() returns Vec, wants_help takes a slice | UNGUARDED | one gate cycle
 M6 | the first x86_64 suite run failed on the new ps comparison: ps lists itself, so its own PID differed between snapshots | TASK | one suite cycle (~70s to the failure)
-V | the first full verify failed on the pre-existing vfs_hdd_flow case (slow first boot); the by-target rerun passed in 13s and the full verify rerun passed | TASK | one full verify cycle (~500s) plus a 13s rerun
-Review-round-1 | the full verify on 1551e89 failed on the pre-existing partitioned_hdd_flow case (slow boot, 60s "rose>" timeout); the by-target rerun passed in 9s and the full verify rerun passed | TASK | one full verify cycle (~200s to the failure) plus a 9s rerun
+V | the first full verify failed on the pre-existing vfs_hdd_flow case (60s prompt timeout; guest-output state not recorded); the by-target rerun passed in 13s and the full verify rerun passed | TASK | one full verify cycle (~500s) plus a 13s rerun
+Review-round-1 | the full verify on 1551e89 failed on the pre-existing partitioned_hdd_flow case (silent guest, 60s "rose>" timeout); the by-target rerun passed in 9s and the full verify rerun passed | TASK | one full verify cycle (~200s to the failure) plus a 9s rerun
