@@ -78,9 +78,7 @@ pub enum Capability {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FlowSupport {
-    pub user_apps: bool,
     pub boot_disk: bool,
-    pub integration: bool,
 }
 
 pub struct SessionSpec {

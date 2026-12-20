@@ -49,14 +49,10 @@ fn ps_lists_live_processes_by_their_program_names(session: &mut QemuSession) {
 fn ps_reports_vfsd_memory_against_its_mounted_root(session: &mut QemuSession) {
     let report = run_ps(session);
     let (_, vfsd_mem_kib) = process_row(&report, "vfsd").expect("ps must list vfsd");
-    let (cap_kib, claim) = if shared::unpacked_root() {
-        (
-            4096,
-            "vfsd's ramfs root hosts the whole unpacked app set (measured 3046 KiB), so the cap bounds growth, not thinness",
-        )
-    } else {
-        (1024, "vfsd holds no block storage, so it must stay under a MiB")
-    };
+    let (cap_kib, claim) = (
+        4096,
+        "vfsd's ramfs root hosts the whole unpacked app set (measured 3046 KiB), so the cap bounds growth, not thinness",
+    );
     assert!(
         vfsd_mem_kib < cap_kib,
         "{claim}, got {vfsd_mem_kib} KiB\n{report}"

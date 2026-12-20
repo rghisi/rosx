@@ -20,10 +20,6 @@ pub fn disk_root() -> bool {
     crate::arch::current().supports(Capability::Ata)
 }
 
-pub fn unpacked_root() -> bool {
-    crate::arch::current().flow_support().user_apps
-}
-
 pub fn start_service(session: &mut QemuSession, program: &str, ready: &str) {
     session.run_command(
         &format!("{program} &"),
@@ -97,11 +93,7 @@ impl SharedSession {
         } else {
             session.expect_output(RAM_ROOT_MOUNT, BOOT_TIMEOUT);
         }
-        let baseline = if unpacked_root() {
-            take_process_set(&mut session)
-        } else {
-            BTreeSet::new()
-        };
+        let baseline = take_process_set(&mut session);
         SharedSession {
             group,
             session,
@@ -142,13 +134,6 @@ impl SharedSession {
     }
 
     pub fn reset(&mut self) {
-        if !unpacked_root() {
-            eprintln!(
-                "[shared] reset skips the process-drift check: this platform's root carries no unpacked app set, so there is no `ps` to compare"
-            );
-            self.session.send_key('\x03');
-            return;
-        }
         let mark = self.session.mark();
         self.session.send_key('\x03');
         self.session.send_line("ps");

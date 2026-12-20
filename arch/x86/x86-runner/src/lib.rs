@@ -169,11 +169,7 @@ impl PlatformRunner for X86Runner {
     }
 
     fn flow_support(&self) -> FlowSupport {
-        FlowSupport {
-            user_apps: true,
-            boot_disk: true,
-            integration: true,
-        }
+        FlowSupport { boot_disk: true }
     }
 
     fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
@@ -703,11 +699,7 @@ mod tests {
         for runner in [&X86_64, &X86_32] {
             assert_eq!(
                 runner.flow_support(),
-                FlowSupport {
-                    user_apps: true,
-                    boot_disk: true,
-                    integration: true,
-                },
+                FlowSupport { boot_disk: true },
                 "{} flow moved",
                 runner.facts().name
             );

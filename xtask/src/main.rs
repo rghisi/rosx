@@ -90,15 +90,10 @@ fn launch(boot: BootMedium, spec: &ArchSpec) {
 
 fn build_platform(debug: bool, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
-    let flow = runner.flow_support();
-    if flow.user_apps {
-        build_apps(spec);
-        pack_rom(spec);
-    } else {
-        pack_rom_with(&[], spec);
-    }
+    build_apps(spec);
+    pack_rom(spec);
     build_kernel(debug, spec);
-    if flow.boot_disk {
+    if runner.flow_support().boot_disk {
         create_boot_disk(debug, spec);
     }
 }
@@ -372,19 +367,15 @@ fn verify_command() {
     }
     gate_stages();
     for spec in arch::all_specs() {
-        let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
-        if !runner.flow_support().integration {
-            println!(
-                "==> verify stage: skipping {} until its harness support lands (flow_support().integration is false)",
-                spec.name
-            );
-            continue;
-        }
         println!("==> verify stage: build {}", spec.name);
         build_apps(spec);
         pack_rom(spec);
         build_kernel(false, spec);
-        if runner.flow_support().boot_disk {
+        if runner_registry::find(spec.name)
+            .expect("registered arches are runnable")
+            .flow_support()
+            .boot_disk
+        {
             create_boot_disk(false, spec);
             boot_disk::prepare_medium(false, spec);
         }

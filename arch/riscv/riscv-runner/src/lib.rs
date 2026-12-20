@@ -65,11 +65,7 @@ impl PlatformRunner for RiscvRunner {
     }
 
     fn flow_support(&self) -> FlowSupport {
-        FlowSupport {
-            user_apps: true,
-            boot_disk: false,
-            integration: true,
-        }
+        FlowSupport { boot_disk: false }
     }
 
     fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
@@ -256,15 +252,8 @@ mod tests {
     }
 
     #[test]
-    fn the_m6_flow_supports_user_apps_and_integration_but_no_disk() {
-        assert_eq!(
-            RISCV64.flow_support(),
-            FlowSupport {
-                user_apps: true,
-                boot_disk: false,
-                integration: true,
-            }
-        );
+    fn the_m6_flow_has_no_boot_disk() {
+        assert_eq!(RISCV64.flow_support(), FlowSupport { boot_disk: false });
     }
 
     #[test]
