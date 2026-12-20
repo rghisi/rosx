@@ -17,7 +17,7 @@ impl OutputChannel for UartStdio {
 
     fn start(&self, child: &mut Child, sink: SharedOutput) {
         if let Some(stdout) = child.stdout.take() {
-            output::spawn_reader(stdout, sink);
+            output::spawn_crlf_normalizing_reader(stdout, sink);
         }
     }
 }
