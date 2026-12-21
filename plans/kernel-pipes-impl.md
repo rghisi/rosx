@@ -28,7 +28,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M5 bench writer trims the last chunk: 1 MiB is not a multiple of `MAX_WRITE_INLINE` (54), so the writer stops at `min(chunk, TOTAL_BYTES - written)`; the first draft wrote 19419 full chunks (1048626 B) and its `drained == TOTAL_BYTES` check reported a false mismatch — the honest check is `drained == written`.
 - M5 bench timing uses `Syscall::now()` (ms ticks) rather than the sweep's TSC clock: the pipe phases span the writer and the spawned drain task, and ms resolution is ample for 10–1130 ms windows.
 - V re-pin: the merge evidence exposed two stale size pins on riscv64 — the `ps_listing` vfsd cap (4096 KiB) and the `rom_release` free pin (255650 KiB). Both are stale baselines, not regressions: the riscv64 app set grew 2288 → 3187 KiB (`cat`/`wc` new, the bench `pipe_path` window, the shell controller, the usrlib stdio relink), and the diskless port rides the whole set in vfsd's ramfs root (x86 keeps its apps on the FAT boot disk — its vfsd measures 325 KiB). Re-pinned to the measured reality (cap 6144, free pin 253706) per `docs/decisions/vfsd-cap-and-free-pin-raise.md`; the release invariant itself was never in doubt — one release per boot, the page-rounded ROM, after the plan and before the prompt.
-- Review round 1: the bulk-object cap lives as a `pub(crate)` constant in `usrlib::ipc` (`MAX_DATA_BYTES = 64 * 1024`), mirroring the kernel data manager's limit, because `system` holds no such constant and the kernel's is `pub(crate)`. A conservative divergence (user cap lower than kernel) only splits objects smaller; a user cap above the kernel's would reintroduce the silent `Transport` refusal, so the value tracks `kernel/src/ipc/data_manager.rs`.
+- Review round 1: the bulk-object cap lives as a `pub(crate)` constant in `usrlib::ipc` (`MAX_DATA_BYTES = 64 * 1024`), mirroring the kernel data manager's limit, because `system` holds no such constant and the kernel's is `pub(crate)`. A conservative divergence (user cap lower than kernel) only splits objects smaller; a user cap above the kernel's would reintroduce the silent `Transport` refusal, so the value tracks `kernel/src/ipc/data_manager.rs`. Superseded by review round 2: the copy is deleted and the cap is `RING_BYTES`, already shared through `system::pipe` — no second authority to drift.
 
 ## Milestones
 
@@ -189,6 +189,16 @@ Four required findings, all robustness gaps in error paths; none changed the des
 The review's PR-body note (stray `>` after `(decided).` on line 28) is fixed in the refreshed body.
 
 Gate on the fix head: `cargo xtask check` green; `kpiped` unit tests 28/28, usrlib 77/77.
+
+## Review round 2 — rghisi's review at `e22b9fd`
+
+One required finding and two notes on the round-1 commits; all four round-1 findings were confirmed fixed by the review.
+
+1. **Required — the 64 KiB cap was an untied copy of the kernel's private constant** (`usrlib/src/ipc.rs`): the round-1 host test compared object sizes against the `usrlib` copy, so it would still pass if the kernel's limit changed, and nothing tied the two values. Fixed by elimination, which also implements the review's second note: `write_bytes` now caps each bulk object at `RING_BYTES` — the constant already shared through `system::pipe` — and the `usrlib::ipc::MAX_DATA_BYTES` copy is deleted. There is no second copy of the kernel limit left to drift; the kernel's `MAX_DATA_BYTES` stays the single authority and user objects now never approach it. The test is renamed `a_large_write_is_split_into_ring_sized_bulk_objects` and asserts the smaller reality: every stored object ≤ `RING_BYTES`, the first exactly 4096, the last 368 for a 70000-byte write.
+2. **Note — `ERROR_BUSY` is a semantic reuse** (`kernel/src/kpiped.rs`): the review accepted a documented reuse instead of a wire change (which would need maintainer approval). Recorded in `docs/decisions/bulk-reply-budget-failure-reuses-error-busy.md` (open) and as an invariant bullet in `docs/architecture/pipes.md`; no code change.
+3. **Note — 64 KiB objects against a 4096-byte ring waste copy work** (`usrlib/src/stdio.rs`): resolved by the same cap — a stored object is now one ring's worth of bytes, so `kpiped`'s buffer and the ring carry no redundant copy on this path.
+
+Gate on the fix head: `cargo xtask check` green; usrlib 77/77. The diff touches `usrlib` and docs only, so the user-space binaries change and the merge evidence is re-run (`v4-verify`, under V above).
 
 ## Friction log
 

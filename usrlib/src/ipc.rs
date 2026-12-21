@@ -7,8 +7,6 @@ use alloc::vec::Vec;
 use core::fmt::{Display, Formatter};
 use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message};
 
-pub(crate) const MAX_DATA_BYTES: usize = 64 * 1024;
-
 pub struct ReceivedMessage {
     message: Message,
 }
