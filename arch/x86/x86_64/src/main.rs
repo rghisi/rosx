@@ -80,7 +80,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     let boot_plan = BootPlan::new()
         .service("rom:atad", ata_protocol::wire::SERVICE_NAME)
         .service("rom:blockd", block_protocol::manager::wire::SERVICE_NAME)
-        .run("rom:attach", &["ATA"])
+        .run("rom:attach", &["ata"])
         .service("rom:vfsd", vfs_protocol::wire::SERVICE_NAME)
         .service("rom:inputd", input_protocol::wire::SERVICE_NAME)
         .service("rom:ps2d", input_protocol::wire::SOURCE_NAME_PS2KEYBOARD)

@@ -267,9 +267,9 @@ mod tests {
     #[test]
     fn encode_appends_run_and_handoff_arguments_in_order() {
         let plan = BootPlan::new()
-            .run("attach", &["ATA"])
+            .run("attach", &["ata"])
             .handoff("shell", &["--fast"]);
-        assert_eq!(plan.encode(), b"init\0run attach ATA\0handoff shell --fast\0");
+        assert_eq!(plan.encode(), b"init\0run attach ata\0handoff shell --fast\0");
     }
 
     #[test]
@@ -306,7 +306,7 @@ mod tests {
             .service("vfsd", "VFS")
             .service("inputd", "INPUTD")
             .service("ps2d", "PS2KEYBOARD")
-            .service("atad", "ATA")
+            .service("atad", "ata")
             .service("randomd", "RANDOM")
             .service("echo", "BULKECHO")
             .service("pong", "PING")
@@ -337,9 +337,9 @@ mod tests {
     #[test]
     fn the_shipped_plan_encodes_within_the_argument_budget() {
         let plan = BootPlan::new()
-            .service("rom:atad", "ATA")
+            .service("rom:atad", "ata")
             .service("rom:blockd", "block")
-            .run("rom:attach", &["ATA"])
+            .run("rom:attach", &["ata"])
             .service("rom:vfsd", "VFS")
             .service("rom:inputd", "INPUTD")
             .service("rom:ps2d", "PS2KEYBOARD")

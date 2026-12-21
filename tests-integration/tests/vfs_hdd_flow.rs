@@ -42,7 +42,7 @@ fn register_format_and_carve_directories_on_the_hard_disk_volume() {
             "the boot plan registers both drives before the shell: {listing}"
         );
 
-        let listing = run(&mut session, "attach ATA", "attach registered ATA");
+        let listing = run(&mut session, "attach ata", "attach registered ata");
         assert!(listing.contains("ata0d1"), "the drive must appear: {listing}");
         assert!(listing.contains("102400x512"), "geometry must render: {listing}");
 
@@ -69,7 +69,7 @@ fn register_format_and_carve_directories_on_the_hard_disk_volume() {
 
         run(&mut session, "rm /hdd", "rm failed: Vfs(NotPermitted)");
 
-        let reply = run(&mut session, "attach ATA", "attach registered ATA");
+        let reply = run(&mut session, "attach ata", "attach registered ata");
         assert!(
             !reply.contains("failed"),
             "register-twice refreshes instead of refusing: {reply}"
@@ -88,7 +88,7 @@ fn register_format_and_carve_directories_on_the_hard_disk_volume() {
     session.expect_output("rose>", BOOT_BUDGET);
 
     run(&mut session, "mkdir /hdd", "mkdir ok /hdd");
-    run(&mut session, "attach ATA", "attach registered ATA");
+    run(&mut session, "attach ata", "attach registered ata");
     run(&mut session, "mount ata0d1 /hdd", "mount ok device=ata0d1 dir=/hdd");
 
     let listing = run(&mut session, "ls /hdd", "rose>");

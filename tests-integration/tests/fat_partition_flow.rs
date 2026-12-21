@@ -128,7 +128,7 @@ fn fat_partition_mounts_by_autodetection_and_survives_reboot() {
         session.expect_output("[BLOCKD] ready", BOOT_BUDGET);
         session.expect_output("rose>", BOOT_BUDGET);
 
-        let listing = run(&mut session, "attach ATA", "attach registered ATA");
+        let listing = run(&mut session, "attach ata", "attach registered ata");
         assert!(
             listing.contains("ata0d1p0  ") && listing.contains("20160x512"),
             "the fat slice must be curated into the namespace: {listing}"
@@ -168,7 +168,7 @@ fn fat_partition_mounts_by_autodetection_and_survives_reboot() {
     let mut session = QemuSession::spawn_with_hdd_disk(&disk);
     session.expect_output("rose>", BOOT_BUDGET);
 
-    run(&mut session, "attach ATA", "attach registered ATA");
+    run(&mut session, "attach ata", "attach registered ata");
     run(&mut session, "mkdir /fat", "mkdir ok /fat");
     run(&mut session, "mount ata0d1p0 /fat", "mount ok device=ata0d1p0 dir=/fat");
 

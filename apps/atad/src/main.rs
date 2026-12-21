@@ -13,6 +13,7 @@ use usrlib::error::PortError;
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::bind_instance;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -100,7 +101,7 @@ fn acquire_ports() -> bool {
 
 const SPEC: Spec = Spec {
     name: "atad",
-    summary: "the ATA disk driver, service ATA; client: ata; registers with blockd through attach; started by init, do not run by hand",
+    summary: "the ATA disk driver, service ata/atad0; client: ata; registers with blockd through attach; started by init, do not run by hand",
     usage: &["atad"],
     commands: &[],
     examples: &[],
@@ -119,7 +120,7 @@ fn main() {
     let mut drives = probe_drives();
     let mut held: Vec<(u32, UserDataHandle)> = Vec::new();
     loop {
-        match Syscall::ipc_bind(wire::SERVICE_NAME) {
+        match bind_instance(wire::SERVICE_NAME, "atad", Syscall::ipc_bind) {
             Ok(binding) => serve(&mut drives, &mut held, binding),
             Err(_) => Syscall::sleep(REBIND_DELAY_MS),
         }
