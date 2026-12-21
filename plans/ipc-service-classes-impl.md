@@ -11,6 +11,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - The release-hook test drives `TaskLifecycle::terminate`/`kill` directly with a spy `ForReleasingGroupResources` port that counts and forwards to the real `GroupReleaser`, instead of `kernel().terminate_with_status`: the installed stub kernel carries the production lifecycle, so the direct call is the only unit-level route to the same teardown steps. The kernel-level wiring stays pinned by the `kernel.rs` exit/kill tests.
 - The send-to-a-dead-server test drives the real `Kill` path and asserts the server task is `Terminated` before asserting `Ok(())`, so the pin cannot pass on a still-live server.
 - M1: the kernel also *delivers* to a name — `arch/x86/*/src/interrupts.rs` calls `deliver_to_service(input_protocol::wire::SOURCE_NAME_PS2KEYBOARD, frame)` — while ps2d binds that name through usrlib, which the `legacy/` shim now prefixes. Left flat, the shim would register `legacy/PS2KEYBOARD` at bind and the kernel would deliver to `PS2KEYBOARD`: the keyboard silent between the shim commit and the milestone that migrates `input`. The const's value change (`"input/ps2keyboard"`, slashed so it bypasses the shim on both sides) was pulled forward into the kernel commit — the exact pattern the plan applies to `irq/irqN` ("the delivery path reads the constant, so it needs no other change"). The plan's ABI note pre-approves every `protocol/*` name-const value change; the later input migration still lands the final name and `bind_instance`.
+- M2: the zero class cell answers `IpcInvalidName`, not `IpcServerNotFound`: the class is a filter, not a server, and `ServerNotFound` would misreport it. The code is the existing `0x010D`; the usrlib mirror maps it.
+- M2: `connect_class`'s "retries on ServerNotFound" is read as bounded by the listed candidates: it walks the listed paths in order with no re-listing and no invented cap; an empty class answers `ServerNotFound` without connecting. A path that vanished between the listing and the connect falls through to the next candidate, which is the M3 tolerance the plan asks for.
+- M2: the row layout holds numbers and layouts only (checklist §5): no policy in `ipc_registry.rs`; the owner/state mapping (`None` → `IPC_OWNER_KERNEL`/`IPC_SERVICE_STATE_KERNEL`) lives in `KernelIpcHost`, the one place that knows the kernel binding semantics. User space carries paths and does not re-validate them (checklist §5: validation happens once, kernel-side).
+- M2: `IpcManager::list_services` takes `&TaskManager` instead of a new port: the plan names the join ("through `TaskManager::get_group` under one `IrqCell` section, as `kstatsd` does"), the scan stays free of globals, and both subsystems are kernel-internal siblings wired through `services()`. The one-section join lives in `KernelIpcHost::list_services` (`IPC_LIST_SECTION`).
 
 ## Unverified claims, settled by M0
 
@@ -78,6 +82,27 @@ Gate:
 
 No new `unsafe`, no new comments, no lint attribute, no baseline change (check-style green on all three commits).
 
+### M2 — list syscalls
+
+Commits, each leaving the tree green; the wire/layout commit stands alone and is revertible (checklist §5):
+
+- `a7686d5` — the `system` wire step: `system/src/ipc_registry.rs` — a version byte plus `u32` entry count header (5 bytes), fixed strides (class: 32 bytes; service: 295 bytes — 32-byte NUL-padded path, owner `u32`, state `u8`, link count `u8`, overflow `u8`, 8 × 32-byte link paths), `encode_class_list`/`encode_service_list` write whole entries into the caller buffer and answer the size needed, `decode_list_header`/`decode_class`/`decode_service_entry` read them back. Nine round-trip tests: both round-trips, the full-32-byte path without a terminator, the 8-link cap with the overflow flag, the short buffer writing whole entries and answering the needed size, the sub-header buffer writing nothing, the empty list, a foreign version refused, and NUL padding.
+- `e91fb46` — syscall numbers 46 and 47 with the kernel routing in one commit: the dispatcher's `domain()` match is exhaustive, so a variant without its routing arm fails the build; the number and the route cannot be split. The edge stays pure: `decode` arms answer requests, `handle` writes the listing through `UserMemory::write_bytes_mut`, and `ListServices` takes the boxed class cell first — a zero cell answers `IpcInvalidName` without reaching the host. `IpcManager` gains the pure scans `list_classes()` (sorted distinct first segments of the sorted registry keys) and `list_services(&TaskManager, class)` (one row per key: path, owner, and the links — the owner group's client connections, joined through `TaskManager::get_group`, each connection's server mailbox resolved against the registry; a vanished target drops the link but keeps the client connection). `KernelIpcHost` runs the join under one `IrqCell` section, as the kstatsd process table does.
+- `9044a8a` — the usrlib step: the raw wrappers `Syscall::ipc_list_classes`/`ipc_list_services` (buffer in, needed size out); the policy `ipc_list_classes`/`ipc_list_services` retry on a short buffer until the listing fits, then decode through the shared layout — a listing that does not decode is `Malformed`, never a partial view; `connect_class(class, list, connect)` walks the listed candidates retrying on `ServerNotFound`, answers `ServerNotFound` on an empty class without connecting, and returns any other error at once; `IpcRegistryError`/`ConnectClassError` with the mirror totality test extended.
+
+Tests added: the 9 `system` tests above; 5 kernel scan tests (`list_classes_derives_the_sorted_distinct_first_segments`, `a_class_vanishes_with_its_last_service`, `links_resolve_through_the_clients_group`, `a_link_to_a_vanished_path_is_skipped`, `kernel_hosted_rows_carry_no_links`); 4 kernel edge tests (`the_listing_numbers_decode_to_their_requests_without_answering`, `list_classes_answers_the_needed_size_and_writes_what_fits`, `list_services_takes_the_class_cell_and_writes_the_buffer`, `a_zero_class_cell_is_refused_before_the_host_and_the_buffer`); 8 usrlib tests (the two retry walks, the refused listing, the malformed blob, and four `connect_class` rules).
+
+Gate:
+
+- `cargo test -p system` → `138 passed; 0 failed` (129 plus the 9).
+- `cargo test -p kernel -- --test-threads=1` → `753 passed; 0 failed` (744 plus the 9).
+- `cargo test -p usrlib` → `74 passed; 0 failed` and `3 passed; 0 failed` (66 plus the 8).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-wire-check cargo xtask check` → `PASS m2-wire-check exit=0 head=e6dd9cdf1bae seconds=51 DIRTY-TREE` (verdict: `target/suite-logs/m2-wire-check.log`).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-syscalls-check cargo xtask check` → `PASS m2-syscalls-check exit=0 head=a7686d5eea74 seconds=44 DIRTY-TREE` (verdict: `target/suite-logs/m2-syscalls-check.log`).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-policy-check cargo xtask check` → `PASS m2-policy-check exit=0 head=e91fb461f5d0 seconds=36 DIRTY-TREE` (verdict: `target/suite-logs/m2-policy-check.log`).
+
+No new `unsafe`, no new comments, no lint attribute, no baseline change (check-style green on all three commits). The milestone gate needs no integration smoke: the new syscalls have no user until the `ipc` app.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -90,3 +115,4 @@ M0 | the plan's Today table count '12 boot_plan service probe hits' does not rep
 M0 | plan-status.sh attributed the M0 commit to M1 because the commit body mentions the token 'M1'; NEXT jumped to M2 while M1 was untouched | ENV-TRAP | one read of plan-table.sh plus a manual correction; future commits avoid naming other steps by bare token
 M1 | the plan's milestone scope missed the kernel-to-ps2d delivery boundary: SOURCE_NAME_PS2KEYBOARD stays flat until the input migration while the legacy/ shim prefixes ps2d's bind, which would silence the keyboard in between | PLAN-DEFECT | one grep of the deliver_to_service call sites plus pulling the const value change forward in the kernel commit
 M1 | partitioned_hdd_flow zero-echo timeout on the first boot after a kernel rebuild (the flakiness assessment's Med row 35); single-target rerun PASS in 10 s | ENV-TRAP | 1 rerun round, anticipated by the xtask-verify rerun procedure
+M2 | the pre-commit final-newline rule caught the new system/src/ipc_registry.rs (written without its trailing newline); fixed with printf and re-committed | ENV-TRAP | 1 re-commit round
