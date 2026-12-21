@@ -455,6 +455,36 @@ mod tests {
     }
 
     #[test]
+    fn bind_connect_succeeds_then_taken_and_absent_names_are_refused() {
+        let mut manager = manager();
+        let binding = manager.bind_service("PIN-BASIC").expect("the first bind of a free name");
+        let connection = manager.connect("PIN-BASIC", CLIENT_TASK).expect("connect to the bound name");
+
+        assert_eq!(
+            manager.send_message(CLIENT_TASK, &Message::new(connection.pack() as u32, &[0u8; MESSAGE_PAYLOAD_BYTES])),
+            Ok(())
+        );
+        let delivered = delivered_message(
+            manager.accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK).unwrap()
+        );
+        assert_eq!(delivered.conn(), connection.pack() as u32);
+
+        assert_eq!(manager.bind_service("PIN-BASIC"), Err(IpcBindingError::AlreadyBound));
+        assert_eq!(manager.connect("PIN-ABSENT", CLIENT_TASK), Err(IpcConnectionError::ServerNotFound));
+    }
+
+    #[test]
+    fn names_without_class_instance_syntax_bind_today() {
+        let mut manager = manager();
+        for name in ["NO-SLASH", "two/slashes/here", "/leading", "trailing/", "empty//segment", ""] {
+            assert!(
+                manager.bind_service(name).is_ok(),
+                "today the kernel validates no name syntax, so {name:?} binds"
+            );
+        }
+    }
+
+    #[test]
     fn deliver_to_service_wakes_parked_accept() {
         let mut manager = IpcManager::new(real_ports());
         crate::scheduler::wire_scheduler_for_tests();

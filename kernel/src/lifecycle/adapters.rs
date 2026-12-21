@@ -126,7 +126,11 @@ impl TaskLifecycle {
 mod tests {
     use super::*;
     use crate::future::{FutureOwner, TimeFuture};
+    use crate::ipc::errors::IpcBindingError;
     use crate::kernel::tests::{add_created_task, completion_status, install_kill_stage, spawn_paired, uninstall_stub_kernel};
+    use crate::port_authority::PortAuthority;
+    use alloc::vec;
+    use alloc::vec::Vec;
 
     #[test]
     fn the_discard_clears_connections_futures_and_timer_entries_alike() {
@@ -215,5 +219,154 @@ mod tests {
             128,
             "the sweep spares the stack block, which its owner's Drop frees"
         );
+    }
+
+    struct GroupReleaseSpy {
+        calls: KernelCell<Vec<GroupId>>,
+        inner: GroupReleaser,
+    }
+
+    impl ForReleasingGroupResources for GroupReleaseSpy {
+        fn release(&self, group: GroupId) {
+            self.calls.borrow_mut().push(group);
+            self.inner.release(group);
+        }
+    }
+
+    #[test]
+    fn the_registry_entry_survives_the_binder_exit_and_a_rebind_is_refused() {
+        install_kill_stage();
+        let (binder, _completion) = spawn_paired("[T] reg-exit");
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("REG-EXIT")
+            .expect("bind under the binder that will exit");
+
+        crate::kernel::kernel().execution_state.current_task = Some(binder);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::kernel::kernel().terminate_with_status(system::exit::clean_status(0).unwrap())
+        }));
+        assert!(outcome.is_err());
+        services().scheduler.borrow_mut().handle_termination(binder);
+
+        assert_eq!(
+            services().task_manager.borrow().get_group(binder),
+            None,
+            "the terminated binder leaves no group record"
+        );
+        assert_eq!(
+            services().ipc_manager.borrow_mut().bind_service("REG-EXIT"),
+            Err(IpcBindingError::AlreadyBound),
+            "nothing releases the name today: the registry entry outlives the binder's Exit"
+        );
+        uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn the_registry_entry_survives_the_binder_kill_and_a_rebind_is_refused() {
+        install_kill_stage();
+        let (binder, completion) = spawn_paired("[T] reg-kill");
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("REG-KILL")
+            .expect("bind under the binder that will be killed");
+
+        assert_eq!(crate::kernel::kernel().kill_task(completion), Ok(()));
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(binder),
+            TaskState::Terminated,
+            "the binder is dead"
+        );
+        assert_eq!(
+            services().ipc_manager.borrow_mut().bind_service("REG-KILL"),
+            Err(IpcBindingError::AlreadyBound),
+            "nothing releases the name today: the registry entry outlives the binder's Kill"
+        );
+        uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn a_send_to_a_dead_server_still_succeeds_into_the_leaked_mailbox() {
+        install_kill_stage();
+        let (server, completion) = spawn_paired("[T] dead-server");
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("REG-DEAD-SERVER")
+            .expect("bind under the server that will die");
+        let client = add_created_task("[T] dead-server-client");
+        let connection = services()
+            .ipc_manager
+            .borrow_mut()
+            .connect("REG-DEAD-SERVER", client)
+            .expect("the client connects while the server lives");
+
+        assert_eq!(crate::kernel::kernel().kill_task(completion), Ok(()));
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(server),
+            TaskState::Terminated,
+            "the server is dead"
+        );
+        assert_eq!(
+            services().ipc_manager.borrow_mut().send_message(
+                client,
+                &system::ipc::Message::new(
+                    connection.pack() as u32,
+                    &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]
+                )
+            ),
+            Ok(()),
+            "the dead server's mailbox leaks instead of erroring: M1 must add the error path"
+        );
+        uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn the_group_release_hook_runs_exactly_once_per_group_on_exit_and_kill() {
+        let killer = install_kill_stage();
+        let s = services();
+        let spy: &'static GroupReleaseSpy = Box::leak(Box::new(GroupReleaseSpy {
+            calls: KernelCell::new(Vec::new()),
+            inner: GroupReleaser {
+                future_registry: s.future_registry,
+                blocks: s.memory_manager,
+            },
+        }));
+        let lifecycle = TaskLifecycle::new(LifecyclePorts {
+            records: Box::leak(Box::new(TaskRecords { task_manager: s.task_manager })) as &'static dyn ForReadingTaskRecords,
+            completions: Box::leak(Box::new(CompletionSettler { future_registry: s.future_registry })) as &'static dyn ForSettlingCompletions,
+            discarder: Box::leak(Box::new(TaskResourceDiscarder {
+                future_registry: s.future_registry,
+                ipc_manager: s.ipc_manager,
+                timer_manager: s.timer_manager,
+            })) as &'static dyn ForDiscardingTaskResources,
+            ports: Box::leak(Box::new(PortAuthority::new(&[]))) as &'static dyn ForRevokingPortGrants,
+            groups: spy,
+            scheduler: Box::leak(Box::new(SchedulerRetirer { scheduler: s.scheduler })) as &'static dyn ForRetiringTasks,
+        });
+
+        let (binder, _completion) = spawn_paired("[T] release-once-exit");
+        let binder_group = s.task_manager.borrow().get_group(binder).expect("the task has a group");
+        lifecycle.terminate(binder, system::exit::clean_status(0).unwrap());
+        services().scheduler.borrow_mut().handle_termination(binder);
+        assert_eq!(
+            spy.calls.borrow().clone(),
+            vec![binder_group],
+            "the Exit teardown releases the dead group exactly once"
+        );
+
+        let (victim, completion) = spawn_paired("[T] release-once-kill");
+        let victim_group = s.task_manager.borrow().get_group(victim).expect("the victim has a group");
+        assert_eq!(lifecycle.kill(completion, Some(killer)), Ok(()));
+        assert_eq!(
+            spy.calls.borrow().clone(),
+            vec![binder_group, victim_group],
+            "the Kill teardown releases the dead group exactly once"
+        );
+        uninstall_stub_kernel();
     }
 }
