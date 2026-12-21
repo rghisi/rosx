@@ -69,6 +69,7 @@ fn boot_shell_and_exit_status_share_one_session() {
     group.case("user_panic_reports_an_abnormal_exit_to_the_shell", user_panic_reports_an_abnormal_exit_to_the_shell);
     group.case("malformed_exit_request_reports_usage_and_the_shell_survives", malformed_exit_request_reports_usage_and_the_shell_survives);
     group.case("every_app_answers_help_and_a_daemon_help_starts_no_second_daemon", every_app_answers_help);
+    group.case("init_help_documents_the_plan_grammar", init_help_documents_the_plan_grammar);
 }
 
 fn kernel_boots(session: &mut QemuSession) {
@@ -197,6 +198,26 @@ fn daemon_pids(report: &str) -> Vec<(String, String)> {
         }
     }
     pids
+}
+
+const INIT_PLAN_PRIMITIVES: [(&str, &str); 6] = [
+    ("service", "service rom:vfsd VFS"),
+    ("run", "run rom:mount ram /"),
+    ("handoff", "handoff rom:shell"),
+    ("conf", "conf rom:unpack.recipe"),
+    ("mkdir", "mkdir /bin"),
+    ("copy", "copy rom:shell /bin/shell"),
+];
+
+fn init_help_documents_the_plan_grammar(session: &mut QemuSession) {
+    let mark = session.mark();
+    session.send_line("init help");
+    session.expect_output_since(mark, "usage: init <config>", SHELL_TIMEOUT);
+    for (verb, example) in INIT_PLAN_PRIMITIVES {
+        session.expect_output_since(mark, &format!("  {verb} - "), SHELL_TIMEOUT);
+        session.expect_output_since(mark, &format!("  {example}"), SHELL_TIMEOUT);
+    }
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
 }
 
 fn every_app_answers_help(session: &mut QemuSession) {
