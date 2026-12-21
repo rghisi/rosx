@@ -81,6 +81,42 @@ M0 commit: `af9addf`.
 
 Not run at M1: the QEMU suites. M1 is a kernel-internal refactor with no wire, boot or user-space change; the kernel unit suite is the evidence.
 
+M1 commit: `c281da4`.
+
+### M2 — `NoPortIo`
+
+**Edits.**
+
+- `kernel/src/platform/portio.rs`: `NoPortIo` — a `Default` unit struct implementing `PortIo`; all four methods panic with `this platform has no port-I/O bus`. Four `#[should_panic]` tests, one per face.
+- `kernel/src/port_authority.rs`: the test `an_empty_pool_admits_no_grant_so_the_port_io_face_stays_unreached` — an empty pool refuses every acquire with `PortRangeNotInPool` and the denied task stays denied on access.
+- `arch/riscv/riscv64/src/cpu.rs`: `RiscvPortIo` is gone (the struct, its `Default` and the four panicking methods), with its `PortIo`/`PortWidth` import.
+- `arch/riscv/riscv64/src/main.rs`: `Platform::PortIo` names `NoPortIo`, imported from `kernel::platform::portio`. The bound `PortIo + Default + 'static` stays.
+- `docs/architecture/disk-and-blockd.md`: the clause "platform/portio.rs keeps only the HAL types (`PortIo`, `PortWidth`, `PortRange`)" now names `NoPortIo` too — changed in the same commit as the code that made the enumeration incomplete.
+
+**Deviations and choices, recorded.**
+
+- The plan placed the unit test "pinning that riscv64's pool lists no `Port` entry" in `portio.rs`. The kernel crate cannot see an arch's pool (the dependency arrow points arch → kernel), and the arch crates run no host unit tests at the gate — each arch bin declares `test = false` in its `Cargo.toml` (checked against `arch/riscv/riscv64/Cargo.toml` and `cargo test --workspace --no-run`, which lists no arch test target). The pin splits across the places the facts can live:
+  - the reachability rule — an arch that lists no `Port` entry can hold no `Port` grant, so the mediated port path never reaches the platform's `PortIo` — is pinned by the new empty-pool test in `port_authority.rs`;
+  - `NoPortIo`'s honest refusal is pinned by the four `should_panic` tests in `portio.rs`;
+  - the fact "riscv64's `PORT_POOL` is empty" stays a const in the bin crate; M4's `IO_POOL` disjointness test pins each arch's pool contents where the pool consts live.
+- `NoPortIo`'s methods panic instead of `unreachable!()`: a reached bug must panic honestly, not hand the optimizer a UB licence. The message keeps the old riscv64 stub's honesty, minus the arch name the shared type cannot carry.
+
+**Invariants the code must keep true (design-review).**
+
+- `riscv64-virt.md`: the port story is unchanged — riscv64 still has no port bus; the MMIO invariant (the `MmioAcquire`/`ERROR_BIT` line) is untouched by M2 and M6 rewrites it.
+- `disk-and-blockd.md`: the x86 mediated port capability is unchanged; the updated clause names `NoPortIo`.
+- `boot-media-and-harness.md`, `boot-plan.md`, `syscall-edge.md`, `exit-status-and-ownership.md`: untouched by M2 — no boot medium, plan, edge or lifecycle change.
+- Checklist section 1: no new dependency arrow — the kernel gains no arch dependency; riscv64 imports `NoPortIo` downward from the kernel.
+
+**Gate.**
+
+- `cargo test -p kernel -- --test-threads=1` → `767 passed; 0 failed` — the 762 from M1 plus the four `NoPortIo` tests and the empty-pool test.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` → `PASS m2-check exit=0 head=c281da4caff3 seconds=33 DIRTY-TREE`. Log: `target/suite-logs/m2-check.log`.
+- `cargo xtask build riscv64` → the release kernel and the ROM packed without error.
+- `ROSX_ARCH=riscv64 bash .claude/skills/xtask-verify/scripts/suite.sh m2-riscv64 cargo xtask test` → `PASS m2-riscv64 exit=0 head=c281da4caff3 seconds=115 DIRTY-TREE`. The log shows the workspace unit tests green (kernel 767), the three riscv64-relevant integration suites each running a real test on riscv64 — `boot_shell_and_exit_status_share_one_session` ok (boots to the shell), `mmio_acquire_answers_with_the_platforms_true_refusal` ok (riscv64's held-range refusal unchanged), `rom_is_released_once_after_the_boot_plan` ok — and the boot-test at 26 checkpoints, 0 failures, 2 skipped (the two x86 real-kernel checkpoints need x86 boot disks this run does not build). riscv64 boots to the shell with `NoPortIo` as `Platform::PortIo`. Log: `target/suite-logs/m2-riscv64.log`.
+
+The x86 QEMU suites were not re-run at M2: no x86 code changed (the kernel change adds a new type and a test; x86 names `X86PortIo` as before). The M5 gate runs the full integration on both x86 arches.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -89,3 +125,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | the impl log header stated Base main@63ca205 while the plan and resume.sh record main@ca6f913; corrected in the M0 commit | PLAN-DEFECT | one git check; negligible
+M1 | the first commit attempt failed check-style: the new kernel/src/grant_table.rs lacked its final newline; the pre-commit gate caught it and one append fixed it | ENV-TRAP | 1 round; the gate worked as designed

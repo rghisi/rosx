@@ -212,6 +212,21 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_pool_admits_no_grant_so_the_port_io_face_stays_unreached() {
+        const EMPTY_POOL: &[PortRange] = &[];
+        let authority = PortAuthority::new(EMPTY_POOL);
+        let handle = task(23, 0);
+        assert_eq!(
+            authority.acquire(handle, ALTERNATE_STATUS as usize, ALTERNATE_STATUS as usize),
+            Err(ErrorCode::PortRangeNotInPool)
+        );
+        assert_eq!(
+            authority.authorize_single(handle, ALTERNATE_STATUS as usize, 1).unwrap_err(),
+            ErrorCode::PortAccessDenied
+        );
+    }
+
+    #[test]
     fn acquire_straddling_two_pool_entries_is_rejected() {
         let authority = PortAuthority::new(ATA_POOL);
         let handle = task(4, 0);
