@@ -151,6 +151,19 @@ No new `unsafe`, no new comments, no lint attribute, no baseline change (check-s
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-full-x86_64 cargo xtask test` → `PASS m4-full-x86_64 exit=0 head=4a9af298706c seconds=270` (verdict: `target/suite-logs/m4-full-x86_64.log`; 116 `test result: ok` lines, zero failures). The first run of this suite at `fd831c7` failed on `ctrl_c_cases_share_one_session`; the single-target rerun failed identically, so it was real — the launcher fix above is what turned it green.
 - `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-full-x86_32 cargo xtask test` → `PASS m4-full-x86_32 exit=0 head=4a9af298706c seconds=270` (verdict: `target/suite-logs/m4-full-x86_32.log`; 116 `test result: ok` lines, zero failures).
 
+### M5 — remove the aliases, update the docs
+
+- `9ea77bd` — the `legacy/` prefixing leaves `usrlib`'s connect and bind wrappers together with its unit test, and `init`'s transitional `probe_connect` fallback collapses to a direct `ipc_connect_class` probe. No todo entry was deleted: the plan's named todos (`ipc-describe-command`, `ipc-sys-projection-and-kipcd`, `iprouterd-and-multi-nic`) are its out-of-scope list, not completions — the "if any" is none.
+- Docs: `network-and-ip.md` names the `ethernet/ne2k0`, `ip/ip0` and `tcp/tcp0` classes where it named flat bindings; `boot-plan.md` carries the shipped plan's real probe strings (`attach ata`, `pci`, `ethernet`) and the class-discovery probe; `disk-and-blockd.md` names the `ata` class; `ipc-and-futures.md` and `syscall-edge.md` gain the service-class and listing-syscall (46/47) sentences; the service-provisioning decision records that a future service manager composes on `IpcListClasses`/`IpcListServices`, `ipc_connect_class` and `bind_instance`.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-check cargo xtask check` → `PASS m5-check exit=0 head=bf56a06ab2bd seconds=33 DIRTY-TREE` (verdict: `target/suite-logs/m5-check.log`).
+- `grep -rn '"legacy/' .` finds nothing outside this plan and the decision records.
+- Shim-out regression on both arches (the removal touches every dial): `PASS m5-smoke-x86_64` (91 s) and `PASS m5-smoke-x86_32` (89 s) over `ctrl_c_cases`, `boot_shell_and_exit_status`, `ipc_listing_cases`, `shell_random_capability`, `ipc_tree_shows` (verdicts: `target/suite-logs/m5-smoke-*.log`).
+
+No new `unsafe`, no new comments, no lint attribute, no baseline change (check-style green on the commit).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
