@@ -153,6 +153,7 @@ The PR review asked one question and made one note.
 
 - `cargo test -p tests-integration --lib -- --test-threads=1` → 118 passed, exit 0 (on the review edits; full gate below).
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review1-check cargo xtask check` → `PASS review1-check exit=0 head=e4b13124471f seconds=26` (DIRTY-TREE: this round's own edits; committed next). The log shows all 19 `init_grammar::tests::*` inside the gate's tests-integration stage, 118 passed.
+- Round 2 review (head `27d4149`, "No required findings") noted the dirty-tree caveat on `review1-check` and asked the PR body to carry the CI evidence: CI at `27d4149f636c` — `Unit Tests`, all three `Build Kernel` jobs, all three `Integration Tests` jobs (the x86_32 one completed after round 1's review saw it running) and `Custom BIOS Bootloader` — all `success`. Added to the PR body's Verification.
 
 ## V — merge evidence
 
