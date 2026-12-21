@@ -81,6 +81,8 @@ Review by rghisi (COMMENTED, on head `e73d729`): "No required findings. Two note
 
 Gate for this round: the round changes one string in a path no registered platform prints, so no suite result can change — but the verdict belongs to the head it ran on, so `cargo xtask verify` reruns on the review head for a clean verdict.
 
+Review-round verdict: `bash .claude/skills/xtask-verify/scripts/suite.sh verify-r3 cargo xtask verify` — PASS verify-r3 exit=0 head=491550ae1da1 seconds=557, clean (no STALE-HEAD, no DIRTY-TREE); the gate, all three arches' integration suites and the boot-test (26 checkpoints, 0 failures, 0 skipped) all green. The commit that records this verdict here is docs-only and follows the verdict; the PR body points at it as the review-round merge evidence.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
