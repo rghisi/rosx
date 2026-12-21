@@ -106,6 +106,8 @@ pub fn directory_of(app: &str) -> Option<Directory> {
         .map(|(_, directory)| *directory)
 }
 
+pub const RISCV64_APPS: [&str; 32] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "leaky", "ted", "exiter", "spinner", "mmio"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +242,33 @@ mod tests {
                 "pcid", "ne2kd", "ipd", "tcpd",
             ]
         );
+    }
+
+    #[test]
+    fn riscv64_roster_carries_thirty_two_unique_apps() {
+        assert_eq!(RISCV64_APPS.len(), 32);
+        for name in RISCV64_APPS {
+            assert_eq!(
+                RISCV64_APPS.iter().filter(|other| **other == name).count(),
+                1,
+                "duplicate app in the roster: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn riscv64_roster_resolves_every_name_in_the_directory_table() {
+        for name in RISCV64_APPS {
+            assert!(
+                directory_of(name).is_some(),
+                "roster app has no directory entry: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn riscv64_roster_carries_uartd_and_mmio() {
+        assert!(RISCV64_APPS.contains(&"uartd"));
+        assert!(RISCV64_APPS.contains(&"mmio"));
     }
 }
