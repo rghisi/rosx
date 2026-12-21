@@ -30,11 +30,15 @@ impl Display for IpcConnectionError {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum IpcBindingError {
     AlreadyBound,
+    InvalidName,
 }
 
 impl From<ErrorCode> for IpcBindingError {
-    fn from(_code: ErrorCode) -> Self {
-        Self::AlreadyBound
+    fn from(code: ErrorCode) -> Self {
+        match code {
+            ErrorCode::IpcInvalidName => Self::InvalidName,
+            _ => Self::AlreadyBound,
+        }
     }
 }
 
@@ -42,6 +46,7 @@ impl Display for IpcBindingError {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         match self {
             IpcBindingError::AlreadyBound => write!(f, "Service already bound"),
+            IpcBindingError::InvalidName => write!(f, "Invalid service name"),
         }
     }
 }
@@ -347,7 +352,7 @@ impl Display for RomReleaseError {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 34] = [
+    const ALL_ERROR_CODES: [ErrorCode; 35] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -360,6 +365,7 @@ mod tests {
         ErrorCode::IpcDataBudgetExceeded,
         ErrorCode::IpcDataNotFound,
         ErrorCode::IpcDataNotReadable,
+        ErrorCode::IpcInvalidName,
         ErrorCode::WaitsetFull,
         ErrorCode::WaitsetChildInvalid,
         ErrorCode::WaitsetNestingForbidden,
@@ -405,6 +411,10 @@ mod tests {
                     IpcConnectionError::ConnectionCannotBeEstablished
                 }
                 _ => IpcConnectionError::ServerNotFound,
+            };
+            let expected_binding = match code {
+                ErrorCode::IpcInvalidName => IpcBindingError::InvalidName,
+                _ => IpcBindingError::AlreadyBound,
             };
             let expected_send = match code {
                 ErrorCode::IpcSendConnectionCongested => IpcSendError::ConnectionCongested,
@@ -459,7 +469,7 @@ mod tests {
             };
 
             assert_eq!(connection, expected_connection);
-            assert_eq!(binding, IpcBindingError::AlreadyBound);
+            assert_eq!(binding, expected_binding);
             assert_eq!(send, expected_send);
             assert_eq!(receive, expected_receive);
             assert_eq!(data, expected_data);
