@@ -23,6 +23,8 @@ Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check car
 
 The first run of the gate failed E0277 in the new uniqueness test (`&str` compared with `str` inside the filter closure); fixed by comparing `&str` with `&str` and rerunning green. No size or behaviour claim changes: an unreferenced const emits no bytes, and no target's codegen changes.
 
+Commit: `59044b5`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -30,3 +32,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | first gate run (m0-check) failed E0277 in the new boot_disk uniqueness test: &str compared with str inside the filter closure; the compiler caught it first-run, fixed and rerun green | TASK | one extra gate run, ~2 min
+takeover | resume.sh checked out a branch whose base (32f3a7f) predates the plan precondition (#232 merged as ca6f913), so the plan targets were not in the tree; rebased onto origin/main and force-pushed before M0 | TASK | one rebase, ~2 min
