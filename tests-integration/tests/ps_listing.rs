@@ -50,8 +50,8 @@ fn ps_reports_vfsd_memory_against_its_mounted_root(session: &mut QemuSession) {
     let report = run_ps(session);
     let (_, vfsd_mem_kib) = process_row(&report, "vfsd").expect("ps must list vfsd");
     let (cap_kib, claim) = (
-        4096,
-        "vfsd's ramfs root hosts the whole unpacked app set (measured 3046 KiB), so the cap bounds growth, not thinness",
+        6144,
+        "vfsd's ramfs root hosts the whole unpacked app set on the diskless arch (measured 5257 KiB; x86 keeps its apps on the FAT boot disk), so the cap bounds growth, not thinness",
     );
     assert!(
         vfsd_mem_kib < cap_kib,

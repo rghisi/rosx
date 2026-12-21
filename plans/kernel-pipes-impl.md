@@ -27,6 +27,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M5 bulk baseline: `BULKECHO` is in no boot plan — `system/src/boot_plan.rs` names it only in a test, and `apps/bulk` retries its connect forever because the service is not started at boot. The bench therefore spawns a bounded echo listener (bind `BULKECHO`, serve exactly `ECHO_ROUNDS` messages, exit) implementing the same protocol as `apps/echo` (store object → token notify → listener `receive_data` → value reply), so the baseline measures the same IPC bulk syscalls without changing any boot roster.
 - M5 bench writer trims the last chunk: 1 MiB is not a multiple of `MAX_WRITE_INLINE` (54), so the writer stops at `min(chunk, TOTAL_BYTES - written)`; the first draft wrote 19419 full chunks (1048626 B) and its `drained == TOTAL_BYTES` check reported a false mismatch — the honest check is `drained == written`.
 - M5 bench timing uses `Syscall::now()` (ms ticks) rather than the sweep's TSC clock: the pipe phases span the writer and the spawned drain task, and ms resolution is ample for 10–1130 ms windows.
+- V re-pin: the merge evidence exposed two stale size pins on riscv64 — the `ps_listing` vfsd cap (4096 KiB) and the `rom_release` free pin (255650 KiB). Both are stale baselines, not regressions: the riscv64 app set grew 2288 → 3187 KiB (`cat`/`wc` new, the bench `pipe_path` window, the shell controller, the usrlib stdio relink), and the diskless port rides the whole set in vfsd's ramfs root (x86 keeps its apps on the FAT boot disk — its vfsd measures 325 KiB). Re-pinned to the measured reality (cap 6144, free pin 253706) per `docs/decisions/vfsd-cap-and-free-pin-raise.md`; the release invariant itself was never in doubt — one release per boot, the page-rounded ROM, after the plan and before the prompt.
 
 ## Milestones
 
@@ -169,6 +170,11 @@ All three `result=ok` (drained/served == written). Percent differences: the pipe
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `v-verify` — `FAIL exit=101 head=521c99233f6f seconds=582` (clean tree). Gate and unit tests green; integration green on x86_64 and x86_32 (ps_listing 2.86 s, rom_release 1.82 s, pipes among them); the riscv64 phase failed two stale size pins — `ps_listing` (vfsd 5257 KiB ≥ cap 4096) and, one target later, `rom_release` (free 253706 < pin 255650 + 24 slack). Attribution: built `main` in a throwaway worktree and measured — main's riscv64 vfsd is 3250 KiB on a 2288 KiB app set, the branch's is 5257 KiB on 3187 KiB; x86_64's vfsd is 325 KiB because its apps ride the FAT boot disk, so the cap only ever bounded the diskless shape. The release invariant itself held (one release, 3188 KiB page-rounded, after the plan, before the prompt) — only the pins were stale. Re-pin per `docs/decisions/vfsd-cap-and-free-pin-raise.md`.
+- `m5-romrelriscv` — `FAIL exit=101 head=521c99233f6f seconds=0 DIRTY-TREE` — the measurement run that produced the new free pin (free 253706 KiB, released 3188 KiB).
+- `m5-repin64riscv` — `PASS exit=0 head=521c99233f6f seconds=2 DIRTY-TREE`: both re-pinned tests pass on riscv64 (0.89 s + 0.62 s, real runs).
+- v-verify rerun on the re-pin head: pending.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -189,3 +195,5 @@ M4 | the manual harness completion check "rose>" in log matched the shell binary
 M4 | check-arch rejected the two new crates until xtask/arch-rules.txt gained their rules — a new workspace crate needs five registrations (workspace members, USER_APPS, RISCV64_APPS, APP_DIRECTORIES, arch-rules) and the survey listed only four | MISSING-FACT | one 0 s gate rerun
 M5 | BULKECHO is in no boot plan (named only in a boot_plan test; apps/bulk retries its connect forever), so the plan's 'existing IPC bulk path' baseline needed a bounded echo listener embedded in the bench | MISSING-FACT | ~25 min to find and rework; the boot rosters stay unchanged
 M5 | 1 MiB is not a multiple of MAX_WRITE_INLINE (54): the first bench draft wrote 19419 full chunks (1048626 B) and its own drained==written check flagged the false mismatch | TASK | one build+run cycle (~5 min); the writer now trims the last chunk
+V | the first merge-evidence run failed two stale riscv64 size pins that CI had been reporting since the stdio milestone: every milestone gate ran only targeted riscv64 suites (kstats_mem), so the full riscv64 integration never ran on the branch before V, and the PR's red riscv64 check went unread | MISSING-FACT | ~40 min to attribute (main built and measured, both arches' vfsd read); the lesson is to read the PR's CI status at every milestone, not just local targeted suites
+V | ps_listing's cap claim said 'measured 3046 KiB' while main actually measured 3250 KiB — a size claim that names no check and head drifts stale; the new claim names the diskless shape and the measuring head | TASK | no extra cost once the attribution run existed; re-pin commits must re-measure, never trust the old claim
