@@ -175,6 +175,7 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 - `m5-romrelriscv` — `FAIL exit=101 head=521c99233f6f seconds=0 DIRTY-TREE` — the measurement run that produced the new free pin (free 253706 KiB, released 3188 KiB).
 - `m5-repin64riscv` — `PASS exit=0 head=521c99233f6f seconds=2 DIRTY-TREE`: both re-pinned tests pass on riscv64 (0.89 s + 0.62 s, real runs).
 - `v2-verify` — `PASS exit=0 head=c3a77e1472f3 seconds=607` (clean tree): the merge evidence. Gate and unit tests green; full integration on x86_64, x86_32 and riscv64 (381 `test result: ok` lines, zero failures — the pipes suite passes on all three, ps_listing and rom_release on all three); boot-test 26 checkpoints, 0 failures. Log: `target/suite-logs/v2-verify.log`.
+- `v3-verify` — `PASS exit=0 head=6d6af54fc07f seconds=610` (clean tree): the merge evidence for the review-round head, superseding `v2-verify` because that commit changes kernel and usrlib. Gate and unit tests green; full integration on x86_64, x86_32 and riscv64 (381 `test result: ok` lines, zero failures — the pipes suite passes on all three); boot-test 26 checkpoints, 0 failures. Log: `target/suite-logs/v3-verify.log`.
 
 ## Review round 1 — rghisi's review at `89b4dde`
 
