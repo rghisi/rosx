@@ -708,6 +708,34 @@ mod tests {
     }
 
     #[test]
+    fn release_of_a_client_written_object_is_writer_only() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "DATA-SRV-RELEASE");
+        let token = manager.write_data(CLIENT_TASK, connection, b"client payload").unwrap();
+
+        let mut dst = [0u8; 16];
+        assert_eq!(manager.read_data(SERVER_TASK, token, &mut dst), Ok(14));
+        assert_eq!(manager.release_data(SERVER_TASK, token), Err(DataError::NotFound));
+        assert_eq!(manager.release_data(CLIENT_TASK, token), Ok(()));
+        assert_eq!(manager.read_data(SERVER_TASK, token, &mut dst), Err(DataError::NotFound));
+    }
+
+    #[test]
+    fn a_pipeline_worth_of_connections_stays_well_under_the_arena_cap() {
+        let mut manager = manager();
+        manager.bind_service("PIPE-LIMITS").unwrap();
+        let mut opened = Vec::new();
+        for _ in 0..7 {
+            opened.push(manager.connect("PIPE-LIMITS", CLIENT_TASK).unwrap());
+        }
+        assert_eq!(opened.len(), 7);
+        for _ in 0..(2 * 16 + 1) {
+            assert!(manager.connect("PIPE-LIMITS", CLIENT_TASK).is_ok());
+        }
+        assert!(ARENA_MAX_SLOTS >= 40);
+    }
+
+    #[test]
     fn a_zero_cell_bind_answers_before_the_real_manager_and_registers_nothing() {
         use crate::syscall::hosts::KernelIpcHost;
         use crate::syscall::ipc::{Request, handle};
