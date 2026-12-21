@@ -11,17 +11,38 @@ use crate::ipc::message_future::IpcMessageFuture;
 use system::ipc::Message;
 use crate::ipc::mailbox_manager::{MailboxManager, MailboxHandle, MailboxPorts};
 use crate::ports::driven::ForRegisteringFutures;
-use crate::task::TaskHandle;
+use crate::task::{GroupId, TaskHandle};
+
+const MAX_SERVICE_NAME_BYTES: usize = 32;
+
+fn valid_service_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > MAX_SERVICE_NAME_BYTES {
+        return false;
+    }
+    let mut parts = name.split('/');
+    let (Some(class), Some(instance)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    if parts.next().is_some() || class.is_empty() || instance.is_empty() {
+        return false;
+    }
+    class
+        .bytes()
+        .chain(instance.bytes())
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
 
 struct IpcServerBinding {
-    pub mailbox_handle: MailboxHandle
+    pub mailbox_handle: MailboxHandle,
+    owner: Option<GroupId>,
 }
 
 impl IpcServerBinding {
 
-    pub(crate) fn new(mailbox_handle: MailboxHandle) -> IpcServerBinding {
+    pub(crate) fn new(mailbox_handle: MailboxHandle, owner: Option<GroupId>) -> IpcServerBinding {
         IpcServerBinding {
-            mailbox_handle
+            mailbox_handle,
+            owner,
         }
     }
 }
@@ -56,17 +77,48 @@ impl IpcManager {
         }
     }
 
-    pub(crate) fn bind_service(&mut self, service: &str) -> Result<IpcBindingHandle, IpcBindingError> {
+    pub(crate) fn bind_service(
+        &mut self,
+        service: &str,
+        owner: Option<GroupId>,
+    ) -> Result<IpcBindingHandle, IpcBindingError> {
+        if !valid_service_name(service) {
+            return Err(IpcBindingError::InvalidName);
+        }
         if self.registry.contains_key(service) {
            return Err(IpcBindingError::AlreadyBound);
         }
 
         let mailbox_handle = self.mailbox_manager.create();
-        let binding = IpcServerBinding::new(mailbox_handle);
+        let binding = IpcServerBinding::new(mailbox_handle, owner);
         let binding_handle = IpcBindingHandle::from(self.bindings.add(binding).unwrap());
         self.registry.insert(String::from(service), binding_handle);
 
         Ok(binding_handle)
+    }
+
+    pub(crate) fn unbind_group(&mut self, group: GroupId) {
+        let doomed: Vec<(String, IpcBindingHandle)> = self
+            .registry
+            .iter()
+            .filter(|(_, handle)| {
+                self.bindings
+                    .borrow((**handle).into())
+                    .is_ok_and(|binding| binding.owner == Some(group))
+            })
+            .map(|(name, handle)| (name.clone(), *handle))
+            .collect();
+        for (name, handle) in doomed {
+            let mailbox = self
+                .bindings
+                .remove(handle.into())
+                .ok()
+                .map(|binding| binding.mailbox_handle);
+            if let Some(mailbox) = mailbox {
+                self.mailbox_manager.remove(mailbox);
+            }
+            self.registry.remove(&name);
+        }
     }
 
     pub(crate) fn connect(&mut self, service: &str, caller: TaskHandle) -> Result<IpcConnectionHandle, IpcConnectionError> {
@@ -271,7 +323,7 @@ mod tests {
     }
 
     fn bind_and_connect(manager: &mut IpcManager, service: &str) -> (IpcBindingHandle, IpcConnectionHandle) {
-        let binding = manager.bind_service(service).unwrap();
+        let binding = manager.bind_service(service, None).unwrap();
         let connection = manager.connect(service, CLIENT_TASK).unwrap();
         (binding, connection)
     }
@@ -302,7 +354,7 @@ mod tests {
     #[test]
     fn client_send_accept_delivers_envelope() {
         let mut manager = manager();
-        let (binding, connection) = bind_and_connect(&mut manager, "MSG-E2E");
+        let (binding, connection) = bind_and_connect(&mut manager, "msg/e2e");
 
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = core::array::from_fn(|i| (i * 7 + 3) as u8);
         assert_eq!(manager.send_message(CLIENT_TASK, &Message::new(connection.pack() as u32, &pattern)), Ok(()));
@@ -316,7 +368,7 @@ mod tests {
     #[test]
     fn server_reply_reaches_client_mailbox() {
         let mut manager = manager();
-        let (binding, connection) = bind_and_connect(&mut manager, "MSG-REPLY");
+        let (binding, connection) = bind_and_connect(&mut manager, "msg/reply");
 
         let request_pattern = [0x11u8; MESSAGE_PAYLOAD_BYTES];
         assert_eq!(manager.send_message(CLIENT_TASK, &Message::new(connection.pack() as u32, &request_pattern)), Ok(()));
@@ -336,7 +388,7 @@ mod tests {
     #[test]
     fn send_on_stale_connection_rejected() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "MSG-STALE");
+        let (_binding, connection) = bind_and_connect(&mut manager, "msg/stale");
         manager.disconnect(connection);
 
         assert_eq!(
@@ -348,15 +400,15 @@ mod tests {
     #[test]
     fn send_on_recycled_connection_slot_rejected() {
         let mut manager = manager();
-        let (_binding, c1) = bind_and_connect(&mut manager, "MSG-ABA");
+        let (_binding, c1) = bind_and_connect(&mut manager, "msg/aba");
         manager.disconnect(c1);
 
         for _ in 1..PAGE_SLOTS {
-            let filler = manager.connect("MSG-ABA", CLIENT_TASK).unwrap();
+            let filler = manager.connect("msg/aba", CLIENT_TASK).unwrap();
             manager.disconnect(filler);
         }
 
-        let c2 = manager.connect("MSG-ABA", CLIENT_TASK).unwrap();
+        let c2 = manager.connect("msg/aba", CLIENT_TASK).unwrap();
         assert_eq!(c2.index(), c1.index());
         assert_eq!(c2.generation(), c1.generation() + 1);
 
@@ -373,7 +425,7 @@ mod tests {
     #[test]
     fn send_congested_at_32_and_recovers_after_receive() {
         let mut manager = manager();
-        let (binding, connection) = bind_and_connect(&mut manager, "MSG-FLOOD");
+        let (binding, connection) = bind_and_connect(&mut manager, "msg/flood");
 
         let envelope = Message::new(connection.pack() as u32, &[0u8; MESSAGE_PAYLOAD_BYTES]);
         for _ in 0..32 {
@@ -392,7 +444,7 @@ mod tests {
     #[test]
     fn accept_before_connect_delivers_message() {
         let mut manager = manager();
-        let binding = manager.bind_service("MSG-EARLY").unwrap();
+        let binding = manager.bind_service("msg/early", None).unwrap();
 
         let fh = manager.accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK).unwrap();
         {
@@ -402,7 +454,7 @@ mod tests {
             assert!(!parked.is_completed());
         }
 
-        let connection = manager.connect("MSG-EARLY", CLIENT_TASK).unwrap();
+        let connection = manager.connect("msg/early", CLIENT_TASK).unwrap();
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = core::array::from_fn(|i| (255 - i as u8) as u8);
         assert_eq!(manager.send_message(CLIENT_TASK, &Message::new(connection.pack() as u32, &pattern)), Ok(()));
 
@@ -414,7 +466,7 @@ mod tests {
     #[test]
     fn receive_on_dead_connection_yields_error_future() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "MSG-DEADRECV");
+        let (_binding, connection) = bind_and_connect(&mut manager, "msg/deadrecv");
         manager.disconnect(connection);
 
         let fh = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
@@ -446,7 +498,7 @@ mod tests {
     #[test]
     fn send_on_error_bit_conn_word_rejected() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "MSG-GARBAGE");
+        let (_binding, connection) = bind_and_connect(&mut manager, "msg/garbage");
         let malformed_conn = (system::error::ERROR_BIT | connection.pack()) as u32;
         assert_eq!(
             manager.send_message(CLIENT_TASK, &Message::new(malformed_conn, &[0u8; MESSAGE_PAYLOAD_BYTES])),
@@ -457,8 +509,8 @@ mod tests {
     #[test]
     fn bind_connect_succeeds_then_taken_and_absent_names_are_refused() {
         let mut manager = manager();
-        let binding = manager.bind_service("PIN-BASIC").expect("the first bind of a free name");
-        let connection = manager.connect("PIN-BASIC", CLIENT_TASK).expect("connect to the bound name");
+        let binding = manager.bind_service("pin/basic", None).expect("the first bind of a free name");
+        let connection = manager.connect("pin/basic", CLIENT_TASK).expect("connect to the bound name");
 
         assert_eq!(
             manager.send_message(CLIENT_TASK, &Message::new(connection.pack() as u32, &[0u8; MESSAGE_PAYLOAD_BYTES])),
@@ -469,26 +521,153 @@ mod tests {
         );
         assert_eq!(delivered.conn(), connection.pack() as u32);
 
-        assert_eq!(manager.bind_service("PIN-BASIC"), Err(IpcBindingError::AlreadyBound));
-        assert_eq!(manager.connect("PIN-ABSENT", CLIENT_TASK), Err(IpcConnectionError::ServerNotFound));
+        assert_eq!(manager.bind_service("pin/basic", None), Err(IpcBindingError::AlreadyBound));
+        assert_eq!(manager.connect("pin/absent", CLIENT_TASK), Err(IpcConnectionError::ServerNotFound));
     }
 
     #[test]
-    fn names_without_class_instance_syntax_bind_today() {
+    fn names_without_class_instance_syntax_are_refused() {
         let mut manager = manager();
-        for name in ["NO-SLASH", "two/slashes/here", "/leading", "trailing/", "empty//segment", ""] {
-            assert!(
-                manager.bind_service(name).is_ok(),
-                "today the kernel validates no name syntax, so {name:?} binds"
+        for name in [
+            "NO-SLASH",
+            "two/slashes/here",
+            "/leading",
+            "trailing/",
+            "empty//segment",
+            "",
+            "has space/class",
+            "sym!bol/instance",
+        ] {
+            assert_eq!(
+                manager.bind_service(name, None),
+                Err(IpcBindingError::InvalidName),
+                "the kernel refuses {name:?}: not class/instance syntax"
             );
         }
+        assert!(
+            manager.bind_service("class/abcdefghijklmnopqrstuvwxyz", None).is_ok(),
+            "a 32-byte name binds"
+        );
+        assert_eq!(
+            manager.bind_service("class/abcdefghijklmnopqrstuvwxyzZ", None),
+            Err(IpcBindingError::InvalidName),
+            "a 33-byte name is refused"
+        );
+        assert!(
+            manager.bind_service("My-Class_1/a-b_2", None).is_ok(),
+            "the allowed charset binds: alphanumerics, dash and underscore"
+        );
+    }
+
+    #[test]
+    fn unbind_group_releases_only_the_groups_names() {
+        let mut manager = manager();
+        let group_a = GroupId::allocate();
+        let group_b = GroupId::allocate();
+        manager.bind_service("unbind/a", Some(group_a)).unwrap();
+        manager.bind_service("unbind/b", Some(group_b)).unwrap();
+        manager.bind_service("unbind/kernel", None).unwrap();
+
+        manager.unbind_group(group_a);
+
+        assert!(
+            manager.bind_service("unbind/a", None).is_ok(),
+            "the released name rebinds: a restarted daemon takes it back"
+        );
+        assert_eq!(
+            manager.bind_service("unbind/b", None),
+            Err(IpcBindingError::AlreadyBound),
+            "the other group's name stays bound"
+        );
+        assert_eq!(
+            manager.bind_service("unbind/kernel", None),
+            Err(IpcBindingError::AlreadyBound),
+            "the kernel-hosted name stays bound"
+        );
+    }
+
+    #[test]
+    fn unbind_group_removes_the_mailbox_and_keeps_the_clients_connection() {
+        let mut manager = manager();
+        let group = GroupId::allocate();
+        let binding = manager.bind_service("unbind/mailbox", Some(group)).unwrap();
+        let connection = manager.connect("unbind/mailbox", CLIENT_TASK).unwrap();
+        let parked_accept = manager
+            .accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK)
+            .unwrap();
+        assert!(FAKE_LIVE.borrow().contains(&parked_accept));
+
+        manager.unbind_group(group);
+
+        assert_eq!(
+            take_abandoned(),
+            vec![parked_accept],
+            "the accept parked on the dead server's mailbox is abandoned"
+        );
+        assert_eq!(
+            manager.send_message(
+                CLIENT_TASK,
+                &Message::new(connection.pack() as u32, &[0u8; MESSAGE_PAYLOAD_BYTES])
+            ),
+            Err(IpcSendError::ConnectionNotFound),
+            "a send on the connection answers the error path instead of writing into the removed mailbox"
+        );
+        let parked_receive = manager
+            .receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK)
+            .unwrap();
+        let registered = take_registered();
+        let future = registered_future(&registered, parked_receive)
+            .expect("the client's own mailbox stays parkable after the server's unbind");
+        assert!(
+            !future.is_completed(),
+            "the client connection survives the server's unbind"
+        );
+        let error_accept = manager
+            .accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK)
+            .unwrap();
+        let registered = take_registered();
+        let error_future = registered_future(&registered, error_accept)
+            .expect("the accept on the removed binding registered an error future");
+        assert!(matches!(
+            error_future.result(),
+            Err(IpcReceiveError::ConnectionNotFound)
+        ));
+    }
+
+    #[test]
+    fn unbind_group_scans_a_thousand_entry_registry() {
+        let mut manager = manager();
+        let doomed = GroupId::allocate();
+        let survivor = GroupId::allocate();
+        for index in 0..1000 {
+            let name = alloc::format!("scan/svc{index}");
+            manager.bind_service(&name, Some(doomed)).unwrap();
+        }
+        manager.bind_service("scan/keeper", Some(survivor)).unwrap();
+
+        manager.unbind_group(doomed);
+
+        assert_eq!(
+            manager.registry.len(),
+            1,
+            "only the survivor's registry entry remains after the scan"
+        );
+        assert!(
+            manager.bind_service("scan/svc0", None).is_ok(),
+            "a released name in the thousand-entry registry rebinds"
+        );
+        assert_eq!(
+            manager.bind_service("scan/keeper", None),
+            Err(IpcBindingError::AlreadyBound),
+            "the survivor's name stays bound"
+        );
     }
 
     #[test]
     fn deliver_to_service_wakes_parked_accept() {
         let mut manager = IpcManager::new(real_ports());
         crate::scheduler::wire_scheduler_for_tests();
-        let binding = manager.bind_service("EVT-WAKE").unwrap();
+        let binding = manager.bind_service("evt/wake", None).unwrap();
 
         let task = crate::task::Task::new("waiter", 0x1000, 0);
         let task_handle = services().task_manager.borrow_mut().add_task(task).unwrap();
@@ -505,7 +684,7 @@ mod tests {
 
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = [0x2A; MESSAGE_PAYLOAD_BYTES];
         assert_eq!(
-            manager.deliver_to_service("EVT-WAKE", Message::new(system::ipc::KERNEL_EVENT_CONN, &pattern)),
+            manager.deliver_to_service("evt/wake", Message::new(system::ipc::KERNEL_EVENT_CONN, &pattern)),
             Ok(())
         );
 
@@ -522,7 +701,7 @@ mod tests {
     fn accept_and_receive_park_in_one_waiters_structure_and_discard_prunes_either() {
         let mut manager = manager();
         take_delivered();
-        let (binding, connection) = bind_and_connect(&mut manager, "PARK-SAME");
+        let (binding, connection) = bind_and_connect(&mut manager, "park/same");
 
         let accept = manager.accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK).unwrap();
         let receive = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
@@ -549,7 +728,7 @@ mod tests {
     fn deliver_to_unbound_service_is_service_not_found() {
         let mut manager = manager();
         assert_eq!(
-            manager.deliver_to_service("EVT-ABSENT", Message::new(system::ipc::KERNEL_EVENT_CONN, &[0u8; MESSAGE_PAYLOAD_BYTES])),
+            manager.deliver_to_service("evt/absent", Message::new(system::ipc::KERNEL_EVENT_CONN, &[0u8; MESSAGE_PAYLOAD_BYTES])),
             Err(DeliverError::ServiceNotFound)
         );
     }
@@ -557,10 +736,10 @@ mod tests {
     #[test]
     fn deliver_before_park_queues_message() {
         let mut manager = manager();
-        let binding = manager.bind_service("EVT-EARLY").unwrap();
+        let binding = manager.bind_service("evt/early", None).unwrap();
         let pattern: [u8; MESSAGE_PAYLOAD_BYTES] = [0x1C; MESSAGE_PAYLOAD_BYTES];
         assert_eq!(
-            manager.deliver_to_service("EVT-EARLY", Message::new(system::ipc::KERNEL_EVENT_CONN, &pattern)),
+            manager.deliver_to_service("evt/early", Message::new(system::ipc::KERNEL_EVENT_CONN, &pattern)),
             Ok(())
         );
 
@@ -573,25 +752,25 @@ mod tests {
     #[test]
     fn deliver_congested_at_32_and_recovers_after_accept() {
         let mut manager = manager();
-        let binding = manager.bind_service("EVT-FLOOD").unwrap();
+        let binding = manager.bind_service("evt/flood", None).unwrap();
         let envelope = Message::new(system::ipc::KERNEL_EVENT_CONN, &[0x36; MESSAGE_PAYLOAD_BYTES]);
         for _ in 0..32 {
-            assert_eq!(manager.deliver_to_service("EVT-FLOOD", envelope), Ok(()));
+            assert_eq!(manager.deliver_to_service("evt/flood", envelope), Ok(()));
         }
         assert_eq!(
-            manager.deliver_to_service("EVT-FLOOD", envelope),
+            manager.deliver_to_service("evt/flood", envelope),
             Err(DeliverError::Congested)
         );
 
         let fh = manager.accept_message_async(binding, FutureOwner::Kernel, SERVER_TASK).unwrap();
         assert_eq!(delivered_message(fh).conn(), system::ipc::KERNEL_EVENT_CONN);
-        assert_eq!(manager.deliver_to_service("EVT-FLOOD", envelope), Ok(()));
+        assert_eq!(manager.deliver_to_service("evt/flood", envelope), Ok(()));
     }
 
     #[test]
     fn send_message_never_carries_the_kernel_event_conn() {
         let mut manager = manager();
-        let (_binding, _connection) = bind_and_connect(&mut manager, "EVT-FORGE");
+        let (_binding, _connection) = bind_and_connect(&mut manager, "evt/forge");
         assert_eq!(
             manager.send_message(CLIENT_TASK, &Message::new(system::ipc::KERNEL_EVENT_CONN, &[0u8; MESSAGE_PAYLOAD_BYTES])),
             Err(IpcSendError::ConnectionNotFound)
@@ -601,7 +780,7 @@ mod tests {
     #[test]
     fn disconnect_drops_queued_envelopes() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "MSG-DRAIN");
+        let (_binding, connection) = bind_and_connect(&mut manager, "msg/drain");
 
         assert_eq!(
             manager.send_message(SERVER_TASK, &Message::new(connection.pack() as u32, &[0u8; MESSAGE_PAYLOAD_BYTES])),
@@ -623,8 +802,8 @@ mod tests {
     #[test]
     fn close_connections_of_closes_only_the_dying_clients_connections() {
         let mut manager = manager();
-        let (_binding, mine) = bind_and_connect(&mut manager, "CLOSE-PAIR");
-        let theirs = manager.connect("CLOSE-PAIR", INTRUDER).unwrap();
+        let (_binding, mine) = bind_and_connect(&mut manager, "close/pair");
+        let theirs = manager.connect("close/pair", INTRUDER).unwrap();
 
         manager.close_connections_of(CLIENT_TASK);
 
@@ -641,7 +820,7 @@ mod tests {
     #[test]
     fn close_connections_of_abandons_parked_receives() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "CLOSE-PARK");
+        let (_binding, connection) = bind_and_connect(&mut manager, "close/park");
         let parked = manager.receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK).unwrap();
         assert!(FAKE_LIVE.borrow().contains(&parked));
 
@@ -653,7 +832,7 @@ mod tests {
     #[test]
     fn close_connections_of_refunds_the_written_budget() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "CLOSE-BUDGET");
+        let (_binding, connection) = bind_and_connect(&mut manager, "close/budget");
         let chunk = vec![3u8; 64 * 1024];
         for _ in 0..4 {
             manager.write_data(CLIENT_TASK, connection, &chunk).unwrap();
@@ -661,7 +840,7 @@ mod tests {
 
         manager.close_connections_of(CLIENT_TASK);
 
-        let reconnected = manager.connect("CLOSE-BUDGET", CLIENT_TASK).unwrap();
+        let reconnected = manager.connect("close/budget", CLIENT_TASK).unwrap();
         for _ in 0..4 {
             assert!(manager.write_data(CLIENT_TASK, reconnected, &chunk).is_ok());
         }
@@ -670,7 +849,7 @@ mod tests {
     #[test]
     fn close_connections_of_reclaims_a_dead_writers_objects_on_foreign_connections() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "CLOSE-WRITER");
+        let (_binding, connection) = bind_and_connect(&mut manager, "close/writer");
         let token = manager.write_data(SERVER_TASK, connection, b"parked push").unwrap();
 
         manager.close_connections_of(SERVER_TASK);
@@ -686,7 +865,7 @@ mod tests {
     #[test]
     fn disconnect_gc_frees_objects_and_refunds_budget() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "DATA-GC");
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/gc");
         let chunk = vec![3u8; 64 * 1024];
         let first = manager.write_data(CLIENT_TASK, connection, &chunk).unwrap();
         let second = manager.write_data(CLIENT_TASK, connection, &chunk).unwrap();
@@ -696,7 +875,7 @@ mod tests {
         assert_eq!(manager.read_data(SERVER_TASK, first, &mut dst), Err(DataError::NotFound));
         assert_eq!(manager.read_data(SERVER_TASK, second, &mut dst), Err(DataError::NotFound));
 
-        let reconnected = manager.connect("DATA-GC", CLIENT_TASK).unwrap();
+        let reconnected = manager.connect("data/gc", CLIENT_TASK).unwrap();
         for _ in 0..4 {
             assert!(manager.write_data(CLIENT_TASK, reconnected, &chunk).is_ok());
         }
@@ -705,7 +884,7 @@ mod tests {
     #[test]
     fn write_on_dead_connection_is_connection_not_found() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "DATA-DEAD");
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/dead");
         manager.disconnect(connection);
         assert_eq!(
             manager.write_data(CLIENT_TASK, connection, b"payload"),
@@ -716,7 +895,7 @@ mod tests {
     #[test]
     fn read_membership_rejects_non_client_intruder() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "DATA-MEMBER");
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/member");
         let token = manager.write_data(SERVER_TASK, connection, b"server written").unwrap();
 
         let mut dst = [0u8; 16];
@@ -729,7 +908,7 @@ mod tests {
     #[test]
     fn client_written_object_readable_by_server_task() {
         let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "DATA-PAIR");
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/pair");
         let token = manager.write_data(CLIENT_TASK, connection, b"client written").unwrap();
 
         let mut dst = [0u8; 16];
@@ -753,6 +932,6 @@ mod tests {
             let manager = services().ipc_manager.borrow();
             assert!(!manager.registry.contains_key(""), "a zero-cell Bind registers no service");
         }
-        assert!(services().ipc_manager.borrow_mut().bind_service("ZERO-CELL-AFTER").is_ok(), "the real manager stays usable");
+        assert!(services().ipc_manager.borrow_mut().bind_service("zero/cell-after", None).is_ok(), "the real manager stays usable");
     }
 }

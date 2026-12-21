@@ -200,7 +200,7 @@ impl IpcHost for KernelIpcHost {
     }
 
     fn bind(&self, service: &str) -> Result<IpcBindingHandle, ErrorCode> {
-        services().ipc_manager.borrow_mut().bind_service(service).map_err(ErrorCode::from)
+        services().ipc_manager.borrow_mut().bind_service(service, caller_group()).map_err(ErrorCode::from)
     }
 
     fn send_message(&self, envelope: &Message) -> Result<(), ErrorCode> {
