@@ -61,6 +61,8 @@ Gates (all through `xtask-verify`, verdicts in `target/suite-logs/`):
 
 What it proves: the riscv ROM's help claim is now pinned by a riscv run — 32 `help` invocations plus the daemon-PID invariance check execute on the platform where those apps ship — while the x86 suites prove the 47-app sweep is byte-for-byte the behaviour it was.
 
+Commit: `3ea2be8`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -73,3 +75,4 @@ takeover | resume.sh checked out a branch whose base (32f3a7f) predates the plan
 M1 | first --nocapture run of the riscv64 rom_release test failed at the 60 s OP_BUDGET needle timeout (panic carried a monitor info-registers snapshot); four reruns including the identical command shape passed in <=0.74 s, and a by-hand boot reaches rose> in 0.54 s — load-sensitive flake, no second failure | ENV-TRAP | one rerun round plus investigation, ~10 min
 M2 | suite.sh's quiet-host check prints an awk error on every run (gawk rejects -v load as a variable name) and silently treats the load check as 'not busy'; verdicts unaffected on a quiet host | ENV-TRAP | negligible; a docs/todo records the fix
 M2 | first full x86_64 cargo xtask test failed on partitioned_hdd_flow (60 s 'rose>' timeout with the kernel idle in HLT — a catalogued Med-flakiness row); rerun-failed passed in 10 s against the same kernel and the full-suite rerun was green | ENV-TRAP | two reruns, ~5 min
+V | first cargo xtask verify failed on blockd_refresh_witness (60 s timeout, kernel idle in HLT, empty capture — Low-Med catalogued row); the one-target rerun passed in 3 s against the same kernel; full verify rerun in progress | ENV-TRAP | one rerun round, ~15 min
