@@ -366,6 +366,38 @@ mod tests {
     }
 
     #[test]
+    fn two_windows_over_one_span_share_the_grant_and_the_first_release_ends_both() {
+        let authority = IoAuthority::new(ATA_POOL);
+        let holder = task(17, 0);
+        assert!(authority.acquire(holder, PRIMARY_BASE, 0x8).is_ok());
+        assert!(authority.acquire(holder, PRIMARY_BASE, 0x8).is_ok());
+        assert!(authority.authorize_single(holder, PRIMARY_BASE, 1).is_ok());
+        assert!(authority.release(holder, PRIMARY_BASE, 0x8).is_ok());
+        assert_eq!(
+            authority.authorize_single(holder, PRIMARY_BASE, 1).unwrap_err(),
+            ErrorCode::IoAccessDenied
+        );
+        assert_eq!(
+            authority.release(holder, PRIMARY_BASE, 0x8),
+            Err(ErrorCode::IoAccessDenied)
+        );
+    }
+
+    #[test]
+    fn a_subspan_acquire_adds_no_entry_so_the_span_release_still_works() {
+        let authority = IoAuthority::new(ATA_POOL);
+        let holder = task(18, 0);
+        assert!(authority.acquire(holder, PRIMARY_BASE, 0x8).is_ok());
+        assert!(authority.acquire(holder, PRIMARY_BASE + 2, 0x3).is_ok());
+        assert_eq!(
+            authority.release(holder, PRIMARY_BASE + 2, 0x3),
+            Err(ErrorCode::IoAccessDenied)
+        );
+        assert!(authority.authorize_single(holder, PRIMARY_BASE + 2, 1).is_ok());
+        assert!(authority.release(holder, PRIMARY_BASE, 0x8).is_ok());
+    }
+
+    #[test]
     fn malformed_acquires_and_releases_are_invalid() {
         let authority = IoAuthority::new(ATA_POOL);
         let handle = task(17, 0);
