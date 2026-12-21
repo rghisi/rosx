@@ -338,7 +338,7 @@ mod tests {
     fn the_shipped_plan_encodes_within_the_argument_budget() {
         let plan = BootPlan::new()
             .service("rom:atad", "ATA")
-            .service("rom:blockd", "BLOCKD")
+            .service("rom:blockd", "block")
             .run("rom:attach", &["ATA"])
             .service("rom:vfsd", "VFS")
             .service("rom:inputd", "INPUTD")

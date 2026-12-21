@@ -238,6 +238,10 @@ where
     Err(ConnectClassError::Connect(IpcConnectionError::ServerNotFound))
 }
 
+pub fn ipc_connect_class(class: &str) -> Result<UserConnectionHandle, ConnectClassError> {
+    connect_class(class, |class| ipc_list_services(class), |path| Syscall::ipc_connect(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

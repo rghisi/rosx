@@ -6,9 +6,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use system::boot_plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF_BYTES};
 use system::rom::RomImage;
+use usrlib::error::IpcConnectionError;
+use usrlib::handle::UserConnectionHandle;
 use usrlib::handle::UserFutureHandle;
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::ipc_connect_class;
 use usrlib::println;
 use usrlib::rom::RomView;
 use usrlib::syscall::Syscall;
@@ -268,7 +271,7 @@ fn close_watch(watch: Option<UserFutureHandle>) {
 fn await_service(probe: &str, completion: UserFutureHandle) {
     let watch = watch_exit(completion);
     for _ in 0..PROBE_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(probe) {
+        if let Ok(connection) = probe_connect(probe) {
             Syscall::ipc_disconnect(connection);
             close_watch(watch);
             println!("[INIT] {probe} ready");
@@ -283,6 +286,13 @@ fn await_service(probe: &str, completion: UserFutureHandle) {
     }
     close_watch(watch);
     println!("[INIT] {probe} not ready");
+}
+
+fn probe_connect(probe: &str) -> Result<UserConnectionHandle, IpcConnectionError> {
+    match ipc_connect_class(probe) {
+        Ok(connection) => Ok(connection),
+        Err(_) => Syscall::ipc_connect(probe),
+    }
 }
 
 fn run_tool(rom: &RomImage<'_>, token: &str, arguments: &[&str]) {

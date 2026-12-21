@@ -23,7 +23,7 @@ fn run_ipc(session: &mut QemuSession, command: &str, marker: &str) -> String {
 
 fn ipc_classes_lists_the_boot_classes(session: &mut QemuSession) {
     let output = run_ipc(session, "ipc classes", "legacy");
-    for class in ["legacy", "kstats", "input"] {
+    for class in ["legacy", "kstats", "input", "block"] {
         assert!(output.contains(class), "missing class {class}: {output}");
     }
 }
@@ -31,9 +31,12 @@ fn ipc_classes_lists_the_boot_classes(session: &mut QemuSession) {
 fn ipc_ls_shows_boot_services_under_their_legacy_names(session: &mut QemuSession) {
     let output = run_ipc(session, "ipc ls legacy", "legacy/VFS");
     assert!(output.contains("PATH"), "header missing: {output}");
-    for service in ["legacy/VFS", "legacy/BLOCKD", "legacy/INPUTD", "legacy/PCI"] {
+    for service in ["legacy/VFS", "legacy/INPUTD", "legacy/PCI"] {
         assert!(output.contains(service), "missing service {service}: {output}");
     }
+
+    let block = run_ipc(session, "ipc ls block", "block/blockd0");
+    assert!(block.contains("block/blockd0"), "blockd missing: {block}");
 
     let kstats = run_ipc(session, "ipc ls kstats", "kstats/kstatsd0");
     assert!(kstats.contains("kstats/kstatsd0"), "kstatsd missing: {kstats}");
