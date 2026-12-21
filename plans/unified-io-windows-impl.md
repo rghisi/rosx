@@ -205,6 +205,8 @@ Three required review comments on PR #240, applied in one commit:
 
 **Gate.** `cargo test -p kernel -- --test-threads=1` → 759 passed; 0 failed (757 plus the two new tests). `cargo xtask check` → **PASS** (`review-check`, exit 0, 28 s, head `9c2ac32`, DIRTY-TREE before the commit — the review fixes). No production code changed; the kernel change is two tests.
 
+**Re-verified head.** The review commit touches `kernel/`, which invalidates the `v-verify-r2` verdict for the new head, so the full verify ran again: **`review-verify` PASS, exit 0, head `e9610ad`, 569 s** — gate, build, integration on x86_64, x86_32 and riscv64, and boot-test (26 checkpoints, 0 failures, 0 skipped), 366 green `test result: ok` lines and no failures. This is the merge evidence for the review-fixed head.
+
 ## V — merge evidence
 
 `cargo xtask verify` through the suite harness on the final head. First run `v-verify` (head `c1fabf6`) **FAIL** at `fat_partition_flow::fat_partition_mounts_by_autodetection_and_survives_reboot` in the x86_64 stage — a one-off slow reboot: 60 s without `rose>` after the reboot mark with the kernel idling (`HLT=1`, clean registers); the assessment doc rates the test Med and records one historic timeout; the single-target rerun `v-verify-rerun-fat_partition_flow-x86_64` passed in 10 s. Because the abort left the x86_32 and boot-test stages unrun on the final head, the full verify ran once more: **`v-verify-r2` PASS, exit 0, head `c1fabf6`, 564 s** — gate, build, integration on x86_64, x86_32 and riscv64, and boot-test (26 checkpoints, 0 failures, 0 skipped), 366 green `test result: ok` lines and no failures anywhere in the log. This is the merge evidence for the PR.
