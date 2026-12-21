@@ -18,6 +18,7 @@ kernel/src/ipc/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3,5
 kernel/src/handle.rs	ipc-and-futures.md,exit-status-and-ownership.md	2,5
 kernel/src/port_authority.rs	disk-and-blockd.md	2
 kernel/src/mmio_authority.rs	syscall-edge.md,exit-status-and-ownership.md	2,5
+kernel/src/grant_table.rs	disk-and-blockd.md,syscall-edge.md,exit-status-and-ownership.md	2
 kernel/src/ports/*	scheduling-and-interrupts.md	1
 kernel/src/rom.rs	kstatsd-and-rom.md	2
 kernel/src/kstatsd.rs	kstatsd-and-rom.md	6

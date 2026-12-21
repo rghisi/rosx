@@ -1,92 +1,44 @@
+use crate::grant_table::{GrantRange, GrantTable};
 use crate::handle::TaskHandle;
 use crate::kernel_cell::KernelCell;
 use crate::platform::mmio::MmioRange;
 use crate::ports::driven::ForRevokingMmioGrants;
 use system::error::{ErrorCode, ERROR_BIT};
 
-const GRANT_CAPACITY: usize = 8;
-
-#[derive(Copy, Clone)]
-struct Grant {
-    task: TaskHandle,
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct GrantWindow {
     base: usize,
     len: usize,
 }
 
-impl Grant {
-    fn end(self) -> Option<usize> {
-        self.base.checked_add(self.len)
-    }
-
-    fn overlaps(self, base: usize, len: usize) -> bool {
-        let Some(self_end) = self.end() else {
-            return false;
-        };
-        let Some(end) = base.checked_add(len) else {
-            return false;
-        };
-        self.base < end && base < self_end
+impl GrantWindow {
+    const fn new(base: usize, len: usize) -> GrantWindow {
+        GrantWindow { base, len }
     }
 }
 
-struct GrantTable {
-    entries: [Option<Grant>; GRANT_CAPACITY],
-}
+impl GrantRange for GrantWindow {
+    const RANGE_BUSY: ErrorCode = ErrorCode::MmioRangeBusy;
+    const GRANT_TABLE_FULL: ErrorCode = ErrorCode::MmioGrantTableFull;
+    const ACCESS_DENIED: ErrorCode = ErrorCode::MmioAccessDenied;
 
-impl GrantTable {
-    const fn new() -> GrantTable {
-        GrantTable {
-            entries: [None; GRANT_CAPACITY],
-        }
+    fn contains(self, requested: Self) -> bool {
+        self.base == requested.base && self.len == requested.len
     }
 
-    fn acquire(&mut self, task: TaskHandle, base: usize, len: usize) -> Result<usize, ErrorCode> {
-        if self
-            .entries
-            .iter()
-            .flatten()
-            .any(|held| held.task == task && held.base == base && held.len == len)
-        {
-            return Ok(base);
-        }
-        if self
-            .entries
-            .iter()
-            .flatten()
-            .any(|held| held.task != task && held.overlaps(base, len))
-        {
-            return Err(ErrorCode::MmioRangeBusy);
-        }
-        for slot in self.entries.iter_mut() {
-            if slot.is_none() {
-                *slot = Some(Grant { task, base, len });
-                return Ok(base);
-            }
-        }
-        Err(ErrorCode::MmioGrantTableFull)
-    }
-
-    fn release(&mut self, task: TaskHandle, base: usize, len: usize) -> Result<(), ErrorCode> {
-        for slot in self.entries.iter_mut() {
-            if matches!(slot, Some(held) if held.task == task && held.base == base && held.len == len) {
-                *slot = None;
-                return Ok(());
-            }
-        }
-        Err(ErrorCode::MmioAccessDenied)
-    }
-
-    fn revoke(&mut self, task: TaskHandle) {
-        for slot in self.entries.iter_mut() {
-            if matches!(slot, Some(existing) if existing.task == task) {
-                *slot = None;
-            }
-        }
+    fn overlaps(self, other: Self) -> bool {
+        let Some(self_end) = self.base.checked_add(self.len) else {
+            return false;
+        };
+        let Some(other_end) = other.base.checked_add(other.len) else {
+            return false;
+        };
+        self.base < other_end && other.base < self_end
     }
 }
 
 pub(crate) struct MmioAuthority {
-    grants: KernelCell<GrantTable>,
+    grants: KernelCell<GrantTable<GrantWindow>>,
     pool: &'static [MmioRange],
 }
 
@@ -114,7 +66,8 @@ impl MmioAuthority {
         if !self.pool.iter().any(|entry| entry.contains(base, len)) {
             return Err(ErrorCode::MmioRangeNotInPool);
         }
-        self.grants.borrow_mut().acquire(task, base, len)
+        self.grants.borrow_mut().acquire(task, GrantWindow::new(base, len))?;
+        Ok(base)
     }
 
     pub(crate) fn release(
@@ -124,7 +77,7 @@ impl MmioAuthority {
         raw_len: usize,
     ) -> Result<(), ErrorCode> {
         let (base, len) = validate(raw_base, raw_len)?;
-        self.grants.borrow_mut().release(task, base, len)
+        self.grants.borrow_mut().release(task, GrantWindow::new(base, len))
     }
 }
 
@@ -144,6 +97,7 @@ fn validate(raw_base: usize, raw_len: usize) -> Result<(usize, usize), ErrorCode
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grant_table::GRANT_CAPACITY;
 
     const UART_BASE: usize = 0x1000_0000;
     const UART_LEN: usize = 0x100;

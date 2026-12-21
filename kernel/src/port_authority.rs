@@ -1,96 +1,43 @@
+use crate::grant_table::{GrantRange, GrantTable};
 use crate::handle::TaskHandle;
 use crate::kernel_cell::KernelCell;
 use crate::platform::portio::{PortRange, PortWidth};
 use crate::ports::driven::ForRevokingPortGrants;
 use system::error::ErrorCode;
 
-const GRANT_CAPACITY: usize = 8;
 const BLOCK_WORDS_MAX: usize = 32768;
 const PORT_SPACE: usize = 0x10000;
 
-#[derive(Copy, Clone)]
-struct Grant {
-    task: TaskHandle,
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct GrantSpan {
     base: u16,
     end: u16,
 }
 
-impl Grant {
-    fn covers(self, first: u16, last: u16) -> bool {
-        u32::from(self.base) <= u32::from(first) && u32::from(last) <= u32::from(self.end)
-    }
-
-    fn overlaps(self, first: u16, last: u16) -> bool {
-        u32::from(self.base) <= u32::from(last) && u32::from(first) <= u32::from(self.end)
+impl GrantSpan {
+    const fn new(base: u16, end: u16) -> GrantSpan {
+        GrantSpan { base, end }
     }
 }
 
-struct GrantTable {
-    entries: [Option<Grant>; GRANT_CAPACITY],
-}
+impl GrantRange for GrantSpan {
+    const RANGE_BUSY: ErrorCode = ErrorCode::PortRangeBusy;
+    const GRANT_TABLE_FULL: ErrorCode = ErrorCode::PortGrantTableFull;
+    const ACCESS_DENIED: ErrorCode = ErrorCode::PortAccessDenied;
 
-impl GrantTable {
-    const fn new() -> GrantTable {
-        GrantTable {
-            entries: [None; GRANT_CAPACITY],
-        }
+    fn contains(self, requested: Self) -> bool {
+        u32::from(self.base) <= u32::from(requested.base)
+            && u32::from(requested.end) <= u32::from(self.end)
     }
 
-    fn acquire(&mut self, task: TaskHandle, base: u16, end: u16) -> Result<(), ErrorCode> {
-        if self
-            .entries
-            .iter()
-            .flatten()
-            .any(|held| held.task == task && held.covers(base, end))
-        {
-            return Ok(());
-        }
-        if self
-            .entries
-            .iter()
-            .flatten()
-            .any(|held| held.task != task && held.overlaps(base, end))
-        {
-            return Err(ErrorCode::PortRangeBusy);
-        }
-        for slot in self.entries.iter_mut() {
-            if slot.is_none() {
-                *slot = Some(Grant { task, base, end });
-                return Ok(());
-            }
-        }
-        Err(ErrorCode::PortGrantTableFull)
-    }
-
-    fn release(&mut self, task: TaskHandle, base: u16, end: u16) -> Result<(), ErrorCode> {
-        for slot in self.entries.iter_mut() {
-            if matches!(slot, Some(held) if held.task == task && held.base == base && held.end == end) {
-                *slot = None;
-                return Ok(());
-            }
-        }
-        Err(ErrorCode::PortAccessDenied)
-    }
-
-    fn revoke(&mut self, task: TaskHandle) {
-        for slot in self.entries.iter_mut() {
-            if matches!(slot, Some(existing) if existing.task == task) {
-                *slot = None;
-            }
-        }
-    }
-
-    fn covers(&self, task: TaskHandle, first: u16, last: u16) -> bool {
-        self.entries.iter().flatten().any(|existing| {
-            existing.task == task
-                && u32::from(existing.base) <= u32::from(first)
-                && u32::from(last) <= u32::from(existing.end)
-        })
+    fn overlaps(self, other: Self) -> bool {
+        u32::from(self.base) <= u32::from(other.end)
+            && u32::from(other.base) <= u32::from(self.end)
     }
 }
 
 pub(crate) struct PortAuthority {
-    grants: KernelCell<GrantTable>,
+    grants: KernelCell<GrantTable<GrantSpan>>,
     pool: &'static [PortRange],
 }
 
@@ -110,7 +57,7 @@ impl PortAuthority {
     ) -> Result<(u16, PortWidth), ErrorCode> {
         let (port, width) = validate_single(raw_port, raw_width)?;
         let last = port as usize + width.bytes() - 1;
-        if self.grants.borrow().covers(task, port, last as u16) {
+        if self.grants.borrow().covers(task, GrantSpan::new(port, last as u16)) {
             Ok((port, width))
         } else {
             Err(ErrorCode::PortAccessDenied)
@@ -124,7 +71,7 @@ impl PortAuthority {
         raw_count: usize,
     ) -> Result<(u16, usize), ErrorCode> {
         let (port, count) = validate_block(raw_port, raw_count)?;
-        if self.grants.borrow().covers(task, port, port + 1) {
+        if self.grants.borrow().covers(task, GrantSpan::new(port, port + 1)) {
             Ok((port, count))
         } else {
             Err(ErrorCode::PortAccessDenied)
@@ -141,7 +88,7 @@ impl PortAuthority {
         if !self.pool.iter().any(|entry| entry.contains(base, end)) {
             return Err(ErrorCode::PortRangeNotInPool);
         }
-        self.grants.borrow_mut().acquire(task, base, end)
+        self.grants.borrow_mut().acquire(task, GrantSpan::new(base, end))
     }
 
     pub(crate) fn release(
@@ -151,7 +98,7 @@ impl PortAuthority {
         raw_end: usize,
     ) -> Result<(), ErrorCode> {
         let (base, end) = validate_pair(raw_base, raw_end)?;
-        self.grants.borrow_mut().release(task, base, end)
+        self.grants.borrow_mut().release(task, GrantSpan::new(base, end))
     }
 }
 
@@ -194,6 +141,7 @@ fn validate_span(raw_port: usize, width_bytes: usize) -> Result<(), ErrorCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grant_table::GRANT_CAPACITY;
 
     const PRIMARY_DATA_BASE: u16 = 0x1F0;
     const PRIMARY_DATA_END: u16 = 0x1F7;

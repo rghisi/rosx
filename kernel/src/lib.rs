@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod collections;
 pub mod elf;
 pub mod future;
+pub(crate) mod grant_table;
 pub mod handle;
 pub mod ipc;
 pub mod kernel;
