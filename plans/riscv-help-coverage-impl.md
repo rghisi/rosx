@@ -83,6 +83,12 @@ Gate for this round: the round changes one string in a path no registered platfo
 
 Review-round verdict: `bash .claude/skills/xtask-verify/scripts/suite.sh verify-r3 cargo xtask verify` — PASS verify-r3 exit=0 head=491550ae1da1 seconds=557, clean (no STALE-HEAD, no DIRTY-TREE); the gate, all three arches' integration suites and the boot-test (26 checkpoints, 0 failures, 0 skipped) all green. The commit that records this verdict here is docs-only and follows the verdict; the PR body points at it as the review-round merge evidence.
 
+## Review round 2
+
+Review by rghisi (COMMENTED, on head `5569c63`): "1 required finding", and round 1's items all confirmed handled at head `5569c63`.
+
+- **Required — the PR body's `Commits` table lists ten commits; the PR has eleven.** The table was refreshed before the friction-line commit `5569c63` was pushed, so the head commit went unlisted. Fixed: the body gained the `5569c63` row, then this round's own recording commit (docs-only) and its row — `check-body.sh` checks the table against `origin/main..HEAD`, so the refresh that adds this commit's row is the last body change and the table then matches the branch head. No code change, so no re-run of the suites: the verdict's head `491550a` is unchanged, and the reviewer verified `fe8d1a4` and `5569c63` are impl-log-only.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -93,3 +99,4 @@ M2 | suite.sh's quiet-host check prints an awk error on every run (gawk rejects 
 M2 | first full x86_64 cargo xtask test failed on partitioned_hdd_flow (60 s 'rose>' timeout with the kernel idle in HLT — a catalogued Med-flakiness row); rerun-failed passed in 10 s against the same kernel and the full-suite rerun was green | ENV-TRAP | two reruns, ~5 min
 V | first cargo xtask verify failed on blockd_refresh_witness (60 s timeout, kernel idle in HLT, empty capture — Low-Med catalogued row); the one-target rerun passed in 3 s against the same kernel; full verify rerun in progress | ENV-TRAP | one rerun round, ~15 min
 review-1 | review round 1 flagged two unrecorded deviations (impl log claimed an approval the plan does not carry; two docs/todo files against the plan's 'No docs/todo/ file' line) and a stale skip message the M2 generalization left naming only the directory table | PLAN-DEFECT | one review-fix commit plus a full verify re-run, ~15 min
+review-2 | PR body's Commits table was refreshed before the friction-line commit was pushed, so the body omitted the head commit 5569c63; the reviewer caught it as the round's one required finding | TASK | one body refresh round, ~5 min
