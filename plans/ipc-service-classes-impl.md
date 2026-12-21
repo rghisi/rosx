@@ -124,6 +124,33 @@ Gate:
 
 No new `unsafe`, no new comments, no lint attribute, no baseline change (check-style green on the commit).
 
+### M4 — per-protocol migration
+
+One commit per protocol, each leaving the gate green; the `ATA_SERVICE` value change rides the ata commit, not the block one, because moving it earlier would break blockd→atad dialing before atad binds the new name:
+
+- `bf8e24b` — block: blockd binds `block/blockd0` with `bind_instance`; the block client's `Block::connect` takes the class; `init`'s `await_service` grows a `probe_connect` that tries `ipc_connect_class` first and falls back to the raw connect so unmigrated flat probes still resolve through the `legacy/` shim (transitional — removed with the alias in M5). The attach key stays `"ATA"`: it is a register key, not an IPC name.
+- `63bbe94` — ata: `ATA_SERVICE` becomes `"ata"` (register key, attach argument and arch mains follow); `Block::connect`'s parameter renames `service`→`class`; the disk-boot test's attach marker and the six test files' attach arguments follow. `protocol/block`'s wire sample data (`"ATA"` strings) stays — arbitrary encode fixtures, not name contracts.
+- `0cddb70` — pci: pcid binds `pci/pcid0`; the pci client follows the class; the boot probe, the listing class list and `ipc ls pci` follow; the built-disk boot test waits for `[INIT] pci ready`. The first x86_32 run failed on a stale `[INIT] PCI ready` marker (x86_32-only test); fixed, rerun green.
+- `b0eec1c` — ethernet: ne2kd binds `ethernet/ne2k0`; the shared net client moves ipd, ne2k and arp at once; the boot probe, the `[INIT] ethernet service exited before ready` marker and the tree's `-> ethernet/ne2k0` link follow. The irq event-source bind stays on the kernel-delivered `irq/irqN` names.
+- `500b51b` — ip: ipd binds `ip/ip0`; the shared ip client moves ipd's two consumers (the ip app, tcpd) at once; the `start_ipd` ready marker follows the printed constant (`[IPD] bound ip`); the tree case names `ip/ip0`.
+- `2c77c2f` — tcp: tcpd binds `tcp/tcp0`; the tcp client follows; the daemon's static `bound TCP` banner keeps the harness marker unchanged.
+- `bd82865` — vfs: vfsd binds `vfs/vfsd0`; the vfs client that every file tool, init, the shell and mount share follows the class; the boot-plan fixtures move to the `vfs` probe and the legacy class shrinks to inputd.
+- `6bb5707` — input: inputd binds `input/inputd0`. The keyboard source is kernel-delivered, so ps2d keeps binding `SOURCE_NAME_PS2KEYBOARD` verbatim — instance allocation cannot apply to a kernel-delivered name. The input class holds both, so the consumers that want the multiplexer specifically take the explicit instance path: ps2d and usrlib's input layer dial `SERVICE_NAME_INPUTD` (a new const beside the other names) instead of a class connect, which could land on ps2d's own delivery endpoint when inputd is down and silently kill the keyboard. The first x86_64 run failed on a never-echoed keystroke: usrlib's input layer still dialed the flat name through the shim — fixed in the same round. The legacy class empties: the listing test pins `no services in class: legacy` for a class whose last service moved, and every boot service names its class.
+- `fd831c7` — demo names: randomd binds `random/random0`, pong `ping/pong0`, echo `bulk/echo0`; the ping, bulk, threads and shell clients and the boot-plan roster probe follow. kstats and irq needed no change: `KSTATSD_SERVICE_NAME` became `kstats/kstatsd0` in M1 and the irq event sources bind `SOURCE_NAMES` verbatim because the kernel delivers to the exact path; a sweep confirmed no stale literals.
+- `4a9af29` — the ctrl-c fix the full-suite run caught: the shell launcher's control watcher dialed the bare `input` class name, which the legacy shim still rewrites to `legacy/input`; the watch failed open-silently, the foreground app never saw the interrupt key and `ctrl_c_kills_the_running_foreground_app` timed out on the missing `^C` echo — twice, so real, not the flake. The watcher takes `SERVICE_NAME_INPUTD` like the other multiplexer consumers.
+
+Tests: no new unit tests; existing boot/listing/demo tests updated per protocol, and the listing test restructured twice (legacy shrinks at vfs, empties at input).
+
+Gates (verdicts in `target/suite-logs/`, head shown is the tree the gate ran on):
+
+- check-style green per commit via the pre-commit hook; explicit runs `m4-block-check`, `m4-ata-check`, `m4-pci-check`, `m4-eth-check`, `m4-ip-check`, `m4-tcp-check`, `m4-vfs-check`, `m4-input-check`, `m4-demo-check`, `m4-ctrlc-check` — all `PASS`.
+- Per-protocol integration runs on both arches, each `PASS`: `m4-ata-x86_64` (37 s) + `m4-ata-apps-x86_64`, `m4-ata-x86_32` (42 s); `m4-pci-x86_64` (18 s), `m4-pci-x86_32` (20 s after the marker fix); `m4-eth-*` (44 s/42 s); `m4-ip-*` (65 s/62 s, the full ipd→ne2kd→slirp chain); `m4-tcp-*` (55 s/54 s); `m4-vfs-*` (54 s/53 s, the disk and register flows); `m4-input-*` (39 s/41 s); `m4-demo-*` (19 s/16 s). The first `m4-pci-x86_32` and `m4-input-x86_64` runs failed on stale markers and the shimmed usrlib dial respectively; both were cause-fixed and rerun green.
+
+No new `unsafe`, no new comments, no lint attribute, no baseline change (check-style green on every commit).
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-full-x86_64 cargo xtask test` → `PASS m4-full-x86_64 exit=0 head=4a9af298706c seconds=270` (verdict: `target/suite-logs/m4-full-x86_64.log`; 116 `test result: ok` lines, zero failures). The first run of this suite at `fd831c7` failed on `ctrl_c_cases_share_one_session`; the single-target rerun failed identically, so it was real — the launcher fix above is what turned it green.
+- `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-full-x86_32 cargo xtask test` → `PASS m4-full-x86_32 exit=0 head=4a9af298706c seconds=270` (verdict: `target/suite-logs/m4-full-x86_32.log`; 116 `test result: ok` lines, zero failures).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -139,3 +166,6 @@ M1 | partitioned_hdd_flow zero-echo timeout on the first boot after a kernel reb
 M2 | the pre-commit final-newline rule caught the new system/src/ipc_registry.rs (written without its trailing newline); fixed with printf and re-committed | ENV-TRAP | 1 re-commit round
 M3 | the first integration draft expected the `irq` class and `legacy/NE2K` on the default session; the harness default carries no NIC and ne2kd exits before binding, so neither exists at boot — restructured around what the boot plan really binds, with the tree case on its own ne2k session | PLAN-DEFECT | 1 failed round (the `irq` assertion), then the restructure
 M3 | `expect_output_since` captures the stream up to the marker, so the help case asserted lines after the marker and saw a truncated capture; the marker moved to `examples:` | ENV-TRAP | 1 failed round
+M4 | the grep -rn ... | head sweep for stale markers hid the remaining hits twice: the ata attach markers in four test files and the x86_32-only '[INIT] PCI ready' marker survived the first sweep and failed a gate round each | ENV-TRAP | two failed gate rounds, each cause-fixed
+M4 | cargo test stops at the first failing integration binary, so a run reports one failure while later binaries may hold more; the libtest filter also matches test fn names, not file names | ENV-TRAP | one extra per-file test-fn grep per gate round
+M4 | the plan's call-site map missed two shim-dialling input clients - usrlib's input layer and the shell launcher's control watcher - which both rewrote through legacy/ after inputd moved; the keystroke and ctrl-c suites caught them | PLAN-DEFECT | one failed integration round plus one full-suite round, both cause-fixed
