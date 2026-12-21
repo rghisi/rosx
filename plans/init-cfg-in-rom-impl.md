@@ -139,6 +139,21 @@ No code edits — M0 is pure characterisation on the unchanged tree (`6663b9c`);
 - riscv64 by hand at the same final head (the conf-case targets beyond verify's own coverage): `ROSX_ARCH=riscv64 … cargo test -p tests-integration --test disk_boot --test rom_release -- --test-threads=1` → 9 + 1 passed, exit 0 (the disk_boot cases pass through the `requires_boot_disk` guard; `rom_release` runs for real).
 - The x86 conf-case runs at the identical code state are the M3 entries above (M4 touched docs only); the verify integration stages cover both x86 arches at the final head itself.
 
+### Review round 1 (2026-12-20) — the grammar tests come home
+
+The PR review asked one question and made one note.
+
+**Question** (`apps/init/src/plan.rs`): the move deleted ~25 unit tests with no replacement — can the grammar file be included from a host test target so the parser tests stay as unit tests?
+
+**Answer: yes, and done.** `tests-integration/src/init_grammar.rs` includes `apps/init/src/plan.rs` via `#[path]` under `#[cfg(test)]` (the crate root gains `extern crate alloc;` for the grammar's `alloc::vec::Vec` import; the workspace's `unused_extern_crates = "allow"` covers the non-test build). The 18 grammar tests port from the deleted `boot_plan.rs` suite verbatim — `parse_step` per-variant `Malformed` rejections, `parse_program`'s three source forms and its refusals, `conf_lines` numbering across comments/blank/CR lines — plus one new pin, `MAX_CONF_BYTES == 4096`, mirroring `disk_boot.rs`'s `CONF_REFUSAL_LIMIT_BYTES` and keeping the constant used on the host. The builder, `encode` and plan-cap tests died with the builder and are not resurrected. The tests run inside `cargo xtask check`'s "tests-integration unit tests" stage (`cargo test -p tests-integration --lib`), so the gap the M3 record left open — per-variant `Malformed` granularity — is closed, and the plan's coverage note records the restoration. `cargo test -p tests-integration --lib`: 118 passed (99 + 19), exit 0.
+
+**Note** (`xtask/src/rom_recipe.rs`): the `"mkdir"`/`"copy"` literals now exist in `xtask` and in `plan.rs` with no check linking them; the reviewer marked it "No change is required." Acknowledged; the real parse proof remains the riscv64 boot consuming `unpack.recipe`, now backed by the host-side `a_recipe_of_mkdir_and_copy_lines_parses_with_parse_step` test that parses recipe-shaped text with the real `parse_step`.
+
+**Gate.**
+
+- `cargo test -p tests-integration --lib -- --test-threads=1` → 118 passed, exit 0 (on the review edits; full gate below).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review1-check cargo xtask check` → `PASS review1-check exit=0 head=e4b13124471f seconds=26` (DIRTY-TREE: this round's own edits; committed next). The log shows all 19 `init_grammar::tests::*` inside the gate's tests-integration stage, 118 passed.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
