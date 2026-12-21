@@ -166,7 +166,8 @@ No new `unsafe`, no new comments, no lint attribute, no baseline change (check-s
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify` → `PASS verify exit=0 head=a034ce6dbd6d seconds=1503` (verdict: `target/suite-logs/verify.log`; gate, build, integration on both arches and the boot-test all green).
+- The first verify at `f3b92c7` failed on `shell_single_shots`: the waitset app's dynamically built slashless scratch names (`WAITSET` via `format!`) passed every literal sweep because they were never literals — the kernel's class/instance validation refused the bind once the shim stopped rewriting it. Fixed in `a034ce6` (the four prefixes become `waitset` class paths); the failing target was rerun once first, then the full verify passed as above.
 
 ## Friction log
 
@@ -182,3 +183,4 @@ M3 | `expect_output_since` captures the stream up to the marker, so the help cas
 M4 | the grep -rn ... | head sweep for stale markers hid the remaining hits twice: the ata attach markers in four test files and the x86_32-only '[INIT] PCI ready' marker survived the first sweep and failed a gate round each | ENV-TRAP | two failed gate rounds, each cause-fixed
 M4 | cargo test stops at the first failing integration binary, so a run reports one failure while later binaries may hold more; the libtest filter also matches test fn names, not file names | ENV-TRAP | one extra per-file test-fn grep per gate round
 M4 | the plan's call-site map missed two shim-dialling input clients - usrlib's input layer and the shell launcher's control watcher - which both rewrote through legacy/ after inputd moved; the keystroke and ctrl-c suites caught them | PLAN-DEFECT | one failed integration round plus one full-suite round, both cause-fixed
+V | the legacy shim masked the kernel's class/instance name validation from dynamically built slashless names: the waitset app's format!-built WAITSET scratch names never appeared in any literal sweep, and only the post-shim full verify caught the refused bind | PLAN-DEFECT | one failed verify plus one failed single-target rerun, cause-fixed before the passing verify
