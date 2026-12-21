@@ -41,6 +41,26 @@ Flake note: one exploratory run of this test with `--nocapture` failed once at t
 
 Commit: `acf6dd1`.
 
+### M2 — the help sweep runs on riscv64
+
+Edits:
+
+- `tests-integration/tests/boot_and_exit_status.rs`:
+  - `requires_full_app_set` now returns true for `disk_root()` **or** the riscv64 arch; the skip message for a future platform with neither root shape stays verbatim.
+  - New `help_sweep_roster()`: a disk root sweeps `APP_DIRECTORIES` (the unchanged 47-app sweep, same order); otherwise every `RISCV64_APPS` name resolves through `directory_of` for its invocation path — `/srv/<name>` for the Srv daemons (`uartd`, `inputd`, `vfsd` on riscv), bare name for the rest (the shell's `SEARCH_PATH` finds them on the unpacked ramfs root, and `unpack.recipe` places every roster app at its table directory).
+  - The sweep loop iterates the roster; the needles (`usage: <app>`, `<app> - `, prompt return) and the `ps` daemon-PID invariance assertion are unchanged — `daemon_pids` classifies by the table, which works per platform.
+- `docs/architecture/cli-help.md`: the first invariant bullet states the per-platform rule the sweep enforces, and the Detail gate line now names the roster per platform — the old "every app in a real boot" text is false for riscv64, so it changes in the same commit.
+
+Gates (all through `xtask-verify`, verdicts in `target/suite-logs/`):
+
+1. `m2-check` — `cargo xtask check`: PASS, exit=0, head `9c9d8f0` (tree carried the edits), 25 s.
+2. `m2-riscv-sweep` — `boot_and_exit_status` on riscv64 against the prebuilt release kernel: PASS, exit=0, 3 s. A `--nocapture` run proves the sweep executed: the only skip line is the NE2K case (riscv has no NE2K service step, by design) — the help-sweep guard did not skip, so all 32 roster apps answered `help` under test for the first time, with the PID invariance check.
+3. `m2-test-riscv64` — full `ROSX_ARCH=riscv64 cargo xtask test`: PASS, exit=0, head `9c9d8f0`, 101 s; boot-test 26 checkpoints, 0 failures.
+4. `m2-test-x86_64` — first full run FAILED on `partitioned_hdd_flow::slices_are_first_class_devices_on_a_partitioned_disk` (60 s `rose>` timeout, kernel idle in HLT, empty capture — the catalogued Med-flakiness row, slow first boot after the kernel rebuild). `rerun-failed.sh` passed the one target in 10 s against the same kernel; `m2-test-x86_64-r2` full suite PASS, exit=0, 255 s; boot-test 26 checkpoints, 0 failures. The x86 sweep case ran on the unchanged 47-app path.
+5. `m2-test-x86_32` — full `ROSX_ARCH=x86_32 cargo xtask test`: PASS, exit=0, head `9c9d8f0`, 259 s; boot-test 26 checkpoints, 0 failures; the sweep case ran on the unchanged 47-app path.
+
+What it proves: the riscv ROM's help claim is now pinned by a riscv run — 32 `help` invocations plus the daemon-PID invariance check execute on the platform where those apps ship — while the x86 suites prove the 47-app sweep is byte-for-byte the behaviour it was.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -51,3 +71,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | first gate run (m0-check) failed E0277 in the new boot_disk uniqueness test: &str compared with str inside the filter closure; the compiler caught it first-run, fixed and rerun green | TASK | one extra gate run, ~2 min
 takeover | resume.sh checked out a branch whose base (32f3a7f) predates the plan precondition (#232 merged as ca6f913), so the plan targets were not in the tree; rebased onto origin/main and force-pushed before M0 | TASK | one rebase, ~2 min
 M1 | first --nocapture run of the riscv64 rom_release test failed at the 60 s OP_BUDGET needle timeout (panic carried a monitor info-registers snapshot); four reruns including the identical command shape passed in <=0.74 s, and a by-hand boot reaches rose> in 0.54 s — load-sensitive flake, no second failure | ENV-TRAP | one rerun round plus investigation, ~10 min
+M2 | suite.sh's quiet-host check prints an awk error on every run (gawk rejects -v load as a variable name) and silently treats the load check as 'not busy'; verdicts unaffected on a quiet host | ENV-TRAP | negligible; a docs/todo records the fix
+M2 | first full x86_64 cargo xtask test failed on partitioned_hdd_flow (60 s 'rose>' timeout with the kernel idle in HLT — a catalogued Med-flakiness row); rerun-failed passed in 10 s against the same kernel and the full-suite rerun was green | ENV-TRAP | two reruns, ~5 min

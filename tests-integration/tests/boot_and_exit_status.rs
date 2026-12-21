@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use runner_core::Capability;
-use system::boot_disk::{APP_DIRECTORIES, Directory};
+use system::boot_disk::{directory_of, APP_DIRECTORIES, Directory, RISCV64_APPS};
 use tests_integration::qemu::QemuSession;
 use tests_integration::shared::{self, SharedSession};
 
@@ -29,13 +29,28 @@ fn requires_ne2k_service_line(case: &str) -> bool {
 }
 
 fn requires_full_app_set(case: &str) -> bool {
-    if shared::disk_root() {
+    if shared::disk_root() || tests_integration::arch::current().facts().name == "riscv64" {
         return true;
     }
     eprintln!(
         "skip {case}: it sweeps every app of the directory table, and this platform's root carries no device-chain apps"
     );
     false
+}
+
+fn help_sweep_roster() -> Vec<(&'static str, Directory)> {
+    if shared::disk_root() {
+        APP_DIRECTORIES.to_vec()
+    } else {
+        RISCV64_APPS
+            .iter()
+            .map(|name| {
+                let directory = directory_of(name)
+                    .unwrap_or_else(|| panic!("the roster app {name} has no directory table entry"));
+                (*name, directory)
+            })
+            .collect()
+    }
 }
 
 #[test]
@@ -189,7 +204,7 @@ fn every_app_answers_help(session: &mut QemuSession) {
         return;
     }
     let before = daemon_pids(&run_ps_snapshot(session));
-    for (name, directory) in APP_DIRECTORIES {
+    for (name, directory) in help_sweep_roster() {
         let invocation = if directory == Directory::Srv {
             format!("/srv/{name} help")
         } else {
