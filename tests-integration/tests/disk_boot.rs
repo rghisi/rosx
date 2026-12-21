@@ -215,7 +215,7 @@ fn the_built_boot_disk_boots_to_the_disk_shell() {
     let mut session = QemuSession::spawn_with_master_disk(&image);
     session.expect_output("mount ok device=ata0d0p0 dir=/", BOOT_BUDGET);
     session.expect_output("[INIT] starting /srv/pcid", BOOT_BUDGET);
-    session.expect_output("[INIT] PCI ready", BOOT_BUDGET);
+    session.expect_output("[INIT] pci ready", BOOT_BUDGET);
     session.expect_output("[INIT] handing over to /bin/shell", BOOT_BUDGET);
     session.expect_output("rose>", BOOT_BUDGET);
 

@@ -345,7 +345,7 @@ mod tests {
             .service("rom:ps2d", "PS2KEYBOARD")
             .run("rom:mount", &["ata0d0p0", "/"])
             .conf("/init.cfg")
-            .service("/srv/pcid", "PCI")
+            .service("/srv/pcid", "pci")
             .service("/srv/ne2kd", "NE2K")
             .handoff("/bin/shell", &[])
             .handoff("rom:shell", &[]);
