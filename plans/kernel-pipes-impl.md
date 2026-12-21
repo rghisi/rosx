@@ -173,7 +173,7 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 - `v-verify` — `FAIL exit=101 head=521c99233f6f seconds=582` (clean tree). Gate and unit tests green; integration green on x86_64 and x86_32 (ps_listing 2.86 s, rom_release 1.82 s, pipes among them); the riscv64 phase failed two stale size pins — `ps_listing` (vfsd 5257 KiB ≥ cap 4096) and, one target later, `rom_release` (free 253706 < pin 255650 + 24 slack). Attribution: built `main` in a throwaway worktree and measured — main's riscv64 vfsd is 3250 KiB on a 2288 KiB app set, the branch's is 5257 KiB on 3187 KiB; x86_64's vfsd is 325 KiB because its apps ride the FAT boot disk, so the cap only ever bounded the diskless shape. The release invariant itself held (one release, 3188 KiB page-rounded, after the plan, before the prompt) — only the pins were stale. Re-pin per `docs/decisions/vfsd-cap-and-free-pin-raise.md`.
 - `m5-romrelriscv` — `FAIL exit=101 head=521c99233f6f seconds=0 DIRTY-TREE` — the measurement run that produced the new free pin (free 253706 KiB, released 3188 KiB).
 - `m5-repin64riscv` — `PASS exit=0 head=521c99233f6f seconds=2 DIRTY-TREE`: both re-pinned tests pass on riscv64 (0.89 s + 0.62 s, real runs).
-- v-verify rerun on the re-pin head: pending.
+- `v2-verify` — `PASS exit=0 head=c3a77e1472f3 seconds=607` (clean tree): the merge evidence. Gate and unit tests green; full integration on x86_64, x86_32 and riscv64 (381 `test result: ok` lines, zero failures — the pipes suite passes on all three, ps_listing and rom_release on all three); boot-test 26 checkpoints, 0 failures. Log: `target/suite-logs/v2-verify.log`.
 
 ## Friction log
 

@@ -1,6 +1,6 @@
 # Kernel pipes — Unix-style pipelines through a kernel-hosted `kpiped`
 
-> **Status:** planned (2026-12-20). Written against `main@ca6f913`. Nothing in this plan is built yet.
+> **Status:** implemented (2026-12-21) — all milestones M0–M5 and the V merge evidence are complete; `v2-verify` PASS on `c3a77e1`. See `plans/kernel-pipes-impl.md` for the evidence log.
 > **Origin:** the maintainer wants `a | b | c` in the shell. Today a program has no stdin or stdout: `println!` is the `Print` syscall straight to the console, input is a keyboard-event service, and the launcher passes only argv. Design discussion in the session that wrote this plan; Option A2 chosen over a kernel pipe syscall family.
 > **Evidence base:** `docs/architecture/{shell,ipc-and-futures,input,exit-status-and-ownership,syscall-edge,kstatsd-and-rom}.md`; `kernel/src/kstatsd.rs` (the kernel-hosted service model); `kernel/src/ipc/{ipc_manager,data_manager}.rs`; `kernel/src/task.rs` (`validate_arguments_blob`); `usrlib/src/{lib,out,runtime,syscall,input,ipc}.rs`; `apps/shell/src/{command,launcher,shell}.rs`; `system/src/{lib,boot_disk}.rs`; `xtask/src/arch.rs`; `tests-integration/tests/{shell_background,ctrl_c}.rs`; `docs/decisions/help-is-a-reserved-first-argument.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first.
@@ -142,3 +142,4 @@ Gate: `ROSX_KERNEL_ELF=<abs path> cargo test -p tests-integration --test pipes -
 - Kernel-notified death of a pipe end: `docs/decisions/pipe-death-detection-is-a-shell-backstop.md`.
 - Fan-in, `tee`, several readers or writers per pipe: `docs/decisions/pipes-are-single-reader-single-writer.md`.
 - Pipeable interactive apps, a byte-oriented keyboard, an end-of-file key, stderr redirection, filters beyond `cat` and `wc`.
+
