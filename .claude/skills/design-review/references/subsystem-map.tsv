@@ -16,8 +16,8 @@ kernel/src/syscall/*	syscall-edge.md	1,5
 kernel/src/future/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3
 kernel/src/ipc/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3,5
 kernel/src/handle.rs	ipc-and-futures.md,exit-status-and-ownership.md	2,5
-kernel/src/port_authority.rs	disk-and-blockd.md	2
-kernel/src/mmio_authority.rs	syscall-edge.md,exit-status-and-ownership.md	2,5
+kernel/src/io_authority.rs	disk-and-blockd.md,syscall-edge.md,exit-status-and-ownership.md	2,5
+kernel/src/platform/io.rs	disk-and-blockd.md,syscall-edge.md	2,5
 kernel/src/grant_table.rs	disk-and-blockd.md,syscall-edge.md,exit-status-and-ownership.md	2
 kernel/src/ports/*	scheduling-and-interrupts.md	1
 kernel/src/rom.rs	kstatsd-and-rom.md	2
@@ -48,6 +48,7 @@ apps/blockd/*	disk-and-blockd.md	1,2
 apps/atad/*	disk-and-blockd.md	1,2
 apps/ata/*	disk-and-blockd.md	1
 apps/attach/*	disk-and-blockd.md	1
+apps/mmio/*	disk-and-blockd.md	1
 apps/ne2k*	network-and-ip.md	1,2
 apps/ipd/*	network-and-ip.md	1,2
 apps/tcpd/*	network-and-ip.md	1,2

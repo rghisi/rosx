@@ -5,5 +5,6 @@ pub mod ansi_parser;
 pub mod debug_console;
 #[cfg(not(test))]
 pub mod port;
+pub mod pool;
 #[cfg(not(test))]
 pub mod vga_buffer;

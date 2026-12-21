@@ -14,8 +14,8 @@ use crate::task::GroupId;
 use alloc::vec::Vec;
 use super::futures::FuturesHost;
 use super::ipc::IpcHost;
+use super::io::IoHost;
 use super::memory::MemoryHost;
-use super::mmio::MmioHost;
 use super::port::PortHost;
 use super::process::ProcessHost;
 use super::rom::RomHost;
@@ -23,6 +23,7 @@ use alloc::boxed::Box;
 use core::alloc::Layout;
 use core::ptr::NonNull;
 use system::error::ErrorCode;
+use system::io::IoGrant;
 use system::ipc::Message;
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
@@ -140,22 +141,12 @@ pub(crate) struct KernelPortHost;
 impl PortHost for KernelPortHost {
     fn authorize_single(&self, raw_port: usize, raw_width: usize) -> Result<(u16, PortWidth), ErrorCode> {
         let task = kernel().execution_state.current_task();
-        kernel().ports.authority.authorize_single(task, raw_port, raw_width)
+        kernel().ports.io.authorize_single(task, raw_port, raw_width)
     }
 
     fn authorize_block(&self, raw_port: usize, raw_count: usize) -> Result<(u16, usize), ErrorCode> {
         let task = kernel().execution_state.current_task();
-        kernel().ports.authority.authorize_block(task, raw_port, raw_count)
-    }
-
-    fn acquire(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
-        let task = kernel().execution_state.current_task();
-        kernel().ports.authority.acquire(task, raw_base, raw_end)
-    }
-
-    fn release(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
-        let task = kernel().execution_state.current_task();
-        kernel().ports.authority.release(task, raw_base, raw_end)
+        kernel().ports.io.authorize_block(task, raw_port, raw_count)
     }
 
     fn read(&self, port: u16, width: PortWidth) -> u32 {
@@ -189,17 +180,23 @@ impl PortHost for KernelPortHost {
     }
 }
 
-pub(crate) struct KernelMmioHost;
+pub(crate) struct KernelIoHost;
 
-impl MmioHost for KernelMmioHost {
-    fn acquire(&self, raw_base: usize, raw_len: usize) -> Result<usize, ErrorCode> {
+impl IoHost for KernelIoHost {
+    fn acquire(&self, raw_base: usize, raw_len: usize) -> Result<IoGrant, ErrorCode> {
         let task = kernel().execution_state.current_task();
-        kernel().ports.mmio.acquire(task, raw_base, raw_len)
+        kernel().ports.io.acquire(task, raw_base, raw_len).map(|grant| IoGrant {
+            base: grant.base,
+            space: match grant.space {
+                crate::platform::io::IoSpace::Port => system::io::IoSpace::Port,
+                crate::platform::io::IoSpace::Memory => system::io::IoSpace::Memory,
+            } as usize,
+        })
     }
 
     fn release(&self, raw_base: usize, raw_len: usize) -> Result<(), ErrorCode> {
         let task = kernel().execution_state.current_task();
-        kernel().ports.mmio.release(task, raw_base, raw_len)
+        kernel().ports.io.release(task, raw_base, raw_len)
     }
 }
 

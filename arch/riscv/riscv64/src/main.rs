@@ -16,9 +16,9 @@ use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
 use kernel::kprintln;
 use kernel::memory::{BlockUse, MemoryBlock, MemoryBlocks};
-use kernel::platform::mmio::MmioRange;
+use kernel::platform::io::{IoRange, IoSpace};
 use kernel::platform::output::KernelOutput;
-use kernel::platform::portio::{NoPortIo, PortRange};
+use kernel::platform::portio::NoPortIo;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 use kernel::Platform;
 use riscv_generic::fdt::{self, MemoryRegion};
@@ -33,11 +33,8 @@ impl Platform for Riscv64Platform {
     type ElfArch = Riscv64ElfArch;
     type PortIo = NoPortIo;
     type Algorithm = MlfqStrategy;
-    const PORT_POOL: &'static [PortRange] = &[];
-    const MMIO_POOL: &'static [MmioRange] = &[MmioRange {
-        base: virt::UART0,
-        len: virt::UART0_LEN,
-    }];
+    const IO_POOL: &'static [IoRange] =
+        &[IoRange::new(IoSpace::Memory, virt::UART0, virt::UART0_LEN)];
 }
 
 struct SbiConsole;

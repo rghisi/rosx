@@ -9,6 +9,7 @@ pub mod boot_info;
 #[cfg(feature = "alloc")]
 pub mod boot_plan;
 pub mod syscall_numbers;
+pub mod io;
 pub mod ipc;
 pub mod error;
 pub mod exit;

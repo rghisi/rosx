@@ -8,6 +8,7 @@ use pcid::enumeration::{
     self, scan_bus, ConfigBus, CONFIG_ADDRESS_PORT, CONFIG_DATA_PORT, CONFIG_PORTS_END,
 };
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
+use usrlib::io::IoWindow;
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::println;
@@ -60,10 +61,14 @@ fn main() {
         return;
     }
     println!("[PCID] PCI enumeration service");
-    if let Err(error) = Syscall::port_acquire(CONFIG_ADDRESS_PORT, CONFIG_PORTS_END) {
-        println!("[PCID] configuration ports refused: {error}");
-        Syscall::exit(EXIT_ACQUIRE_REFUSED);
-    }
+    let config_len = CONFIG_PORTS_END as usize - CONFIG_ADDRESS_PORT as usize + 1;
+    let _window = match IoWindow::acquire_port(CONFIG_ADDRESS_PORT as usize, config_len) {
+        Ok(window) => window,
+        Err(error) => {
+            println!("[PCID] configuration ports refused: {error}");
+            Syscall::exit(EXIT_ACQUIRE_REFUSED);
+        }
+    };
     let mut slots = scan_bus(SCANNED_BUS, &mut SyscallConfigBus);
     println!("[PCID] bus {SCANNED_BUS}: {} functions present", slots.len());
     for slot in &slots {

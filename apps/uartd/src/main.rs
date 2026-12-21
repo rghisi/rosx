@@ -8,7 +8,7 @@ use uartd::uart::{UartInput, IER, IER_RX_ENABLED, LSR, LSR_DATA_READY, RBR};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserFutureHandle};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::mmio::MmioWindow;
+use usrlib::io::IoWindow;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -36,7 +36,7 @@ fn main() {
     println!("[UARTD] UART input driver");
     let _probe = bind_probe();
     let events = bind_event_source(UART0_IRQ);
-    match MmioWindow::acquire(UART0, UART0_LEN) {
+    match IoWindow::acquire_memory(UART0, UART0_LEN) {
         Ok(window) => {
             if let Err(error) = window.write8(IER, IER_RX_ENABLED) {
                 println!("[UARTD] receive interrupt refused ({error})");
@@ -78,7 +78,7 @@ fn bind_event_source(irq: u32) -> Option<UserBindingHandle> {
     }
 }
 
-fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
+fn serve(events: Option<UserBindingHandle>, window: &IoWindow) {
     let mut input = UartInput::new();
     let mut inputd: Option<UserConnectionHandle> = None;
     let mut event_future: Option<UserFutureHandle> = None;
@@ -141,7 +141,7 @@ fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
     }
 }
 
-fn drain(window: &MmioWindow, input: &mut UartInput, inputd: &mut Option<UserConnectionHandle>) {
+fn drain(window: &IoWindow, input: &mut UartInput, inputd: &mut Option<UserConnectionHandle>) {
     loop {
         let Ok(status) = window.read8(LSR) else {
             return;

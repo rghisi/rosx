@@ -28,22 +28,6 @@ impl PortWidth {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub struct PortRange {
-    pub base: u16,
-    pub end: u16,
-}
-
-impl PortRange {
-    pub const fn new(base: u16, end: u16) -> PortRange {
-        PortRange { base, end }
-    }
-
-    pub(crate) fn contains(self, first: u16, last: u16) -> bool {
-        u32::from(self.base) <= u32::from(first) && u32::from(last) <= u32::from(self.end)
-    }
-}
-
 #[derive(Default)]
 pub struct NoPortIo;
 

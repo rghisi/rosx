@@ -90,11 +90,7 @@ pub(crate) trait ForDiscardingTaskResources: Send + Sync {
     fn discard(&self, task: TaskHandle, spare_completion: Option<FutureHandle>);
 }
 
-pub(crate) trait ForRevokingPortGrants: Send + Sync {
-    fn revoke(&self, task: TaskHandle);
-}
-
-pub(crate) trait ForRevokingMmioGrants: Send + Sync {
+pub(crate) trait ForRevokingIoGrants: Send + Sync {
     fn revoke(&self, task: TaskHandle);
 }
 

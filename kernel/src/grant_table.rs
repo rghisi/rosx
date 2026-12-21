@@ -91,9 +91,9 @@ mod tests {
     }
 
     impl GrantRange for Span {
-        const RANGE_BUSY: ErrorCode = ErrorCode::MmioRangeBusy;
-        const GRANT_TABLE_FULL: ErrorCode = ErrorCode::MmioGrantTableFull;
-        const ACCESS_DENIED: ErrorCode = ErrorCode::MmioAccessDenied;
+        const RANGE_BUSY: ErrorCode = ErrorCode::IoRangeBusy;
+        const GRANT_TABLE_FULL: ErrorCode = ErrorCode::IoGrantTableFull;
+        const ACCESS_DENIED: ErrorCode = ErrorCode::IoAccessDenied;
 
         fn contains(self, requested: Self) -> bool {
             let Some(self_end) = self.base.checked_add(self.len) else {
@@ -143,7 +143,7 @@ mod tests {
         assert!(table.acquire(task(4, 0), Span { base: 0x100, len: 0x40 }).is_ok());
         assert_eq!(
             table.acquire(task(5, 0), Span { base: 0x120, len: 0x10 }),
-            Err(ErrorCode::MmioRangeBusy)
+            Err(ErrorCode::IoRangeBusy)
         );
         assert!(table.acquire(task(6, 0), Span { base: 0x140, len: 0x10 }).is_ok());
     }
@@ -158,11 +158,11 @@ mod tests {
         }
         assert_eq!(
             table.acquire(task(99, 0), Span { base: 0x100, len: 0x10 }),
-            Err(ErrorCode::MmioRangeBusy)
+            Err(ErrorCode::IoRangeBusy)
         );
         assert_eq!(
             table.acquire(task(99, 0), Span { base: GRANT_CAPACITY * 0x100, len: 0x10 }),
-            Err(ErrorCode::MmioGrantTableFull)
+            Err(ErrorCode::IoGrantTableFull)
         );
     }
 
@@ -173,11 +173,11 @@ mod tests {
         assert!(table.acquire(holder, Span { base: 0x100, len: 0x40 }).is_ok());
         assert_eq!(
             table.release(holder, Span { base: 0x100, len: 0x20 }),
-            Err(ErrorCode::MmioAccessDenied)
+            Err(ErrorCode::IoAccessDenied)
         );
         assert_eq!(
             table.release(task(12, 0), Span { base: 0x100, len: 0x40 }),
-            Err(ErrorCode::MmioAccessDenied)
+            Err(ErrorCode::IoAccessDenied)
         );
         assert!(table.release(holder, Span { base: 0x100, len: 0x40 }).is_ok());
         assert!(!table.covers(holder, Span { base: 0x100, len: 0x40 }));
