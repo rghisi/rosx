@@ -66,13 +66,13 @@ fn ipc_tree_shows_ipd_linked_to_ne2kd() {
 
     let output = session.run_command(
         "ipc tree",
-        |delta| delta.contains("-> legacy/NE2K"),
+        |delta| delta.contains("-> ethernet/ne2k0"),
         5,
         LIST_TIMEOUT,
     );
     assert!(output.contains("legacy/IP:"), "the tree must list ipd: {output}");
     assert!(
-        output.contains("-> legacy/NE2K"),
+        output.contains("-> ethernet/ne2k0"),
         "ipd must show its link to ne2kd: {output}"
     );
 }

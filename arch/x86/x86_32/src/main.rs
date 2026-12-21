@@ -75,7 +75,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
         .run("rom:mount", &["ata0d0p0", "/"])
         .conf("/init.cfg")
         .service("/srv/pcid", pci_protocol::wire::SERVICE_NAME)
-        .service("/srv/ne2kd", "NE2K")
+        .service("/srv/ne2kd", "ethernet")
         .handoff("/bin/shell", &[])
         .handoff("rom:shell", &[]);
     if let Err(error) = kernel.load_elf_program("init", init_elf, boot_plan.encode(), kernel::future::FutureOwner::Kernel) {

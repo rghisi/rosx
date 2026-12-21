@@ -56,7 +56,7 @@ fn shell_banner_and_prompt(session: &mut QemuSession) {
 }
 
 fn nic_less_boot_reports_the_exited_network_service(session: &mut QemuSession) {
-    session.expect_output("[INIT] NE2K service exited before ready", Duration::from_secs(60));
+    session.expect_output("[INIT] ethernet service exited before ready", Duration::from_secs(60));
     session.expect_output("rose>", Duration::from_secs(60));
 }
 

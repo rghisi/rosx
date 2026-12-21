@@ -346,7 +346,7 @@ mod tests {
             .run("rom:mount", &["ata0d0p0", "/"])
             .conf("/init.cfg")
             .service("/srv/pcid", "pci")
-            .service("/srv/ne2kd", "NE2K")
+            .service("/srv/ne2kd", "ethernet")
             .handoff("/bin/shell", &[])
             .handoff("rom:shell", &[]);
         let blob = plan.encode();
