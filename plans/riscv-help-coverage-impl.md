@@ -25,6 +25,20 @@ The first run of the gate failed E0277 in the new uniqueness test (`&str` compar
 
 Commit: `59044b5`.
 
+### M1 — uartd's summary matches the driver-daemon pattern
+
+Edits:
+
+- `apps/uartd/src/main.rs`: the one `summary:` line is now `the UART input driver, source UART; client: inputd; started by init, do not run by hand` — mirroring `ps2d` field for field (role; source; client; lifecycle). The old `service UART` was wrong: uartd *binds* a source (`wire::SOURCE_NAME_UART`); the service is `inputd` (`wire::SERVICE_NAME`). No doc or test quotes the old text (checked by grep), so no document changes with this commit.
+
+Gates:
+
+1. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` → PASS, exit=0, head `a0ce8a8` (tree carried the edit), 25 s; log `target/suite-logs/m1-check.log`.
+2. ROM delta, measured with two `cargo xtask build riscv64` runs: baseline ROM (old summary) `target/rosx-riscv64-user/rom.img` = 2343828 bytes; with the new summary = 2343844 bytes → **+16 bytes**, inside the plan's "a few dozen bytes" expectation.
+3. `bash .claude/skills/xtask-verify/scripts/suite.sh m1-rom-release env ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<repo>/target/rosx-riscv64/release/riscv64 cargo test -p tests-integration --test rom_release -- --test-threads=1` → PASS, exit=0, head `a0ce8a8`, 2 s; log `target/suite-logs/m1-rom-release.log`. The test reports `free 255801 KiB, released 2288 KiB`: the riscv64 pin of 255650 KiB holds with **151 KiB margin** — the plan expected ~150 KiB — so no re-pin. The plan's Unverified claim is settled at M1: the delta is 16 bytes and the pin stands.
+
+Flake note: one exploratory run of this test with `--nocapture` failed once at the 60 s `OP_BUDGET` needle timeout (the panic carried a monitor `info registers` snapshot); four reruns — including the identical command shape — passed in ≤0.74 s. Per the xtask-verify rule only a second failure is real; treated as a load-sensitive flake and recorded in the friction log. A by-hand boot of the same QEMU command reaches `rose>` in 0.54 s on this host, so the 0.6 s test pass is real, not a vacuous run.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
