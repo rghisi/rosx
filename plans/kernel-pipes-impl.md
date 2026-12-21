@@ -23,6 +23,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M4 byte-write entry: `usrlib::stdio::write(bytes: &[u8])` — `print` formats through `String`, so it would corrupt binary file contents; `write` reuses the private `write_bytes` core on the pipe path (errors swallowed, as `print` does) and issues the raw `Print` syscall with ptr+len on the console path (the same shape as the runtime's panic-handler `print_raw`). Not host-testable (raw asm); the fragmentation core underneath is pinned by M2's Transport-seam tests.
 - M4 `wc` output shape: one line per file `<lines> <words> <bytes> <name>`; bare stdin `<lines> <words> <bytes>` with no name and no total line; words split on ASCII whitespace (space, tab, newline, CR, VT, FF); invalid UTF-8 counts as bytes only. `cat` copies byte-exact through one 4096-byte chunk core in both modes (files through the VFS client the way `cp` reads; stdin until `Eof`); bare `cat`/`wc` with console stdin print their help and exit 0.
 - M4 `store_bulk` lifetime fix: `UserDataHandle`'s `Drop` releases automatically, so extracting the raw token and letting the local handle die at the end of `store_bulk` released the object before the kernel read it — `kpiped`'s `read_bulk` answered `NotFound`, `serve_one` dropped the request without a reply, and the writer hung forever. Fixed with `core::mem::forget` after token extraction; the explicit `drop_bulk` after the `Wrote` reply remains the sole release (the M1 contract). The live bulk path had never been exercised before M4 — every earlier write was at most `MAX_WRITE_INLINE` (54 B: `pi`'s per-character console fragments, shell stage output) and M2's seam tests used a fake transport — so the trap survived every gate until the manual proof. M5's integration suite pins a pipeline larger than the ring.
+- M5 bench window is opt-in (`bench pipe_path`, `in_default_sweep: false`): a bare `bench` sweep would gain three multi-hundred-millisecond phases plus 256 echo round trips, and the sweep's job stays the four fast windows.
+- M5 bulk baseline: `BULKECHO` is in no boot plan — `system/src/boot_plan.rs` names it only in a test, and `apps/bulk` retries its connect forever because the service is not started at boot. The bench therefore spawns a bounded echo listener (bind `BULKECHO`, serve exactly `ECHO_ROUNDS` messages, exit) implementing the same protocol as `apps/echo` (store object → token notify → listener `receive_data` → value reply), so the baseline measures the same IPC bulk syscalls without changing any boot roster.
+- M5 bench writer trims the last chunk: 1 MiB is not a multiple of `MAX_WRITE_INLINE` (54), so the writer stops at `min(chunk, TOTAL_BYTES - written)`; the first draft wrote 19419 full chunks (1048626 B) and its `drained == TOTAL_BYTES` check reported a false mismatch — the honest check is `drained == written`.
+- M5 bench timing uses `Syscall::now()` (ms ticks) rather than the sweep's TSC clock: the pipe phases span the writer and the spawned drain task, and ms resolution is ample for 10–1130 ms windows.
 
 ## Milestones
 
@@ -132,6 +136,35 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
   - The bisect that found the bulk hang: `wc /bin/shell | cat` (inline writes) completed with the right counts; `cat /bin/shell` alone dumped all 105200 B and returned; `cat /bin/shell | wc` (4096 B bulk chunks) hung with a clean echo. Temporary `kprintln` instrumentation in `serve_one` showed the first `WriteBulk` answering `read_bulk fail NotFound` — the `store_bulk` Drop trap (Decisions taken); the instrumentation was removed before the fix.
   - After the fix: `cat /bin/shell | wc` completed in 0.2 s. Direct-vs-piped agreement: `/bin/shell` → `243 1716 105232` both ways (105232 B is the rebuilt `/bin/shell` size exactly — every byte arrived); `/bin/ps` → `147 942 50960` both ways. Both files are many rings deep, so backpressure and the bulk path were fully exercised.
 
+### M5 — integration suite, benchmark, docs
+
+Carries on from M4 (`35d8a63`).
+
+**Edits.**
+
+- `tests-integration/tests/pipes.rs` (new): one `SharedSession` group, the plan's nine cases verbatim — `cat_into_wc_matches_wc_on_the_file` (parses both `wc` windows and asserts the triples equal), `a_three_stage_pipeline_reaches_eof`, `a_pipe_larger_than_the_ring_does_not_stall` (`/bin/shell` at 105232 B ≫ the 4096-B ring; the M4 bulk-trap regression pin, asserting `bytes > RING_BYTES`), `ctrl_c_kills_every_stage` (`cat /bin/shell | spinner`, `^C`, `^C` and the prompt back, no `spinner done`, then the next pipeline runs), `repeated_pipelines_free_their_pipes` (`MAX_PIPES + 4` = 20 runs, each must report counts — a leaked slot answers `TableFull`), `an_unknown_stage_starts_nothing` (no counts in the window), `a_built_in_stage_is_refused` (`ls | wc` → `Built-in cannot be piped: ls`, no counts), `a_bare_cat_prints_help` (`usage: cat`), `a_background_pipeline_reports_finished_once` (`cat | wc &`, `finished` announced exactly once at a prompt boundary, driven by `sleep` nudges). The count parser only matches `wc`'s `<lines> <words> <bytes>` shape, so a pass requires the pipeline to have actually delivered bytes.
+- `apps/bench/src/pipe_path.rs` (new) + registration in `main.rs` (`pipe_path`, `in_default_sweep: false`): 1 MiB through one pipe at `MAX_WRITE_INLINE` and at `RING_BYTES`-sized bulk chunks, each measured writer-start-to-drain-Eof with a spawned drain task counting `Data`/`DataBulk` bytes, beside 1 MiB through the IPC bulk path (256 × 4096-B objects through the bounded echo listener, Decisions taken). The writer speaks the kpiped protocol directly (the same encoders `usrlib` uses); the last chunk trims to exactly 1 MiB.
+- `docs/architecture/pipes.md`: the byte-exact `usrlib::stdio::write` entry and the `cat`/`wc` consumers join the invariants; a throughput paragraph points at `bench pipe_path`.
+- `AGENTS.md`: the pipes invariant line gains the byte-exact output entry clause.
+
+**Bench values** (x86_64, QEMU headless, head `35d8a63` with the M5 working tree; capture `/home/ghisi/tmp/opencode/m5-bench.log`; pinned by the M5 commit):
+
+| shape | bytes | elapsed_ms | bytes_per_ms |
+|---|---|---|---|
+| pipe, inline (54-B chunks) | 1048576 | 1130 | 927 |
+| pipe, bulk (4096-B chunks) | 1048576 | 30 | 34952 |
+| IPC bulk baseline (4096-B objects) | 1048576 | 10 | 104857 |
+
+All three `result=ok` (drained/served == written). Percent differences: the pipe bulk shape is **66.7% slower** than the raw IPC bulk round trip (it pays the ring copy, the park/wake and the request framing on top of the data object), and the inline shape is **97.3% slower** than the pipe bulk shape (per-chunk round trips dominate). The plan claimed **no speedup**: confirmed — the pipe is a transport, not an optimisation, and the numbers are recorded as measured on this host.
+
+**Characterisation and gate.** Suite runs on head `35d8a63` with the M5 working tree (DIRTY-TREE expected); the pipes suite ran against the M4-built kernels (no kernel or app code changed between the suite runs and the bench build except `apps/bench` and docs), and V re-verifies everything on the final head.
+
+- `m5-check` — `PASS exit=0 head=35d8a6321e5b seconds=26 DIRTY-TREE`. `cargo xtask check`: all stages green; the new bench window passed check-style (no comments, unsafe ratchet flat — `core::mem::forget` is safe, final newlines).
+- `m5-pipes64` — `PASS exit=0 head=35d8a6321e5b seconds=21 DIRTY-TREE`. `--test pipes` on x86_64: 1 group test, 20.75 s — all nine cases ran between resets; a pass requires real `wc` counts from every pipeline.
+- `m5-pipes32` — `PASS exit=0 head=35d8a6321e5b seconds=23 DIRTY-TREE`. Same on x86_32 (22.11 s).
+- `m5-pipesriscv` — `PASS exit=0 head=35d8a6321e5b seconds=3 DIRTY-TREE`. Same on riscv64 (3.50 s, a real run per the log — the direct UART injector types the pipeline separator without monitor round trips). M0 settled that the riscv64 harness runs shell suites, so the plan's manual-transcript fallback was not needed.
+- Manual bench proof (x86_64, the M4 headless-QEMU + monitor pattern, script `/home/ghisi/tmp/opencode/m5-bench.py`): `bench list` shows `pipe_path`; `bench pipe_path` completed in 4.4 s wall with the three `result=ok` lines above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -154,3 +187,5 @@ M4 | the write tool dropped final newlines in all six new M4 files (fourth occur
 M4 | the live bulk pipe path had never been exercised before M4 (every earlier write was at most 54 B inline — pi's per-character console fragments — and M2's seam tests used a fake transport), so store_bulk's Drop auto-release hung every production bulk write; the manual proof found it and one instrumented bisect cycle root-caused it | MISSING-FACT | ~2 h to root-cause; M5's suite must pin a pipeline larger than the ring
 M4 | the manual harness completion check "rose>" in log matched the shell binary's own prompt string inside cat /bin/shell's 105 KB dump, so the next command was typed into a still-busy guest and its echo-retry double-sent the '|' (the guest ran 'pi || wc' as one command); completion checks must anchor to the tail and never type into a guest still producing output | ENV-TRAP | ~20 min to untangle the timeline
 M4 | check-arch rejected the two new crates until xtask/arch-rules.txt gained their rules — a new workspace crate needs five registrations (workspace members, USER_APPS, RISCV64_APPS, APP_DIRECTORIES, arch-rules) and the survey listed only four | MISSING-FACT | one 0 s gate rerun
+M5 | BULKECHO is in no boot plan (named only in a boot_plan test; apps/bulk retries its connect forever), so the plan's 'existing IPC bulk path' baseline needed a bounded echo listener embedded in the bench | MISSING-FACT | ~25 min to find and rework; the boot rosters stay unchanged
+M5 | 1 MiB is not a multiple of MAX_WRITE_INLINE (54): the first bench draft wrote 19419 full chunks (1048626 B) and its own drained==written check flagged the false mismatch | TASK | one build+run cycle (~5 min); the writer now trims the last chunk
