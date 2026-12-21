@@ -307,9 +307,9 @@ mod tests {
             .service("inputd", "input")
             .service("ps2d", "input/ps2keyboard0")
             .service("atad", "ata")
-            .service("randomd", "RANDOM")
-            .service("echo", "BULKECHO")
-            .service("pong", "PING")
+            .service("randomd", "random")
+            .service("echo", "bulk")
+            .service("pong", "ping")
             .handoff("shell", &[]);
         let blob = plan.encode();
         assert!(blob.len() <= MAX_PLAN_BYTES);
