@@ -20,6 +20,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ### M0 — pin the behaviour
 
+Commit: `04268c0` (the six tests, this log's M0 entry, the base-line correction and the friction lines).
+
 Edits (tests only, no production code touched):
 
 - `kernel/src/ipc/ipc_manager.rs`: `bind_connect_succeeds_then_taken_and_absent_names_are_refused` (bind+connect works end to end; a taken name answers `AlreadyBound`; an absent name answers `ServerNotFound`), `names_without_class_instance_syntax_bind_today` (no-slash, multi-slash, empty-segment and empty names all bind — pins the missing validation).
@@ -59,3 +61,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | the impl log header claimed Base main@63ca205; the branch merge-base is main@32f3a7f (63ca205 is PR #233's base) | MISSING-FACT | one git command plus a one-line fix in the M0 commit
+M0 | the plan's Today table count '12 boot_plan service probe hits' does not reproduce: measured 23 .service( calls, all inside #[cfg(test)], and 25 binding-name hits (the M4 number) | PLAN-DEFECT | one extra grep round to establish the authoritative counts; recorded in the impl log
