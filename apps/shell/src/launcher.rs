@@ -160,7 +160,7 @@ struct ControlWatcher {
 
 impl ControlWatcher {
     fn open() -> Option<ControlWatcher> {
-        let connection = Syscall::ipc_connect(wire::SERVICE_NAME).ok()?;
+        let connection = Syscall::ipc_connect(wire::SERVICE_NAME_INPUTD).ok()?;
         if Syscall::ipc_send(connection, &wire::encode_watch()).is_err() {
             Syscall::ipc_disconnect(connection);
             return None;
