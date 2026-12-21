@@ -39,6 +39,8 @@ Gates:
 
 Flake note: one exploratory run of this test with `--nocapture` failed once at the 60 s `OP_BUDGET` needle timeout (the panic carried a monitor `info registers` snapshot); four reruns — including the identical command shape — passed in ≤0.74 s. Per the xtask-verify rule only a second failure is real; treated as a load-sensitive flake and recorded in the friction log. A by-hand boot of the same QEMU command reaches `rose>` in 0.54 s on this host, so the 0.6 s test pass is real, not a vacuous run.
 
+Commit: `acf6dd1`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -48,3 +50,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | first gate run (m0-check) failed E0277 in the new boot_disk uniqueness test: &str compared with str inside the filter closure; the compiler caught it first-run, fixed and rerun green | TASK | one extra gate run, ~2 min
 takeover | resume.sh checked out a branch whose base (32f3a7f) predates the plan precondition (#232 merged as ca6f913), so the plan targets were not in the tree; rebased onto origin/main and force-pushed before M0 | TASK | one rebase, ~2 min
+M1 | first --nocapture run of the riscv64 rom_release test failed at the 60 s OP_BUDGET needle timeout (panic carried a monitor info-registers snapshot); four reruns including the identical command shape passed in <=0.74 s, and a by-hand boot reaches rose> in 0.54 s — load-sensitive flake, no second failure | ENV-TRAP | one rerun round plus investigation, ~10 min
