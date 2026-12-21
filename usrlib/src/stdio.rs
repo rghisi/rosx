@@ -1,5 +1,6 @@
 use crate::arch;
 use crate::handle::{UserConnectionHandle, UserDataHandle};
+use crate::ipc::MAX_DATA_BYTES;
 use crate::syscall::Syscall;
 use alloc::fmt;
 use core::cmp::min;
@@ -59,7 +60,7 @@ pub(crate) fn write_bytes(
                 encode_write_request(PipeId::from_raw(id), rest).ok_or(StdioError::Protocol)?;
             transport.transact(&request)?
         } else {
-            let token = transport.store_bulk(rest)?;
+            let token = transport.store_bulk(&rest[..min(rest.len(), MAX_DATA_BYTES)])?;
             let request = encode_write_bulk_request(PipeId::from_raw(id), token);
             let reply = transport.transact(&request);
             transport.drop_bulk(token);
@@ -352,6 +353,26 @@ mod tests {
                 token: 0x10
             })
         );
+    }
+
+    #[test]
+    fn a_write_over_the_data_object_limit_is_split_into_bounded_bulk_objects() {
+        let mut fake = Fake::new();
+        let bytes = vec![b'w'; 70000];
+        for _ in 0..17 {
+            fake.queued.push_back(Reply::Wrote(4096));
+        }
+        fake.queued.push_back(Reply::Wrote(368));
+        assert_eq!(write_bytes(&mut fake, ID, &bytes), Ok(()));
+        assert!(!fake.stored.is_empty());
+        assert!(
+            fake.stored
+                .iter()
+                .all(|object| object.len() <= MAX_DATA_BYTES),
+            "no bulk object may exceed the data-object limit"
+        );
+        assert_eq!(fake.stored[0].len(), MAX_DATA_BYTES);
+        assert_eq!(fake.dropped.len(), fake.stored.len());
     }
 
     #[test]

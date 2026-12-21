@@ -28,6 +28,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M5 bench writer trims the last chunk: 1 MiB is not a multiple of `MAX_WRITE_INLINE` (54), so the writer stops at `min(chunk, TOTAL_BYTES - written)`; the first draft wrote 19419 full chunks (1048626 B) and its `drained == TOTAL_BYTES` check reported a false mismatch — the honest check is `drained == written`.
 - M5 bench timing uses `Syscall::now()` (ms ticks) rather than the sweep's TSC clock: the pipe phases span the writer and the spawned drain task, and ms resolution is ample for 10–1130 ms windows.
 - V re-pin: the merge evidence exposed two stale size pins on riscv64 — the `ps_listing` vfsd cap (4096 KiB) and the `rom_release` free pin (255650 KiB). Both are stale baselines, not regressions: the riscv64 app set grew 2288 → 3187 KiB (`cat`/`wc` new, the bench `pipe_path` window, the shell controller, the usrlib stdio relink), and the diskless port rides the whole set in vfsd's ramfs root (x86 keeps its apps on the FAT boot disk — its vfsd measures 325 KiB). Re-pinned to the measured reality (cap 6144, free pin 253706) per `docs/decisions/vfsd-cap-and-free-pin-raise.md`; the release invariant itself was never in doubt — one release per boot, the page-rounded ROM, after the plan and before the prompt.
+- Review round 1: the bulk-object cap lives as a `pub(crate)` constant in `usrlib::ipc` (`MAX_DATA_BYTES = 64 * 1024`), mirroring the kernel data manager's limit, because `system` holds no such constant and the kernel's is `pub(crate)`. A conservative divergence (user cap lower than kernel) only splits objects smaller; a user cap above the kernel's would reintroduce the silent `Transport` refusal, so the value tracks `kernel/src/ipc/data_manager.rs`.
 
 ## Milestones
 
@@ -174,6 +175,19 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 - `m5-romrelriscv` — `FAIL exit=101 head=521c99233f6f seconds=0 DIRTY-TREE` — the measurement run that produced the new free pin (free 253706 KiB, released 3188 KiB).
 - `m5-repin64riscv` — `PASS exit=0 head=521c99233f6f seconds=2 DIRTY-TREE`: both re-pinned tests pass on riscv64 (0.89 s + 0.62 s, real runs).
 - `v2-verify` — `PASS exit=0 head=c3a77e1472f3 seconds=607` (clean tree): the merge evidence. Gate and unit tests green; full integration on x86_64, x86_32 and riscv64 (381 `test result: ok` lines, zero failures — the pipes suite passes on all three, ps_listing and rom_release on all three); boot-test 26 checkpoints, 0 failures. Log: `target/suite-logs/v2-verify.log`.
+
+## Review round 1 — rghisi's review at `89b4dde`
+
+Four required findings, all robustness gaps in error paths; none changed the design. One fix commit; the re-verification verdict is recorded under V above.
+
+1. **`serve_one` silently dropped unprocessable requests** (`kernel/src/kpiped.rs`): a request that did not decode, a bulk token that does not unpack, and a failed bulk read each returned `Ignored` with no reply, so the writer blocked forever in `wait_for_message` (`transact` has no timeout) — the same hang the M4 `store_bulk` fix patched client-side only. All three paths now answer `ERROR_MALFORMED` on the request's connection. Tests: `an_unknown_op_turn_answers_malformed_on_the_requests_conn` (re-pinned from the old ignore pin), `a_write_bulk_with_an_unpacked_token_answers_malformed`, `a_failed_bulk_read_answers_malformed_instead_of_silently_dropping_the_write`.
+2. **`ERROR_MALFORMED` had no production caller** (`system/src/pipe.rs`): resolved by finding 1 — the wire code keeps a production caller and the pin test stays valid; nothing deleted from the wire.
+3. **A failed bulk reply evicted a live reader** (`kernel/src/kpiped.rs`): `deliver` returned `false` for any `write_bulk` failure and `serve_one` then ran `peer_died` — after `PipeTable::read` had already taken the bytes from the ring, so a transient `DataError` (e.g. `BudgetExceeded`) ended the pipeline with truncated data and no error. Now the peer is evicted only for `DataError::ConnectionNotFound` — the same signal `IpcManager::write_data` raises for a gone connection — and every other `DataError` answers `ERROR_BUSY` to the live reader and keeps the pipe; a failed reply send (and an un-packable connection id) remain eviction triggers, per the pipes invariant. Tests: `a_failed_bulk_reply_answers_busy_and_keeps_the_live_reader` (budget failure → `ERROR_BUSY`, one send, no eviction), `a_gone_connection_on_a_bulk_reply_evicts_the_peer_without_erroring_the_live_end` (connection gone → silence to the dead reader, the writer's next write gets `ERROR_BROKEN_PIPE`).
+4. **A bulk write above 64 KiB died silently** (`usrlib/src/stdio.rs`): `write_bytes` passed the whole remainder to `store_bulk`, and `ipc_data_write` refuses a payload above the data manager's 64 KiB limit, so a `stdio::write` or `print!` above 64 KiB returned `Transport` — swallowed by `print`/`write` — and lost the output (`cat`/`wc`'s 4096-byte chunks never reached the path). Each bulk object is now capped at `MAX_DATA_BYTES` (see the decision above). Test: `a_write_over_the_data_object_limit_is_split_into_bounded_bulk_objects` — a 70000-byte write splits into bounded objects, none above the limit, every one dropped after its `Wrote` reply.
+
+The review's PR-body note (stray `>` after `(decided).` on line 28) is fixed in the refreshed body.
+
+Gate on the fix head: `cargo xtask check` green; `kpiped` unit tests 28/28, usrlib 77/77.
 
 ## Friction log
 
