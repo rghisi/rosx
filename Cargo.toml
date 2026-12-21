@@ -32,6 +32,7 @@ members = [
     "apps/ping",
     "apps/mem",
     "apps/ps",
+    "apps/ipc",
     "apps/vfsd",
     "apps/vfs",
     "apps/snake",
