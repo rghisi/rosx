@@ -211,7 +211,13 @@ Review round 1 (2026-12-21) required this section to carry the run the PR body c
 verdict: PASS check exit=0 head=98942cae073e seconds=24
 ```
 
-`03306f879b52` is the last head that carries a workflow change; `98942cae073e` and every head after it (including the commit that records this round) add docs only, and each docs-only head is re-gated rather than cited across a gate change.
+`03306f879b52` is the last head that carries a workflow change; every head after it adds docs only. Round 2's note required the final head to hold a verdict of its own; the gate was re-run on the clean tree at `1c8f727eb077`:
+
+```
+verdict: PASS check exit=0 head=1c8f727eb077 seconds=25
+```
+
+The commit that records this verdict edits only this log: a docs-only edit changes no gate, so the note this sentence is is the record the round asked for — the regress stops here rather than chasing a verdict per recording commit.
 
 Build and boot evidence it rests on: M0's three `cargo xtask build` runs on this host (all files at the workflow's paths), the manual pinned-`virt` boot to `rose>`, the staged-package boot through `run.sh` (M2) and the unpacked-tarball boot (M3). Sizes: gzipped x86_64 disk 1519851 B, gzipped x86_32 disk 1416574 B.
 
@@ -228,6 +234,13 @@ Review by `rghisi` (COMMENTED, head `98942cae073e`): three required findings.
 1. **CI `Integration Tests (x86_32)` failed at `98942ca`** — `ne2k_watch_receives_pushed_frame` (`tests-integration/tests/ne2k_watch.rs:54`). The diff touches no kernel, harness or NIC code; the failure sits in the load-sensitive class the flakiness assessment already documents (`plans/integration-flakiness-assessment-2026-11-20.md` rates `ne2k_watch` Med under load and calls it retry-tolerant; the skill rule is that only a second failure is real). Action taken: the job was re-run — run 50696907995, same head `98942cae073e` — and **completed with `success`** on `Integration Tests (x86_32)` (whole run `success`, 2026-12-21). First failure, second pass: flake, recorded per the review's "re-run the job to green" branch; the PR body's `Not verified` line for it is removed.
 2. **V section cited `03306f879b52` while the PR body cited the `98942cae073e` run** — fixed: the V section now records both verdict lines and states which head carries the workflows and which are docs-only.
 3. **PR body lacked `Where reality differed from the plan`** — fixed in the body: the section now states the two facts the review named (the artifact layout was settled without run logs; the tar step handles both layouts).
+
+## Review round 2 (2026-12-21)
+
+Review by `rghisi` (COMMENTED, head `1c8f727eb077`): no required findings; two notes.
+
+1. **No `cargo xtask check` verdict for `1c8f727`** while the V section claimed every docs-only head is re-gated. Fixed: the gate ran on the clean tree at `1c8f727eb077` (`PASS check exit=0 head=1c8f727eb077 seconds=25`, recorded in the V section), and the V section's wording now stops the regress — the recording commit is itself the docs-only note.
+2. **`Where reality differed from the plan` said "two claims" but listed three bullets.** Fixed in the PR body: the two layout bullets merged into one, so the section states two claims settled by the plan's fallbacks with two bullets.
 
 ## Friction log
 
