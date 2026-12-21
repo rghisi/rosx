@@ -14,6 +14,7 @@ pub mod error;
 pub mod exit;
 pub mod irq;
 pub mod kstats;
+pub mod pipe;
 #[cfg(feature = "alloc")]
 pub mod rom;
 pub mod waitset;

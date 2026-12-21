@@ -77,6 +77,7 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     interrupts::init(timebase);
     kernel.setup();
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     let boot_plan = BootPlan::new()
         .service("rom:vfsd", vfs_protocol::wire::SERVICE_NAME)
