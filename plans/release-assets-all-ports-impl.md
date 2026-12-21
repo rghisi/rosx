@@ -205,6 +205,14 @@ elapsed: 26 s
 verdict: PASS check exit=0 head=03306f879b52 seconds=26
 ```
 
+Review round 1 (2026-12-21) required this section to carry the run the PR body cites. The later run, on the docs-only head `98942cae073e`:
+
+```
+verdict: PASS check exit=0 head=98942cae073e seconds=24
+```
+
+`03306f879b52` is the last head that carries a workflow change; `98942cae073e` and every head after it (including the commit that records this round) add docs only, and each docs-only head is re-gated rather than cited across a gate change.
+
 Build and boot evidence it rests on: M0's three `cargo xtask build` runs on this host (all files at the workflow's paths), the manual pinned-`virt` boot to `rose>`, the staged-package boot through `run.sh` (M2) and the unpacked-tarball boot (M3). Sizes: gzipped x86_64 disk 1519851 B, gzipped x86_32 disk 1416574 B.
 
 The release job runs only on `push` to `main`, so the end-to-end proof is the first release after merge. Check there:
@@ -212,6 +220,14 @@ The release job runs only on `push` to `main`, so the end-to-end proof is the fi
 1. The release carries exactly three assets: `rosx-x86_64-boot-disk.img.gz`, `rosx-x86_32-boot-disk.img.gz`, `rosx-riscv64.tar.gz`.
 2. The two disk gzips unpack to 67108864-byte images and boot (x86_64 via any QEMU IDE attach, x86_32 likewise — both are the same unified-disk recipe M0 built).
 3. `tar -tzf rosx-riscv64.tar.gz` lists `riscv64`, `rom.img`, `run.sh`; unpacking and `./run.sh` reaches the `rose>` prompt (the command M2/M3 proved on this host; the CI runner's `qemu-system-riscv64` version may differ).
+
+## Review round 1 (2026-12-21)
+
+Review by `rghisi` (COMMENTED, head `98942cae073e`): three required findings.
+
+1. **CI `Integration Tests (x86_32)` failed at `98942ca`** — `ne2k_watch_receives_pushed_frame` (`tests-integration/tests/ne2k_watch.rs:54`). The diff touches no kernel, harness or NIC code; the failure sits in the load-sensitive class the flakiness assessment already documents (`plans/integration-flakiness-assessment-2026-11-20.md` rates `ne2k_watch` Med under load and calls it retry-tolerant; the skill rule is that only a second failure is real). Action taken: the job was re-run (run 50696907995, same head); result recorded below once it lands. Until then the PR body lists the failure under `Not verified`, as the review required.
+2. **V section cited `03306f879b52` while the PR body cited the `98942cae073e` run** — fixed: the V section now records both verdict lines and states which head carries the workflows and which are docs-only.
+3. **PR body lacked `Where reality differed from the plan`** — fixed in the body: the section now states the two facts the review named (the artifact layout was settled without run logs; the tar step handles both layouts).
 
 ## Friction log
 
