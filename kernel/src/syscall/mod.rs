@@ -31,7 +31,7 @@ fn domain(num: SyscallNum) -> Domain {
         SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop | SyscallNum::TimerStart | SyscallNum::FutureCancel => Domain::Futures,
         SyscallNum::Print | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill => Domain::Process,
         SyscallNum::Alloc | SyscallNum::Dealloc => Domain::Memory,
-        SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease => Domain::Ipc,
+        SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease | SyscallNum::IpcListClasses | SyscallNum::IpcListServices => Domain::Ipc,
         SyscallNum::RomMap | SyscallNum::RomRelease => Domain::Rom,
         SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease | SyscallNum::IrqSubscribe | SyscallNum::IrqClear => Domain::Port,
     }
@@ -188,6 +188,8 @@ mod tests {
             SyscallNum::IpcDataWrite,
             SyscallNum::IpcDataRead,
             SyscallNum::IpcDataRelease,
+            SyscallNum::IpcListClasses,
+            SyscallNum::IpcListServices,
         ] {
             assert_eq!(domain(num), Domain::Ipc, "{num:?}");
         }

@@ -11,7 +11,9 @@ use crate::ipc::message_future::IpcMessageFuture;
 use system::ipc::Message;
 use crate::ipc::mailbox_manager::{MailboxManager, MailboxHandle, MailboxPorts};
 use crate::ports::driven::ForRegisteringFutures;
-use crate::task::{GroupId, TaskHandle};
+use crate::task::GroupId;
+use crate::task::TaskHandle;
+use crate::task_manager::TaskManager;
 
 const MAX_SERVICE_NAME_BYTES: usize = 32;
 
@@ -51,6 +53,12 @@ struct IpcConnection {
     server_mailbox: MailboxHandle,
     client_mailbox: MailboxHandle,
     client_task: TaskHandle,
+}
+
+pub(crate) struct IpcServiceRow {
+    pub path: String,
+    pub owner: Option<GroupId>,
+    pub links: Vec<String>,
 }
 
 pub(crate) struct IpcManager {
@@ -119,6 +127,65 @@ impl IpcManager {
             }
             self.registry.remove(&name);
         }
+    }
+
+    pub(crate) fn list_classes(&self) -> Vec<&str> {
+        let mut classes: Vec<&str> = Vec::new();
+        for name in self.registry.keys() {
+            let class = name.split('/').next().unwrap_or(name);
+            if classes.last().map_or(true, |last| *last != class) {
+                classes.push(class);
+            }
+        }
+        classes
+    }
+
+    pub(crate) fn list_services(&self, task_manager: &TaskManager, class: &str) -> Vec<IpcServiceRow> {
+        let class_bytes = class.as_bytes();
+        let mut rows: Vec<IpcServiceRow> = Vec::new();
+        for (name, handle) in self.registry.iter() {
+            let name_bytes = name.as_bytes();
+            if !name_bytes.starts_with(class_bytes) || name_bytes.get(class.len()) != Some(&b'/') {
+                continue;
+            }
+            let Ok(binding) = self.bindings.borrow((*handle).into()) else {
+                continue;
+            };
+            let owner = binding.owner;
+            let mut links: Vec<String> = Vec::new();
+            if let Some(owner_group) = owner {
+                for (client, connections) in self.by_client.iter() {
+                    if task_manager.get_group(*client) != Some(owner_group) {
+                        continue;
+                    }
+                    for connection in connections {
+                        if let Some(path) = self.link_target_path(*connection) {
+                            links.push(path);
+                        }
+                    }
+                }
+            }
+            rows.push(IpcServiceRow {
+                path: name.clone(),
+                owner,
+                links,
+            });
+        }
+        rows
+    }
+
+    fn link_target_path(&self, connection: IpcConnectionHandle) -> Option<String> {
+        let record = self.connections.borrow(connection.into()).ok()?;
+        let server_mailbox = record.server_mailbox;
+        for (name, handle) in self.registry.iter() {
+            let Ok(binding) = self.bindings.borrow((*handle).into()) else {
+                continue;
+            };
+            if binding.mailbox_handle == server_mailbox {
+                return Some(name.clone());
+            }
+        }
+        None
     }
 
     pub(crate) fn connect(&mut self, service: &str, caller: TaskHandle) -> Result<IpcConnectionHandle, IpcConnectionError> {
@@ -661,6 +728,91 @@ mod tests {
             Err(IpcBindingError::AlreadyBound),
             "the survivor's name stays bound"
         );
+    }
+
+    #[test]
+    fn list_classes_derives_the_sorted_distinct_first_segments() {
+        let mut manager = manager();
+        manager.bind_service("beta/two", None).unwrap();
+        manager.bind_service("alpha/one", None).unwrap();
+        manager.bind_service("alpha/three", None).unwrap();
+
+        assert_eq!(manager.list_classes(), ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn a_class_vanishes_with_its_last_service() {
+        init_services();
+        let mut manager = manager();
+        let group = GroupId::allocate();
+        manager.bind_service("gone/one", Some(group)).unwrap();
+        manager.bind_service("gone/two", Some(group)).unwrap();
+        manager.bind_service("kept/one", None).unwrap();
+
+        manager.unbind_group(group);
+
+        assert_eq!(manager.list_classes(), ["kept"]);
+        let task_manager = services().task_manager.borrow();
+        assert!(manager.list_services(&task_manager, "gone").is_empty());
+    }
+
+    #[test]
+    fn links_resolve_through_the_clients_group() {
+        init_services();
+        let mut manager = manager();
+        let task = crate::task::Task::new("linker", 0x1000, 0);
+        let task_handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        let task_group = services().task_manager.borrow().get_group(task_handle).unwrap();
+
+        let target_group = GroupId::allocate();
+        manager.bind_service("tgt/target", Some(target_group)).unwrap();
+        manager.bind_service("src/mine", Some(task_group)).unwrap();
+        manager.connect("tgt/target", task_handle).unwrap();
+
+        let task_manager = services().task_manager.borrow();
+        let rows = manager.list_services(&task_manager, "src");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, "src/mine");
+        assert_eq!(rows[0].owner, Some(task_group));
+        assert_eq!(rows[0].links, ["tgt/target"]);
+    }
+
+    #[test]
+    fn a_link_to_a_vanished_path_is_skipped() {
+        init_services();
+        let mut manager = manager();
+        let task = crate::task::Task::new("linker", 0x1000, 0);
+        let task_handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        let task_group = services().task_manager.borrow().get_group(task_handle).unwrap();
+
+        let target_group = GroupId::allocate();
+        manager.bind_service("tgt/target", Some(target_group)).unwrap();
+        manager.bind_service("src/mine", Some(task_group)).unwrap();
+        manager.connect("tgt/target", task_handle).unwrap();
+
+        manager.unbind_group(target_group);
+
+        let task_manager = services().task_manager.borrow();
+        let rows = manager.list_services(&task_manager, "src");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].links, Vec::<String>::new());
+    }
+
+    #[test]
+    fn kernel_hosted_rows_carry_no_links() {
+        init_services();
+        let mut manager = manager();
+        let task = crate::task::Task::new("caller", 0x1000, 0);
+        let task_handle = services().task_manager.borrow_mut().add_task(task).unwrap();
+        manager.bind_service("krn/svc", None).unwrap();
+        manager.bind_service("tgt/other", None).unwrap();
+        manager.connect("tgt/other", task_handle).unwrap();
+
+        let task_manager = services().task_manager.borrow();
+        let rows = manager.list_services(&task_manager, "krn");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].owner, None);
+        assert!(rows[0].links.is_empty());
     }
 
     #[test]
