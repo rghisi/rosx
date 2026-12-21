@@ -19,18 +19,6 @@ use system::waitset::WaitEvent;
 
 pub struct Syscall {}
 
-const LEGACY_PREFIX: &str = "legacy/";
-
-fn legacy_name(service: &str) -> Option<String> {
-    if service.contains('/') {
-        return None;
-    }
-    let mut name = String::with_capacity(LEGACY_PREFIX.len() + service.len());
-    name.push_str(LEGACY_PREFIX);
-    name.push_str(service);
-    Some(name)
-}
-
 fn kernel_box<T>(value: T) -> *mut T {
     let layout = Layout::new::<T>();
     let cell =
@@ -168,14 +156,6 @@ impl Syscall {
     }
 
     pub fn ipc_connect(service: &str) -> Result<UserConnectionHandle, IpcConnectionError> {
-        let legacy;
-        let service = match legacy_name(service) {
-            Some(value) => {
-                legacy = value;
-                legacy.as_str()
-            }
-            None => service,
-        };
         let service_cell = kernel_box(service);
         if service_cell.is_null() {
             return Err(IpcConnectionError::from(ErrorCode::Unknown));
@@ -197,14 +177,6 @@ impl Syscall {
     }
 
     pub fn ipc_bind(service: &str) -> Result<UserBindingHandle, IpcBindingError> {
-        let legacy;
-        let service = match legacy_name(service) {
-            Some(value) => {
-                legacy = value;
-                legacy.as_str()
-            }
-            None => service,
-        };
         let service_cell = kernel_box(service);
         if service_cell.is_null() {
             return Err(IpcBindingError::from(ErrorCode::Unknown));
@@ -510,15 +482,6 @@ fn wire_pair(blob: &[u8]) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn slashless_names_gain_the_legacy_prefix_and_slashed_names_pass_through() {
-        assert_eq!(legacy_name("IP").as_deref(), Some("legacy/IP"));
-        assert_eq!(legacy_name("NE2K").as_deref(), Some("legacy/NE2K"));
-        assert_eq!(legacy_name("").as_deref(), Some("legacy/"));
-        assert_eq!(legacy_name("ethernet/ne2k0").as_deref(), None);
-        assert_eq!(legacy_name("legacy/IP").as_deref(), None);
-    }
 
     #[test]
     fn no_arguments_encodes_to_empty_blob_and_zero_zero_wire_pair() {
