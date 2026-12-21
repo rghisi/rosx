@@ -65,7 +65,9 @@ Commit: `3ea2be8`.
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`bash .claude/skills/xtask-verify/scripts/suite.sh verify-final cargo xtask verify` → **PASS**, exit=0, head `532df49792c6`, 557 s; log `target/suite-logs/verify-final.log`: the gate, the builds, the integration suites on x86_64, x86_32 **and riscv64**, and the boot-test (26 checkpoints, 0 failures, 0 skipped) all green — `boot_and_exit_status` (the help sweep) ran on all three arches. The verdict is clean: no STALE-HEAD, no DIRTY-TREE. It is the merge evidence.
+
+Run history: the first `verify` (head `3ea2be8`) FAILED on `blockd_refresh_witness::a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace` — a catalogued Low-Med row, 60 s timeout with the kernel idle in HLT and an empty capture; the one-target rerun passed in 3 s against the same kernel. `verify-r2` (same head) PASSed in 555 s but carried DIRTY-TREE (this log's friction line was uncommitted at the time), so it is not merge evidence; the docs-only commit `532df49` cleaned the tree and `verify-final` produced the clean verdict above. The verdict belongs to head `532df49`; the commit that records it here is docs-only and follows it.
 
 ## Friction log
 
