@@ -7,7 +7,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - The branch was rebased onto `origin/main` (`1f6812f`) before any milestone: the plan's precondition — PR #232 merged — became true after the plan commit was written, and every plan target (`apps/uartd`, `apps/mmio`, `RISCV64_APPS`) exists only on that merged port. The rebase kept the single plan commit (`ebd0d85`); the PR branch was pushed with `--force-with-lease`.
-- `docs-for.sh` flags the `system/` path with the ABI/wire approval trigger. Checked against the real change: M0 adds a `pub const` name list to `system::boot_disk` — no ABI, no wire, no layout change, matching the plan's "What does not change". The approval the plan itself carries covers it.
+- `docs-for.sh` flags the `system/` path with the ABI/wire approval trigger. Checked against the real change: M0 adds a `pub const` name list to `system::boot_disk` — no ABI, no wire, no layout change, matching the plan's "What does not change". The plan states this, but carries no explicit maintainer approval text; review round 1 corrected this line and recorded the reviewer's reading and the rationale for the maintainer to confirm (see Review round 1).
+- The plan's "No `docs/todo/` file" statement covered the plan's own scope. Two gaps noticed during execution — the `by-hand-env.sh` riscv64 gap (M1) and the `quiet-host.sh` gawk bug (M2) — became `docs/todo/` files anyway, per the standing rule that noticed-but-out-of-scope work becomes a todo file with a trigger. Review round 1 flagged the deviation as unrecorded; it is recorded here and in the PR body. The files stay — the review raised no objection to them.
 
 ## Milestones
 
@@ -68,6 +69,17 @@ Commit: `3ea2be8`.
 `bash .claude/skills/xtask-verify/scripts/suite.sh verify-final cargo xtask verify` → **PASS**, exit=0, head `532df49792c6`, 557 s; log `target/suite-logs/verify-final.log`: the gate, the builds, the integration suites on x86_64, x86_32 **and riscv64**, and the boot-test (26 checkpoints, 0 failures, 0 skipped) all green — `boot_and_exit_status` (the help sweep) ran on all three arches. The verdict is clean: no STALE-HEAD, no DIRTY-TREE. It is the merge evidence.
 
 Run history: the first `verify` (head `3ea2be8`) FAILED on `blockd_refresh_witness::a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace` — a catalogued Low-Med row, 60 s timeout with the kernel idle in HLT and an empty capture; the one-target rerun passed in 3 s against the same kernel. `verify-r2` (same head) PASSed in 555 s but carried DIRTY-TREE (this log's friction line was uncommitted at the time), so it is not merge evidence; the docs-only commit `532df49` cleaned the tree and `verify-final` produced the clean verdict above. The verdict belongs to head `532df49`; the commit that records it here is docs-only and follows it.
+
+## Review round 1
+
+Review by rghisi (COMMENTED, on head `e73d729`): "No required findings. Two notes and one question", plus one note outside the diff. Each item and its handling:
+
+- **Note — the `system/` approval wording.** The reviewer judged the const list outside the stop-and-ask rule (names only, no layout) but found the impl log claiming an approval the plan does not contain. Fixed: the `Decisions taken` line above now states the facts. The rationale for the roster in `system`, recorded for the maintainer to confirm: `APP_DIRECTORIES` — the same class of name list, consumed the same way (xtask packs the ROM from it, the tests sweep it, `unpack.recipe` places apps by it) — already sits in `system::boot_disk`, and the plan's design rejected the two alternatives (hardcoding the list in the test would drift from the ROM silently; making `tests-integration` depend on `xtask` would make the tool a library). No code change.
+- **Note — the plan says "No `docs/todo/` file" and the PR adds two.** A real deviation, unrecorded at the time. Fixed: recorded in `Decisions taken` above and in the PR body's "Where reality differed from the plan". The todo files stay.
+- **Note outside the diff — the skip message names only the directory table.** After M2 the message is true only for a disk root. The reviewer offered to name both rosters or leave the text; chosen: change it. The message now reads `it sweeps the platform's app roster (the directory table on a disk root, RISCV64_APPS on riscv64), and this platform has neither root shape` — matching the per-platform rule `cli-help.md` states. No test pins the old text (grep-checked), and no registered platform ever prints it: it prints only on a platform with neither root shape.
+- **Question — does the maintainer accept a per-port policy list in `system`?** Directed at the maintainer; the rationale above is recorded in the PR body for the confirmation. No further action this round.
+
+Gate for this round: the round changes one string in a path no registered platform prints, so no suite result can change — but the verdict belongs to the head it ran on, so `cargo xtask verify` reruns on the review head for a clean verdict.
 
 ## Friction log
 

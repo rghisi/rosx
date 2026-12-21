@@ -33,7 +33,7 @@ fn requires_full_app_set(case: &str) -> bool {
         return true;
     }
     eprintln!(
-        "skip {case}: it sweeps every app of the directory table, and this platform's root carries no device-chain apps"
+        "skip {case}: it sweeps the platform's app roster (the directory table on a disk root, RISCV64_APPS on riscv64), and this platform has neither root shape"
     );
     false
 }
