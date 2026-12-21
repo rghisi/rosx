@@ -94,6 +94,10 @@ pub(crate) trait ForRevokingPortGrants: Send + Sync {
     fn revoke(&self, task: TaskHandle);
 }
 
+pub(crate) trait ForRevokingMmioGrants: Send + Sync {
+    fn revoke(&self, task: TaskHandle);
+}
+
 pub(crate) trait ForReleasingGroupResources: Send + Sync {
     fn release(&self, group: GroupId);
 }

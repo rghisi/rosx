@@ -18,6 +18,9 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
 
 #[test]
 fn register_format_and_carve_directories_on_the_hard_disk_volume() {
+    if !tests_integration::arch::requires_ata("register_format_and_carve_directories_on_the_hard_disk_volume") {
+        return;
+    }
     let volume_dir = tempfile::tempdir().expect("tempdir for the hdd image");
     let disk = volume_dir.path().join("hdd-50mb.img");
     std::fs::write(&disk, vec![0u8; HDD_BYTES]).expect("create the hdd image");

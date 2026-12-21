@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use system::boot_disk;
-use system::boot_plan::MAX_CONF_BYTES;
 use tests_integration::arch;
 use tests_integration::fat_disk::{built_elf, create_bootable, tools_available, FatDisk};
 use tests_integration::qemu::QemuSession;
@@ -14,6 +13,9 @@ const MENU: &[u8] = b"boot files live under /boot\n";
 const CONF_NESTING: &[u8] = b"# boot additions\n\nrun /bin/mkdir /fromconf\nconf /more.cfg\n";
 const CONF_MORE: &[u8] = b"run /bin/mkdir /nested\n";
 const CONF_HANDOFF: &[u8] = b"handoff /bin/shell\n";
+const CONF_MALFORMED: &[u8] =
+    b"# a comment\n\nstart vfsd\nservice rom:vfsd\nrun /bin/mkdir /fromconf\n";
+const CONF_REFUSAL_LIMIT_BYTES: usize = 4096;
 
 fn skip_reason() -> Option<&'static str> {
     if arch::current().facts().name != "x86_32" {
@@ -60,6 +62,9 @@ fn build_boot_disk(staging: &Path, with_apps: bool) -> FatDisk {
 
 #[test]
 fn boot_disk_mounts_the_root_and_hands_off_the_disk_shell() {
+    if !tests_integration::arch::requires_boot_disk("boot_disk_mounts_the_root_and_hands_off_the_disk_shell") {
+        return;
+    }
     if let Some(reason) = skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -100,6 +105,9 @@ fn boot_disk_mounts_the_root_and_hands_off_the_disk_shell() {
 
 #[test]
 fn a_conf_file_runs_its_steps_and_nests_into_another_conf() {
+    if !tests_integration::arch::requires_boot_disk("a_conf_file_runs_its_steps_and_nests_into_another_conf") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -139,6 +147,9 @@ fn a_conf_file_runs_its_steps_and_nests_into_another_conf() {
 
 #[test]
 fn a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell() {
+    if !tests_integration::arch::requires_boot_disk("a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -154,6 +165,9 @@ fn a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell() {
 
 #[test]
 fn a_conf_handoff_ends_init_before_the_plans_own_handoff() {
+    if !tests_integration::arch::requires_boot_disk("a_conf_handoff_ends_init_before_the_plans_own_handoff") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -179,17 +193,42 @@ fn a_conf_handoff_ends_init_before_the_plans_own_handoff() {
 
 #[test]
 fn an_oversized_conf_is_refused_and_the_plan_continues() {
+    if !tests_integration::arch::requires_boot_disk("an_oversized_conf_is_refused_and_the_plan_continues") {
+        return;
+    }
     if let Some(reason) = conf_skip_reason() {
         eprintln!("skipped: {reason}");
         return;
     }
     let staging = tempfile::tempdir().expect("tempdir for the boot disk image");
     let disk = build_boot_disk(staging.path(), true);
-    let oversized = vec![b'#'; MAX_CONF_BYTES + 1];
+    let oversized = vec![b'#'; CONF_REFUSAL_LIMIT_BYTES + 1];
     disk.write_seed(&oversized, "::/init.cfg");
 
     let session = QemuSession::spawn_with_master_disk(disk.path());
     session.expect_output("[INIT] /init.cfg too large", BOOT_BUDGET);
+    session.expect_output("[INIT] handing over to /bin/shell", BOOT_BUDGET);
+    session.expect_output("rose>", BOOT_BUDGET);
+}
+
+#[test]
+fn a_conf_file_with_malformed_lines_logs_each_line_and_the_plan_continues() {
+    if !tests_integration::arch::requires_boot_disk("a_conf_file_with_malformed_lines_logs_each_line_and_the_plan_continues") {
+        return;
+    }
+    if let Some(reason) = conf_skip_reason() {
+        eprintln!("skipped: {reason}");
+        return;
+    }
+    let staging = tempfile::tempdir().expect("tempdir for the boot disk image");
+    let disk = build_boot_disk(staging.path(), true);
+    disk.write_seed(CONF_MALFORMED, "::/init.cfg");
+
+    let session = QemuSession::spawn_with_master_disk(disk.path());
+    session.expect_output("[INIT] /init.cfg:3 malformed step", BOOT_BUDGET);
+    session.expect_output("[INIT] /init.cfg:4 malformed step", BOOT_BUDGET);
+    session.expect_output("[INIT] running /bin/mkdir", BOOT_BUDGET);
+    session.expect_output("mkdir ok /fromconf", BOOT_BUDGET);
     session.expect_output("[INIT] handing over to /bin/shell", BOOT_BUDGET);
     session.expect_output("rose>", BOOT_BUDGET);
 }
@@ -204,6 +243,9 @@ fn built_boot_disk() -> Option<PathBuf> {
 
 #[test]
 fn the_built_boot_disk_boots_to_the_disk_shell() {
+    if !tests_integration::arch::requires_boot_disk("the_built_boot_disk_boots_to_the_disk_shell") {
+        return;
+    }
     if arch::current().facts().name != "x86_32" || !tools_available() {
         eprintln!("skipped: the built boot disk belongs to the x86_32 flow with mtools");
         return;
@@ -228,6 +270,9 @@ fn the_built_boot_disk_boots_to_the_disk_shell() {
 
 #[test]
 fn a_mounted_root_without_a_shell_falls_back_to_the_rom_shell() {
+    if !tests_integration::arch::requires_boot_disk("a_mounted_root_without_a_shell_falls_back_to_the_rom_shell") {
+        return;
+    }
     if let Some(reason) = skip_reason() {
         eprintln!("skipped: {reason}");
         return;
@@ -264,6 +309,9 @@ fn a_mounted_root_without_a_shell_falls_back_to_the_rom_shell() {
 
 #[test]
 fn a_disk_without_an_initrd_panics_naming_the_missing_rom() {
+    if !tests_integration::arch::requires_boot_disk("a_disk_without_an_initrd_panics_naming_the_missing_rom") {
+        return;
+    }
     if !tools_available() {
         eprintln!("skipped: mtools not installed, skipping the absent-initrd flow");
         return;

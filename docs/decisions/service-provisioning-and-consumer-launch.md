@@ -43,7 +43,7 @@ daemon, which would own the VFS and `system::boot_disk` knowledge in one place
 and expose an `ensure`-style IPC to consumers. Since the service-class
 migration every service is a `class/instance` path, so that daemon builds on
 discovery instead of a name table: `IpcListClasses`/`IpcListServices` (syscalls
-46/47) answer what is registered, `usrlib`'s `ipc_connect_class` reaches one
+48/49) answer what is registered, `usrlib`'s `ipc_connect_class` reaches one
 instance of a class, and `bind_instance` allocates the instance number — an
 `ensure`-style surface composes on those without inventing a second naming
 authority.

@@ -65,9 +65,25 @@ pub enum Nic {
     Ne2kPci,
 }
 
+pub enum BootMedium {
+    Disk(PathBuf),
+    Kernel { elf: PathBuf, initrd: PathBuf },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Capability {
+    Ata,
+    Ne2k,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FlowSupport {
+    pub boot_disk: bool,
+}
+
 pub struct SessionSpec {
     pub mode: LaunchMode,
-    pub boot_disk: PathBuf,
+    pub boot: BootMedium,
     pub data_disks: Vec<PathBuf>,
     pub nic: Option<Nic>,
 }
@@ -75,6 +91,10 @@ pub struct SessionSpec {
 pub trait PlatformRunner: Sync {
     fn facts(&self) -> &PlatformFacts;
     fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest>;
+    fn resolve_boot_medium(&self, kernel_elf: &Path) -> Result<BootMedium, ImageError>;
+    fn interactive_data_disks(&self) -> Vec<PathBuf>;
+    fn supports(&self, capability: Capability) -> bool;
+    fn flow_support(&self) -> FlowSupport;
 }
 
 #[cfg(test)]

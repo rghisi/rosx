@@ -29,12 +29,12 @@ impl ConsoleIo {
         self.output.len()
     }
 
-    pub fn expect_output(&self, substr: &str, timeout: Duration) {
-        self.expect_from_mark(0, substr, timeout);
+    pub fn expect_output(&self, substr: &str, timeout: Duration) -> Result<(), String> {
+        self.expect_from_mark(0, substr, timeout)
     }
 
-    pub fn expect_output_since(&self, mark: usize, needle: &str, timeout: Duration) {
-        self.expect_from_mark(mark, needle, timeout);
+    pub fn expect_output_since(&self, mark: usize, needle: &str, timeout: Duration) -> Result<(), String> {
+        self.expect_from_mark(mark, needle, timeout)
     }
 
     pub fn wait_until_since(
@@ -57,21 +57,22 @@ impl ConsoleIo {
             .clone()
     }
 
-    fn expect_from_mark(&self, mark: usize, needle: &str, timeout: Duration) {
+    fn expect_from_mark(&self, mark: usize, needle: &str, timeout: Duration) -> Result<(), String> {
         if let Err(output_tail) = self
             .output
             .wait_for_since(mark, |delta| delta.contains(needle), timeout)
         {
             let stderr_tail = self.stderr_tail();
             if mark == 0 {
-                panic!(
+                return Err(format!(
                     "timed out after {timeout:?} waiting for output containing {needle:?}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
-                );
+                ));
             }
-            panic!(
+            return Err(format!(
                 "timed out after {timeout:?} waiting for output containing {needle:?} after mark {mark}\ncaptured output tail:\n{output_tail}\nqemu stderr tail:\n{stderr_tail}"
-            );
+            ));
         }
+        Ok(())
     }
 
     pub fn send_key(&mut self, control: &mut QemuControl, c: char) {
@@ -317,6 +318,22 @@ mod tests {
         output.push("after");
         assert_eq!(io.content_since(mark), "after");
         assert_eq!(io.content_since(0), "before after");
+    }
+
+    #[test]
+    fn a_timeout_error_names_the_needle_and_the_wait() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let io = console_with(output.clone(), fake(sent, Delivery::Direct, output.clone()));
+        let err = io
+            .expect_output("boot-marker", Duration::from_millis(20))
+            .expect_err("empty output never contains the needle");
+        assert!(err.contains("boot-marker"), "{err}");
+        assert!(err.contains("timed out"), "{err}");
+        let err = io
+            .expect_output_since(7, "boot-marker", Duration::from_millis(20))
+            .expect_err("empty output never contains the needle");
+        assert!(err.contains("after mark 7"), "{err}");
     }
 
     #[test]

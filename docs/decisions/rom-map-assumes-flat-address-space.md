@@ -24,4 +24,5 @@ user-visible mapping in the page tables (needs per-task tables that do not exist
 If user space ever runs at ring 3 with its own tables, or SMEP/SMAP/CR0.WP is enabled,
 `RomMap` must map the image into the reader's address space instead of aliasing kernel
 memory; the `RomRef` wire format itself survives that change. `docs/rationale/rom-map-release.md`
-holds the mechanism detail.
+holds the mechanism detail. `MmioAcquire` leans on the same assumption: it answers the
+window's physical base directly (`docs/decisions/mmio-grant-returns-the-physical-address.md`).

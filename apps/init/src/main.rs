@@ -2,9 +2,11 @@
 
 extern crate alloc;
 
+mod plan;
+
 use alloc::string::String;
 use alloc::vec::Vec;
-use system::boot_plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF_BYTES};
+use crate::plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF_BYTES};
 use system::rom::RomImage;
 use usrlib::handle::UserFutureHandle;
 use usrlib::help;
@@ -37,7 +39,7 @@ impl Image<'_> {
 const SPEC: Spec = Spec {
     name: "init",
     summary: "runs the boot plan from the ROM: starts the services and the shell; started by the kernel, do not run by hand",
-    usage: &["init"],
+    usage: &["init <config>"],
     commands: &[],
     examples: &[],
 };
@@ -61,32 +63,27 @@ fn run_plan(view: &RomView) {
         println!("[INIT] no usable ROM image");
         return;
     };
-    let steps = usrlib::args();
-    if steps.len() <= 1 {
-        println!("[INIT] empty boot plan");
+    let arguments = usrlib::args();
+    let Some(config) = arguments.get(1) else {
+        println!("{}", help::render(&SPEC, help::Topic::Overview));
         return;
-    }
-    println!("[INIT] boot plan of {} steps", steps.len() - 1);
-    let numbered = steps[1..]
-        .iter()
-        .enumerate()
-        .map(|(index, line)| (index + 1, *line));
-    if !run_steps(&rom, None, numbered) {
+    };
+    println!("[INIT] boot config {config}");
+    if !run_conf(&rom, config) {
         println!("[INIT] plan exhausted without a successful hand-off");
     }
 }
 
 fn run_steps<'a>(
     rom: &RomImage<'_>,
-    origin: Option<&str>,
+    origin: &str,
     steps: impl Iterator<Item = (usize, &'a str)>,
 ) -> bool {
     for (number, line) in steps {
         match parse_step(line) {
-            Err(error) => match origin {
-                Some(path) => println!("[INIT] {path}:{number} malformed step {line:?}: {error:?}"),
-                None => println!("[INIT] malformed step {line:?}: {error:?}"),
-            },
+            Err(error) => {
+                println!("[INIT] {origin}:{number} malformed step {line:?}: {error:?}")
+            }
             Ok(step) => {
                 if run_one_step(rom, &step) {
                     return true;
@@ -136,7 +133,7 @@ fn run_rom_conf(rom: &RomImage<'_>, token: &str, name: &str) -> bool {
         println!("[INIT] {token} is not text");
         return false;
     };
-    run_steps(rom, Some(token), conf_lines(text))
+    run_steps(rom, token, conf_lines(text))
 }
 
 fn make_directory(path: &str) {
@@ -205,7 +202,7 @@ fn run_vfs_conf(rom: &RomImage<'_>, path: &str) -> bool {
         println!("[INIT] {path} is not text");
         return false;
     };
-    run_steps(rom, Some(path), conf_lines(text))
+    run_steps(rom, path, conf_lines(text))
 }
 
 fn program_image<'a>(rom: &RomImage<'a>, token: &str) -> Option<Image<'a>> {
@@ -269,9 +266,7 @@ fn close_watch(watch: Option<UserFutureHandle>) {
 fn await_service(probe: &str, completion: UserFutureHandle) {
     let watch = watch_exit(completion);
     for _ in 0..PROBE_ATTEMPTS {
-        if let Ok(connection) = ipc_connect_class(probe) {
-            Syscall::ipc_disconnect(connection);
-            close_watch(watch);
+        if probe_ready(probe) {
             println!("[INIT] {probe} ready");
             return;
         }
@@ -284,6 +279,21 @@ fn await_service(probe: &str, completion: UserFutureHandle) {
     }
     close_watch(watch);
     println!("[INIT] {probe} not ready");
+}
+
+fn probe_ready(probe: &str) -> bool {
+    if probe.contains('/') {
+        let Ok(connection) = Syscall::ipc_connect(probe) else {
+            return false;
+        };
+        Syscall::ipc_disconnect(connection);
+        return true;
+    }
+    let Ok(connection) = ipc_connect_class(probe) else {
+        return false;
+    };
+    Syscall::ipc_disconnect(connection);
+    true
 }
 
 fn run_tool(rom: &RomImage<'_>, token: &str, arguments: &[&str]) {

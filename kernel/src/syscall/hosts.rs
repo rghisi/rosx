@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 use super::futures::FuturesHost;
 use super::ipc::IpcHost;
 use super::memory::MemoryHost;
+use super::mmio::MmioHost;
 use super::port::PortHost;
 use super::process::ProcessHost;
 use super::rom::RomHost;
@@ -191,6 +192,20 @@ impl PortHost for KernelPortHost {
             crate::platform::interrupt::InterruptError::InvalidIrq => ErrorCode::IrqRequestInvalid,
             crate::platform::interrupt::InterruptError::Unsupported => ErrorCode::IrqControllerUnavailable,
         })
+    }
+}
+
+pub(crate) struct KernelMmioHost;
+
+impl MmioHost for KernelMmioHost {
+    fn acquire(&self, raw_base: usize, raw_len: usize) -> Result<usize, ErrorCode> {
+        let task = kernel().execution_state.current_task();
+        kernel().ports.mmio.acquire(task, raw_base, raw_len)
+    }
+
+    fn release(&self, raw_base: usize, raw_len: usize) -> Result<(), ErrorCode> {
+        let task = kernel().execution_state.current_task();
+        kernel().ports.mmio.release(task, raw_base, raw_len)
     }
 }
 

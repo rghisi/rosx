@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 46] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 48] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -68,6 +68,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 46] = [
     ("waitset", Directory::Tests),
     ("inputd", Directory::Srv),
     ("ps2d", Directory::Srv),
+    ("uartd", Directory::Srv),
     ("stress", Directory::Stress),
     ("bench", Directory::Bench),
     ("fsbench", Directory::Bench),
@@ -96,6 +97,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 46] = [
     ("shell", Directory::Bin),
     ("exiter", Directory::Tests),
     ("spinner", Directory::Tests),
+    ("mmio", Directory::Tests),
 ];
 
 pub fn directory_of(app: &str) -> Option<Directory> {
@@ -117,8 +119,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_forty_six_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 46);
+    fn table_carries_forty_eight_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 48);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -216,7 +218,7 @@ mod tests {
     fn tests_directory_taxonomy_is_pinned() {
         assert_eq!(
             apps_in(Directory::Tests).collect::<Vec<&str>>(),
-            ["bulk", "ping", "threads", "waitset", "leaky", "exiter", "spinner"]
+            ["bulk", "ping", "threads", "waitset", "leaky", "exiter", "spinner", "mmio"]
         );
     }
 
@@ -235,8 +237,8 @@ mod tests {
         assert_eq!(
             apps_in(Directory::Srv).collect::<Vec<&str>>(),
             [
-                "randomd", "echo", "pong", "vfsd", "inputd", "ps2d", "atad", "blockd", "pcid",
-                "ne2kd", "ipd", "tcpd",
+                "randomd", "echo", "pong", "vfsd", "inputd", "ps2d", "uartd", "atad", "blockd",
+                "pcid", "ne2kd", "ipd", "tcpd",
             ]
         );
     }

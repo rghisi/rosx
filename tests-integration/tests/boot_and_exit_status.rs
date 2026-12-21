@@ -1,7 +1,9 @@
 use std::time::Duration;
+
+use runner_core::Capability;
 use system::boot_disk::{APP_DIRECTORIES, Directory};
 use tests_integration::qemu::QemuSession;
-use tests_integration::shared::SharedSession;
+use tests_integration::shared::{self, SharedSession};
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -15,6 +17,26 @@ const REPORT_LINES: [&str; 6] = [
     "largest free block:",
     "free blocks:",
 ];
+
+fn requires_ne2k_service_line(case: &str) -> bool {
+    if tests_integration::arch::current().supports(Capability::Ne2k) {
+        return true;
+    }
+    eprintln!(
+        "skip {case}: the riscv64 boot plan has no NE2K service step"
+    );
+    false
+}
+
+fn requires_full_app_set(case: &str) -> bool {
+    if shared::disk_root() {
+        return true;
+    }
+    eprintln!(
+        "skip {case}: it sweeps every app of the directory table, and this platform's root carries no device-chain apps"
+    );
+    false
+}
 
 #[test]
 fn boot_shell_and_exit_status_share_one_session() {
@@ -37,7 +59,11 @@ fn boot_shell_and_exit_status_share_one_session() {
 fn kernel_boots(session: &mut QemuSession) {
     session.expect_output("[KERNEL] Initializing", BOOT_TIMEOUT);
     session.expect_output("[KERNEL] Starting", BOOT_TIMEOUT);
-    session.expect_disk_boot();
+    if shared::disk_root() {
+        session.expect_disk_boot();
+    } else {
+        session.expect_output("mount ok device=ram dir=/", BOOT_TIMEOUT);
+    }
 }
 
 fn mem_snapshot_reports_its_lines(session: &mut QemuSession) {
@@ -56,6 +82,9 @@ fn shell_banner_and_prompt(session: &mut QemuSession) {
 }
 
 fn nic_less_boot_reports_the_exited_network_service(session: &mut QemuSession) {
+    if !requires_ne2k_service_line("nic_less_boot_reports_the_exited_network_service") {
+        return;
+    }
     session.expect_output("[INIT] ethernet service exited before ready", Duration::from_secs(60));
     session.expect_output("rose>", Duration::from_secs(60));
 }
@@ -156,6 +185,9 @@ fn daemon_pids(report: &str) -> Vec<(String, String)> {
 }
 
 fn every_app_answers_help(session: &mut QemuSession) {
+    if !requires_full_app_set("every_app_answers_help_and_a_daemon_help_starts_no_second_daemon") {
+        return;
+    }
     let before = daemon_pids(&run_ps_snapshot(session));
     for (name, directory) in APP_DIRECTORIES {
         let invocation = if directory == Directory::Srv {

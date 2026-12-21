@@ -22,10 +22,13 @@ fn reap_pass_until(session: &mut QemuSession, from: usize, needle: &str) {
             return;
         }
     }
-    panic!(
-        "no {needle:?} after {passes} prompt reaps:\n{}",
-        session.content_since(from)
-    );
+    if let Err(message) = session.wait_until_since_or_dump(
+        from,
+        |content| content.contains(needle),
+        Duration::ZERO,
+    ) {
+        panic!("no {needle:?} after {passes} prompt reaps:\n{message}");
+    }
 }
 
 #[test]

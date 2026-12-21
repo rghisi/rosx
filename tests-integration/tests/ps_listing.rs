@@ -9,7 +9,7 @@ fn ps_listing_cases_share_one_session() {
     let mut group = SharedSession::spawn("ps_listing");
     group.case("ps_reports_a_process_table_over_ipc", ps_reports_a_process_table_over_ipc);
     group.case("ps_lists_live_processes_by_their_program_names", ps_lists_live_processes_by_their_program_names);
-    group.case("ps_reports_vfsd_as_a_thin_mount_table_daemon", ps_reports_vfsd_as_a_thin_mount_table_daemon);
+    group.case("ps_reports_vfsd_memory_against_its_mounted_root", ps_reports_vfsd_memory_against_its_mounted_root);
     group.case("ps_accounts_each_process_stack_to_its_own_group", ps_accounts_each_process_stack_to_its_own_group);
 }
 
@@ -46,12 +46,16 @@ fn ps_lists_live_processes_by_their_program_names(session: &mut QemuSession) {
     assert!(process_row(&report, "shell").is_some(), "ps must list the shell: {report}");
 }
 
-fn ps_reports_vfsd_as_a_thin_mount_table_daemon(session: &mut QemuSession) {
+fn ps_reports_vfsd_memory_against_its_mounted_root(session: &mut QemuSession) {
     let report = run_ps(session);
     let (_, vfsd_mem_kib) = process_row(&report, "vfsd").expect("ps must list vfsd");
+    let (cap_kib, claim) = (
+        4096,
+        "vfsd's ramfs root hosts the whole unpacked app set (measured 3046 KiB), so the cap bounds growth, not thinness",
+    );
     assert!(
-        vfsd_mem_kib < 1024,
-        "vfsd holds no block storage, so it must stay under a MiB, got {vfsd_mem_kib} KiB\n{report}"
+        vfsd_mem_kib < cap_kib,
+        "{claim}, got {vfsd_mem_kib} KiB\n{report}"
     );
 }
 

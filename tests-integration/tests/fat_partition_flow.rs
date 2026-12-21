@@ -114,6 +114,9 @@ fn build_partitioned_fat_hdd(disk: &Path) -> String {
 
 #[test]
 fn fat_partition_mounts_by_autodetection_and_survives_reboot() {
+    if !tests_integration::arch::requires_ata("fat_partition_mounts_by_autodetection_and_survives_reboot") {
+        return;
+    }
     if mtools_missing() {
         eprintln!("note: mtools not installed, skipping the FAT partition flow");
         return;

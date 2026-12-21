@@ -238,6 +238,7 @@ fn load_into32(
             break;
         }
     }
+    elf_arch.image_loaded(base, layout.span);
 
     Ok(base + layout.entry_offset)
 }
@@ -274,6 +275,7 @@ fn load_into64(
             break;
         }
     }
+    elf_arch.image_loaded(base, layout.span);
 
     Ok(base + layout.entry_offset)
 }
@@ -384,21 +386,30 @@ pub(crate) mod tests {
 
     struct MockElfArch {
         calls: Mutex<Vec<(usize, usize, u64, i64)>>,
+        loaded: Mutex<Vec<(usize, usize)>>,
     }
 
     impl MockElfArch {
         fn new() -> Self {
-            Self { calls: Mutex::new(Vec::new()) }
+            Self { calls: Mutex::new(Vec::new()), loaded: Mutex::new(Vec::new()) }
         }
 
         fn calls(&self) -> Vec<(usize, usize, u64, i64)> {
             self.calls.lock().unwrap().clone()
+        }
+
+        fn image_loads(&self) -> Vec<(usize, usize)> {
+            self.loaded.lock().unwrap().clone()
         }
     }
 
     impl ElfArch for MockElfArch {
         fn apply_relocation(&self, base: usize, offset: usize, info: u64, addend: i64) {
             self.calls.lock().unwrap().push((base, offset, info, addend));
+        }
+
+        fn image_loaded(&self, base: usize, len: usize) {
+            self.loaded.lock().unwrap().push((base, len));
         }
     }
 
@@ -561,6 +572,18 @@ pub(crate) mod tests {
         let mut dst = vec![0u8; layout.span];
         load_into(&elf, &mut dst, &layout, &mock).unwrap();
         assert!(mock.calls().is_empty());
+    }
+
+    #[test]
+    fn accepts_a_riscv_e_machine() {
+        const EM_RISCV: u16 = 0xF3;
+        const E_MACHINE_OFFSET: usize = 18;
+        let mut elf = build_minimal_elf(64);
+        elf[E_MACHINE_OFFSET..E_MACHINE_OFFSET + 2].copy_from_slice(&EM_RISCV.to_le_bytes());
+        let layout = inspect(&elf).expect("inspect does not gate on e_machine");
+        let mock = MockElfArch::new();
+        let mut dst = vec![0u8; layout.span];
+        load_into(&elf, &mut dst, &layout, &mock).expect("load does not gate on e_machine");
     }
 
     #[test]
@@ -778,6 +801,23 @@ pub(crate) mod tests {
         let entry = load_into(&elf, &mut dst, &layout, &mock).unwrap();
         assert_eq!(dst, elf);
         assert_eq!(entry, dst.as_ptr() as usize + 42);
+    }
+
+    #[test]
+    fn the_loader_answers_image_loaded_once_for_both_classes() {
+        let mock = MockElfArch::new();
+        let elf64 = build_minimal_elf(42);
+        let layout64 = inspect(&elf64).unwrap();
+        let mut dst64 = vec![0u8; layout64.span];
+        load_into(&elf64, &mut dst64, &layout64, &mock).unwrap();
+        assert_eq!(mock.image_loads(), vec![(dst64.as_ptr() as usize, layout64.span)]);
+
+        let mock = MockElfArch::new();
+        let elf32 = build_elf32_minimal(42);
+        let layout32 = inspect(&elf32).unwrap();
+        let mut dst32 = vec![0u8; layout32.span];
+        load_into(&elf32, &mut dst32, &layout32, &mock).unwrap();
+        assert_eq!(mock.image_loads(), vec![(dst32.as_ptr() as usize, layout32.span)]);
     }
 
     #[test]

@@ -76,6 +76,9 @@ fn hold_echo_server() -> (u16, mpsc::Receiver<String>) {
 
 #[test]
 fn tcp_crosses_slirp_to_the_host() {
+    if !tests_integration::arch::requires_ne2k("tcp_crosses_slirp_to_the_host") {
+        return;
+    }
     let (port, seen) = echo_server();
     let refused_port = closed_port();
 

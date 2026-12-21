@@ -1,5 +1,5 @@
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{self, Command};
 
 mod arch;
@@ -18,6 +18,8 @@ mod rom_recipe;
 mod rust_scan;
 
 use arch::{ArchSpec, USER_APPS};
+use runner_core::BootMedium;
+use runner_core::Capability;
 use runner_core::LaunchMode;
 use runner_core::Nic;
 use runner_core::SessionSpec;
@@ -70,22 +72,51 @@ fn build_kernel(debug: bool, spec: &ArchSpec) {
     run(&mut cmd, &format!("build {} kernel", spec.name));
 }
 
-fn launch(disk: &Path, spec: &ArchSpec) {
+fn launch(boot: BootMedium, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
     let session = SessionSpec {
         mode: LaunchMode::Interactive,
-        boot_disk: disk.to_path_buf(),
-        data_disks: boot_disk::interactive_data_disks(),
-        nic: Some(Nic::Ne2kPci),
+        boot,
+        data_disks: runner.interactive_data_disks(),
+        nic: runner
+            .supports(Capability::Ne2k)
+            .then_some(Nic::Ne2kPci),
     };
     let mut cmd = runner
         .qemu_command(&session)
-        .expect("the interactive x86 session is supported");
+        .expect("the interactive session is supported");
     run(&mut cmd, &format!("boot {} in qemu", spec.name));
+}
+
+fn build_platform(debug: bool, spec: &ArchSpec) {
+    let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
+    build_apps(spec);
+    pack_rom(spec);
+    build_kernel(debug, spec);
+    if runner.flow_support().boot_disk {
+        create_boot_disk(debug, spec);
+    }
+}
+
+const INIT_CFG_NAME: &str = "init.cfg";
+
+fn init_cfg_path(spec: &ArchSpec) -> PathBuf {
+    workspace_root()
+        .join(spec.kernel_manifest)
+        .parent()
+        .expect("a kernel manifest path has a parent directory")
+        .join("src")
+        .join(INIT_CFG_NAME)
+}
+
+fn read_init_cfg(spec: &ArchSpec) -> Result<Vec<u8>, String> {
+    let path = init_cfg_path(spec);
+    std::fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))
 }
 
 fn collect_rom_files(
     roster: &[&'static str],
+    init_cfg: Vec<u8>,
     mut read: impl FnMut(&str) -> Option<Vec<u8>>,
 ) -> Vec<(&'static str, Vec<u8>)> {
     let mut files: Vec<(&'static str, Vec<u8>)> = Vec::new();
@@ -98,12 +129,21 @@ fn collect_rom_files(
         let recipe = rom_recipe::unpack_recipe(roster);
         files.push((rom_recipe::RECIPE_NAME, recipe.into_bytes()));
     }
+    files.push((INIT_CFG_NAME, init_cfg));
     files
 }
 
 fn pack_rom(spec: &ArchSpec) {
+    pack_rom_with(spec.rom_apps, spec);
+}
+
+fn pack_rom_with(roster: &[&'static str], spec: &ArchSpec) {
     let release_dir = spec.user_release_dir();
-    let mut files = collect_rom_files(spec.rom_apps, |name| {
+    let init_cfg = read_init_cfg(spec).unwrap_or_else(|error| {
+        eprintln!("{error}; every platform ships src/init.cfg beside its kernel manifest");
+        process::exit(1);
+    });
+    let mut files = collect_rom_files(roster, init_cfg, |name| {
         let path = release_dir.join(name);
         match std::fs::read(&path) {
             Ok(bytes) => Some(bytes),
@@ -124,6 +164,9 @@ fn pack_rom(spec: &ArchSpec) {
         .collect();
     let image = system::rom::encode(&pairs);
     let rom_path = spec.rom_path();
+    if let Some(parent) = rom_path.parent() {
+        std::fs::create_dir_all(parent).expect("failed to create the ROM directory");
+    }
     std::fs::write(&rom_path, image).expect("failed to write ROM image");
     println!("==> packed ROM image {}", rom_path.display());
 }
@@ -156,7 +199,12 @@ fn run_tests(arch: &ArchSpec, skip_integration: bool) {
         build_kernel(false, arch);
         cmd.env("ROSX_KERNEL_ELF", arch.kernel_elf("release"));
     }
-    if !skip_integration {
+    if !skip_integration
+        && runner_registry::find(arch.name)
+            .expect("registered arches are runnable")
+            .flow_support()
+            .boot_disk
+    {
         boot_image::stage_chain_artifacts(boot_image::Stage2Flavor::for_arch(arch));
     }
     cmd.arg("test").arg("--workspace");
@@ -345,8 +393,14 @@ fn verify_command() {
         build_apps(spec);
         pack_rom(spec);
         build_kernel(false, spec);
-        create_boot_disk(false, spec);
-        boot_disk::prepare_medium(false, spec);
+        if runner_registry::find(spec.name)
+            .expect("registered arches are runnable")
+            .flow_support()
+            .boot_disk
+        {
+            create_boot_disk(false, spec);
+            boot_disk::prepare_medium(false, spec);
+        }
         println!("==> verify stage: integration {}", spec.name);
         run_tests(spec, false);
     }
@@ -405,7 +459,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32] [--debug] | run [x86_64|x86_32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_32|riscv64] [--debug] | run [x86_64|x86_32|riscv64] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
@@ -458,25 +512,27 @@ fn main() {
         "build" => {
             let (spec, rest) = split_arch(extras);
             let debug = parse_optional_flag(&rest, "--debug");
-            build_apps(spec);
-            pack_rom(spec);
-            build_kernel(debug, spec);
-            create_boot_disk(debug, spec);
+            build_platform(debug, spec);
             boot_disk::prepare_medium(debug, spec);
         }
         "run" => {
             let (spec, rest) = split_arch(extras);
             let debug = parse_optional_flag(&rest, "--debug");
-            build_apps(spec);
-            pack_rom(spec);
-            build_kernel(debug, spec);
-            create_boot_disk(debug, spec);
-            let disk = boot_disk::prepare_medium(debug, spec);
-            launch(&disk, spec);
+            build_platform(debug, spec);
+            let boot = boot_disk::prepare_medium(debug, spec);
+            launch(boot, spec);
         }
         "image" => {
             let (spec, rest) = split_arch(extras);
             let debug = parse_optional_flag(&rest, "--debug");
+            if !runner_registry::find(spec.name)
+                .expect("registered arches are runnable")
+                .flow_support()
+                .boot_disk
+            {
+                eprintln!("{} has no boot disk to make flashable", spec.name);
+                process::exit(2);
+            }
             build_apps(spec);
             pack_rom(spec);
             build_kernel(debug, spec);
@@ -559,14 +615,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::collect_rom_files;
+    use super::read_init_cfg;
     use super::rom_recipe;
     use crate::arch;
+    use runner_core::PlatformFacts;
 
     const BEYOND_BOOTSTRAP: [&str; 3] = ["shell", "init", "ps"];
 
+    static ABSENT_PLATFORM: PlatformFacts = PlatformFacts {
+        name: "absent-platform",
+        kernel_package: "absent-kernel",
+        kernel_manifest: "arch/absent/Cargo.toml",
+        kernel_target_spec: "arch/absent/absent.json",
+        user_target_spec: "arch/absent/absent-user.json",
+        kernel_dir_name: "absent",
+        kernel_binary: "absent",
+        user_dir_name: "absent-user",
+    };
+
     #[test]
-    fn a_roster_beyond_the_bootstrap_packs_a_recipe_that_parses_from_the_image() {
-        let files = collect_rom_files(&BEYOND_BOOTSTRAP, |name| Some(name.as_bytes().to_vec()));
+    fn a_roster_beyond_the_bootstrap_packs_a_recipe_of_mkdir_and_copy_lines() {
+        let files = collect_rom_files(
+            &BEYOND_BOOTSTRAP,
+            b"service rom:vfsd VFS\n".to_vec(),
+            |name| Some(name.as_bytes().to_vec()),
+        );
         let pairs: Vec<(&str, &[u8])> = files
             .iter()
             .map(|(name, bytes)| (*name, bytes.as_slice()))
@@ -580,22 +653,73 @@ mod tests {
         let text =
             core::str::from_utf8(&image[recipe.offset..recipe.offset + recipe.len])
                 .expect("the recipe is text");
-        let steps: Vec<_> = system::boot_plan::conf_lines(text)
-            .map(|(_, line)| system::boot_plan::parse_step(line))
-            .collect();
-        assert!(!steps.is_empty(), "the packed recipe has lines");
-        assert!(steps.iter().all(Result::is_ok), "every packed line parses: {steps:?}");
-        assert!(
-            steps
-                .iter()
-                .any(|step| matches!(step, Ok(system::boot_plan::Step::Copy { .. }))),
-            "the recipe copies the roster: {steps:?}"
-        );
+        let mut copies = 0;
+        for (number, line) in text.lines().enumerate() {
+            match line.split_once(' ') {
+                Some(("mkdir", path)) => assert!(path.starts_with('/'), "line {number} {line:?}"),
+                Some(("copy", rest)) => {
+                    let (source, destination) = rest
+                        .split_once(' ')
+                        .unwrap_or_else(|| panic!("line {number} {line:?} has no destination"));
+                    assert!(source.starts_with("rom:"), "line {number} {line:?}");
+                    assert!(destination.starts_with('/'), "line {number} {line:?}");
+                    copies += 1;
+                }
+                other => panic!("line {number} {line:?} has neither shape: {other:?}"),
+            }
+        }
+        assert_eq!(copies, BEYOND_BOOTSTRAP.len(), "the packed recipe copies the roster");
     }
 
     #[test]
     fn a_bootstrap_only_roster_packs_no_recipe() {
-        let files = collect_rom_files(&arch::BOOTSTRAP_APPS, |name| Some(name.as_bytes().to_vec()));
+        let files = collect_rom_files(
+            &arch::BOOTSTRAP_APPS,
+            b"service rom:vfsd VFS\n".to_vec(),
+            |name| Some(name.as_bytes().to_vec()),
+        );
         assert!(files.iter().all(|(name, _)| *name != rom_recipe::RECIPE_NAME));
+    }
+
+    #[test]
+    fn a_roster_only_rom_carries_the_init_cfg_entry() {
+        let files = collect_rom_files(&[], b"handoff rom:shell\n".to_vec(), |_| None);
+        let pairs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
+        let image = system::rom::encode(&pairs);
+        let parsed = system::rom::RomImage::parse(&image).expect("the packed image parses");
+        let entry = parsed
+            .files()
+            .find(|entry| entry.name == "init.cfg")
+            .expect("init.cfg is packed");
+        assert_eq!(
+            &image[entry.offset..entry.offset + entry.len],
+            b"handoff rom:shell\n",
+            "the packed init.cfg carries the bytes verbatim"
+        );
+    }
+
+    #[test]
+    fn a_missing_init_cfg_file_errors_naming_its_path() {
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &[],
+        };
+        let error = read_init_cfg(&spec).expect_err("arch/absent has no src/init.cfg");
+        assert!(
+            error.contains("arch/absent/src/init.cfg"),
+            "the error names the path it could not read: {error}"
+        );
+    }
+
+    #[test]
+    fn every_registered_platform_ships_its_init_cfg() {
+        for spec in arch::all_specs() {
+            let bytes = read_init_cfg(spec)
+                .unwrap_or_else(|error| panic!("{}: {error}", spec.name));
+            assert!(!bytes.is_empty(), "{} ships an empty init.cfg", spec.name);
+        }
     }
 }

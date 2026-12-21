@@ -78,3 +78,38 @@ jobs:
           path: target/rosx-i486-boot-disk.img
           if-no-files-found: error
           retention-days: 1
+
+  build-riscv64:
+    name: Build Kernel (riscv64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/
+          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-
+
+      - name: Build
+        run: cargo xtask build riscv64
+
+      - name: Stage the riscv64 release package
+        run: .github/package-riscv64.sh target/rosx-riscv64/release/riscv64 target/rosx-riscv64-user/rom.img target/riscv64-release
+
+      - name: Upload the riscv64 release package
+        # Kernel and ROM are the whole boot medium on this port — there is
+        # no boot disk, and QEMU's virt machine loads OpenSBI itself.
+        # run.sh carries the pinned virt command copied from riscv-runner;
+        # the layout matches ci.yml so the manual workflow does not drift.
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosx-riscv64
+          path: target/riscv64-release
+          if-no-files-found: error
+          retention-days: 1

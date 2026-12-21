@@ -14,4 +14,6 @@ impl ElfArch for X86_32ElfArch {
             unsafe { core::ptr::write(patch_addr, value) };
         }
     }
+
+    fn image_loaded(&self, _base: usize, _len: usize) {}
 }
