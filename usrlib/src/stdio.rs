@@ -1,3 +1,4 @@
+use crate::arch;
 use crate::handle::{UserConnectionHandle, UserDataHandle};
 use crate::syscall::Syscall;
 use alloc::fmt;
@@ -9,6 +10,7 @@ use system::pipe::{
     MAX_DATA_INLINE, MAX_WRITE_INLINE, Marker, PipeId, PipeReply, RING_BYTES, decode_reply,
     encode_close_request, encode_read_request, encode_write_bulk_request, encode_write_request,
 };
+use system::syscall_numbers::SyscallNum;
 
 const NO_PIPE: u32 = u32::MAX;
 const NO_CONNECTION: usize = usize::MAX;
@@ -153,7 +155,9 @@ impl Transport for KernelTransport<'_> {
         let connection = ensure_connection(self.connection)?;
         let handle =
             Syscall::ipc_data_write(connection, bytes).map_err(|_| StdioError::Transport)?;
-        Ok(handle.value() as u32)
+        let token = handle.value() as u32;
+        core::mem::forget(handle);
+        Ok(token)
     }
 
     fn drop_bulk(&mut self, token: u32) {
@@ -187,6 +191,25 @@ pub fn print(args: fmt::Arguments) {
         connection: &STDOUT_CONNECTION,
     };
     let _ = write_bytes(&mut transport, id, text.as_bytes());
+}
+
+pub fn write(bytes: &[u8]) {
+    let id = STDOUT_PIPE.load(Ordering::Relaxed);
+    if id == NO_PIPE {
+        if !bytes.is_empty() {
+            arch::raw_syscall(
+                SyscallNum::Print as usize,
+                bytes.as_ptr() as usize,
+                bytes.len(),
+                0,
+            );
+        }
+        return;
+    }
+    let mut transport = KernelTransport {
+        connection: &STDOUT_CONNECTION,
+    };
+    let _ = write_bytes(&mut transport, id, bytes);
 }
 
 pub fn read(buf: &mut [u8]) -> Result<usize, StdioError> {
