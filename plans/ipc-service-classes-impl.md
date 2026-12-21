@@ -15,6 +15,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2: `connect_class`'s "retries on ServerNotFound" is read as bounded by the listed candidates: it walks the listed paths in order with no re-listing and no invented cap; an empty class answers `ServerNotFound` without connecting. A path that vanished between the listing and the connect falls through to the next candidate, which is the M3 tolerance the plan asks for.
 - M2: the row layout holds numbers and layouts only (checklist §5): no policy in `ipc_registry.rs`; the owner/state mapping (`None` → `IPC_OWNER_KERNEL`/`IPC_SERVICE_STATE_KERNEL`) lives in `KernelIpcHost`, the one place that knows the kernel binding semantics. User space carries paths and does not re-validate them (checklist §5: validation happens once, kernel-side).
 - M2: `IpcManager::list_services` takes `&TaskManager` instead of a new port: the plan names the join ("through `TaskManager::get_group` under one `IrqCell` section, as `kstatsd` does"), the scan stays free of globals, and both subsystems are kernel-internal siblings wired through `services()`. The one-section join lives in `KernelIpcHost::list_services` (`IPC_LIST_SECTION`).
+- M3: the plan says add the app "to the ROM and the boot-disk layout like `ps`" — but `ps` is not in the ROM: `BOOTSTRAP_APPS` (the nine bootstrap daemons) is the ROM, and `ps` ships through the boot disk (`APP_DIRECTORIES` + the xtask `USER_APPS` table + the arch rule). `ipc` follows `ps`'s real route: boot disk only; the ROM stays bootstrap-only.
+- M3: the default harness session carries no NIC, and `ne2kd` attaches the NIC before it binds any service name — without hardware it exits unbound, so neither `legacy/NE2K` nor the `irq` class exists at boot. The shared-session cases pin what the boot plan really binds there (`legacy` VFS/BLOCKD/INPUTD/PCI — `pcid` binds unconditionally after winning its config ports — the kernel-hosted `kstats/kstatsd0`, and `input` via ps2d); the `ipd -> ne2kd` tree case gets its own `spawn_ne2k_isa` session, the pattern every existing `start_ipd` test uses.
+- M3: `content_since` captures the stream up to the point the marker is found, so integration assertions target lines that precede the marker: the help case waits for `examples:` and asserts the usage lines above it.
 
 ## Unverified claims, settled by M0
 
@@ -103,6 +106,24 @@ Gate:
 
 No new `unsafe`, no new comments, no lint attribute, no baseline change (check-style green on all three commits). The milestone gate needs no integration smoke: the new syscalls have no user until the `ipc` app.
 
+### M3 — the `ipc` app
+
+Commit (one; the app, its shipping and its tests are one unit):
+
+- `5a75025` — `apps/ipc`: `classes`, `ls [class]` and `tree` render the registry the listing syscalls answer; `help` (and `help <subcommand>`) is answered before any listing, and a bare call prints the usage and exits 0. `tree` prints the kernel-resolved links, so a link to a vanished path simply does not appear — the kernel scan already drops it. The app ships the `ps` route: a `APP_DIRECTORIES` entry (`bin`), the xtask `USER_APPS` table, the `ipc: system usrlib` dependency rule. Two integration tests: `ipc_listing_cases_share_one_session` (four shared cases — the boot classes, `legacy` services plus the kernel-hosted `kstats/kstatsd0` row, an absent class, help) and `ipc_tree_shows_ipd_linked_to_ne2kd` on a dedicated `spawn_ne2k_isa` session.
+
+Tests added: no unit tests beyond the `boot_disk` table test widened to 46 apps with `ipc` in `bin`; the 2 integration tests above (4 shared cases + 1 ne2k case).
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-app-check cargo xtask check` → `PASS m3-app-check exit=0 head=577790400c5a seconds=19 DIRTY-TREE` (verdict: `target/suite-logs/m3-app-check.log`; the pre-commit hook re-ran the gate at commit time).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh m3-ipc-x86_64 cargo test -p tests-integration -- ipc_listing ipc_tree_shows --test-threads=1` → `PASS ... exit=0 head=577790400c5a seconds=7` — both tests ok (verdict: `target/suite-logs/m3-ipc-x86_64.log`).
+- The same targeted run under `ROSX_ARCH=x86_32` → `PASS m3-ipc-x86_32 exit=0 head=577790400c5a seconds=7` — both tests ok (verdict: `target/suite-logs/m3-ipc-x86_32.log`).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-full-x86_64 cargo xtask test` → `PASS m3-full-x86_64 exit=0 head=5a7502581b74 seconds=270` (verdict: `target/suite-logs/m3-full-x86_64.log`; 116 `test result: ok` lines, zero failures, both new tests inside).
+- `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-full-x86_32 cargo xtask test` → `PASS m3-full-x86_32 exit=0 head=5a7502581b74 seconds=274` (verdict: `target/suite-logs/m3-full-x86_32.log`).
+
+No new `unsafe`, no new comments, no lint attribute, no baseline change (check-style green on the commit).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -116,3 +137,5 @@ M0 | plan-status.sh attributed the M0 commit to M1 because the commit body menti
 M1 | the plan's milestone scope missed the kernel-to-ps2d delivery boundary: SOURCE_NAME_PS2KEYBOARD stays flat until the input migration while the legacy/ shim prefixes ps2d's bind, which would silence the keyboard in between | PLAN-DEFECT | one grep of the deliver_to_service call sites plus pulling the const value change forward in the kernel commit
 M1 | partitioned_hdd_flow zero-echo timeout on the first boot after a kernel rebuild (the flakiness assessment's Med row 35); single-target rerun PASS in 10 s | ENV-TRAP | 1 rerun round, anticipated by the xtask-verify rerun procedure
 M2 | the pre-commit final-newline rule caught the new system/src/ipc_registry.rs (written without its trailing newline); fixed with printf and re-committed | ENV-TRAP | 1 re-commit round
+M3 | the first integration draft expected the `irq` class and `legacy/NE2K` on the default session; the harness default carries no NIC and ne2kd exits before binding, so neither exists at boot — restructured around what the boot plan really binds, with the tree case on its own ne2k session | PLAN-DEFECT | 1 failed round (the `irq` assertion), then the restructure
+M3 | `expect_output_since` captures the stream up to the marker, so the help case asserted lines after the marker and saw a truncated capture; the marker moved to `examples:` | ENV-TRAP | 1 failed round
