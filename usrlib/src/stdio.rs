@@ -1,0 +1,475 @@
+use crate::handle::{UserConnectionHandle, UserDataHandle};
+use crate::syscall::Syscall;
+use alloc::fmt;
+use core::cmp::min;
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use system::ipc::MESSAGE_PAYLOAD_BYTES;
+use system::pipe::{
+    END_READER, END_WRITER, ERROR_BROKEN_PIPE, ERROR_NO_SUCH_PIPE, KPIPED_SERVICE_NAME,
+    MAX_DATA_INLINE, MAX_WRITE_INLINE, Marker, PipeId, PipeReply, RING_BYTES, decode_reply,
+    encode_close_request, encode_read_request, encode_write_bulk_request, encode_write_request,
+};
+
+const NO_PIPE: u32 = u32::MAX;
+const NO_CONNECTION: usize = usize::MAX;
+
+static STDIN_PIPE: AtomicU32 = AtomicU32::new(NO_PIPE);
+static STDOUT_PIPE: AtomicU32 = AtomicU32::new(NO_PIPE);
+static STDIN_CONNECTION: AtomicUsize = AtomicUsize::new(NO_CONNECTION);
+static STDOUT_CONNECTION: AtomicUsize = AtomicUsize::new(NO_CONNECTION);
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum StdioError {
+    BrokenPipe,
+    Transport,
+    Protocol,
+    ConsoleStdin,
+}
+
+#[derive(Debug, Copy, Clone)]
+pub(crate) enum Reply {
+    Wrote(u16),
+    Data([u8; MAX_DATA_INLINE], usize),
+    DataBulk(u32),
+    Eof,
+    Error(u8),
+}
+
+pub(crate) trait Transport {
+    fn connect(&mut self) -> Result<(), StdioError>;
+    fn transact(&mut self, request: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Result<Reply, StdioError>;
+    fn store_bulk(&mut self, bytes: &[u8]) -> Result<u32, StdioError>;
+    fn drop_bulk(&mut self, token: u32);
+    fn read_bulk(&mut self, token: u32, buf: &mut [u8]) -> Result<usize, StdioError>;
+}
+
+pub(crate) fn write_bytes(
+    transport: &mut impl Transport,
+    id: u32,
+    bytes: &[u8],
+) -> Result<(), StdioError> {
+    transport.connect()?;
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let rest = &bytes[offset..];
+        let reply = if rest.len() <= MAX_WRITE_INLINE {
+            let request =
+                encode_write_request(PipeId::from_raw(id), rest).ok_or(StdioError::Protocol)?;
+            transport.transact(&request)?
+        } else {
+            let token = transport.store_bulk(rest)?;
+            let request = encode_write_bulk_request(PipeId::from_raw(id), token);
+            let reply = transport.transact(&request);
+            transport.drop_bulk(token);
+            reply?
+        };
+        match reply {
+            Reply::Wrote(count) => {
+                if count == 0 {
+                    return Err(StdioError::Protocol);
+                }
+                offset += count as usize;
+            }
+            Reply::Error(code) if code == ERROR_BROKEN_PIPE || code == ERROR_NO_SUCH_PIPE => {
+                return Err(StdioError::BrokenPipe)
+            }
+            Reply::Error(_) => return Err(StdioError::Protocol),
+            Reply::Data(..) | Reply::DataBulk(_) | Reply::Eof => {
+                return Err(StdioError::Protocol)
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read_bytes(
+    transport: &mut impl Transport,
+    id: u32,
+    buf: &mut [u8],
+) -> Result<usize, StdioError> {
+    transport.connect()?;
+    let request = encode_read_request(PipeId::from_raw(id), min(buf.len(), RING_BYTES) as u16);
+    match transport.transact(&request)? {
+        Reply::Data(bytes, len) => {
+            buf[..len].copy_from_slice(&bytes[..len]);
+            Ok(len)
+        }
+        Reply::DataBulk(token) => transport.read_bulk(token, buf),
+        Reply::Eof => Ok(0),
+        Reply::Error(code) if code == ERROR_BROKEN_PIPE || code == ERROR_NO_SUCH_PIPE => {
+            Err(StdioError::BrokenPipe)
+        }
+        Reply::Error(_) | Reply::Wrote(_) => Err(StdioError::Protocol),
+    }
+}
+
+fn to_reply(reply: PipeReply<'_>) -> Option<Reply> {
+    match reply {
+        PipeReply::Created { .. } => None,
+        PipeReply::Wrote { count } => Some(Reply::Wrote(count)),
+        PipeReply::Data { bytes } => {
+            let mut packed = [0u8; MAX_DATA_INLINE];
+            packed[..bytes.len()].copy_from_slice(bytes);
+            Some(Reply::Data(packed, bytes.len()))
+        }
+        PipeReply::DataBulk { token } => Some(Reply::DataBulk(token)),
+        PipeReply::Eof => Some(Reply::Eof),
+        PipeReply::Error { code } => Some(Reply::Error(code)),
+    }
+}
+
+fn ensure_connection(cell: &AtomicUsize) -> Result<UserConnectionHandle, StdioError> {
+    let cached = cell.load(Ordering::Relaxed);
+    if cached != NO_CONNECTION {
+        return UserConnectionHandle::from_token(cached).ok_or(StdioError::Transport);
+    }
+    let connection =
+        Syscall::ipc_connect(KPIPED_SERVICE_NAME).map_err(|_| StdioError::Transport)?;
+    cell.store(connection.value(), Ordering::Relaxed);
+    Ok(connection)
+}
+
+struct KernelTransport<'a> {
+    connection: &'a AtomicUsize,
+}
+
+impl Transport for KernelTransport<'_> {
+    fn connect(&mut self) -> Result<(), StdioError> {
+        ensure_connection(self.connection).map(|_| ())
+    }
+
+    fn transact(&mut self, request: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Result<Reply, StdioError> {
+        let connection = ensure_connection(self.connection)?;
+        Syscall::ipc_send(connection, request).map_err(|_| StdioError::Transport)?;
+        let future = Syscall::ipc_receive_message(connection).ok_or(StdioError::Transport)?;
+        let received =
+            Syscall::wait_for_message(future).map_err(|_| StdioError::Transport)?;
+        decode_reply(received.data())
+            .and_then(to_reply)
+            .ok_or(StdioError::Protocol)
+    }
+
+    fn store_bulk(&mut self, bytes: &[u8]) -> Result<u32, StdioError> {
+        let connection = ensure_connection(self.connection)?;
+        let handle =
+            Syscall::ipc_data_write(connection, bytes).map_err(|_| StdioError::Transport)?;
+        Ok(handle.value() as u32)
+    }
+
+    fn drop_bulk(&mut self, token: u32) {
+        if let Some(mut handle) = UserDataHandle::from_token(token as usize) {
+            let _ = handle.release();
+        }
+    }
+
+    fn read_bulk(&mut self, token: u32, buf: &mut [u8]) -> Result<usize, StdioError> {
+        Syscall::ipc_data_read(token as usize, buf).map_err(|_| StdioError::Transport)
+    }
+}
+
+pub fn init(marker: Marker) {
+    if let Some(id) = marker.stdin {
+        STDIN_PIPE.store(id.raw(), Ordering::Relaxed);
+    }
+    if let Some(id) = marker.stdout {
+        STDOUT_PIPE.store(id.raw(), Ordering::Relaxed);
+    }
+}
+
+pub fn print(args: fmt::Arguments) {
+    let id = STDOUT_PIPE.load(Ordering::Relaxed);
+    if id == NO_PIPE {
+        Syscall::print(args);
+        return;
+    }
+    let text = alloc::fmt::format(args);
+    let mut transport = KernelTransport {
+        connection: &STDOUT_CONNECTION,
+    };
+    let _ = write_bytes(&mut transport, id, text.as_bytes());
+}
+
+pub fn read(buf: &mut [u8]) -> Result<usize, StdioError> {
+    let id = STDIN_PIPE.load(Ordering::Relaxed);
+    if id == NO_PIPE {
+        return Err(StdioError::ConsoleStdin);
+    }
+    let mut transport = KernelTransport {
+        connection: &STDIN_CONNECTION,
+    };
+    read_bytes(&mut transport, id, buf)
+}
+
+pub fn stdin_is_console() -> bool {
+    STDIN_PIPE.load(Ordering::Relaxed) == NO_PIPE
+}
+
+pub fn detach() {
+    close_end(&STDIN_PIPE, &STDIN_CONNECTION, END_READER);
+    close_end(&STDOUT_PIPE, &STDOUT_CONNECTION, END_WRITER);
+}
+
+fn close_end(pipe: &AtomicU32, connection: &AtomicUsize, end: u8) {
+    let id = pipe.swap(NO_PIPE, Ordering::Relaxed);
+    if id == NO_PIPE {
+        return;
+    }
+    let cached = connection.swap(NO_CONNECTION, Ordering::Relaxed);
+    if cached == NO_CONNECTION {
+        return;
+    }
+    if let Some(handle) = UserConnectionHandle::from_token(cached) {
+        let request = encode_close_request(PipeId::from_raw(id), end);
+        let _ = Syscall::ipc_send(handle, &request);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::collections::VecDeque;
+    use alloc::vec;
+    use system::pipe::{PipeRequest, decode_request};
+
+    struct Fake {
+        queued: VecDeque<Reply>,
+        requests: Vec<[u8; MESSAGE_PAYLOAD_BYTES]>,
+        stored: Vec<Vec<u8>>,
+        dropped: Vec<u32>,
+        bulk_reads: Vec<(u32, usize)>,
+        bulk_fill: Vec<u8>,
+        connects: usize,
+        connect_fails: bool,
+        next_token: u32,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Self {
+                queued: VecDeque::new(),
+                requests: Vec::new(),
+                stored: Vec::new(),
+                dropped: Vec::new(),
+                bulk_reads: Vec::new(),
+                bulk_fill: Vec::new(),
+                connects: 0,
+                connect_fails: false,
+                next_token: 0x10,
+            }
+        }
+    }
+
+    impl Transport for Fake {
+        fn connect(&mut self) -> Result<(), StdioError> {
+            self.connects += 1;
+            if self.connect_fails {
+                Err(StdioError::Transport)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn transact(&mut self, request: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Result<Reply, StdioError> {
+            self.requests.push(*request);
+            self.queued.pop_front().ok_or(StdioError::Protocol)
+        }
+
+        fn store_bulk(&mut self, bytes: &[u8]) -> Result<u32, StdioError> {
+            self.stored.push(bytes.to_vec());
+            let token = self.next_token;
+            self.next_token += 1;
+            Ok(token)
+        }
+
+        fn drop_bulk(&mut self, token: u32) {
+            self.dropped.push(token);
+        }
+
+        fn read_bulk(&mut self, token: u32, buf: &mut [u8]) -> Result<usize, StdioError> {
+            self.bulk_reads.push((token, buf.len()));
+            let len = min(self.bulk_fill.len(), buf.len());
+            buf[..len].copy_from_slice(&self.bulk_fill[..len]);
+            Ok(len)
+        }
+    }
+
+    const ID: u32 = 0x0000_0101;
+
+    #[test]
+    fn a_short_write_travels_as_one_inline_request() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Wrote(6));
+        assert_eq!(write_bytes(&mut fake, ID, b"hello\n"), Ok(()));
+        assert_eq!(fake.connects, 1);
+        assert_eq!(fake.requests.len(), 1);
+        assert_eq!(
+            decode_request(&fake.requests[0]),
+            Some(PipeRequest::Write {
+                id: PipeId::from_raw(ID),
+                bytes: b"hello\n"
+            })
+        );
+        assert!(fake.stored.is_empty());
+        assert!(fake.dropped.is_empty());
+    }
+
+    #[test]
+    fn the_inline_limit_switches_the_write_to_a_bulk_request() {
+        let mut fake = Fake::new();
+        let bytes = vec![b'x'; MAX_WRITE_INLINE + 1];
+        fake.queued.push_back(Reply::Wrote(bytes.len() as u16));
+        assert_eq!(write_bytes(&mut fake, ID, &bytes), Ok(()));
+        assert_eq!(fake.stored.len(), 1);
+        assert_eq!(fake.stored[0], bytes);
+        assert_eq!(fake.dropped, vec![0x10]);
+        assert_eq!(
+            decode_request(&fake.requests[0]),
+            Some(PipeRequest::WriteBulk {
+                id: PipeId::from_raw(ID),
+                token: 0x10
+            })
+        );
+    }
+
+    #[test]
+    fn a_partial_wrote_loops_an_inline_write_over_the_remainder() {
+        let mut fake = Fake::new();
+        let bytes = vec![b'y'; MAX_WRITE_INLINE];
+        fake.queued.push_back(Reply::Wrote(20));
+        fake.queued.push_back(Reply::Wrote((bytes.len() - 20) as u16));
+        assert_eq!(write_bytes(&mut fake, ID, &bytes), Ok(()));
+        assert_eq!(fake.requests.len(), 2);
+        assert_eq!(
+            decode_request(&fake.requests[1]),
+            Some(PipeRequest::Write {
+                id: PipeId::from_raw(ID),
+                bytes: &bytes[20..]
+            })
+        );
+        assert!(fake.stored.is_empty());
+    }
+
+    #[test]
+    fn a_partial_wrote_loops_a_bulk_write_over_the_remainder() {
+        let mut fake = Fake::new();
+        let bytes = vec![b'z'; 120];
+        fake.queued.push_back(Reply::Wrote(50));
+        fake.queued.push_back(Reply::Wrote(70));
+        assert_eq!(write_bytes(&mut fake, ID, &bytes), Ok(()));
+        assert_eq!(fake.stored.len(), 2);
+        assert_eq!(fake.stored[0].len(), 120);
+        assert_eq!(fake.stored[1], bytes[50..]);
+        assert_eq!(fake.dropped, vec![0x10, 0x11]);
+    }
+
+    #[test]
+    fn a_broken_or_gone_pipe_ends_the_write_loop_as_broken() {
+        for code in [ERROR_BROKEN_PIPE, ERROR_NO_SUCH_PIPE] {
+            let mut fake = Fake::new();
+            fake.queued.push_back(Reply::Error(code));
+            assert_eq!(
+                write_bytes(&mut fake, ID, b"hi"),
+                Err(StdioError::BrokenPipe)
+            );
+            assert_eq!(fake.requests.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_zero_count_reply_is_a_protocol_error_not_an_endless_loop() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Wrote(0));
+        assert_eq!(write_bytes(&mut fake, ID, b"hi"), Err(StdioError::Protocol));
+    }
+
+    #[test]
+    fn an_unexpected_reply_is_a_protocol_error() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Wrote(1));
+        let mut buf = [0u8; 8];
+        assert_eq!(read_bytes(&mut fake, ID, &mut buf), Err(StdioError::Protocol));
+
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Data([b'q'; MAX_DATA_INLINE], 1));
+        assert_eq!(write_bytes(&mut fake, ID, b"hi"), Err(StdioError::Protocol));
+    }
+
+    #[test]
+    fn a_data_reply_copies_into_the_read_buffer() {
+        let mut fake = Fake::new();
+        let mut packed = [0u8; MAX_DATA_INLINE];
+        packed[..5].copy_from_slice(b"hello");
+        fake.queued.push_back(Reply::Data(packed, 5));
+        let mut buf = [0xFFu8; 16];
+        assert_eq!(read_bytes(&mut fake, ID, &mut buf), Ok(5));
+        assert_eq!(&buf[..5], b"hello");
+        assert_eq!(buf[5], 0xFF);
+    }
+
+    #[test]
+    fn a_bulk_reply_is_read_through_the_data_object() {
+        let mut fake = Fake::new();
+        fake.bulk_fill = b"bulk payload".to_vec();
+        fake.queued.push_back(Reply::DataBulk(0x77));
+        let mut buf = [0u8; 32];
+        assert_eq!(read_bytes(&mut fake, ID, &mut buf), Ok(12));
+        assert_eq!(&buf[..12], b"bulk payload");
+        assert_eq!(fake.bulk_reads, vec![(0x77, 32)]);
+    }
+
+    #[test]
+    fn eof_reads_as_zero_bytes() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Eof);
+        let mut buf = [0u8; 8];
+        assert_eq!(read_bytes(&mut fake, ID, &mut buf), Ok(0));
+    }
+
+    #[test]
+    fn a_failed_connect_stops_before_any_request() {
+        let mut fake = Fake::new();
+        fake.connect_fails = true;
+        assert_eq!(
+            write_bytes(&mut fake, ID, b"hi"),
+            Err(StdioError::Transport)
+        );
+        let mut buf = [0u8; 8];
+        assert_eq!(read_bytes(&mut fake, ID, &mut buf), Err(StdioError::Transport));
+        assert!(fake.requests.is_empty());
+        assert!(fake.stored.is_empty());
+    }
+
+    #[test]
+    fn the_read_request_carries_the_pipe_id_and_a_capped_max() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Eof);
+        let mut small = [0u8; 16];
+        assert_eq!(read_bytes(&mut fake, ID, &mut small), Ok(0));
+        assert_eq!(
+            decode_request(&fake.requests[0]),
+            Some(PipeRequest::Read {
+                id: PipeId::from_raw(ID),
+                max: 16
+            })
+        );
+
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Eof);
+        let mut large = vec![0u8; RING_BYTES + 64];
+        assert_eq!(read_bytes(&mut fake, ID, &mut large), Ok(0));
+        assert_eq!(
+            decode_request(&fake.requests[0]),
+            Some(PipeRequest::Read {
+                id: PipeId::from_raw(ID),
+                max: RING_BYTES as u16
+            })
+        );
+    }
+
+    #[test]
+    fn console_stdin_is_reported_without_touching_the_pipe() {
+        assert!(stdin_is_console());
+        let mut buf = [0u8; 8];
+        assert_eq!(read(&mut buf), Err(StdioError::ConsoleStdin));
+    }
+}

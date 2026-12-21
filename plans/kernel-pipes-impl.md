@@ -13,6 +13,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - The slot generation bumps at `Create`, not at free. A free that reset the generation would let the first recycle reuse a stale generation; keeping it and bumping at `Create` makes every recycled slot answer `NoSuchPipe` on the old id from its first life.
 - `kpiped` releases its previous `DataBulk` object on a reader connection when the next bulk reply goes to that connection (at most one outstanding per connection, 16 × 4096 B worst case, far under the 256 KiB per-task budget). The reader must consume a `DataBulk` object before sending its next request on the connection; `usrlib` (next milestone) keeps that ordering.
 - `docs/architecture/pipes.md` is linked from the AGENTS.md invariant index because check-style requires every architecture doc to be linked; the index line was added in the same change as the doc.
+- M2 keeps the usrlib `unsafe` ratchet flat: the marker scan in `runtime::start` and the marker-stripping `args()` share one `for_each_arg` helper that holds the crate's existing argv `unsafe` block (moved, not added), so no `docs/decisions/` record is needed.
+- M2 client guards: `Wrote(0)` ends the write loop as a protocol error (the service never answers it, but a stale peer must not hang the writer); `BrokenPipe` and `NoSuchPipe` both surface as `StdioError::BrokenPipe` (the pipe is gone either way); any other unexpected reply is `StdioError::Protocol`. `print`/`println!` swallow all of them, as the console path cannot fail.
+- M2 read sizing: the `Read` request caps `max` at `min(buf.len(), RING_BYTES)`, so a `DataBulk` object can never exceed the caller's buffer and one `ipc_data_read` suffices; the client never releases a `DataBulk` object (the service owns it and releases the previous one on the connection), and releases only its own `WriteBulk` object after the `Wrote` reply.
 
 ## Milestones
 
@@ -58,6 +61,28 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - `m1-bootriscv` — `PASS exit=0 head=070469eab57e seconds=2`. `kstats_mem` on riscv64; the log shows both tests ran (1.34 s), not a stub.
 - Boot proof `[K] Kpiped`: a hand-replicated riscv64 session (the runner's QEMU command, UART stdio, scripted `ps`; `cargo xtask run` needs a display) shows the live process table row `4  blocked  1  64  [K] Kpiped` beside `3  running  1  64  [K] Kstatsd` — scheduled, bound, parked on the message wait. Capture: `/home/ghisi/tmp/opencode/m1-riscv-ps.log`.
 
+### M2 — `usrlib` stdio
+
+**Edits.**
+
+- `usrlib/src/stdio.rs` (new) + `pub mod stdio` in `usrlib/src/lib.rs`: per-image stdio state (stdin/stdout pipe ids and one lazily opened, cached connection per end, `AtomicU32`/`AtomicUsize` statics); the fragmentation core generic over a `Transport` trait — `write_bytes` loops inline `Write` (≤ `MAX_WRITE_INLINE`) and `WriteBulk` (store the remainder as one data object, release it after the reply) over partial `Wrote`, `read_bytes` answers `Data`/`DataBulk`/`Eof` with `max` capped at the buffer and the ring; `init(marker)` wires the ids, `print(args)` routes console vs pipe, `read(buf)` answers `ConsoleStdin` on an unwired stdin, `stdin_is_console()`, and `detach()` firing `Close` per wired end (fire-and-forget, allocation-free, idempotent). `StdioError { BrokenPipe, Transport, Protocol, ConsoleStdin }`. 13 host unit tests via the fake transport: inline/bulk split at the limit, partial-`Wrote` loops for both shapes, object release ordering, `BrokenPipe`/`NoSuchPipe` mapping, the `Wrote(0)` guard, unexpected-reply guards, `Data` copy, `DataBulk` read, `Eof`, connect failure before any request, read sizing, console-stdin answer.
+- `usrlib/src/out.rs`: `print!`/`println!` route through `stdio::print`; new `eprint!`/`eprintln!` call `Syscall::print` unconditionally.
+- `usrlib/src/runtime.rs`: `start` parses the marker out of argv before `main` (`stdio::init`) and calls `detach` after `main` returns; the panic handler detaches before `exit` (the panic message stays on the console via `print_raw`); `args()` strips marker arguments so the first-argument `help` rule is unchanged; `argc()`/`argv()` stay raw; the argv scan is one shared `for_each_arg` helper holding the crate's existing `unsafe` block (ratchet flat, see Decisions taken).
+- `usrlib/src/syscall.rs`: `exit` calls `stdio::detach()` first (idempotent with the `start` and panic paths).
+- `docs/architecture/pipes.md`: four stdio invariants and the client-half design paragraph.
+- No app changed: nothing passes a marker yet (M3 wires the shell), so every current app keeps the console path byte for byte.
+
+**Characterisation and gate.** All suite runs on head `aae7d0f` with the M2 working tree (DIRTY-TREE expected for pre-commit runs); the three platforms were rebuilt from the full M2 tree after the last code edit, and only impl-log edits followed.
+
+- `cargo test -p usrlib` (direct) — 76 lib tests (63 + 13 stdio) and 3 handle-kind-guard tests passed.
+- `m2-check` — `PASS exit=0 head=aae7d0f276a4 seconds=42 DIRTY-TREE`. First attempt failed at 0 s on a missing final newline in the rewritten `out.rs`, fixed at the cause. `cargo xtask check`: all stages green; the tests stage ran the usrlib suite through its harness with the 13 stdio tests visible in the log.
+- `m2-unit` — `PASS exit=0 head=aae7d0f276a4 seconds=16 DIRTY-TREE`. `cargo xtask test --skip-integration`: 80 result lines, all ok.
+- `m2-shots64` — `PASS exit=0 head=aae7d0f276a4 seconds=5`. `shell_single_shots` on x86_64 with the M2 build; the group asserts `args(3): ["pi", "alpha", "beta"]` from console output — the M0 `pi a b` pin, now through the rerouted `print!`.
+- `m2-shots32` — `PASS exit=0 head=aae7d0f276a4 seconds=4`. Same suite and pin on x86_32.
+- `m2-boot64` — `PASS exit=0 head=aae7d0f276a4 seconds=7`. `kstats_mem` on x86_64; the log shows both tests ran (6.63 s).
+- `m2-boot32` — `PASS exit=0 head=aae7d0f276a4 seconds=6`. `kstats_mem` on x86_32; both tests ran (6.63 s).
+- `m2-bootriscv` — `PASS exit=0 head=aae7d0f276a4 seconds=1`. `kstats_mem` on riscv64; both tests ran (1.40 s).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -71,3 +96,5 @@ M0 | plan-status.sh attributed the M0 commit to M1 because the commit body names
 M1 | cargo xtask run (Interactive) fails on a headless host ('gtk initialization failed'); the [K] Kpiped boot proof had to replicate the harness riscv64 QEMU command by hand (UART stdio, piped stdin, scripted ps) | ENV-TRAP | ~10 min; a headless-safe interactive flag or a harness one-shot capture would remove the replication
 M1 | first m1-check run failed: check-style requires every docs/architecture doc to be linked from the AGENTS.md invariant index; the new pipes.md link was missing until the gate said so | MISSING-FACT | one gate rerun (~1 min); the rule lives only in the gate, not in AGENTS.md's rule list
 M1 | plan D2 wakes a parked read only on Close(Writer), but the M1 test list requires 'parked read woken by a write'; without a write-wakes-read rule readers starve until the writer closes | PLAN-DEFECT | resolved in M1: write wakes a parked read with the landed data; Close(Writer)'s data branch is defensive only
+M2 | the usrlib unsafe count is baselined (68), so a naive marker scan in runtime::start would raise the ratchet and demand a decision record; refactored the argv access into one shared for_each_arg helper so the existing unsafe block moved instead of a new one being added | TASK | the refactor cost ~15 min but kept the unsafe ratchet flat and concentrated argv access behind one safe wrapper
+M2 | rewriting usrlib/src/out.rs with the write tool dropped the final newline; check-style caught it at 0s and the file was fixed before the real run (same miss as the three M1 files) | TASK | one 0s gate rerun; the write-tool misses the final newline on rewrites and should append it by hand

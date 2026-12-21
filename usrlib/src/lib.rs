@@ -19,5 +19,6 @@ pub mod ipc;
 pub mod mmio;
 pub mod random;
 pub mod rom;
+pub mod stdio;
 pub mod syscall;
 mod input;

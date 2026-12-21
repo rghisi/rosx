@@ -56,6 +56,7 @@ impl Syscall {
     }
 
     pub fn exit(code: u32) -> ! {
+        crate::stdio::detach();
         arch::raw_syscall(SyscallNum::Exit as usize, code as usize, 0, 0);
         loop {}
     }
