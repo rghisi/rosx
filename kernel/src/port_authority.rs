@@ -352,6 +352,21 @@ mod tests {
     }
 
     #[test]
+    fn grant_at_the_top_of_the_port_space_has_no_error_bit_cap() {
+        use system::error::ERROR_BIT;
+        const TOP_POOL: &[PortRange] = &[PortRange::new(0xFFFC, 0xFFFF)];
+        let authority = PortAuthority::new(TOP_POOL);
+        let handle = task(21, 0);
+        assert!(authority.acquire(handle, 0xFFFC, 0xFFFF).is_ok());
+        assert!(authority.authorize_single(handle, 0xFFFF, 1).is_ok());
+        assert!(authority.authorize_single(handle, 0xFFFC, 4).is_ok());
+        assert_eq!(
+            authority.acquire(task(22, 0), ERROR_BIT, ERROR_BIT),
+            Err(ErrorCode::PortRequestInvalid)
+        );
+    }
+
+    #[test]
     fn single_access_straddling_grant_edge_is_denied() {
         let authority = PortAuthority::new(PARTIAL_POOL);
         let handle = task(2, 0);
