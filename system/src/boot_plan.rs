@@ -260,8 +260,8 @@ mod tests {
 
     #[test]
     fn encode_leads_with_argv0_and_nul_terminates_every_step() {
-        let plan = BootPlan::new().service("vfsd", "VFS").handoff("shell", &[]);
-        assert_eq!(plan.encode(), b"init\0service vfsd VFS\0handoff shell\0");
+        let plan = BootPlan::new().service("vfsd", "vfs").handoff("shell", &[]);
+        assert_eq!(plan.encode(), b"init\0service vfsd vfs\0handoff shell\0");
     }
 
     #[test]
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn every_step_kind_survives_the_encode_parse_round_trip() {
         let plan = BootPlan::new()
-            .service("vfsd", "VFS")
+            .service("vfsd", "vfs")
             .run("mount", &["hdd", "hdd"])
             .run("mkdir", &[])
             .handoff("shell", &[]);
@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(arguments[0], INIT_ARGV0);
         assert_eq!(
             parse_step(arguments[1]),
-            Ok(Step::Service { name: "vfsd", probe: "VFS" })
+            Ok(Step::Service { name: "vfsd", probe: "vfs" })
         );
         assert_eq!(
             parse_step(arguments[2]),
@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn a_full_service_roster_fits_the_argument_budget() {
         let plan = BootPlan::new()
-            .service("vfsd", "VFS")
+            .service("vfsd", "vfs")
             .service("inputd", "INPUTD")
             .service("ps2d", "PS2KEYBOARD")
             .service("atad", "ata")
@@ -329,7 +329,7 @@ mod tests {
     fn a_max_length_plan_encodes_within_the_argument_budget() {
         let mut plan = BootPlan::new();
         for _ in 0..MAX_PLAN_STEPS {
-            plan = plan.service("vfsd", "VFS");
+            plan = plan.service("vfsd", "vfs");
         }
         assert_eq!(step_lines(&plan.encode()).len(), MAX_PLAN_STEPS + 1);
     }
@@ -340,7 +340,7 @@ mod tests {
             .service("rom:atad", "ata")
             .service("rom:blockd", "block")
             .run("rom:attach", &["ata"])
-            .service("rom:vfsd", "VFS")
+            .service("rom:vfsd", "vfs")
             .service("rom:inputd", "INPUTD")
             .service("rom:ps2d", "PS2KEYBOARD")
             .run("rom:mount", &["ata0d0p0", "/"])
@@ -379,7 +379,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "must not contain spaces")]
     fn a_space_bearing_token_panics() {
-        BootPlan::new().service("two words", "VFS");
+        BootPlan::new().service("two words", "vfs");
     }
 
     #[test]
@@ -394,7 +394,7 @@ mod tests {
         let long_name = alloc::string::String::from_iter(core::iter::repeat('n').take(60));
         let mut plan = BootPlan::new();
         for _ in 0..MAX_PLAN_STEPS {
-            plan = plan.service(long_name.as_str(), "VFS");
+            plan = plan.service(long_name.as_str(), "vfs");
         }
         let _ = plan.encode();
     }
@@ -447,14 +447,14 @@ mod tests {
     #[test]
     fn sourced_program_names_survive_the_encode_parse_round_trip() {
         let plan = BootPlan::new()
-            .service("rom:vfsd", "VFS")
+            .service("rom:vfsd", "vfs")
             .run("rom:mount", &["ata0d0p0", "/"])
             .handoff("/shell", &[]);
         let blob = plan.encode();
         let arguments = step_lines(&blob);
         assert_eq!(
             parse_step(arguments[1]),
-            Ok(Step::Service { name: "rom:vfsd", probe: "VFS" })
+            Ok(Step::Service { name: "rom:vfsd", probe: "vfs" })
         );
         assert_eq!(
             parse_step(arguments[2]),
@@ -484,7 +484,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "must name a source")]
     fn the_builder_refuses_a_rom_prefix_without_a_name() {
-        BootPlan::new().service("rom:", "VFS");
+        BootPlan::new().service("rom:", "vfs");
     }
 
     #[test]

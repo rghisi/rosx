@@ -22,16 +22,16 @@ fn run_ipc(session: &mut QemuSession, command: &str, marker: &str) -> String {
 }
 
 fn ipc_classes_lists_the_boot_classes(session: &mut QemuSession) {
-    let output = run_ipc(session, "ipc classes", "pci");
-    for class in ["legacy", "kstats", "input", "block", "pci"] {
+    let output = run_ipc(session, "ipc classes", "vfs");
+    for class in ["legacy", "kstats", "input", "block", "pci", "vfs"] {
         assert!(output.contains(class), "missing class {class}: {output}");
     }
 }
 
 fn ipc_ls_shows_boot_services_under_their_legacy_names(session: &mut QemuSession) {
-    let output = run_ipc(session, "ipc ls legacy", "legacy/VFS");
+    let output = run_ipc(session, "ipc ls legacy", "legacy/INPUTD");
     assert!(output.contains("PATH"), "header missing: {output}");
-    for service in ["legacy/VFS", "legacy/INPUTD"] {
+    for service in ["legacy/INPUTD"] {
         assert!(output.contains(service), "missing service {service}: {output}");
     }
 
@@ -40,6 +40,9 @@ fn ipc_ls_shows_boot_services_under_their_legacy_names(session: &mut QemuSession
 
     let pci = run_ipc(session, "ipc ls pci", "pci/pcid0");
     assert!(pci.contains("pci/pcid0"), "pcid missing: {pci}");
+
+    let vfs = run_ipc(session, "ipc ls vfs", "vfs/vfsd0");
+    assert!(vfs.contains("vfs/vfsd0"), "vfsd missing: {vfs}");
 
     let kstats = run_ipc(session, "ipc ls kstats", "kstats/kstatsd0");
     assert!(kstats.contains("kstats/kstatsd0"), "kstatsd missing: {kstats}");
