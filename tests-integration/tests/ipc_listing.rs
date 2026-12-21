@@ -9,7 +9,8 @@ const BOOT_BUDGET: Duration = Duration::from_secs(240);
 fn ipc_listing_cases_share_one_session() {
     let mut group = SharedSession::spawn("ipc_listing");
     group.case("ipc_classes_lists_the_boot_classes", ipc_classes_lists_the_boot_classes);
-    group.case("ipc_ls_shows_boot_services_under_their_legacy_names", ipc_ls_shows_boot_services_under_their_legacy_names);
+    group.case("ipc_ls_shows_boot_services_under_their_class_names", ipc_ls_shows_boot_services_under_their_class_names);
+    group.case("ipc_ls_of_the_class_whose_last_service_moved_says_so", ipc_ls_of_the_class_whose_last_service_moved_says_so);
     group.case("ipc_ls_of_an_absent_class_says_so", ipc_ls_of_an_absent_class_says_so);
     group.case("ipc_help_lists_its_commands", ipc_help_lists_its_commands);
 }
@@ -23,17 +24,16 @@ fn run_ipc(session: &mut QemuSession, command: &str, marker: &str) -> String {
 
 fn ipc_classes_lists_the_boot_classes(session: &mut QemuSession) {
     let output = run_ipc(session, "ipc classes", "vfs");
-    for class in ["legacy", "kstats", "input", "block", "pci", "vfs"] {
+    for class in ["input", "kstats", "block", "pci", "vfs"] {
         assert!(output.contains(class), "missing class {class}: {output}");
     }
 }
 
-fn ipc_ls_shows_boot_services_under_their_legacy_names(session: &mut QemuSession) {
-    let output = run_ipc(session, "ipc ls legacy", "legacy/INPUTD");
-    assert!(output.contains("PATH"), "header missing: {output}");
-    for service in ["legacy/INPUTD"] {
-        assert!(output.contains(service), "missing service {service}: {output}");
-    }
+fn ipc_ls_shows_boot_services_under_their_class_names(session: &mut QemuSession) {
+    let input = run_ipc(session, "ipc ls input", "input/ps2keyboard0");
+    assert!(input.contains("PATH"), "header missing: {input}");
+    assert!(input.contains("input/inputd0"), "inputd missing: {input}");
+    assert!(input.contains("input/ps2keyboard0"), "ps2d missing: {input}");
 
     let block = run_ipc(session, "ipc ls block", "block/blockd0");
     assert!(block.contains("block/blockd0"), "blockd missing: {block}");
@@ -47,6 +47,10 @@ fn ipc_ls_shows_boot_services_under_their_legacy_names(session: &mut QemuSession
     let kstats = run_ipc(session, "ipc ls kstats", "kstats/kstatsd0");
     assert!(kstats.contains("kstats/kstatsd0"), "kstatsd missing: {kstats}");
     assert!(kstats.contains("kernel"), "kstatsd is kernel-hosted: {kstats}");
+}
+
+fn ipc_ls_of_the_class_whose_last_service_moved_says_so(session: &mut QemuSession) {
+    run_ipc(session, "ipc ls legacy", "no services in class: legacy");
 }
 
 fn ipc_ls_of_an_absent_class_says_so(session: &mut QemuSession) {

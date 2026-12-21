@@ -304,8 +304,8 @@ mod tests {
     fn a_full_service_roster_fits_the_argument_budget() {
         let plan = BootPlan::new()
             .service("vfsd", "vfs")
-            .service("inputd", "INPUTD")
-            .service("ps2d", "PS2KEYBOARD")
+            .service("inputd", "input")
+            .service("ps2d", "input/ps2keyboard0")
             .service("atad", "ata")
             .service("randomd", "RANDOM")
             .service("echo", "BULKECHO")
@@ -341,8 +341,8 @@ mod tests {
             .service("rom:blockd", "block")
             .run("rom:attach", &["ata"])
             .service("rom:vfsd", "vfs")
-            .service("rom:inputd", "INPUTD")
-            .service("rom:ps2d", "PS2KEYBOARD")
+            .service("rom:inputd", "input")
+            .service("rom:ps2d", "input/ps2keyboard0")
             .run("rom:mount", &["ata0d0p0", "/"])
             .conf("/init.cfg")
             .service("/srv/pcid", "pci")
@@ -576,7 +576,7 @@ mod tests {
         let text = concat!(
             "# boot additions\n",
             "\n",
-            "service rom:ps2d PS2KEYBOARD\r\n",
+            "service rom:ps2d input/ps2keyboard0\r\n",
             "run /bin/mkdir /from-conf\n",
             "handoff /bin/shell\n",
             "conf /more.cfg",
