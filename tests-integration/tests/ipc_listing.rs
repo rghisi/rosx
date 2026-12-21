@@ -70,7 +70,7 @@ fn ipc_tree_shows_ipd_linked_to_ne2kd() {
         5,
         LIST_TIMEOUT,
     );
-    assert!(output.contains("legacy/IP:"), "the tree must list ipd: {output}");
+    assert!(output.contains("ip/ip0:"), "the tree must list ipd: {output}");
     assert!(
         output.contains("-> ethernet/ne2k0"),
         "ipd must show its link to ne2kd: {output}"
