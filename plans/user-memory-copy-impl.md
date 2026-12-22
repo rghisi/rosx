@@ -7,7 +7,26 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - M0 characterisation scope: the plan names eight areas; existing tests already pin `send_message`, `load_elf`, the futures out-pointers and the rom out-pointer, so M0 added four tests only for the uncovered gaps. Reason: pinning what is not yet pinned; duplicating green tests adds no evidence.
-- The plan's first **Unverified:** (stack headroom for the 128 B `process::print` copy buffer) stays open; it is settled at M2 with `cargo xtask test` on both arches, as the plan says.
+- The plan's first **Unverified:** (stack headroom for the 128 B `process::print` copy buffer) is settled at M2: `cargo xtask test` on both arches passed with the buffer in place (2530 tests each, boot-test green).
+- M2 doc split: the plan puts `docs/rationale/user-memory-access.md` in M3, but M2's code falsifies the rationale's trust claims ("the kernel trusts it", "Nothing checks this", the borrow-discipline bullets), and the same-commit rule says a document whose claim turns false changes with the code. M2 rewrites the rationale; M3 keeps the `syscall-edge.md` sync and the negative-path tests. Reason: execute-plan step 2.
+- M2 `WriteData` bound: the edge refuses `len > MAX_DATA_BYTES` (`pub(crate)` in `data_manager.rs`, no duplicated constant) with `IpcDataTooLarge` before any allocation. Reason: a copy-based edge must not allocate a user-chosen size before the manager's cap; the error code is exactly what the manager answers today.
+- M2 `ReadData` bound: the destination buffer is `min(len, MAX_DATA_BYTES)`. The manager can never copy out more than `MAX_DATA_BYTES` (payloads are capped at write), so the clamp preserves today's short-read semantics byte for byte. Reason: bounded allocation without a behaviour change.
+- M2 `LoadElf` blob hand-off: `blob.clone()` at the host call. `first_argument` returns a `&str` borrowed from the blob and the host trait takes the `Vec` by value, so one of them must be copied; the clone is exactly the cost of today's `Vec::from(blob)`. Reason: borrow checker; cost parity with the M0 baseline.
+- M2 `InBlock` side effect: the port is read into a kernel buffer before the copy to user memory; if the copy fails, the port read already happened. The borrow-based code could not fail after authorization. Reason: inherent to copy semantics — the host trait takes `&mut [u16]`; the read is authorized and bounded.
+- M2 fake contract: `FakeUserMemory` answers `Err(InvalidAddress)` for out-of-arena addresses instead of panicking; `the_fake_refuses_addresses_outside_its_arena` became `the_fake_answers_an_error_for_addresses_outside_its_arena`. Reason: the trait contract is `Result`, and the negative-path tests M3 adds need `Err`, not a panic.
+- M2 test rename: `send_message_borrows_the_envelope_for_the_manager_call` became `send_message_forwards_a_copy_of_the_envelope_to_the_manager`. Reason: a test name is a claim; M2 retires the borrow contract.
+- M2 print end-of-input: a sequence truncated at the end of the input answers `UserTextNotUtf8`. The plan requires carrying an incomplete sequence across chunk boundaries but does not state the end-of-input case; strict UTF-8 says a truncated sequence is invalid. Reason: the plan's intent — kernel-validated UTF-8.
+- M2 unsafe baseline: the kernel crate dropped 380 → 376 (six raw-view helpers retired, two copy helpers added); `cargo xtask check-style --update-baseline` and the code ride in the same commit. A drop needs no decision record.
+
+### Invariants held (design-review checklist, M2)
+
+- §1 dependencies point down only: the one new cross-module `use` is `crate::ipc::data_manager::MAX_DATA_BYTES` in `kernel/src/syscall/ipc.rs`, edge to the module below it. Kept true by the import list of `ipc.rs`.
+- §1 name a lower layer by a trait: the call sites still speak only to `UserMemory` and the host traits; `MAX_DATA_BYTES` is a number, not a concrete type. Kept true by the `handle` functions in the five domain files.
+- §1 keep a trait small / no test-only production surface: `validate_range` is private to `user_memory.rs` and called by every `KernelUserMemory` method; `UserMemError::to_reg` is called by every migrated site. Kept true by `kernel/src/syscall/user_memory.rs`.
+- §5 validate once, in the kernel: `validate_range` is the single validation authority inside the adapter; no call site re-checks a range. Kept true by `user_memory.rs` and the twelve migrated sites.
+- §5 wire split: the wire change (M1, `system/src/error.rs`) is its own commit; M2 changes no number on the wire. Kept true by the commit history.
+- §5 size budget: no wire layout changes; the new kernel-side budgets are 128 B stack (`print_text`), ≤ 64 KiB heap (`WriteData` payload, `ReadData` buffer, both `MAX_DATA_BYTES`) and ≤ 32768 words heap (port blocks, the authority's `BLOCK_WORDS_MAX`). Kept true by `PRINT_CHUNK_BYTES` in `process.rs` and `MAX_DATA_BYTES` in `ipc.rs`.
+- IF=0 bounds: `print_text` is O(len) — the same order as the borrow-and-print it replaced; every loop and copy is bounded by a register-decided length that the validation caps (64 KiB, 512 B, 32768 words). Kept true by `print_text` in `process.rs` and the bulk arms of `ipc.rs`/`port.rs`.
 
 ## Milestones
 
@@ -44,6 +63,32 @@ Gate:
 
 - `cargo test -p system` — 96 passed; 0 failed. `every_error_code_variant_roundtrips_through_the_register_codec` now round-trips 45 codes, proving `to_reg` and `from_code` agree on both new codes.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` — `PASS m1-check exit=0 head=09a663b8f884 seconds=47 DIRTY-TREE` (dirty: the edits were uncommitted at run time; the pre-commit hook re-runs the gate on the committed tree).
+- Clean-head re-run on the committed tree: `PASS m1-check-clean exit=0 head=3b6c03361bde seconds=24`. M1 commit: `3b6c033`.
+
+### M2 — refactor `UserMemory` and migrate call sites
+
+Edits:
+
+- `kernel/src/syscall/user_memory.rs`: the trait now answers `Result<_, UserMemError>` on every method — `copy_in`, `copy_out`, `read_message`, `write_message`, `write_u32`, `write_i32`, `write_wait_event`, `write_rom_ref`, `read_words`, `write_words`; `take_boxed` is unchanged. The borrow-returning methods (`read_str`, `read_bytes`, `write_bytes_mut`, `words`, `words_mut`) are gone. `validate_range` is the single validation authority (zero, `addr + len` overflow, alignment); `KernelUserMemory` keeps only `peek`/`poke`/`peek_slice`/`poke_slice` as raw ops, each behind a validating typed method. `UserMemError::to_reg` maps `InvalidAddress` → `UserPointerInvalid`, `InvalidUtf8` → `UserTextNotUtf8`.
+- `kernel/src/syscall/process.rs`: `Print` copies through `print_text` — 128-byte stack chunks, UTF-8 validated on the kernel-owned buffer, incomplete trailing sequence (≤ 3 bytes) carried across a chunk boundary, invalid or end-truncated UTF-8 answers `UserTextNotUtf8`, `len == 0` still prints `""` (M0-pinned). `LoadElf` copies the blob into a kernel `Vec` before validating; the host call keeps today's cost (`blob.clone()`).
+- `kernel/src/syscall/ipc.rs`: `SendMessage` reads an owned `Message`; `WriteData` pre-checks `len > MAX_DATA_BYTES` (`pub(crate)` from `data_manager.rs`) before allocating; `ReadData` clamps the destination buffer to `MAX_DATA_BYTES` and copies out the reported count.
+- `kernel/src/syscall/port.rs`: `In`/`InBlock`/`OutBlock` move through kernel-owned word buffers; authorization still answers before a null out-pointer (`Ok(_) if out_ptr.0 == 0` arm kept).
+- `kernel/src/syscall/futures.rs`, `kernel/src/syscall/rom.rs`: out-pointer writes answer the error register on failure.
+- `FakeUserMemory`: out-of-arena addresses answer `Err(InvalidAddress)`; `writes()` recording kept; the panic-expectation test became an Err-expectation test.
+- `docs/rationale/user-memory-access.md`: rewritten — the trust claims it made ("the kernel trusts this", "Nothing checks this", the borrow bullets) are false after this commit; the same-commit rule moves the doc with the code (rest of plan: M3 syncs `syscall-edge.md`).
+- `xtask/style-baseline.txt`: `unsafe kernel 380 → 376`.
+
+New `unsafe` tokens (record per `record-unsafe-or-baseline-raise`; net count drops 13 → 9 in `user_memory.rs`):
+
+- `kernel/src/syscall/user_memory.rs:87` — `peek_slice`: one `copy_nonoverlapping` into a kernel slice; callers validate range and `align_of::<T>()` first (reason: the slice-copy primitive behind every typed read).
+- `kernel/src/syscall/user_memory.rs:97` — `poke_slice`: one `copy_nonoverlapping` from a kernel slice; callers validate range and `align_of::<T>()` first (reason: the slice-copy primitive behind every typed write).
+
+Gate:
+
+- `cargo test -p kernel -- --test-threads=1` — 759 passed; 0 failed. What it proves: every M0 characterization claim survives the refactor, including `"print "`, `"print héllo"`, `authorize_block`/`read_words`/`write_words` call strings.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` — first run failed on four fixable violations (2 doc-comment lines without a rationale link, two missing final newlines, unsafe ratchet); all fixed at the cause, then `PASS m2-check exit=0 head=3b6c03361bde seconds=29 DIRTY-TREE` (dirty: edits uncommitted at run time; the pre-commit hook re-runs on the committed tree).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh m2-test-x86_64 cargo xtask test` — `PASS m2-test-x86_64 exit=0 head=3b6c03361bde seconds=315 DIRTY-TREE`; log shows 2530 tests passed, 0 failed, boot-test 26 checkpoints / 0 failures (2 skips: real-kernel-boot cases need a pre-built boot disk, out of the `test` flow). What it proves: the 128 B print buffer and every migrated arm boot to the shell and pass the full integration suite on x86_64 — the plan's first **Unverified:** (stack headroom) is settled for x86_64.
+- `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh m2-test-x86_32 cargo xtask test` — `PASS m2-test-x86_32 exit=0 head=3b6c03361bde seconds=273 DIRTY-TREE`; log shows 2530 tests passed, 0 failed, boot-test 26 checkpoints / 0 failures (same 2 skips as x86_64). What it proves: the plan's first **Unverified:** is settled on both arches — the 128 B print buffer and every migrated arm boot to the shell on the 486 baseline.
 
 ## V — merge evidence
 

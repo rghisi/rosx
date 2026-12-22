@@ -1,5 +1,6 @@
 use crate::platform::portio::PortWidth;
 use super::user_memory::{UserAddr, UserMemory};
+use alloc::vec;
 use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
 
@@ -85,8 +86,10 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
             Ok(_) if out_ptr.0 == 0 => ErrorCode::PortRequestInvalid.to_reg(),
             Ok((port, width)) => {
                 let value = host.read(port, width);
-                user.write_u32(out_ptr, value);
-                0
+                match user.write_u32(out_ptr, value) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::Out { raw_port, value, raw_width } => match host.authorize_single(raw_port, raw_width) {
@@ -99,17 +102,25 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
         Request::InBlock { raw_port, dst_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let destination = user.write_words_mut(dst_ptr, count);
-                host.read_words(port, destination);
-                0
+                let mut words = vec![0u16; count];
+                host.read_words(port, &mut words);
+                match user.write_words(dst_ptr, &words) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::OutBlock { raw_port, src_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let source = user.read_words(src_ptr, count);
-                host.write_words(port, source);
-                0
+                let mut words = vec![0u16; count];
+                match user.read_words(src_ptr, &mut words) {
+                    Ok(()) => {
+                        host.write_words(port, &words);
+                        0
+                    }
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::Acquire { raw_base, raw_end } => match host.acquire(raw_base, raw_end) {
@@ -288,7 +299,9 @@ mod tests {
         let dst = fake.alloc(4);
         let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 2 });
         assert_eq!(value, 0);
-        assert_eq!(fake.read_words(UserAddr(dst), 2), &[0xBEEF, 0xBEEF]);
+        let mut words = [0u16; 2];
+        fake.read_words(UserAddr(dst), &mut words).unwrap();
+        assert_eq!(words, [0xBEEF, 0xBEEF]);
 
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 2)));

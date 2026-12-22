@@ -1,37 +1,43 @@
 # UserMemory: every user-pointer dereference of the syscall edge in one adapter
 
-## Why this hard
+## Why this is hard
 RosX has no MMU separation between user and kernel: a register from a syscall is a plain
-kernel address. Today the kernel trusts it — no validation of range, null, alignment or
-content. Each syscall arm used to carry its own raw `from_raw_parts` / `ptr::write`, so the
-same trust was restated a dozen times and no unit test could reach the code. The seam keeps
-the trust (validation would be a behaviour change, out of scope) and moves every raw user
-access into `kernel/src/syscall/user_memory.rs`.
+kernel address. Each syscall arm used to carry its own raw `from_raw_parts` / `ptr::write`, so
+the same trust was restated a dozen times and no unit test could reach the code. The seam moves
+every raw user access into `kernel/src/syscall/user_memory.rs`, validates it there, and hands
+out copies: `validate_range` refuses null, `addr + len` overflow and a misaligned address
+before any copy happens, `process::print` checks UTF-8 on a kernel-owned chunk buffer, and no
+borrow of user memory crosses the adapter.
 
 ## Invariants relied on
-- The caller task is parked inside its own syscall for the whole call, so the bytes behind
-  a register cannot change or disappear while the handler borrows them.
-- User space passes addresses of memory it allocated through `Alloc`/its own stack, and
-  honors the width for word slices (`read_words` / `write_words_mut`). Nothing checks this;
-  exactly as before the seam.
-- A handler borrows from `UserMemory` at most once at a time and drops the borrow before
-  the next borrow or the manager call that consumes it. `write_bytes_mut` hands out
-  `&mut [u8]` from `&self`; overlapping borrows would be an aliasing violation.
-  `read_message` hands out `&Message` for exactly one manager call — the same borrow
-  discipline as a slice, and no copy of the envelope on the send path.
-- `take_boxed` reads the value out of usrlib's `kernel_box` cell and frees the cell with
-  the `ForGroupMemory` port's `free_owned`; the freed cell is the box, not the bytes it points at.
-  A cell at address zero is reported through `report_null_free`, never read, and returns
-  `None` — one zero-cell rule and one report in the adapter; each caller answers the `None`
-  itself: `Connect` and `Bind` return `IpcServerNotFound` before touching the manager (a real
+- Every user access goes through `validate_range`: a non-zero length refuses address zero, a
+  range that overflows `usize`, and an address not aligned to the accessed type. A zero-length
+  access answers `Ok` without dereferencing.
+- The handler works on copies. `copy_in` / `copy_out` move bytes, and the typed methods
+  (`read_message`, `write_message`, `write_u32`, `write_i32`, `write_wait_event`,
+  `write_rom_ref`, `read_words`, `write_words`) validate first, then copy one value or slice.
+  No `&[u8]`, `&mut [u8]` or `&Message` pointing into user memory leaves the adapter.
+- `UserMemError` never crosses the edge: `to_reg` answers it as
+  `ErrorCode::UserPointerInvalid` (`0x0A01`) for `InvalidAddress` and
+  `ErrorCode::UserTextNotUtf8` (`0x0A02`) for `InvalidUtf8`.
+- `process::print` copies user bytes in bounded 128-byte chunks, validates UTF-8 on the
+  kernel-owned buffer and carries an incomplete trailing sequence (at most 3 bytes) across a
+  chunk boundary, so a valid code point split across the boundary prints cleanly. Invalid
+  UTF-8, including a sequence truncated at the end of the input, answers `UserTextNotUtf8`.
+- `take_boxed` is the one unvalidated path left, out of scope until MMU isolation: it reads
+  the value out of usrlib's `kernel_box` cell and frees the cell with the `ForGroupMemory`
+  port's `free_owned`; the freed cell is the box, not the bytes it points at. A cell at
+  address zero is reported through `report_null_free`, never read, and returns `None` — one
+  zero-cell rule and one report in the adapter; each caller answers the `None` itself:
+  `Connect` and `Bind` return `IpcServerNotFound` before touching the manager (a real
   `bind_service("")` would register the empty name as a service), `LoadElf` proceeds with an
   empty image and `inspect` answers `TooSmall`.
 
 ## What breaks if changed
-Dereferencing a user address outside the adapter re-splits the trust and the syscall files
-stop being testable without real user memory. Dropping a borrow discipline the adapter
-promises (bullet 3) is UB the compiler cannot see. Validating a pointer here changes
-behaviour user space can observe and needs its own plan.
+Dereferencing a user address outside the adapter re-splits the validation and the syscall
+files stop being testable without real user memory. Handing out a borrow of user memory
+re-introduces the aliasing risk the copy semantics retired. A new typed method must carry its
+`validate_range` call — the helper is the single validation authority.
 
 ## Evidence
 `kernel/src/syscall/mod.rs` tests drive every non-blocking arm with host-valid addresses;

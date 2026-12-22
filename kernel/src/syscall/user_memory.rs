@@ -3,6 +3,7 @@ use crate::memory::free_list_allocator::report_null_free;
 use crate::ports::driven::ForGroupMemory;
 use core::alloc::Layout;
 use core::ptr::NonNull;
+use system::error::ErrorCode;
 use system::ipc::Message;
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
@@ -10,120 +11,151 @@ use system::waitset::WaitEvent;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UserAddr(pub(crate) usize);
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UserMemError {
+    InvalidAddress,
+    InvalidUtf8,
+}
+
+impl UserMemError {
+    pub(crate) fn to_reg(self) -> usize {
+        match self {
+            UserMemError::InvalidAddress => ErrorCode::UserPointerInvalid.to_reg(),
+            UserMemError::InvalidUtf8 => ErrorCode::UserTextNotUtf8.to_reg(),
+        }
+    }
+}
+
+fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<usize, UserMemError> {
+    if len == 0 {
+        return Ok(at.0);
+    }
+    if at.0 == 0 || at.0.checked_add(len).is_none() || at.0 % align != 0 {
+        return Err(UserMemError::InvalidAddress);
+    }
+    Ok(at.0)
+}
+
 pub(crate) trait UserMemory {
-    fn read_str(&self, at: UserAddr, len: usize) -> &str;
+    fn copy_in(&self, at: UserAddr, dst: &mut [u8]) -> Result<(), UserMemError>;
 
-    fn read_bytes(&self, at: UserAddr, len: usize) -> &[u8];
+    fn copy_out(&self, at: UserAddr, src: &[u8]) -> Result<(), UserMemError>;
 
-    fn read_message(&self, at: UserAddr) -> &Message;
+    fn read_message(&self, at: UserAddr) -> Result<Message, UserMemError>;
 
-    fn write_message(&self, at: UserAddr, message: Message);
+    fn write_message(&self, at: UserAddr, message: &Message) -> Result<(), UserMemError>;
 
-    fn write_u32(&self, at: UserAddr, value: u32);
+    fn write_u32(&self, at: UserAddr, value: u32) -> Result<(), UserMemError>;
 
-    fn write_i32(&self, at: UserAddr, value: i32);
+    fn write_i32(&self, at: UserAddr, value: i32) -> Result<(), UserMemError>;
 
-    fn write_bytes_mut(&self, at: UserAddr, len: usize) -> &mut [u8];
+    fn write_wait_event(&self, at: UserAddr, event: WaitEvent) -> Result<(), UserMemError>;
 
-    fn read_words(&self, at: UserAddr, count: usize) -> &[u16];
+    fn write_rom_ref(&self, at: UserAddr, view: RomRef) -> Result<(), UserMemError>;
 
-    fn write_words_mut(&self, at: UserAddr, count: usize) -> &mut [u16];
+    fn read_words(&self, at: UserAddr, dst: &mut [u16]) -> Result<(), UserMemError>;
+
+    fn write_words(&self, at: UserAddr, src: &[u16]) -> Result<(), UserMemError>;
 
     fn take_boxed<T>(&self, at: UserAddr) -> Option<T>;
-
-    fn write_wait_event(&self, at: UserAddr, event: WaitEvent);
-
-    fn write_rom_ref(&self, at: UserAddr, view: RomRef);
 }
 
 pub(crate) struct KernelUserMemory;
 
 impl KernelUserMemory {
-    /// Reads `T` bitwise from a user address. The kernel validates no pointer,
-    /// range or alignment; the caller task is parked behind the borrow.
+    /// Reads `T` bitwise from a user address; callers validate the range
+    /// and alignment first, `take_boxed` excepted.
     /// See docs/rationale/user-memory-access.md.
     fn peek<T>(&self, at: UserAddr) -> T {
         unsafe { core::ptr::read(at.0 as *const T) }
     }
 
-    /// Writes `value` bitwise to a user address under the same trust as `peek`.
+    /// Writes `value` bitwise to a user address; callers validate the range
+    /// and alignment first, `take_boxed` excepted.
     /// See docs/rationale/user-memory-access.md.
     fn poke<T>(&self, at: UserAddr, value: T) {
         unsafe { core::ptr::write(at.0 as *mut T, value) }
     }
 
-    /// Views the `T` at a user address as a borrow, so no bytes are copied on
-    /// the way to a manager call; the parked-task trust of `bytes` applies.
+    /// Copies `count` `T`s from a user address into a kernel slice; the
+    /// caller validates the range and `align_of::<T>()` first.
     /// See docs/rationale/user-memory-access.md.
-    fn borrowed<T>(&self, at: UserAddr) -> &T {
-        unsafe { &*(at.0 as *const T) }
+    fn peek_slice<T>(&self, at: usize, dst: &mut [T]) {
+        if dst.is_empty() {
+            return;
+        }
+        unsafe { core::ptr::copy_nonoverlapping(at as *const T, dst.as_mut_ptr(), dst.len()) };
     }
 
-    /// Views `len` user bytes as a slice. One borrow at a time; the bytes are
-    /// stable while the caller task is parked in its syscall.
+    /// Copies a kernel slice to a user address; the caller validates the
+    /// range and `align_of::<T>()` first.
     /// See docs/rationale/user-memory-access.md.
-    fn bytes(&self, at: UserAddr, len: usize) -> &[u8] {
-        unsafe { core::slice::from_raw_parts(at.0 as *const u8, len) }
-    }
-
-    /// Views `len` user bytes as a mutable slice; handing out overlapping
-    /// borrows would be an aliasing violation the compiler cannot see.
-    /// See docs/rationale/user-memory-access.md.
-    fn bytes_mut(&self, at: UserAddr, len: usize) -> &mut [u8] {
-        unsafe { core::slice::from_raw_parts_mut(at.0 as *mut u8, len) }
-    }
-
-    /// Views `count` user words as a slice; the address must be two-aligned.
-    /// See docs/rationale/user-memory-access.md.
-    fn words(&self, at: UserAddr, count: usize) -> &[u16] {
-        unsafe { core::slice::from_raw_parts(at.0 as *const u16, count) }
-    }
-
-    /// Views `count` user words as a mutable slice; the address must be
-    /// two-aligned and one borrow must be live at a time.
-    /// See docs/rationale/user-memory-access.md.
-    fn words_mut(&self, at: UserAddr, count: usize) -> &mut [u16] {
-        unsafe { core::slice::from_raw_parts_mut(at.0 as *mut u16, count) }
+    fn poke_slice<T>(&self, at: usize, src: &[T]) {
+        if src.is_empty() {
+            return;
+        }
+        unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), at as *mut T, src.len()) };
     }
 }
 
 impl UserMemory for KernelUserMemory {
-    /// Accepts user bytes as a `&str` unchecked: user space owns the bytes and
-    /// usrlib only passes UTF-8 it wrote. See docs/rationale/user-memory-access.md.
-    fn read_str(&self, at: UserAddr, len: usize) -> &str {
-        unsafe { core::str::from_utf8_unchecked(self.bytes(at, len)) }
+    fn copy_in(&self, at: UserAddr, dst: &mut [u8]) -> Result<(), UserMemError> {
+        let start = validate_range(at, dst.len(), 1)?;
+        self.peek_slice(start, dst);
+        Ok(())
     }
 
-    fn read_bytes(&self, at: UserAddr, len: usize) -> &[u8] {
-        self.bytes(at, len)
+    fn copy_out(&self, at: UserAddr, src: &[u8]) -> Result<(), UserMemError> {
+        let start = validate_range(at, src.len(), 1)?;
+        self.poke_slice(start, src);
+        Ok(())
     }
 
-    fn read_message(&self, at: UserAddr) -> &Message {
-        self.borrowed(at)
+    fn read_message(&self, at: UserAddr) -> Result<Message, UserMemError> {
+        validate_range(at, core::mem::size_of::<Message>(), core::mem::align_of::<Message>())?;
+        Ok(self.peek(at))
     }
 
-    fn write_message(&self, at: UserAddr, message: Message) {
-        self.poke(at, message);
+    fn write_message(&self, at: UserAddr, message: &Message) -> Result<(), UserMemError> {
+        validate_range(at, core::mem::size_of::<Message>(), core::mem::align_of::<Message>())?;
+        self.poke(at, *message);
+        Ok(())
     }
 
-    fn write_u32(&self, at: UserAddr, value: u32) {
+    fn write_u32(&self, at: UserAddr, value: u32) -> Result<(), UserMemError> {
+        validate_range(at, core::mem::size_of::<u32>(), core::mem::align_of::<u32>())?;
         self.poke(at, value);
+        Ok(())
     }
 
-    fn write_i32(&self, at: UserAddr, value: i32) {
+    fn write_i32(&self, at: UserAddr, value: i32) -> Result<(), UserMemError> {
+        validate_range(at, core::mem::size_of::<i32>(), core::mem::align_of::<i32>())?;
         self.poke(at, value);
+        Ok(())
     }
 
-    fn write_bytes_mut(&self, at: UserAddr, len: usize) -> &mut [u8] {
-        self.bytes_mut(at, len)
+    fn write_wait_event(&self, at: UserAddr, event: WaitEvent) -> Result<(), UserMemError> {
+        validate_range(at, core::mem::size_of::<WaitEvent>(), core::mem::align_of::<WaitEvent>())?;
+        self.poke(at, event);
+        Ok(())
     }
 
-    fn read_words(&self, at: UserAddr, count: usize) -> &[u16] {
-        self.words(at, count)
+    fn write_rom_ref(&self, at: UserAddr, view: RomRef) -> Result<(), UserMemError> {
+        validate_range(at, core::mem::size_of::<RomRef>(), core::mem::align_of::<RomRef>())?;
+        self.poke(at, view);
+        Ok(())
     }
 
-    fn write_words_mut(&self, at: UserAddr, count: usize) -> &mut [u16] {
-        self.words_mut(at, count)
+    fn read_words(&self, at: UserAddr, dst: &mut [u16]) -> Result<(), UserMemError> {
+        let start = validate_range(at, dst.len() * core::mem::size_of::<u16>(), core::mem::align_of::<u16>())?;
+        self.peek_slice(start, dst);
+        Ok(())
+    }
+
+    fn write_words(&self, at: UserAddr, src: &[u16]) -> Result<(), UserMemError> {
+        let start = validate_range(at, src.len() * core::mem::size_of::<u16>(), core::mem::align_of::<u16>())?;
+        self.poke_slice(start, src);
+        Ok(())
     }
 
     /// Reads a `kernel_box` cell and frees it through `free_owned`: the cell
@@ -140,14 +172,6 @@ impl UserMemory for KernelUserMemory {
         let value = self.peek::<T>(at);
         unsafe { services().memory_manager.free_owned(block, Layout::new::<T>()) };
         Some(value)
-    }
-
-    fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
-        self.poke(at, event);
-    }
-
-    fn write_rom_ref(&self, at: UserAddr, view: RomRef) {
-        self.poke(at, view);
     }
 }
 
@@ -207,7 +231,19 @@ pub(crate) mod tests {
         }
 
         fn in_arena(&self, at: usize, len: usize) {
-            assert!(at >= self.base && at - self.base + len <= ARENA_BYTES, "fake user address {at:#x}+{len} is outside its arena");
+            assert!(self.within_arena(at, len), "fake user address {at:#x}+{len} is outside its arena");
+        }
+
+        fn within_arena(&self, at: usize, len: usize) -> bool {
+            at >= self.base && at - self.base + len <= ARENA_BYTES
+        }
+
+        fn validated(&self, at: UserAddr, len: usize, align: usize) -> Result<usize, UserMemError> {
+            let start = validate_range(at, len, align)?;
+            if len > 0 && !self.within_arena(start, len) {
+                return Err(UserMemError::InvalidAddress);
+            }
+            Ok(start)
         }
 
         /// Borrows `count` `T` from the fake's own arena; the production
@@ -238,42 +274,73 @@ pub(crate) mod tests {
     }
 
     impl UserMemory for FakeUserMemory {
-        fn read_str(&self, at: UserAddr, len: usize) -> &str {
-            core::str::from_utf8(self.view::<u8>(at.0, len)).expect("fake user bytes must be valid UTF-8")
+        fn copy_in(&self, at: UserAddr, dst: &mut [u8]) -> Result<(), UserMemError> {
+            let start = self.validated(at, dst.len(), 1)?;
+            if !dst.is_empty() {
+                dst.copy_from_slice(self.view::<u8>(start, dst.len()));
+            }
+            Ok(())
         }
 
-        fn read_bytes(&self, at: UserAddr, len: usize) -> &[u8] {
-            self.view::<u8>(at.0, len)
+        fn copy_out(&self, at: UserAddr, src: &[u8]) -> Result<(), UserMemError> {
+            let start = self.validated(at, src.len(), 1)?;
+            if !src.is_empty() {
+                self.view_mut::<u8>(start, src.len()).copy_from_slice(src);
+            }
+            Ok(())
         }
 
-        fn read_message(&self, at: UserAddr) -> &Message {
-            &self.view::<Message>(at.0, 1)[0]
+        fn read_message(&self, at: UserAddr) -> Result<Message, UserMemError> {
+            let start = self.validated(at, core::mem::size_of::<Message>(), core::mem::align_of::<Message>())?;
+            Ok(self.view::<Message>(start, 1)[0])
         }
 
-        fn write_message(&self, at: UserAddr, message: Message) {
-            self.poke(at, message);
+        fn write_message(&self, at: UserAddr, message: &Message) -> Result<(), UserMemError> {
+            self.validated(at, core::mem::size_of::<Message>(), core::mem::align_of::<Message>())?;
+            self.poke(at, *message);
+            Ok(())
         }
 
-        fn write_u32(&self, at: UserAddr, value: u32) {
-            self.view_mut::<u8>(at.0, 4).copy_from_slice(&value.to_le_bytes());
+        fn write_u32(&self, at: UserAddr, value: u32) -> Result<(), UserMemError> {
+            let start = self.validated(at, core::mem::size_of::<u32>(), core::mem::align_of::<u32>())?;
+            self.view_mut::<u8>(start, core::mem::size_of::<u32>()).copy_from_slice(&value.to_le_bytes());
             self.record(at, &value.to_le_bytes());
+            Ok(())
         }
 
-        fn write_i32(&self, at: UserAddr, value: i32) {
-            self.view_mut::<u8>(at.0, 4).copy_from_slice(&value.to_le_bytes());
+        fn write_i32(&self, at: UserAddr, value: i32) -> Result<(), UserMemError> {
+            let start = self.validated(at, core::mem::size_of::<i32>(), core::mem::align_of::<i32>())?;
+            self.view_mut::<u8>(start, core::mem::size_of::<i32>()).copy_from_slice(&value.to_le_bytes());
             self.record(at, &value.to_le_bytes());
+            Ok(())
         }
 
-        fn write_bytes_mut(&self, at: UserAddr, len: usize) -> &mut [u8] {
-            self.view_mut::<u8>(at.0, len)
+        fn write_wait_event(&self, at: UserAddr, event: WaitEvent) -> Result<(), UserMemError> {
+            self.validated(at, core::mem::size_of::<WaitEvent>(), core::mem::align_of::<WaitEvent>())?;
+            self.poke(at, event);
+            Ok(())
         }
 
-        fn read_words(&self, at: UserAddr, count: usize) -> &[u16] {
-            self.view::<u16>(at.0, count)
+        fn write_rom_ref(&self, at: UserAddr, rom_view: RomRef) -> Result<(), UserMemError> {
+            self.validated(at, core::mem::size_of::<RomRef>(), core::mem::align_of::<RomRef>())?;
+            self.poke(at, rom_view);
+            Ok(())
         }
 
-        fn write_words_mut(&self, at: UserAddr, count: usize) -> &mut [u16] {
-            self.view_mut::<u16>(at.0, count)
+        fn read_words(&self, at: UserAddr, dst: &mut [u16]) -> Result<(), UserMemError> {
+            let start = self.validated(at, dst.len() * core::mem::size_of::<u16>(), core::mem::align_of::<u16>())?;
+            if !dst.is_empty() {
+                dst.copy_from_slice(self.view::<u16>(start, dst.len()));
+            }
+            Ok(())
+        }
+
+        fn write_words(&self, at: UserAddr, src: &[u16]) -> Result<(), UserMemError> {
+            let start = self.validated(at, src.len() * core::mem::size_of::<u16>(), core::mem::align_of::<u16>())?;
+            if !src.is_empty() {
+                self.view_mut::<u16>(start, src.len()).copy_from_slice(src);
+            }
+            Ok(())
         }
 
         /// Reads the value out of the arena without freeing it; the take count
@@ -287,14 +354,6 @@ pub(crate) mod tests {
             self.in_arena(at.0, core::mem::size_of::<T>());
             Some(unsafe { core::ptr::read(at.0 as *const T) })
         }
-
-        fn write_wait_event(&self, at: UserAddr, event: WaitEvent) {
-            self.poke(at, event);
-        }
-
-        fn write_rom_ref(&self, at: UserAddr, rom_view: RomRef) {
-            self.poke(at, rom_view);
-        }
     }
 
     #[test]
@@ -302,19 +361,26 @@ pub(crate) mod tests {
         let fake = FakeUserMemory::new();
         let text = fake.alloc(8);
         fake.put_bytes(text, b"hello");
-        assert_eq!(fake.read_str(UserAddr(text), 5), "hello");
+        let mut read_back = [0u8; 5];
+        fake.copy_in(UserAddr(text), &mut read_back).unwrap();
+        assert_eq!(&read_back, b"hello");
 
         let word = fake.alloc(8);
-        fake.write_u32(UserAddr(word), 0xABCD_EF01);
-        assert_eq!(fake.read_bytes(UserAddr(word), 4), &[0x01, 0xEF, 0xCD, 0xAB]);
+        fake.write_u32(UserAddr(word), 0xABCD_EF01).unwrap();
+        let mut word_bytes = [0u8; 4];
+        fake.copy_in(UserAddr(word), &mut word_bytes).unwrap();
+        assert_eq!(word_bytes, [0x01, 0xEF, 0xCD, 0xAB]);
+
         let signed = fake.alloc(8);
-        fake.write_i32(UserAddr(signed), -7);
-        assert_eq!(i32::from_le_bytes(fake.bytes_at(signed, 4).try_into().unwrap()), -7);
+        fake.write_i32(UserAddr(signed), -7).unwrap();
+        let mut signed_bytes = [0u8; 4];
+        fake.copy_in(UserAddr(signed), &mut signed_bytes).unwrap();
+        assert_eq!(i32::from_le_bytes(signed_bytes), -7);
 
         let message_at = fake.alloc(64);
         let message = Message::new(3, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
-        fake.write_message(UserAddr(message_at), message);
-        assert_eq!(*fake.read_message(UserAddr(message_at)), message);
+        fake.write_message(UserAddr(message_at), &message).unwrap();
+        assert_eq!(fake.read_message(UserAddr(message_at)).unwrap(), message);
     }
 
     #[test]
@@ -322,8 +388,8 @@ pub(crate) mod tests {
         let fake = FakeUserMemory::new();
         let word = fake.alloc(8);
         let signed = fake.alloc(8);
-        fake.write_u32(UserAddr(word), 0xDEAD);
-        fake.write_i32(UserAddr(signed), -2);
+        fake.write_u32(UserAddr(word), 0xDEAD).unwrap();
+        fake.write_i32(UserAddr(signed), -2).unwrap();
         assert_eq!(fake.writes(), vec![(word, 0xDEADu32.to_le_bytes().to_vec()), (signed, (-2i32).to_le_bytes().to_vec())]);
     }
 
@@ -331,9 +397,11 @@ pub(crate) mod tests {
     fn read_words_sees_words_written_through_the_fake() {
         let fake = FakeUserMemory::new();
         let at = fake.alloc(8);
-        let destination = fake.write_words_mut(UserAddr(at), 3);
-        destination.copy_from_slice(&[1, 2, 3]);
-        assert_eq!(fake.read_words(UserAddr(at), 3), &[1, 2, 3]);
+        let words = [1u16, 2, 3];
+        fake.write_words(UserAddr(at), &words).unwrap();
+        let mut read_back = [0u16; 3];
+        fake.read_words(UserAddr(at), &mut read_back).unwrap();
+        assert_eq!(read_back, words);
     }
 
     #[test]
@@ -377,17 +445,17 @@ pub(crate) mod tests {
 
         let message = Message::new(7, &[0x5A; system::ipc::MESSAGE_PAYLOAD_BYTES]);
         let message_at = fake.alloc(core::mem::size_of::<Message>());
-        fake.write_message(UserAddr(message_at), message);
+        fake.write_message(UserAddr(message_at), &message).unwrap();
 
         let event = WaitEvent { child: 0xABCD_1234, tag: 5 };
         let event_at = fake.alloc(core::mem::size_of::<WaitEvent>());
-        fake.write_wait_event(UserAddr(event_at), event);
+        fake.write_wait_event(UserAddr(event_at), event).unwrap();
 
         let rom = RomRef { start: 0x1_0000_0000, len: 64 };
         let rom_at = fake.alloc(core::mem::size_of::<RomRef>());
-        fake.write_rom_ref(UserAddr(rom_at), rom);
+        fake.write_rom_ref(UserAddr(rom_at), rom).unwrap();
 
-        assert_eq!(*fake.read_message(UserAddr(message_at)), message);
+        assert_eq!(fake.read_message(UserAddr(message_at)).unwrap(), message);
         let read_event: WaitEvent = fake.take_boxed(UserAddr(event_at)).unwrap();
         let read_rom: RomRef = fake.take_boxed(UserAddr(rom_at)).unwrap();
         assert_eq!(read_event, event);
@@ -403,10 +471,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "outside its arena")]
-    fn the_fake_refuses_addresses_outside_its_arena() {
+    fn the_fake_answers_an_error_for_addresses_outside_its_arena() {
         let fake = FakeUserMemory::new();
         let outside = fake.base + ARENA_BYTES;
-        fake.read_bytes(UserAddr(outside), 1);
+        let mut buffer = [0u8; 1];
+        assert_eq!(fake.copy_in(UserAddr(outside), &mut buffer), Err(UserMemError::InvalidAddress));
     }
 }

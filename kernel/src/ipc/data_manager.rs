@@ -5,7 +5,7 @@ use crate::handle::{Handle, IpcConnectionHandle, IpcDataHandle};
 use crate::ipc::errors::DataError;
 use crate::task::TaskHandle;
 
-const MAX_DATA_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_DATA_BYTES: usize = 64 * 1024;
 const DATA_BUDGET_BYTES: usize = 256 * 1024;
 
 pub(crate) struct DataObject {

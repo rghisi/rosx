@@ -1,5 +1,7 @@
 use super::user_memory::{UserAddr, UserMemory};
+use alloc::vec;
 use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
+use crate::ipc::data_manager::MAX_DATA_BYTES;
 use system::error::ErrorCode;
 use system::ipc::Message;
 use system::syscall_numbers::SyscallNum;
@@ -117,8 +119,11 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
                 Err(error) => error.to_reg(),
             }
         }
-        Request::SendMessage { envelope_ptr } => match host.send_message(user.read_message(envelope_ptr)) {
-            Ok(()) => 0,
+        Request::SendMessage { envelope_ptr } => match user.read_message(envelope_ptr) {
+            Ok(message) => match host.send_message(&message) {
+                Ok(()) => 0,
+                Err(error) => error.to_reg(),
+            },
             Err(error) => error.to_reg(),
         },
         Request::Receive { connection } => match host.receive(connection) {
@@ -130,16 +135,25 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             None => ErrorCode::FutureCapacityExhausted.to_reg(),
         },
         Request::WriteData { connection, src_ptr, len } => {
-            let payload = user.read_bytes(src_ptr, len);
-            match host.write_data(connection, payload) {
+            if len > MAX_DATA_BYTES {
+                return ErrorCode::IpcDataTooLarge.to_reg();
+            }
+            let mut payload = vec![0u8; len];
+            if let Err(error) = user.copy_in(src_ptr, &mut payload) {
+                return error.to_reg();
+            }
+            match host.write_data(connection, &payload) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
             }
         }
         Request::ReadData { token, dst_ptr, len } => {
-            let destination = user.write_bytes_mut(dst_ptr, len);
-            match host.read_data(token, destination) {
-                Ok(bytes_copied) => bytes_copied,
+            let mut buffer = vec![0u8; core::cmp::min(len, MAX_DATA_BYTES)];
+            match host.read_data(token, &mut buffer) {
+                Ok(count) => match user.copy_out(dst_ptr, &buffer[..count]) {
+                    Ok(()) => count,
+                    Err(error) => error.to_reg(),
+                },
                 Err(error) => error.to_reg(),
             }
         }
@@ -332,11 +346,11 @@ mod tests {
     }
 
     #[test]
-    fn send_message_borrows_the_envelope_for_the_manager_call() {
+    fn send_message_forwards_a_copy_of_the_envelope_to_the_manager() {
         let message = Message::new(7, &[0x5A; MESSAGE_PAYLOAD_BYTES]);
         let fake = FakeUserMemory::new();
         let base = fake.alloc(core::mem::size_of::<Message>());
-        fake.write_message(UserAddr(base), message);
+        fake.write_message(UserAddr(base), &message).unwrap();
 
         let host = FakeHost::new();
         host.statuses.borrow_mut().push(Ok(()));

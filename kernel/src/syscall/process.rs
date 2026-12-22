@@ -2,7 +2,8 @@ use crate::elf::ElfError;
 use crate::handle::FutureHandle;
 use crate::lifecycle::KillError;
 use crate::task::{first_argument, validate_arguments_blob};
-use super::user_memory::{UserAddr, UserMemory};
+use super::user_memory::{UserAddr, UserMemError, UserMemory};
+use alloc::vec;
 use alloc::vec::Vec;
 use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
@@ -75,10 +76,10 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
 
 pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
-        Request::Print { text_ptr, len } => {
-            host.print(user.read_str(text_ptr, len));
-            0
-        }
+        Request::Print { text_ptr, len } => match print_text(host, user, text_ptr, len) {
+            Ok(()) => 0,
+            Err(error) => error.to_reg(),
+        },
         Request::Now => host.now() as usize,
         Request::Spawn { entry } => match host.spawn(entry) {
             Some(handle) => handle.pack(),
@@ -97,14 +98,17 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
             if blob_ptr.0 == 0 || blob_len == 0 {
                 return ErrorCode::ElfArgumentBlobMalformed.to_reg();
             }
-            let blob = user.read_bytes(blob_ptr, blob_len);
-            if let Err(code) = validate_arguments_blob(blob) {
+            let mut blob = vec![0u8; blob_len];
+            if let Err(error) = user.copy_in(blob_ptr, &mut blob) {
+                return error.to_reg();
+            }
+            if let Err(code) = validate_arguments_blob(&blob) {
                 return code.to_reg();
             }
-            let Some(name) = first_argument(blob) else {
+            let Some(name) = first_argument(&blob) else {
                 return ErrorCode::ElfArgumentBlobMalformed.to_reg();
             };
-            match host.load_elf(name, elf_bytes, Vec::from(blob)) {
+            match host.load_elf(name, elf_bytes, blob.clone()) {
                 Ok(handle) => handle.pack(),
                 Err(_) => u64::MAX as usize,
             }
@@ -115,6 +119,47 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
             Err(KillError::TargetRunning) => ErrorCode::TaskKillTargetRunning.to_reg(),
         },
     }
+}
+
+const PRINT_CHUNK_BYTES: usize = 128;
+
+fn print_text<H: ProcessHost>(host: &H, user: &impl UserMemory, text_ptr: UserAddr, len: usize) -> Result<(), UserMemError> {
+    if len == 0 {
+        host.print("");
+        return Ok(());
+    }
+    let mut buffer = [0u8; PRINT_CHUNK_BYTES];
+    let mut carried: usize = 0;
+    let mut offset: usize = 0;
+    while offset < len {
+        let remaining = len - offset;
+        let want = core::cmp::min(PRINT_CHUNK_BYTES - carried, remaining);
+        let chunk_at = text_ptr.0.checked_add(offset).ok_or(UserMemError::InvalidAddress)?;
+        user.copy_in(UserAddr(chunk_at), &mut buffer[carried..carried + want])?;
+        let filled = carried + want;
+        match core::str::from_utf8(&buffer[..filled]) {
+            Ok(text) => {
+                host.print(text);
+                carried = 0;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                if error.error_len().is_some() {
+                    return Err(UserMemError::InvalidUtf8);
+                }
+                match core::str::from_utf8(&buffer[..valid]) {
+                    Ok(prefix) => host.print(prefix),
+                    Err(_) => return Err(UserMemError::InvalidUtf8),
+                }
+                carried = filled - valid;
+            }
+        }
+        offset += want;
+    }
+    if carried > 0 {
+        return Err(UserMemError::InvalidUtf8);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
