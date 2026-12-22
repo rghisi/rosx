@@ -3,8 +3,9 @@ use crate::ipc::MESSAGE_PAYLOAD_BYTES;
 pub const MAX_IRQ: u32 = 15;
 
 pub const SOURCE_NAMES: [&str; (MAX_IRQ + 1) as usize] = [
-    "IRQ0", "IRQ1", "IRQ2", "IRQ3", "IRQ4", "IRQ5", "IRQ6", "IRQ7", "IRQ8", "IRQ9", "IRQ10",
-    "IRQ11", "IRQ12", "IRQ13", "IRQ14", "IRQ15",
+    "irq/irq0", "irq/irq1", "irq/irq2", "irq/irq3", "irq/irq4", "irq/irq5", "irq/irq6",
+    "irq/irq7", "irq/irq8", "irq/irq9", "irq/irq10", "irq/irq11", "irq/irq12", "irq/irq13",
+    "irq/irq14", "irq/irq15",
 ];
 
 const TAG_IRQ_EVENT: u8 = 1;
@@ -32,11 +33,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn source_names_cover_every_irq_with_its_decimal_name() {
+    fn source_names_cover_every_irq_with_its_class_instance_name() {
         assert_eq!(SOURCE_NAMES.len(), (MAX_IRQ + 1) as usize);
-        assert_eq!(SOURCE_NAMES[0], "IRQ0");
-        assert_eq!(SOURCE_NAMES[9], "IRQ9");
-        assert_eq!(SOURCE_NAMES[15], "IRQ15");
+        assert_eq!(SOURCE_NAMES[0], "irq/irq0");
+        assert_eq!(SOURCE_NAMES[9], "irq/irq9");
+        assert_eq!(SOURCE_NAMES[15], "irq/irq15");
     }
 
     #[test]

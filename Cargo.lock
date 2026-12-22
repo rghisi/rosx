@@ -254,6 +254,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipc"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
 name = "ipd"
 version = "0.1.0"
 dependencies = [
@@ -477,11 +485,9 @@ dependencies = [
 name = "riscv64"
 version = "0.1.0"
 dependencies = [
- "input-protocol",
  "kernel",
  "riscv-generic",
  "system",
- "vfs-protocol",
 ]
 
 [[package]]
@@ -504,16 +510,12 @@ dependencies = [
 name = "rosx"
 version = "0.1.0"
 dependencies = [
- "ata-protocol",
- "block-protocol",
  "input-protocol",
  "kernel",
- "pci-protocol",
  "pic8259",
  "spin",
  "system",
  "usrlib",
- "vfs-protocol",
  "volatile 0.2.7",
  "x86-generic",
  "x86_64",
@@ -541,14 +543,10 @@ dependencies = [
 name = "rosx-x86_32"
 version = "0.1.0"
 dependencies = [
- "ata-protocol",
- "block-protocol",
  "input-protocol",
  "kernel",
- "pci-protocol",
  "spin",
  "system",
- "vfs-protocol",
  "volatile 0.2.7",
  "x86-generic",
 ]

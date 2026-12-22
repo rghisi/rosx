@@ -19,6 +19,7 @@ pub enum ErrorCode {
     IpcDataBudgetExceeded = 0x010A,
     IpcDataNotFound = 0x010B,
     IpcDataNotReadable = 0x010C,
+    IpcInvalidName = 0x010D,
     ElfArgumentLimitExceeded = 0x0201,
     ElfArgumentBlobMalformed = 0x0202,
     WaitsetFull = 0x0301,
@@ -66,6 +67,7 @@ impl ErrorCode {
             0x010A => ErrorCode::IpcDataBudgetExceeded,
             0x010B => ErrorCode::IpcDataNotFound,
             0x010C => ErrorCode::IpcDataNotReadable,
+            0x010D => ErrorCode::IpcInvalidName,
             0x0201 => ErrorCode::ElfArgumentLimitExceeded,
             0x0202 => ErrorCode::ElfArgumentBlobMalformed,
             0x0301 => ErrorCode::WaitsetFull,
@@ -100,7 +102,7 @@ impl ErrorCode {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 38] = [
+    const ALL_ERROR_CODES: [ErrorCode; 39] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -113,6 +115,7 @@ mod tests {
         ErrorCode::IpcDataBudgetExceeded,
         ErrorCode::IpcDataNotFound,
         ErrorCode::IpcDataNotReadable,
+        ErrorCode::IpcInvalidName,
         ErrorCode::ElfArgumentLimitExceeded,
         ErrorCode::ElfArgumentBlobMalformed,
         ErrorCode::WaitsetFull,

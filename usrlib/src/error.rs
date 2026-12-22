@@ -30,11 +30,15 @@ impl Display for IpcConnectionError {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum IpcBindingError {
     AlreadyBound,
+    InvalidName,
 }
 
 impl From<ErrorCode> for IpcBindingError {
-    fn from(_code: ErrorCode) -> Self {
-        Self::AlreadyBound
+    fn from(code: ErrorCode) -> Self {
+        match code {
+            ErrorCode::IpcInvalidName => Self::InvalidName,
+            _ => Self::AlreadyBound,
+        }
     }
 }
 
@@ -42,6 +46,55 @@ impl Display for IpcBindingError {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         match self {
             IpcBindingError::AlreadyBound => write!(f, "Service already bound"),
+            IpcBindingError::InvalidName => write!(f, "Invalid service name"),
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum IpcRegistryError {
+    Refused,
+    Malformed,
+}
+
+impl From<ErrorCode> for IpcRegistryError {
+    fn from(_code: ErrorCode) -> Self {
+        Self::Refused
+    }
+}
+
+impl Display for IpcRegistryError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            IpcRegistryError::Refused => write!(f, "Service registry listing refused"),
+            IpcRegistryError::Malformed => write!(f, "Service registry listing malformed"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectClassError {
+    List(IpcRegistryError),
+    Connect(IpcConnectionError),
+}
+
+impl From<IpcRegistryError> for ConnectClassError {
+    fn from(error: IpcRegistryError) -> Self {
+        Self::List(error)
+    }
+}
+
+impl From<IpcConnectionError> for ConnectClassError {
+    fn from(error: IpcConnectionError) -> Self {
+        Self::Connect(error)
+    }
+}
+
+impl Display for ConnectClassError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            ConnectClassError::List(error) => write!(f, "Class listing failed: {error}"),
+            ConnectClassError::Connect(error) => write!(f, "Class connect failed: {error}"),
         }
     }
 }
@@ -352,7 +405,7 @@ impl Display for RomReleaseError {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 34] = [
+    const ALL_ERROR_CODES: [ErrorCode; 35] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -365,6 +418,7 @@ mod tests {
         ErrorCode::IpcDataBudgetExceeded,
         ErrorCode::IpcDataNotFound,
         ErrorCode::IpcDataNotReadable,
+        ErrorCode::IpcInvalidName,
         ErrorCode::WaitsetFull,
         ErrorCode::WaitsetChildInvalid,
         ErrorCode::WaitsetNestingForbidden,
@@ -394,6 +448,7 @@ mod tests {
         for code in ALL_ERROR_CODES {
             let connection = IpcConnectionError::from(code);
             let binding = IpcBindingError::from(code);
+            let registry = IpcRegistryError::from(code);
             let send = IpcSendError::from(code);
             let receive = IpcReceiveError::from(code);
             let data = DataError::from(code);
@@ -411,6 +466,11 @@ mod tests {
                 }
                 _ => IpcConnectionError::ServerNotFound,
             };
+            let expected_binding = match code {
+                ErrorCode::IpcInvalidName => IpcBindingError::InvalidName,
+                _ => IpcBindingError::AlreadyBound,
+            };
+            let expected_registry = IpcRegistryError::Refused;
             let expected_send = match code {
                 ErrorCode::IpcSendConnectionCongested => IpcSendError::ConnectionCongested,
                 _ => IpcSendError::ConnectionNotFound,
@@ -465,7 +525,8 @@ mod tests {
             };
 
             assert_eq!(connection, expected_connection);
-            assert_eq!(binding, IpcBindingError::AlreadyBound);
+            assert_eq!(binding, expected_binding);
+            assert_eq!(registry, expected_registry);
             assert_eq!(send, expected_send);
             assert_eq!(receive, expected_receive);
             assert_eq!(data, expected_data);
@@ -488,6 +549,10 @@ mod tests {
         assert_eq!(
             IpcBindingError::from(ErrorCode::Unknown),
             IpcBindingError::AlreadyBound
+        );
+        assert_eq!(
+            IpcRegistryError::from(ErrorCode::Unknown),
+            IpcRegistryError::Refused
         );
         assert_eq!(
             IpcSendError::from(ErrorCode::Unknown),

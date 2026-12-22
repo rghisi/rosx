@@ -7,8 +7,6 @@ build = "build.rs"
 [dependencies]
 system = { path = "../../../system" }
 kernel = { path = "../../../kernel" }
-input-protocol = { path = "../../../protocol/input" }
-vfs-protocol = { path = "../../../protocol/vfs" }
 riscv-generic = { path = "../riscv-generic" }
 
 [[bin]]

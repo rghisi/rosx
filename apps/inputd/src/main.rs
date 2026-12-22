@@ -8,6 +8,7 @@ use usrlib::handle::{UserBindingHandle, UserConnectionHandle};
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::ipc::ReceivedMessage;
+use usrlib::ipc::bind_instance;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -15,7 +16,7 @@ const BIND_RETRY_DELAY_MS: u64 = 100;
 
 const SPEC: Spec = Spec {
     name: "inputd",
-    summary: "the input multiplexer, service INPUTD; started by init, do not run by hand",
+    summary: "the input multiplexer, service input/inputd0; started by init, do not run by hand",
     usage: &["inputd"],
     commands: &[],
     examples: &[],
@@ -29,7 +30,7 @@ fn main() {
     }
     println!("[INPUTD] Input multiplexer");
     loop {
-        match Syscall::ipc_bind(wire::SERVICE_NAME) {
+        match bind_instance(wire::SERVICE_NAME, "inputd", Syscall::ipc_bind) {
             Ok(binding) => serve(binding),
             Err(_) => Syscall::sleep(BIND_RETRY_DELAY_MS),
         }

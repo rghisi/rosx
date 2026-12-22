@@ -3,14 +3,13 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use runner_core::{PlatformFacts, PlatformRunner};
+use system::boot_disk::RISCV64_APPS;
 
 use crate::workspace_root;
 
-pub const USER_APPS: [&str; 47] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "waitset", "inputd", "ps2d", "uartd", "stress", "bench", "fsbench", "atad", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "leaky", "ted", "init", "shell", "exiter", "spinner", "mmio"];
+pub const USER_APPS: [&str; 48] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "waitset", "inputd", "ps2d", "uartd", "stress", "bench", "fsbench", "atad", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "leaky", "ted", "init", "shell", "exiter", "spinner", "mmio"];
 
 pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfsd", "inputd", "ps2d", "shell", "init"];
-
-pub const RISCV64_APPS: [&str; 32] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "leaky", "ted", "exiter", "spinner", "mmio"];
 
 pub struct ArchSpec {
     pub facts: &'static PlatformFacts,

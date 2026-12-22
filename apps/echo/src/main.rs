@@ -4,7 +4,7 @@ extern crate alloc;
 
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::{ipc_send_value, receive_data};
+use usrlib::ipc::{bind_instance, ipc_send_value, receive_data};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -18,7 +18,7 @@ struct BulkEchoServer;
 
 impl BulkEchoServer {
     fn run(&self) {
-        if let Ok(binding) = Syscall::ipc_bind("BULKECHO") {
+        if let Ok(binding) = bind_instance("bulk", "echo", Syscall::ipc_bind) {
             loop {
                 if let Some(fh) = Syscall::ipc_accept_message(binding) {
                     if let Ok(received) = Syscall::wait_for_message(fh) {
@@ -41,7 +41,7 @@ impl BulkEchoServer {
 
 const SPEC: Spec = Spec {
     name: "echo",
-    summary: "the bulk echo service, service BULKECHO; client: bulk; started by init, do not run by hand",
+    summary: "the bulk echo service, service bulk/echo0; client: bulk; started by init, do not run by hand",
     usage: &["echo"],
     commands: &[],
     examples: &[],

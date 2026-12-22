@@ -1,6 +1,6 @@
 use crate::ipc::MESSAGE_PAYLOAD_BYTES;
 
-pub const KSTATSD_SERVICE_NAME: &str = "KSTATSD";
+pub const KSTATSD_SERVICE_NAME: &str = "kstats/kstatsd0";
 pub const SNAPSHOT_SCHEMA_VERSION: u8 = 2;
 const OP_MEMORY_SNAPSHOT: u8 = 0;
 const OP_PROCESS_TABLE: u8 = 1;

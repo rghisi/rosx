@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-pub const SERVICE_NAME: &str = "TCP";
+pub const SERVICE_NAME: &str = "tcp";
 pub const FRAME_BYTES: usize = 60;
 pub const IPV4_BYTES: usize = 4;
 pub const MAX_PAYLOAD_BYTES: usize = 4096;

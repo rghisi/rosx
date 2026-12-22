@@ -11,6 +11,7 @@ use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
 use usrlib::io::IoWindow;
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::bind_instance;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -48,7 +49,7 @@ fn data_token(handle: &UserDataHandle) -> u32 {
 
 const SPEC: Spec = Spec {
     name: "pcid",
-    summary: "the PCI enumeration service, service PCI; client: pci; started by init, do not run by hand",
+    summary: "the PCI enumeration service, service pci/pcid0; client: pci; started by init, do not run by hand",
     usage: &["pcid"],
     commands: &[],
     examples: &[],
@@ -78,7 +79,7 @@ fn main() {
     }
     let mut held: Vec<(u32, UserDataHandle)> = Vec::new();
     loop {
-        match Syscall::ipc_bind(wire::SERVICE_NAME) {
+        match bind_instance(wire::SERVICE_NAME, "pcid", Syscall::ipc_bind) {
             Ok(binding) => serve(&mut slots, &mut held, binding),
             Err(_) => Syscall::sleep(REBIND_DELAY_MS),
         }

@@ -36,8 +36,10 @@ pub enum SyscallNum {
     RomMap = 43,
     RomRelease = 44,
     FutureCancel = 45,
-    IoAcquire = 48,
-    IoRelease = 49,
+    IpcListClasses = 48,
+    IpcListServices = 49,
+    IoAcquire = 50,
+    IoRelease = 51,
 }
 
 impl TryFrom<usize> for SyscallNum {
@@ -80,8 +82,10 @@ impl TryFrom<usize> for SyscallNum {
             43 => Ok(Self::RomMap),
             44 => Ok(Self::RomRelease),
             45 => Ok(Self::FutureCancel),
-            48 => Ok(Self::IoAcquire),
-            49 => Ok(Self::IoRelease),
+            48 => Ok(Self::IpcListClasses),
+            49 => Ok(Self::IpcListServices),
+            50 => Ok(Self::IoAcquire),
+            51 => Ok(Self::IoRelease),
             _ => Err(()),
         }
     }
@@ -147,6 +151,8 @@ mod tests {
             SyscallNum::RomMap,
             SyscallNum::RomRelease,
             SyscallNum::FutureCancel,
+            SyscallNum::IpcListClasses,
+            SyscallNum::IpcListServices,
             SyscallNum::IoAcquire,
             SyscallNum::IoRelease,
         ];

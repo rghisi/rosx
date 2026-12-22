@@ -3,6 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use usrlib::error::DataError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::syscall::Syscall;
 
 const CONNECT_ATTEMPTS: usize = 50;
@@ -56,7 +57,7 @@ pub struct Pci {
 impl Pci {
     pub fn connect() -> Result<Pci, ClientError> {
         for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
+            if let Ok(connection) = ipc_connect_class(wire::SERVICE_NAME) {
                 return Ok(Pci { connection });
             }
             Syscall::sleep(CONNECT_RETRY_DELAY_MS);
