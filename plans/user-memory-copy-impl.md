@@ -30,6 +30,20 @@ Gate:
 
 - `cargo test -p kernel -- --test-threads=1` — 759 passed; 0 failed (755 before, +4 new; all four new tests ran green on unchanged code). What it proves: the behaviour the four tests pin is the behaviour M2 must keep or change on purpose.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=287701debd8b seconds=127 DIRTY-TREE`. DIRTY-TREE because the tests were uncommitted at run time; the gate result stands for the tree it ran on, and the same tree is what the commit below carries.
+- Clean-head re-run on the committed tree: `PASS m0-check exit=0 head=09a663b8f884 seconds=27`. M0 commit: `09a663b`.
+
+### M1 — add error codes to `system/src/error.rs`
+
+Edits:
+
+- `system/src/error.rs`: added `UserPointerInvalid = 0x0A01` and `UserTextNotUtf8 = 0x0A02` to `ErrorCode` — a new `0x0A` domain after the `0x09` ROM codes — with the matching `from_code` arms; `ALL_ERROR_CODES` grew 43 → 45. `to_reg` is generic over the discriminant and needs no change.
+- Checked every other enumerator before editing: `kernel/src/handle.rs` (21 codes) and `usrlib/src/error.rs` (34 codes) hold curated subsets in test arrays, and every `From<ErrorCode>` and match on `ErrorCode` has a wildcard arm; usrlib decodes only through `from_code`. Nothing outside `system/src/error.rs` changes, matching the plan's "unchanged: `protocol/*`, `usrlib/`".
+- Stop-and-ask trigger checked: this is the ABI addition the plan marks "maintainer-approved", and PR #243's body — written by the maintainer — records the same approval for these exact two codes, isolated in its own commit per checklist §5. No other `system`/`protocol/*` change rides this commit.
+
+Gate:
+
+- `cargo test -p system` — 96 passed; 0 failed. `every_error_code_variant_roundtrips_through_the_register_codec` now round-trips 45 codes, proving `to_reg` and `from_code` agree on both new codes.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` — `PASS m1-check exit=0 head=09a663b8f884 seconds=47 DIRTY-TREE` (dirty: the edits were uncommitted at run time; the pre-commit hook re-runs the gate on the committed tree).
 
 ## V — merge evidence
 
