@@ -30,16 +30,16 @@ pub enum SyscallNum {
     PortInBlock = 35,
     PortOutBlock = 36,
     Now = 37,
-    PortAcquire = 38,
-    PortRelease = 39,
     IrqSubscribe = 40,
     IrqClear = 41,
     Kill = 42,
     RomMap = 43,
     RomRelease = 44,
     FutureCancel = 45,
-    MmioAcquire = 46,
-    MmioRelease = 47,
+    IpcListClasses = 48,
+    IpcListServices = 49,
+    IoAcquire = 50,
+    IoRelease = 51,
 }
 
 impl TryFrom<usize> for SyscallNum {
@@ -76,16 +76,16 @@ impl TryFrom<usize> for SyscallNum {
             35 => Ok(Self::PortInBlock),
             36 => Ok(Self::PortOutBlock),
             37 => Ok(Self::Now),
-            38 => Ok(Self::PortAcquire),
-            39 => Ok(Self::PortRelease),
             40 => Ok(Self::IrqSubscribe),
             41 => Ok(Self::IrqClear),
             42 => Ok(Self::Kill),
             43 => Ok(Self::RomMap),
             44 => Ok(Self::RomRelease),
             45 => Ok(Self::FutureCancel),
-            46 => Ok(Self::MmioAcquire),
-            47 => Ok(Self::MmioRelease),
+            48 => Ok(Self::IpcListClasses),
+            49 => Ok(Self::IpcListServices),
+            50 => Ok(Self::IoAcquire),
+            51 => Ok(Self::IoRelease),
             _ => Err(()),
         }
     }
@@ -103,6 +103,14 @@ mod tests {
     #[test]
     fn rom_read_number_stays_retired() {
         assert!(SyscallNum::try_from(27usize).is_err());
+    }
+
+    #[test]
+    fn the_split_acquire_release_numbers_stay_retired() {
+        assert!(SyscallNum::try_from(38usize).is_err());
+        assert!(SyscallNum::try_from(39usize).is_err());
+        assert!(SyscallNum::try_from(46usize).is_err());
+        assert!(SyscallNum::try_from(47usize).is_err());
     }
 
     #[test]
@@ -137,16 +145,16 @@ mod tests {
             SyscallNum::PortInBlock,
             SyscallNum::PortOutBlock,
             SyscallNum::Now,
-            SyscallNum::PortAcquire,
-            SyscallNum::PortRelease,
             SyscallNum::IrqSubscribe,
             SyscallNum::IrqClear,
             SyscallNum::Kill,
             SyscallNum::RomMap,
             SyscallNum::RomRelease,
             SyscallNum::FutureCancel,
-            SyscallNum::MmioAcquire,
-            SyscallNum::MmioRelease,
+            SyscallNum::IpcListClasses,
+            SyscallNum::IpcListServices,
+            SyscallNum::IoAcquire,
+            SyscallNum::IoRelease,
         ];
         for number in live {
             assert_eq!(SyscallNum::try_from(number as usize).unwrap(), number);

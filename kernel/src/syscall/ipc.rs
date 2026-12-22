@@ -23,6 +23,10 @@ pub(crate) trait IpcHost {
     fn read_data(&self, token: IpcDataHandle, destination: &mut [u8]) -> Result<usize, ErrorCode>;
 
     fn release_data(&self, token: IpcDataHandle) -> Result<(), ErrorCode>;
+
+    fn list_classes(&self, buffer: &mut [u8]) -> usize;
+
+    fn list_services(&self, class: &str, buffer: &mut [u8]) -> usize;
 }
 
 pub(crate) enum Request {
@@ -57,6 +61,15 @@ pub(crate) enum Request {
     ReleaseData {
         token: IpcDataHandle,
     },
+    ListClasses {
+        buf_ptr: UserAddr,
+        buf_len: usize,
+    },
+    ListServices {
+        class_ptr: UserAddr,
+        buf_ptr: UserAddr,
+        buf_len: usize,
+    },
 }
 
 
@@ -89,6 +102,15 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             Some(token) => Decoded::Request(Request::ReleaseData { token }),
             None => Decoded::Reply(ErrorCode::IpcDataNotFound.to_reg()),
         },
+        SyscallNum::IpcListClasses => Decoded::Request(Request::ListClasses {
+            buf_ptr: UserAddr(arg1),
+            buf_len: arg2,
+        }),
+        SyscallNum::IpcListServices => Decoded::Request(Request::ListServices {
+            class_ptr: UserAddr(arg1),
+            buf_ptr: UserAddr(arg2),
+            buf_len: arg3,
+        }),
         _ => unreachable!(),
     }
 }
@@ -147,6 +169,21 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             Ok(()) => 0,
             Err(error) => error.to_reg(),
         },
+        Request::ListClasses { buf_ptr, buf_len } => {
+            let buffer = user.write_bytes_mut(buf_ptr, buf_len);
+            host.list_classes(buffer)
+        }
+        Request::ListServices {
+            class_ptr,
+            buf_ptr,
+            buf_len,
+        } => {
+            let Some(class): Option<&str> = user.take_boxed(class_ptr) else {
+                return ErrorCode::IpcInvalidName.to_reg();
+            };
+            let buffer = user.write_bytes_mut(buf_ptr, buf_len);
+            host.list_services(class, buffer)
+        }
     }
 }
 
@@ -170,6 +207,8 @@ mod tests {
         statuses: RefCell<Vec<Result<(), ErrorCode>>>,
         futures: RefCell<Vec<Option<FutureHandle>>>,
         read_fills: RefCell<Vec<(Vec<u8>, usize)>>,
+        class_writes: RefCell<Vec<(Vec<u8>, usize)>>,
+        service_writes: RefCell<Vec<(Vec<u8>, usize)>>,
     }
 
     impl FakeHost {
@@ -184,6 +223,8 @@ mod tests {
                 statuses: RefCell::new(Vec::new()),
                 futures: RefCell::new(Vec::new()),
                 read_fills: RefCell::new(Vec::new()),
+                class_writes: RefCell::new(Vec::new()),
+                service_writes: RefCell::new(Vec::new()),
             }
         }
 
@@ -246,6 +287,22 @@ mod tests {
         fn release_data(&self, token: IpcDataHandle) -> Result<(), ErrorCode> {
             self.record(format!("release_data {}", token.pack()));
             self.statuses.borrow_mut().remove(0)
+        }
+
+        fn list_classes(&self, buffer: &mut [u8]) -> usize {
+            self.record("list_classes".to_string());
+            let (fill, needed) = self.class_writes.borrow_mut().remove(0);
+            let copied = fill.len().min(buffer.len());
+            buffer[..copied].copy_from_slice(&fill[..copied]);
+            needed
+        }
+
+        fn list_services(&self, class: &str, buffer: &mut [u8]) -> usize {
+            self.record(format!("list_services {class}"));
+            let (fill, needed) = self.service_writes.borrow_mut().remove(0);
+            let copied = fill.len().min(buffer.len());
+            buffer[..copied].copy_from_slice(&fill[..copied]);
+            needed
         }
     }
 
@@ -405,5 +462,75 @@ mod tests {
         let token = IpcDataHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
         assert_eq!(handle(&host, &FakeUserMemory::new(), Request::ReleaseData { token }), 0);
         assert_eq!(host.calls(), vec![format!("release_data {}", token.pack())]);
+    }
+
+    #[test]
+    fn the_listing_numbers_decode_to_their_requests_without_answering() {
+        assert!(matches!(
+            decode(SyscallNum::IpcListClasses, 0x800, 64, 0),
+            Decoded::Request(Request::ListClasses { buf_ptr: UserAddr(0x800), buf_len: 64 })
+        ));
+        assert!(matches!(
+            decode(SyscallNum::IpcListServices, 0x900, 0x800, 64),
+            Decoded::Request(Request::ListServices {
+                class_ptr: UserAddr(0x900),
+                buf_ptr: UserAddr(0x800),
+                buf_len: 64
+            })
+        ));
+    }
+
+    #[test]
+    fn list_classes_answers_the_needed_size_and_writes_what_fits() {
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        let host = FakeHost::new();
+        host.class_writes.borrow_mut().push((b"hello-world".to_vec(), 42));
+        let value = handle(&host, &fake, Request::ListClasses { buf_ptr: UserAddr(dst), buf_len: 4 });
+        assert_eq!(value, 42);
+        assert_eq!(fake.bytes_at(dst, 4), b"hell");
+        assert_eq!(host.calls(), vec!["list_classes".to_string()]);
+    }
+
+    #[test]
+    fn list_services_takes_the_class_cell_and_writes_the_buffer() {
+        let cell: &str = "ethernet";
+        let fake = FakeUserMemory::new();
+        let name = fake.alloc(core::mem::size_of::<&str>());
+        fake.store(name, cell);
+        let dst = fake.alloc(8);
+        let host = FakeHost::new();
+        host.service_writes.borrow_mut().push((vec![7u8; 8], 8));
+        let value = handle(
+            &host,
+            &fake,
+            Request::ListServices {
+                class_ptr: UserAddr(name),
+                buf_ptr: UserAddr(dst),
+                buf_len: 8,
+            },
+        );
+        assert_eq!(value, 8);
+        assert_eq!(fake.bytes_at(dst, 8), vec![7u8; 8]);
+        assert_eq!(host.calls(), vec!["list_services ethernet".to_string()]);
+        assert_eq!(fake.take_boxed_count(), 1);
+    }
+
+    #[test]
+    fn a_zero_class_cell_is_refused_before_the_host_and_the_buffer() {
+        let fake = FakeUserMemory::new();
+        let host = FakeHost::new();
+        let value = handle(
+            &host,
+            &fake,
+            Request::ListServices {
+                class_ptr: UserAddr(0),
+                buf_ptr: UserAddr(0),
+                buf_len: 0,
+            },
+        );
+        assert_eq!(value, ErrorCode::IpcInvalidName.to_reg());
+        assert!(host.calls().is_empty(), "a zero class cell never reaches host.list_services");
+        assert_eq!(fake.take_boxed_count(), 1, "the zero cell reaches the reporting adapter");
     }
 }

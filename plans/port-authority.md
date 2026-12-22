@@ -1,6 +1,7 @@
 # Port authority — the port-grant table as an owned component
 
 > **Status:** proposed. Written 2026-12-06 against `main@bd0a67a` (PRs #207 to #210 are merged).
+> **Superseded in part (2026-12-20):** `PortAuthority` and its `PortAcquire`/`PortRelease` calls are folded into the unified I/O authority by `plans/unified-io-windows.md`; the per-access `PortIn`/`PortOut` path described here stays.
 > **Origin:** item 6 of the kernel coupling survey that followed PR #205 (`docs/architecture/design-review-checklist.md`). Items 1 to 5 are `plans/task-lifecycle-extraction.md`, `plans/syscall-host-seam.md`, `plans/future-registry-split.md`, `plans/group-memory-port.md` and `plans/kstatsd-host-seam.md`.
 > **Evidence base:** a read of `kernel/src/platform/portio.rs`, `kernel/src/syscall/{hosts,port}.rs`, `kernel/src/lifecycle/adapters.rs`, `kernel/src/kernel.rs`, `kernel/src/kconfig.rs`, `arch/x86_64/src/main.rs` and `docs/architecture/disk-and-blockd.md`. Function names are cited instead of line numbers; re-verify every claim before editing. Nothing here was built or run by the author of this plan. Claims the author could not prove are marked **unverified** and routed to the milestone that must prove them.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/disk-and-blockd.md` (port ownership, `PortAcquire`) first.

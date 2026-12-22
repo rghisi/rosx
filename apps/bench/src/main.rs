@@ -12,6 +12,7 @@ use usrlib::syscall::Syscall;
 mod alloc_cached;
 mod alloc_churn;
 mod alloc_pairs;
+mod pipe_path;
 mod windows;
 mod yield_floor;
 
@@ -41,6 +42,11 @@ const BENCHMARKS: &[Benchmark] = &[
         name: "yield",
         run: yield_floor::run,
         in_default_sweep: true,
+    },
+    Benchmark {
+        name: "pipe_path",
+        run: pipe_path::run,
+        in_default_sweep: false,
     },
 ];
 

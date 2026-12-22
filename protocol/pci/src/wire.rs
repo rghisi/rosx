@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub const SERVICE_NAME: &str = "PCI";pub const FRAME_BYTES: usize = 60;
+pub const SERVICE_NAME: &str = "pci";pub const FRAME_BYTES: usize = 60;
 pub const SLOT_STRIDE_BYTES: usize = 16;
 pub const MAX_FUNCTIONS: u8 = 8;
 

@@ -10,7 +10,8 @@ use crate::plan::{conf_lines, parse_program, parse_step, Program, Step, MAX_CONF
 use system::rom::RomImage;
 use usrlib::handle::UserFutureHandle;
 use usrlib::help;
-use usrlib::help::Spec;
+use usrlib::help::{Command, Spec};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::println;
 use usrlib::rom::RomView;
 use usrlib::syscall::Syscall;
@@ -39,8 +40,46 @@ const SPEC: Spec = Spec {
     name: "init",
     summary: "runs the boot plan from the ROM: starts the services and the shell; started by the kernel, do not run by hand",
     usage: &["init <config>"],
-    commands: &[],
-    examples: &[],
+    commands: &[
+        Command {
+            name: "service",
+            usage: "<program> <probe>",
+            summary: "launch the program, then retry its IPC probe until the service binds or the probe budget runs out",
+        },
+        Command {
+            name: "run",
+            usage: "<program> [args...]",
+            summary: "launch the program and wait for it to finish before the next step",
+        },
+        Command {
+            name: "handoff",
+            usage: "<program> [args...]",
+            summary: "launch the program and end the plan; a failed hand-off falls through to the next step",
+        },
+        Command {
+            name: "conf",
+            usage: "<rom:<name>|/path>",
+            summary: "run the file as more steps with the same grammar",
+        },
+        Command {
+            name: "mkdir",
+            usage: "<path>",
+            summary: "create the directory on the mounted volume",
+        },
+        Command {
+            name: "copy",
+            usage: "rom:<name> <path>",
+            summary: "write the ROM entry to the path on the mounted volume",
+        },
+    ],
+    examples: &[
+        "service rom:vfsd VFS",
+        "run rom:mount ram /",
+        "handoff rom:shell",
+        "conf rom:unpack.recipe",
+        "mkdir /bin",
+        "copy rom:shell /bin/shell",
+    ],
 };
 
 fn main() {
@@ -265,9 +304,7 @@ fn close_watch(watch: Option<UserFutureHandle>) {
 fn await_service(probe: &str, completion: UserFutureHandle) {
     let watch = watch_exit(completion);
     for _ in 0..PROBE_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(probe) {
-            Syscall::ipc_disconnect(connection);
-            close_watch(watch);
+        if probe_ready(probe) {
             println!("[INIT] {probe} ready");
             return;
         }
@@ -280,6 +317,21 @@ fn await_service(probe: &str, completion: UserFutureHandle) {
     }
     close_watch(watch);
     println!("[INIT] {probe} not ready");
+}
+
+fn probe_ready(probe: &str) -> bool {
+    if probe.contains('/') {
+        let Ok(connection) = Syscall::ipc_connect(probe) else {
+            return false;
+        };
+        Syscall::ipc_disconnect(connection);
+        return true;
+    }
+    let Ok(connection) = ipc_connect_class(probe) else {
+        return false;
+    };
+    Syscall::ipc_disconnect(connection);
+    true
 }
 
 fn run_tool(rom: &RomImage<'_>, token: &str, arguments: &[&str]) {

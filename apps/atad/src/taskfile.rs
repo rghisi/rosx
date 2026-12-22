@@ -1,6 +1,6 @@
 use alloc::string::{String, ToString};
 use ata_protocol::wire::{AtaError, LBA28_MAX, SECTOR_BYTES};
-use usrlib::error::PortError;
+use usrlib::error::IoError;
 
 pub const IDENTIFY_WORD_COUNT: usize = 256;
 pub const WORDS_PER_SECTOR: usize = IDENTIFY_WORD_COUNT;
@@ -44,10 +44,10 @@ const CHS_HEADS_WORD: usize = 3;
 const CHS_CYLINDERS_WORD: usize = 6;
 
 pub trait Bus {
-    fn read_byte(&mut self, port: u16) -> Result<u8, PortError>;
-    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), PortError>;
-    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), PortError>;
-    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), PortError>;
+    fn read_byte(&mut self, port: u16) -> Result<u8, IoError>;
+    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), IoError>;
+    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), IoError>;
+    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), IoError>;
     fn sleep_ms(&mut self, millis: u64);
 }
 
@@ -400,9 +400,9 @@ mod tests {
     }
 
     impl Bus for MockBus {
-        fn read_byte(&mut self, port: u16) -> Result<u8, PortError> {
+        fn read_byte(&mut self, port: u16) -> Result<u8, IoError> {
             if self.deny_reads {
-                return Err(PortError::Denied);
+                return Err(IoError::Denied);
             }
             let value = match port {
                 ALTERNATE_STATUS_PORT => {
@@ -419,9 +419,9 @@ mod tests {
             Ok(value)
         }
 
-        fn write_byte(&mut self, port: u16, value: u8) -> Result<(), PortError> {
+        fn write_byte(&mut self, port: u16, value: u8) -> Result<(), IoError> {
             if self.deny_writes {
-                return Err(PortError::Denied);
+                return Err(IoError::Denied);
             }
             if port == DRIVE_HEAD_PORT {
                 self.slave_selected = value & 0x10 != 0;
@@ -430,9 +430,9 @@ mod tests {
             Ok(())
         }
 
-        fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), PortError> {
+        fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), IoError> {
             if self.deny_reads {
-                return Err(PortError::Denied);
+                return Err(IoError::Denied);
             }
             if port == DATA_PORT {
                 self.data_reads += 1;
@@ -450,9 +450,9 @@ mod tests {
             Ok(())
         }
 
-        fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), PortError> {
+        fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), IoError> {
             if self.deny_writes {
-                return Err(PortError::Denied);
+                return Err(IoError::Denied);
             }
             if port == DATA_PORT {
                 self.data_writes += 1;
