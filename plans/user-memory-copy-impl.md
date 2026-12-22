@@ -104,6 +104,7 @@ Gate:
 
 - `cargo test -p kernel -- --test-threads=1` — 765 passed; 0 failed (759 + 6 new). What it proves: every negative path the plan names answers the error it promises, and the print carry path works on both sides of a chunk boundary.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` — `PASS m3-check exit=0 head=7ecf46d0e415 seconds=28 DIRTY-TREE` (dirty: edits uncommitted at run time; the pre-commit hook re-runs on the committed tree).
+- Integration re-run after the carry fix, on the committed M3 head `189bb8d`: `PASS m3-test-x86_64 exit=0 head=189bb8d20145 seconds=265` and `PASS m3-test-x86_32 exit=0 head=189bb8d20145 seconds=273` — both logs show 2536 tests passed, 0 failed; boot-test 26 checkpoints / 0 failures on each arch. The carry fix changes production behaviour, so M3 re-proves both arches rather than leaning on V alone.
 
 ## V — merge evidence
 
