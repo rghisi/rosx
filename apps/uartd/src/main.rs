@@ -21,7 +21,7 @@ const ESCAPE_TIMER_TAG: u32 = 2;
 
 const SPEC: Spec = Spec {
     name: "uartd",
-    summary: "the UART input driver, service uart/uartd0; started by init, do not run by hand",
+    summary: "the UART input driver, source uart/uartd0; client: inputd; started by init, do not run by hand",
     usage: &["uartd"],
     commands: &[],
     examples: &[],
