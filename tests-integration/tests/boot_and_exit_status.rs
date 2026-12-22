@@ -61,8 +61,22 @@ fn kernel_boots(session: &mut QemuSession) {
     session.expect_output("[KERNEL] Starting", BOOT_TIMEOUT);
     if shared::disk_root() {
         session.expect_disk_boot();
+        boot_service_probes_answer(session);
     } else {
         session.expect_output("mount ok device=ram dir=/", BOOT_TIMEOUT);
+    }
+}
+
+fn boot_service_probes_answer(session: &mut QemuSession) {
+    for probe in [
+        "[INIT] ata ready",
+        "[INIT] block ready",
+        "[INIT] vfs ready",
+        "[INIT] input ready",
+        "[INIT] input/ps2keyboard0 ready",
+        "[INIT] pci ready",
+    ] {
+        session.expect_output(probe, BOOT_TIMEOUT);
     }
 }
 
