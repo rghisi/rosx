@@ -108,6 +108,10 @@ Gate:
 
 ## V — merge evidence
 
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify` — `PASS verify exit=0 head=9ad6e3b836e3 seconds=613`, clean tree, current head at run time. Log: 7608 tests passed, 0 failed across the gate, both arch builds, both integration suites; boot-test 26 checkpoints, 0 failures, **0 skipped** — verify builds the boot disks, so the `real-kernel-boot32`/`real-kernel-boot64` cases ran here where they skip in the `test` flow. Verdict line: `==> verify: gate, build, integration on every arch, and boot-test all green`.
+- The commit that records this verdict is docs-only; the verdict belongs to head `9ad6e3b`, the only later delta is this evidence log.
+- x86_32 footprint observations: no new stack budget beyond the plan's 128 B print buffer (settled at M2 on both arches); the new heap budgets (`MAX_DATA_BYTES` payload/buffer, ≤ 32768-word port blocks) are the same magnitudes the borrow-based code implicitly allowed the manager and the port authority to touch. No latency observation was in the plan's scope; none recorded.
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log
