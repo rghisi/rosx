@@ -6,7 +6,7 @@ use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
-    ForRetiringTasks, ForRevokingMmioGrants, ForRevokingPortGrants, ForSettlingCompletions,
+    ForReleasingGroupServices, ForRetiringTasks, ForRevokingIoGrants, ForSettlingCompletions,
 };
 use crate::scheduler::{Scheduler, TimerManager};
 use crate::task::{GroupId, TaskHandle, TaskState};
@@ -71,6 +71,7 @@ impl ForDiscardingTaskResources for TaskResourceDiscarder {
 
 struct GroupReleaser {
     future_registry: &'static KernelCell<FutureRegistry>,
+    services: &'static dyn ForReleasingGroupServices,
     blocks: &'static dyn ForGroupMemory,
 }
 
@@ -80,6 +81,7 @@ struct GroupReleaser {
 /// exactly once. Rationale: docs/rationale/group-stamped-program-memory.md
 impl ForReleasingGroupResources for GroupReleaser {
     fn release(&self, group: GroupId) {
+        self.services.release_services(group);
         self.future_registry.borrow_mut().reclaim_group(group);
         unsafe { self.blocks.sweep_group(group) };
     }
@@ -95,8 +97,18 @@ impl ForRetiringTasks for SchedulerRetirer {
     }
 }
 
+struct GroupServiceReleaser {
+    ipc_manager: &'static KernelCell<IpcManager>,
+}
+
+impl ForReleasingGroupServices for GroupServiceReleaser {
+    fn release_services(&self, group: GroupId) {
+        self.ipc_manager.borrow_mut().unbind_group(group);
+    }
+}
+
 impl TaskLifecycle {
-    pub(crate) fn production(ports: &'static dyn ForRevokingPortGrants, mmio: &'static dyn ForRevokingMmioGrants) -> Self {
+    pub(crate) fn production(io: &'static dyn ForRevokingIoGrants) -> Self {
         let s = services();
         TaskLifecycle::new(LifecyclePorts {
             records: Box::leak(Box::new(TaskRecords {
@@ -110,10 +122,12 @@ impl TaskLifecycle {
                 ipc_manager: s.ipc_manager,
                 timer_manager: s.timer_manager,
             })) as &'static dyn ForDiscardingTaskResources,
-            ports,
-            mmio,
+            io,
             groups: Box::leak(Box::new(GroupReleaser {
                 future_registry: s.future_registry,
+                services: Box::leak(Box::new(GroupServiceReleaser {
+                    ipc_manager: s.ipc_manager,
+                })) as &'static dyn ForReleasingGroupServices,
                 blocks: s.memory_manager,
             })) as &'static dyn ForReleasingGroupResources,
             scheduler: Box::leak(Box::new(SchedulerRetirer {
@@ -127,7 +141,17 @@ impl TaskLifecycle {
 mod tests {
     use super::*;
     use crate::future::{FutureOwner, TimeFuture};
+    use crate::io_authority::IoAuthority;
+    use crate::ipc::errors::IpcBindingError;
     use crate::kernel::tests::{add_created_task, completion_status, install_kill_stage, spawn_paired, uninstall_stub_kernel};
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    fn group_services() -> &'static dyn ForReleasingGroupServices {
+        Box::leak(Box::new(GroupServiceReleaser {
+            ipc_manager: services().ipc_manager,
+        })) as &'static dyn ForReleasingGroupServices
+    }
 
     #[test]
     fn the_discard_clears_connections_futures_and_timer_entries_alike() {
@@ -135,13 +159,13 @@ mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("DISCARD-BODY")
+            .bind_service("discard/body", None)
             .expect("bind the discard-body service");
         let (victim, completion) = spawn_paired("[T] discard-body");
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("DISCARD-BODY", victim)
+            .connect("discard/body", victim)
             .expect("victim connects");
         let parked = services()
             .ipc_manager
@@ -201,6 +225,7 @@ mod tests {
         let _stack_like = blocks.allocate(layout, crate::memory::free_list_allocator::BlockOwner::Stack(group.value()));
         let releaser = GroupReleaser {
             future_registry: services().future_registry,
+            services: group_services(),
             blocks,
         };
 
@@ -215,6 +240,214 @@ mod tests {
             blocks.bytes_for(crate::memory::free_list_allocator::BlockOwner::Stack(group.value())),
             128,
             "the sweep spares the stack block, which its owner's Drop frees"
+        );
+    }
+
+    struct GroupReleaseSpy {
+        calls: KernelCell<Vec<GroupId>>,
+        inner: GroupReleaser,
+    }
+
+    impl ForReleasingGroupResources for GroupReleaseSpy {
+        fn release(&self, group: GroupId) {
+            self.calls.borrow_mut().push(group);
+            self.inner.release(group);
+        }
+    }
+
+    #[test]
+    fn the_binder_exit_releases_its_name_and_a_restart_rebinds() {
+        install_kill_stage();
+        let (binder, _completion) = spawn_paired("[T] reg-exit");
+        let group = services()
+            .task_manager
+            .borrow()
+            .get_group(binder)
+            .expect("the binder has a group");
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("reg/exit", Some(group))
+            .expect("bind under the binder that will exit");
+
+        crate::kernel::kernel().execution_state.current_task = Some(binder);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::kernel::kernel().terminate_with_status(system::exit::clean_status(0).unwrap())
+        }));
+        assert!(outcome.is_err());
+        services().scheduler.borrow_mut().handle_termination(binder);
+
+        assert_eq!(
+            services().task_manager.borrow().get_group(binder),
+            None,
+            "the terminated binder leaves no group record"
+        );
+        assert!(
+            services()
+                .ipc_manager
+                .borrow_mut()
+                .bind_service("reg/exit", None)
+                .is_ok(),
+            "the group's death releases the name: a restarted daemon rebinds it"
+        );
+        uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn the_binder_kill_releases_its_name_and_a_restart_rebinds() {
+        install_kill_stage();
+        let (binder, completion) = spawn_paired("[T] reg-kill");
+        let group = services()
+            .task_manager
+            .borrow()
+            .get_group(binder)
+            .expect("the binder has a group");
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("reg/kill", Some(group))
+            .expect("bind under the binder that will be killed");
+
+        assert_eq!(crate::kernel::kernel().kill_task(completion), Ok(()));
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(binder),
+            TaskState::Terminated,
+            "the binder is dead"
+        );
+        assert!(
+            services()
+                .ipc_manager
+                .borrow_mut()
+                .bind_service("reg/kill", None)
+                .is_ok(),
+            "the group's death releases the name: a restarted daemon rebinds it"
+        );
+        uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn a_send_to_a_dead_server_answers_the_error_path() {
+        install_kill_stage();
+        let (server, completion) = spawn_paired("[T] dead-server");
+        let group = services()
+            .task_manager
+            .borrow()
+            .get_group(server)
+            .expect("the server has a group");
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("reg/dead-server", Some(group))
+            .expect("bind under the server that will die");
+        let client = add_created_task("[T] dead-server-client");
+        let connection = services()
+            .ipc_manager
+            .borrow_mut()
+            .connect("reg/dead-server", client)
+            .expect("the client connects while the server lives");
+
+        assert_eq!(crate::kernel::kernel().kill_task(completion), Ok(()));
+
+        assert_eq!(
+            services().task_manager.borrow().get_state(server),
+            TaskState::Terminated,
+            "the server is dead"
+        );
+        assert_eq!(
+            services().ipc_manager.borrow_mut().send_message(
+                client,
+                &system::ipc::Message::new(
+                    connection.pack() as u32,
+                    &[0u8; system::ipc::MESSAGE_PAYLOAD_BYTES]
+                )
+            ),
+            Err(crate::ipc::errors::IpcSendError::ConnectionNotFound),
+            "the dead server's mailbox is removed: the send answers the error path instead of leaking"
+        );
+        uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn the_group_release_hook_runs_exactly_once_per_group_on_exit_and_kill() {
+        let killer = install_kill_stage();
+        let s = services();
+        let spy: &'static GroupReleaseSpy = Box::leak(Box::new(GroupReleaseSpy {
+            calls: KernelCell::new(Vec::new()),
+            inner: GroupReleaser {
+                future_registry: s.future_registry,
+                services: group_services(),
+                blocks: s.memory_manager,
+            },
+        }));
+        let lifecycle = TaskLifecycle::new(LifecyclePorts {
+            records: Box::leak(Box::new(TaskRecords { task_manager: s.task_manager })) as &'static dyn ForReadingTaskRecords,
+            completions: Box::leak(Box::new(CompletionSettler { future_registry: s.future_registry })) as &'static dyn ForSettlingCompletions,
+            discarder: Box::leak(Box::new(TaskResourceDiscarder {
+                future_registry: s.future_registry,
+                ipc_manager: s.ipc_manager,
+                timer_manager: s.timer_manager,
+            })) as &'static dyn ForDiscardingTaskResources,
+            io: Box::leak(Box::new(IoAuthority::new(&[]))) as &'static dyn ForRevokingIoGrants,
+            groups: spy,
+            scheduler: Box::leak(Box::new(SchedulerRetirer { scheduler: s.scheduler })) as &'static dyn ForRetiringTasks,
+        });
+
+        let (binder, _completion) = spawn_paired("[T] release-once-exit");
+        let binder_group = s.task_manager.borrow().get_group(binder).expect("the task has a group");
+        lifecycle.terminate(binder, system::exit::clean_status(0).unwrap());
+        services().scheduler.borrow_mut().handle_termination(binder);
+        assert_eq!(
+            spy.calls.borrow().clone(),
+            vec![binder_group],
+            "the Exit teardown releases the dead group exactly once"
+        );
+
+        let (victim, completion) = spawn_paired("[T] release-once-kill");
+        let victim_group = s.task_manager.borrow().get_group(victim).expect("the victim has a group");
+        assert_eq!(lifecycle.kill(completion, Some(killer)), Ok(()));
+        assert_eq!(
+            spy.calls.borrow().clone(),
+            vec![binder_group, victim_group],
+            "the Kill teardown releases the dead group exactly once"
+        );
+        uninstall_stub_kernel();
+    }
+
+    #[test]
+    fn a_thread_exiting_before_its_siblings_keeps_the_groups_name() {
+        crate::kernel_services::init();
+        let s = services();
+        let leader = add_created_task("[T] sibling-leader");
+        let group = s
+            .task_manager
+            .borrow()
+            .get_group(leader)
+            .expect("the leader has a group");
+        let thread = s
+            .task_manager
+            .borrow_mut()
+            .add_task(crate::task::new_entrypoint_task(0, group))
+            .expect("the thread joins the leader's group");
+        s.ipc_manager
+            .borrow_mut()
+            .bind_service("thread/early", Some(group))
+            .expect("bind under the group");
+
+        let lifecycle = TaskLifecycle::production(Box::leak(Box::new(IoAuthority::new(&[]))));
+        lifecycle.terminate(thread, system::exit::clean_status(0).unwrap());
+
+        assert_eq!(
+            s.ipc_manager.borrow_mut().bind_service("thread/early", None),
+            Err(IpcBindingError::AlreadyBound),
+            "the name outlives the thread that bound it: the group still has a live member"
+        );
+
+        lifecycle.terminate(leader, system::exit::clean_status(0).unwrap());
+
+        assert!(
+            s.ipc_manager.borrow_mut().bind_service("thread/early", None).is_ok(),
+            "the group's last member dying releases the name"
         );
     }
 }

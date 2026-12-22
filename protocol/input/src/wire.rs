@@ -1,8 +1,9 @@
 use system::ipc::MESSAGE_PAYLOAD_BYTES;
 
-pub const SERVICE_NAME: &str = "INPUTD";
-pub const SOURCE_NAME_PS2KEYBOARD: &str = "PS2KEYBOARD";
-pub const SOURCE_NAME_UART: &str = "UART";
+pub const SERVICE_NAME: &str = "input";
+pub const SERVICE_NAME_INPUTD: &str = "input/inputd0";
+pub const SOURCE_NAME_PS2KEYBOARD: &str = "input/ps2keyboard0";
+pub const SOURCE_NAME_UART: &str = "uart/uartd0";
 
 pub const TAG_READ: u8 = 1;
 pub const TAG_READ_NOWAIT: u8 = 2;

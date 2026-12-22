@@ -275,8 +275,8 @@ mod tests {
         ErrorCode::WaitsetNotFound,
         ErrorCode::WaitsetLeafRequired,
         ErrorCode::FutureCapacityExhausted,
-        ErrorCode::PortAccessDenied,
-        ErrorCode::PortRequestInvalid,
+        ErrorCode::IoAccessDenied,
+        ErrorCode::IoRequestInvalid,
         ErrorCode::Unknown,
     ];
 

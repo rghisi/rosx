@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use block_protocol::client::{Block, ClientError};
 use block_protocol::wire::BlockError;
 
-pub const ATA_SERVICE: &str = "ATA";
+pub const ATA_SERVICE: &str = "ata";
 pub const ATA_SOURCE: &str = "ata0";
 
 pub struct ProviderGeometry {
@@ -24,8 +24,8 @@ pub struct AtaProvider {
 }
 
 impl AtaProvider {
-    pub fn dial(service: &str) -> Result<AtaProvider, BlockError> {
-        Block::connect(service).map(|client| AtaProvider { client }).map_err(provider_fault)
+    pub fn dial(class: &str) -> Result<AtaProvider, BlockError> {
+        Block::connect(class).map(|client| AtaProvider { client }).map_err(provider_fault)
     }
 }
 

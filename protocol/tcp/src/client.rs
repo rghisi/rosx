@@ -5,6 +5,7 @@ use crate::wire::{
 };
 use usrlib::error::CancelError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle, UserFutureHandle};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::syscall::Syscall;
 
 const CONNECT_ATTEMPTS: usize = 50;
@@ -128,7 +129,7 @@ pub struct Tcp {
 impl Tcp {
     pub fn connect_service() -> Result<Tcp, TcpClientError> {
         for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(SERVICE_NAME) {
+            if let Ok(connection) = ipc_connect_class(SERVICE_NAME) {
                 return Ok(Tcp { connection });
             }
             Syscall::sleep(CONNECT_RETRY_DELAY_MS);

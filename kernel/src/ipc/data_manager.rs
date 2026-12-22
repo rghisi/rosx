@@ -5,7 +5,7 @@ use crate::handle::{Handle, IpcConnectionHandle, IpcDataHandle};
 use crate::ipc::errors::DataError;
 use crate::task::TaskHandle;
 
-const MAX_DATA_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_DATA_BYTES: usize = 64 * 1024;
 const DATA_BUDGET_BYTES: usize = 256 * 1024;
 
 pub(crate) struct DataObject {
@@ -246,6 +246,31 @@ mod tests {
             Err(DataError::BudgetExceeded)
         );
         assert_eq!(manager.release(WRITER_TASK, tokens[0]), Ok(()));
+        assert!(manager.write(WRITER_TASK, CONNECTION_A, &chunk).is_ok());
+    }
+
+    #[test]
+    fn server_reply_budget_is_refunded_when_the_writer_releases() {
+        let mut manager = IpcDataManager::new();
+        let chunk = vec![9u8; MAX_DATA_BYTES];
+        let mut tokens = Vec::new();
+        for _ in 0..4 {
+            tokens.push(manager.write(WRITER_TASK, CONNECTION_A, &chunk).unwrap());
+        }
+        assert_eq!(outstanding(&manager, WRITER_TASK), DATA_BUDGET_BYTES);
+
+        manager.locate(READER_TASK, tokens[0]).unwrap();
+        let mut dst = vec![0u8; 16];
+        assert_eq!(manager.copy_out(tokens[0], &mut dst), 16);
+        assert_eq!(manager.release(READER_TASK, tokens[0]), Err(DataError::NotFound));
+        assert_eq!(outstanding(&manager, WRITER_TASK), DATA_BUDGET_BYTES);
+        assert_eq!(
+            manager.write(WRITER_TASK, CONNECTION_A, &chunk),
+            Err(DataError::BudgetExceeded)
+        );
+
+        assert_eq!(manager.release(WRITER_TASK, tokens[0]), Ok(()));
+        assert_eq!(outstanding(&manager, WRITER_TASK), DATA_BUDGET_BYTES - MAX_DATA_BYTES);
         assert!(manager.write(WRITER_TASK, CONNECTION_A, &chunk).is_ok());
     }
 

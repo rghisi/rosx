@@ -30,7 +30,7 @@ pub fn start_service(session: &mut QemuSession, program: &str, ready: &str) {
 }
 
 pub fn start_ipd(session: &mut QemuSession) {
-    start_service(session, "/srv/ipd", "[IPD] bound IP");
+    start_service(session, "/srv/ipd", "[IPD] bound ip");
 }
 
 pub fn start_tcpd(session: &mut QemuSession) {
