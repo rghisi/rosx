@@ -232,6 +232,24 @@ mod tests {
     }
 
     #[test]
+    fn print_passes_zero_length_and_multibyte_text_through_unchanged() {
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print ".to_string()]);
+
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, "héllo".as_bytes());
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 6 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print héllo".to_string()]);
+    }
+
+    #[test]
     fn spawn_packs_or_answers_max() {
         let host = FakeHost::new();
         let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();

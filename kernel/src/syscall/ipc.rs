@@ -382,6 +382,18 @@ mod tests {
     }
 
     #[test]
+    fn write_data_forwards_a_zero_length_payload() {
+        let fake = FakeUserMemory::new();
+        let src = fake.alloc(8);
+        let host = FakeHost::new();
+        host.tokens.borrow_mut().push(Ok(IpcDataHandle::new(5, 1)));
+        let connection = IpcConnectionHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        let value = handle(&host, &fake, Request::WriteData { connection, src_ptr: UserAddr(src), len: 0 });
+        assert_eq!(value, IpcDataHandle::new(5, 1).pack());
+        assert_eq!(host.payloads.borrow().as_slice(), &[Vec::new()]);
+    }
+
+    #[test]
     fn data_read_writes_through_the_host_and_answers_the_byte_count() {
         let host = FakeHost::new();
         host.read_fills.borrow_mut().push((b"abc".to_vec(), 3));
@@ -391,6 +403,19 @@ mod tests {
         let value = handle(&host, &fake, Request::ReadData { token, dst_ptr: UserAddr(dst), len: 4 });
         assert_eq!(value, 3);
         assert_eq!(fake.bytes_at(dst, 4), b"abc\0");
+    }
+
+    #[test]
+    fn read_data_answers_a_host_error_and_leaves_the_destination_untouched() {
+        let host = FakeHost::new();
+        host.read_fills.borrow_mut().push((Vec::new(), 0));
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        fake.put_bytes(dst, b"keep");
+        let token = IpcDataHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        let value = handle(&host, &fake, Request::ReadData { token, dst_ptr: UserAddr(dst), len: 4 });
+        assert_eq!(value, ErrorCode::IpcDataNotReadable.to_reg());
+        assert_eq!(fake.bytes_at(dst, 4), b"keep");
     }
 
     #[test]

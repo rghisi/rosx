@@ -301,6 +301,26 @@ mod tests {
     }
 
     #[test]
+    fn port_blocks_with_a_zero_count_authorize_and_move_no_words() {
+        let host = FakeHost::new();
+        host.block_grants.borrow_mut().push(Ok((0x60, 0)));
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["authorize_block 96 0".to_string(), "read_words 96".to_string()]);
+        assert_eq!(fake.bytes_at(dst, 4), [0, 0, 0, 0]);
+
+        let host = FakeHost::new();
+        host.block_grants.borrow_mut().push(Ok((0x60, 0)));
+        let fake = FakeUserMemory::new();
+        let src = fake.alloc(4);
+        let value = handle(&host, &fake, Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(src), raw_count: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["authorize_block 96 0".to_string(), "write_words 96 []".to_string()]);
+    }
+
+    #[test]
     fn port_blocks_answer_the_authorization_error_without_io() {
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Err(ErrorCode::PortAccessDenied));
