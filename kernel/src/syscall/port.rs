@@ -278,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn port_blocks_with_a_zero_count_authorize_and_move_no_words() {
+    fn port_blocks_with_a_zero_count_pin_only_the_edge_after_a_fake_grant() {
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 0)));
         let fake = FakeUserMemory::new();

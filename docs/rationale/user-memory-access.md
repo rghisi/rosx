@@ -15,15 +15,18 @@ borrow of user memory crosses the adapter.
   access answers `Ok` without dereferencing.
 - The handler works on copies. `copy_in` / `copy_out` move bytes, and the typed methods
   (`read_message`, `write_message`, `write_u32`, `write_i32`, `write_wait_event`,
-  `write_rom_ref`, `read_words`, `write_words`) validate first, then copy one value or slice.
-  No `&[u8]`, `&mut [u8]` or `&Message` pointing into user memory leaves the adapter.
+  `write_rom_ref`, `write_io_grant`, `read_words`, `write_words`) validate first, then copy one
+  value or slice. No `&[u8]`, `&mut [u8]` or `&Message` pointing into user memory leaves the
+  adapter.
 - `UserMemError` never crosses the edge: `to_reg` answers it as
-  `ErrorCode::UserPointerInvalid` (`0x0A01`) for `InvalidAddress` and
-  `ErrorCode::UserTextNotUtf8` (`0x0A02`) for `InvalidUtf8`.
-- `process::print` copies user bytes in bounded 128-byte chunks, validates UTF-8 on the
-  kernel-owned buffer and carries an incomplete trailing sequence (at most 3 bytes) across a
-  chunk boundary, so a valid code point split across the boundary prints cleanly. Invalid
-  UTF-8, including a sequence truncated at the end of the input, answers `UserTextNotUtf8`.
+  `ErrorCode::UserPointerInvalid` (`0x0A01`) for `InvalidAddress`.
+- `process::print` validates the whole text span before the first chunk copy, then copies user
+  bytes in bounded 128-byte chunks and validates UTF-8 on the kernel-owned buffer. A valid code
+  point split across a chunk boundary prints cleanly (an incomplete trailing sequence of at most
+  3 bytes is carried into the next chunk). Invalid UTF-8 never fails the call and never drops
+  bytes: each invalid sequence — including one truncated at the end of the input — prints one
+  `U+FFFD` replacement character in its place, because `Print` is stateless and a chunk split
+  by the caller (the `stdio::write` path of `cat`) is indistinguishable from a broken sequence.
 - `take_boxed` is the one unvalidated path left, out of scope until MMU isolation: it reads
   the value out of usrlib's `kernel_box` cell and frees the cell with the `ForGroupMemory`
   port's `free_owned`; the freed cell is the box, not the bytes it points at. A cell at

@@ -15,19 +15,15 @@ pub(crate) struct UserAddr(pub(crate) usize);
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum UserMemError {
     InvalidAddress,
-    InvalidUtf8,
 }
 
 impl UserMemError {
     pub(crate) fn to_reg(self) -> usize {
-        match self {
-            UserMemError::InvalidAddress => ErrorCode::UserPointerInvalid.to_reg(),
-            UserMemError::InvalidUtf8 => ErrorCode::UserTextNotUtf8.to_reg(),
-        }
+        ErrorCode::UserPointerInvalid.to_reg()
     }
 }
 
-fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<usize, UserMemError> {
+pub(crate) fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<usize, UserMemError> {
     if len == 0 {
         return Ok(at.0);
     }

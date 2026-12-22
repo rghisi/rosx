@@ -2,7 +2,7 @@ use crate::elf::ElfError;
 use crate::handle::FutureHandle;
 use crate::lifecycle::KillError;
 use crate::task::{first_argument, validate_arguments_blob};
-use super::user_memory::{UserAddr, UserMemError, UserMemory};
+use super::user_memory::{UserAddr, UserMemError, UserMemory, validate_range};
 use alloc::vec;
 use alloc::vec::Vec;
 use system::error::ErrorCode;
@@ -122,12 +122,14 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
 }
 
 const PRINT_CHUNK_BYTES: usize = 128;
+const REPLACEMENT_CHAR: &str = "\u{FFFD}";
 
 fn print_text<H: ProcessHost>(host: &H, user: &impl UserMemory, text_ptr: UserAddr, len: usize) -> Result<(), UserMemError> {
     if len == 0 {
         host.print("");
         return Ok(());
     }
+    validate_range(text_ptr, len, 1)?;
     let mut buffer = [0u8; PRINT_CHUNK_BYTES];
     let mut carried: usize = 0;
     let mut offset: usize = 0;
@@ -137,28 +139,38 @@ fn print_text<H: ProcessHost>(host: &H, user: &impl UserMemory, text_ptr: UserAd
         let chunk_at = text_ptr.0.checked_add(offset).ok_or(UserMemError::InvalidAddress)?;
         user.copy_in(UserAddr(chunk_at), &mut buffer[carried..carried + want])?;
         let filled = carried + want;
-        match core::str::from_utf8(&buffer[..filled]) {
-            Ok(text) => {
-                host.print(text);
-                carried = 0;
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                if error.error_len().is_some() {
-                    return Err(UserMemError::InvalidUtf8);
+        let mut pos: usize = 0;
+        while pos < filled {
+            match core::str::from_utf8(&buffer[pos..filled]) {
+                Ok(text) => {
+                    host.print(text);
+                    carried = 0;
+                    pos = filled;
                 }
-                match core::str::from_utf8(&buffer[..valid]) {
-                    Ok(prefix) => host.print(prefix),
-                    Err(_) => return Err(UserMemError::InvalidUtf8),
+                Err(error) => {
+                    let valid = pos + error.valid_up_to();
+                    let prefix = core::str::from_utf8(&buffer[pos..valid]).unwrap_or(REPLACEMENT_CHAR);
+                    if !prefix.is_empty() {
+                        host.print(prefix);
+                    }
+                    match error.error_len() {
+                        Some(invalid) => {
+                            host.print(REPLACEMENT_CHAR);
+                            pos = valid + invalid;
+                        }
+                        None => {
+                            buffer.copy_within(valid..filled, 0);
+                            carried = filled - valid;
+                            pos = filled;
+                        }
+                    }
                 }
-                buffer.copy_within(valid..filled, 0);
-                carried = filled - valid;
             }
         }
         offset += want;
     }
     if carried > 0 {
-        return Err(UserMemError::InvalidUtf8);
+        host.print(REPLACEMENT_CHAR);
     }
     Ok(())
 }
@@ -296,22 +308,38 @@ mod tests {
     }
 
     #[test]
-    fn print_answers_the_utf8_code_for_an_invalid_byte_and_a_truncated_tail() {
+    fn print_replaces_an_invalid_byte_and_a_truncated_tail_with_the_replacement_char() {
         let fake = FakeUserMemory::new();
         let text = fake.alloc(8);
         fake.put_bytes(text, b"ab\xFFcd");
         let host = FakeHost::new();
         let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 5 });
-        assert_eq!(value, ErrorCode::UserTextNotUtf8.to_reg());
-        assert!(host.calls().is_empty(), "an invalid byte fails before anything prints");
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print ab".to_string(), "print \u{FFFD}".to_string(), "print cd".to_string()]);
 
         let fake = FakeUserMemory::new();
         let text = fake.alloc(8);
         fake.put_bytes(text, b"abc\xC3");
         let host = FakeHost::new();
         let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 4 });
-        assert_eq!(value, ErrorCode::UserTextNotUtf8.to_reg());
-        assert_eq!(host.calls(), vec!["print abc".to_string()], "the valid prefix prints, then the truncated tail answers the error");
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print abc".to_string(), "print \u{FFFD}".to_string()]);
+    }
+
+    #[test]
+    fn print_loses_nothing_when_a_code_point_splits_across_two_calls() {
+        let fake = FakeUserMemory::new();
+        let head = fake.alloc(8);
+        fake.put_bytes(head, b"ab\xC3");
+        let host = FakeHost::new();
+        assert_eq!(handle(&host, &fake, Request::Print { text_ptr: UserAddr(head), len: 3 }), 0);
+
+        let tail = fake.alloc(16);
+        fake.put_bytes(tail, b"\xA9 rest\n");
+        assert_eq!(handle(&host, &fake, Request::Print { text_ptr: UserAddr(tail), len: 7 }), 0);
+
+        let printed: String = host.calls().iter().map(|call| call.strip_prefix("print ").unwrap_or(call.as_str()).to_string()).collect();
+        assert_eq!(printed, format!("ab\u{FFFD}\u{FFFD} rest\n"), "every byte of both calls reaches the console; a stateless Print cannot rejoin the split code point, so each fragment carries its own replacement char");
     }
 
     #[test]
