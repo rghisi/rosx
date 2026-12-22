@@ -226,7 +226,7 @@ Three required review comments on PR #240, applied in one commit:
 
 `boot_plan`'s 21 tests are gone with #239's module removal (this branch never touched them, so the merge follows main); the `system` suite is now 109 (main's 108 plus this branch's retired-number test). The reconciled tree compiles clean and green: `cargo test -p system` 109, `-p kernel` 778, `-p usrlib` 82, all 0 failed.
 
-**Re-verified head.** The merge touches `system`, `kernel` and `usrlib`, invalidating the `review-verify` verdict for the new head; the full verify is re-run on the merge head and recorded below once it lands.
+**Re-verified head.** The merge touches `system`, `kernel` and `usrlib`, invalidating the `review-verify` verdict for the new head; the full verify ran on the merge head: **`merge-verify` PASS, exit 0, head `c2bb35e`, 614 s** — gate, build, integration on x86_64, x86_32 and riscv64, and boot-test (26 checkpoints, 0 failures, 0 skipped), 369 green `test result: ok` lines (three more than the pre-merge run: #238's and #239's new tests) and no failures. This is the merge evidence for the PR.
 
 ## Friction log
 
