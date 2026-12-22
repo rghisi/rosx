@@ -77,6 +77,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     );
     kernel::rom::init(initrd);
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     if let Err(error) = kernel.load_elf_program("init", init_elf, INIT_ARGV.to_vec(), FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");

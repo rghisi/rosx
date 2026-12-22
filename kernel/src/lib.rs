@@ -15,6 +15,7 @@ pub(crate) mod kernel_cell;
 pub(crate) mod kernel_ports;
 pub(crate) mod irq_guard;
 pub(crate) mod kernel_services;
+pub mod kpiped;
 pub mod kstatsd;
 pub(crate) mod lifecycle;
 pub mod memory;
