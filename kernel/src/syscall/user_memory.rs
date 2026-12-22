@@ -477,4 +477,35 @@ pub(crate) mod tests {
         let mut buffer = [0u8; 1];
         assert_eq!(fake.copy_in(UserAddr(outside), &mut buffer), Err(UserMemError::InvalidAddress));
     }
+
+    #[test]
+    fn the_validating_methods_reject_a_null_address_before_any_copy() {
+        let mut buffer = [0u8; 4];
+        assert_eq!(KernelUserMemory.copy_in(UserAddr(0), &mut buffer), Err(UserMemError::InvalidAddress));
+        assert_eq!(KernelUserMemory.copy_out(UserAddr(0), b"abcd"), Err(UserMemError::InvalidAddress));
+    }
+
+    #[test]
+    fn a_range_that_overflows_usize_is_rejected() {
+        let mut buffer = [0u8; 8];
+        assert_eq!(KernelUserMemory.copy_in(UserAddr(usize::MAX - 2), &mut buffer), Err(UserMemError::InvalidAddress));
+    }
+
+    #[test]
+    fn a_zero_length_access_never_consults_the_address() {
+        assert_eq!(KernelUserMemory.copy_in(UserAddr(0), &mut []), Ok(()));
+        assert_eq!(KernelUserMemory.copy_out(UserAddr(usize::MAX), &[]), Ok(()));
+    }
+
+    #[test]
+    fn the_typed_methods_reject_misaligned_addresses_before_any_access() {
+        assert_eq!(KernelUserMemory.write_u32(UserAddr(2), 0xABCD), Err(UserMemError::InvalidAddress));
+        assert_eq!(KernelUserMemory.write_i32(UserAddr(3), -1), Err(UserMemError::InvalidAddress));
+        assert_eq!(KernelUserMemory.write_wait_event(UserAddr(1), WaitEvent { child: 0, tag: 0 }), Err(UserMemError::InvalidAddress));
+        let message = Message::new(1, &[0; system::ipc::MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(KernelUserMemory.write_message(UserAddr(2), &message), Err(UserMemError::InvalidAddress));
+        let mut words = [0u16; 2];
+        assert_eq!(KernelUserMemory.read_words(UserAddr(3), &mut words), Err(UserMemError::InvalidAddress));
+        assert_eq!(KernelUserMemory.write_words(UserAddr(1), &words), Err(UserMemError::InvalidAddress));
+    }
 }

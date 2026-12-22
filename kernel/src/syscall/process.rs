@@ -151,6 +151,7 @@ fn print_text<H: ProcessHost>(host: &H, user: &impl UserMemory, text_ptr: UserAd
                     Ok(prefix) => host.print(prefix),
                     Err(_) => return Err(UserMemError::InvalidUtf8),
                 }
+                buffer.copy_within(valid..filled, 0);
                 carried = filled - valid;
             }
         }
@@ -292,6 +293,39 @@ mod tests {
         let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 6 });
         assert_eq!(value, 0);
         assert_eq!(host.calls(), vec!["print héllo".to_string()]);
+    }
+
+    #[test]
+    fn print_answers_the_utf8_code_for_an_invalid_byte_and_a_truncated_tail() {
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, b"ab\xFFcd");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 5 });
+        assert_eq!(value, ErrorCode::UserTextNotUtf8.to_reg());
+        assert!(host.calls().is_empty(), "an invalid byte fails before anything prints");
+
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, b"abc\xC3");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 4 });
+        assert_eq!(value, ErrorCode::UserTextNotUtf8.to_reg());
+        assert_eq!(host.calls(), vec!["print abc".to_string()], "the valid prefix prints, then the truncated tail answers the error");
+    }
+
+    #[test]
+    fn print_carries_a_multibyte_sequence_across_the_chunk_boundary() {
+        let mut text = "a".repeat(126);
+        text.push('€');
+        text.push_str("tail");
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(text.len());
+        fake.put_bytes(at, text.as_bytes());
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(at), len: text.len() });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec![format!("print {}", "a".repeat(126)), "print €tail".to_string()]);
     }
 
     #[test]

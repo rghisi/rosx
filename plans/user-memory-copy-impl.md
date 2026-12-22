@@ -90,6 +90,21 @@ Gate:
 - `bash .claude/skills/xtask-verify/scripts/suite.sh m2-test-x86_64 cargo xtask test` — `PASS m2-test-x86_64 exit=0 head=3b6c03361bde seconds=315 DIRTY-TREE`; log shows 2530 tests passed, 0 failed, boot-test 26 checkpoints / 0 failures (2 skips: real-kernel-boot cases need a pre-built boot disk, out of the `test` flow). What it proves: the 128 B print buffer and every migrated arm boot to the shell and pass the full integration suite on x86_64 — the plan's first **Unverified:** (stack headroom) is settled for x86_64.
 - `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh m2-test-x86_32 cargo xtask test` — `PASS m2-test-x86_32 exit=0 head=3b6c03361bde seconds=273 DIRTY-TREE`; log shows 2530 tests passed, 0 failed, boot-test 26 checkpoints / 0 failures (same 2 skips as x86_64). What it proves: the plan's first **Unverified:** is settled on both arches — the 128 B print buffer and every migrated arm boot to the shell on the 486 baseline.
 
+### M3 — negative-path tests and documentation sync
+
+Edits:
+
+- `kernel/src/syscall/user_memory.rs`: four negative-path tests on the production adapter — null address, `addr + len` overflow, zero-length access never consulting the address, and misaligned `u32`/`i32`/`WaitEvent`/`Message`/word-slice addresses — all asserting `Err(InvalidAddress)`; every one is refused by `validate_range` before any raw op, so the tests never dereference.
+- `kernel/src/syscall/process.rs`: `print_answers_the_utf8_code_for_an_invalid_byte_and_a_truncated_tail` (invalid byte answers `UserTextNotUtf8` printing nothing; a sequence truncated at end-of-input prints the valid prefix first, then answers the code) and `print_carries_a_multibyte_sequence_across_the_chunk_boundary` (a `€` split across the 128 B boundary prints cleanly in two calls).
+- **Bug found and fixed in M2 code:** the boundary test failed on the first run — `print_text` set `carried = filled - valid` but left the incomplete bytes at `buffer[valid..filled]` while the next iteration copied to `buffer[carried..]` and re-read from `buffer[..filled]`, so a sequence split across the boundary corrupted the buffer and answered `UserTextNotUtf8` for valid text. Fixed with `buffer.copy_within(valid..filled, 0)` before setting `carried`. No M0–M2 evidence caught it: no earlier test or integration case printed multi-byte text straddling a 128 B boundary. This is exactly the class of bug the plan's boundary test exists for.
+- `docs/architecture/syscall-edge.md`: the `user_memory.rs` paragraph now states the fallible contract (validate-then-copy, no borrow leaves the adapter, `to_reg` mapping) and keeps the take_boxed zero-cell rule; the testability line no longer claims "plain locals" — `FakeUserMemory` is a leaked arena whose out-of-arena addresses answer `Err(InvalidAddress)`.
+- `docs/rationale/user-memory-access.md` needed no M3 change: M2's rewrite already documents the copy contract and the mapping, and the carry sentence it makes is true after the `copy_within` fix.
+
+Gate:
+
+- `cargo test -p kernel -- --test-threads=1` — 765 passed; 0 failed (759 + 6 new). What it proves: every negative path the plan names answers the error it promises, and the print carry path works on both sides of a chunk boundary.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` — `PASS m3-check exit=0 head=7ecf46d0e415 seconds=28 DIRTY-TREE` (dirty: edits uncommitted at run time; the pre-commit hook re-runs on the committed tree).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -97,3 +112,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+
+M2 | `.claude/skills/xtask-verify/scripts/quiet-host.sh:20` prints "awk: fatal: cannot use gawk builtin `load' as variable name" on every run under gawk (`awk -v load=...`); the verdict is still written, only the monitor line breaks | ENV-TRAP | 0
