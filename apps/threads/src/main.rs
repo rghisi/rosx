@@ -8,6 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 use usrlib::handle::UserConnectionHandle;
 use usrlib::help;
 use usrlib::help::{Command, Spec};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::ipc::ipc_send_value;
 use usrlib::syscall::Syscall;
 use usrlib::println;
@@ -107,7 +108,7 @@ fn worker_spin_on_flag() {
 }
 
 fn scenario_shared_connection_ownership() {
-    let Ok(connection) = Syscall::ipc_connect("RANDOM") else {
+    let Ok(connection) = ipc_connect_class("random") else {
         println!("S3 SKIP no RANDOM server");
         return;
     };

@@ -19,6 +19,7 @@ use usrlib::handle::{
 };
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::bind_instance;
 use usrlib::syscall::Syscall;
 use usrlib::println;
 
@@ -373,7 +374,7 @@ fn request_mac(connection: UserConnectionHandle) -> Option<[u8; MAC_BYTES]> {
 
 const SPEC: Spec = Spec {
     name: "ipd",
-    summary: "the IPv4 stack daemon, service IP; clients: ip and tcpd; started by init, do not run by hand",
+    summary: "the IPv4 stack daemon, service ip/ip0; clients: ip and tcpd; started by init, do not run by hand",
     usage: &["ipd"],
     commands: &[],
     examples: &[],
@@ -493,7 +494,7 @@ fn accepted_request(child: UserFutureHandle) -> Option<(UserConnectionHandle, [u
 
 fn bind_with_retry() -> UserBindingHandle {
     loop {
-        if let Ok(binding) = Syscall::ipc_bind(ip_wire::SERVICE_NAME) {
+        if let Ok(binding) = bind_instance(ip_wire::SERVICE_NAME, "ip", Syscall::ipc_bind) {
             return binding;
         }
         Syscall::sleep(RETRY_DELAY_MS);

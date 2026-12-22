@@ -28,8 +28,8 @@ resolve-and-load path a second time. Removed in `268e341`.
 ## Alternatives
 Keep the in-app auto-launch: keeps per-consumer copies of placement policy and
 the daemon bootstrap, and every future CLI would repeat it. Add `service
-/srv/ipd IP` to the boot plan: zero probe cost (`ipd` binds `IP` before
-attaching the link), but `ipd` configuration is manual anyway, so a plan-started
+/srv/ipd IP` to the boot plan: zero probe cost (`ipd` binds its service
+before attaching the link), but `ipd` configuration is manual anyway, so a plan-started
 daemon idles unconfigured on boots that never touch the network; rejected for
 now, cheap to add later. A kernel-side name resolver: inverted authority — the
 kernel never reads the VFS and resolves no program names.
@@ -40,4 +40,10 @@ kernel never reads the VFS and resolves no program names.
 `ipd` up explicitly through `tests_integration::shared::start_ipd`. On-demand
 start and restart of daemons are the unclaimed domain of a future service-manager
 daemon, which would own the VFS and `system::boot_disk` knowledge in one place
-and expose an `ensure`-style IPC to consumers.
+and expose an `ensure`-style IPC to consumers. Since the service-class
+migration every service is a `class/instance` path, so that daemon builds on
+discovery instead of a name table: `IpcListClasses`/`IpcListServices` (syscalls
+48/49) answer what is registered, `usrlib`'s `ipc_connect_class` reaches one
+instance of a class, and `bind_instance` allocates the instance number — an
+`ensure`-style surface composes on those without inventing a second naming
+authority.

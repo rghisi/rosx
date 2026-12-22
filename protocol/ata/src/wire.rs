@@ -1,4 +1,4 @@
-pub const SERVICE_NAME: &str = "ATA";
+pub const SERVICE_NAME: &str = "ata";
 pub const FRAME_BYTES: usize = 60;
 pub const SECTOR_BYTES: usize = 512;
 pub const MAX_SECTORS_PER_REQUEST: usize = 128;

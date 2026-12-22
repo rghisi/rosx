@@ -4,6 +4,7 @@ use crate::ports::driven::ForGroupMemory;
 use core::alloc::Layout;
 use core::ptr::NonNull;
 use system::error::ErrorCode;
+use system::io::IoGrant;
 use system::ipc::Message;
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
@@ -58,6 +59,8 @@ pub(crate) trait UserMemory {
     fn write_words(&self, at: UserAddr, src: &[u16]) -> Result<(), UserMemError>;
 
     fn take_boxed<T>(&self, at: UserAddr) -> Option<T>;
+
+    fn write_io_grant(&self, at: UserAddr, grant: IoGrant) -> Result<(), UserMemError>;
 }
 
 pub(crate) struct KernelUserMemory;
@@ -172,6 +175,12 @@ impl UserMemory for KernelUserMemory {
         let value = self.peek::<T>(at);
         unsafe { services().memory_manager.free_owned(block, Layout::new::<T>()) };
         Some(value)
+    }
+
+    fn write_io_grant(&self, at: UserAddr, grant: IoGrant) -> Result<(), UserMemError> {
+        validate_range(at, core::mem::size_of::<IoGrant>(), core::mem::align_of::<IoGrant>())?;
+        self.poke(at, grant);
+        Ok(())
     }
 }
 
@@ -353,6 +362,12 @@ pub(crate) mod tests {
             }
             self.in_arena(at.0, core::mem::size_of::<T>());
             Some(unsafe { core::ptr::read(at.0 as *const T) })
+        }
+
+        fn write_io_grant(&self, at: UserAddr, grant: IoGrant) -> Result<(), UserMemError> {
+            self.validated(at, core::mem::size_of::<IoGrant>(), core::mem::align_of::<IoGrant>())?;
+            self.poke(at, grant);
+            Ok(())
         }
     }
 

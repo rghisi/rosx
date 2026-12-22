@@ -8,6 +8,7 @@ use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::ipc_connect_class;
 use usrlib::ipc::receive_data;
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -20,7 +21,7 @@ const BURST_DRAIN_MS: u64 = 400;
 
 const SPEC: Spec = Spec {
     name: "ping",
-    summary: "measure IPC round trips through the PING service",
+    summary: "measure IPC round trips through the ping service",
     usage: &["ping", "ping burst"],
     commands: &[],
     examples: &["ping", "ping burst"],
@@ -46,7 +47,7 @@ fn verdict_word(ok: bool) -> &'static str {
 
 fn connect_to_pong() -> UserConnectionHandle {
     loop {
-        if let Ok(connection) = Syscall::ipc_connect("PING") {
+        if let Ok(connection) = ipc_connect_class("ping") {
             return connection;
         }
         Syscall::sleep(100);
@@ -55,7 +56,7 @@ fn connect_to_pong() -> UserConnectionHandle {
 
 fn connect_to_random() -> UserConnectionHandle {
     loop {
-        if let Ok(connection) = Syscall::ipc_connect("RANDOM") {
+        if let Ok(connection) = ipc_connect_class("random") {
             return connection;
         }
         Syscall::sleep(100);

@@ -9,6 +9,7 @@ pub(crate) enum IpcConnectionError {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum IpcBindingError {
     AlreadyBound,
+    InvalidName,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -54,6 +55,7 @@ impl From<IpcBindingError> for ErrorCode {
     fn from(error: IpcBindingError) -> Self {
         match error {
             IpcBindingError::AlreadyBound => ErrorCode::IpcAlreadyBound,
+            IpcBindingError::InvalidName => ErrorCode::IpcInvalidName,
         }
     }
 }
@@ -117,10 +119,16 @@ mod tests {
 
     #[test]
     fn binding_error_variants_map_to_reserved_codes_and_decode_as_errors() {
-        for error in [IpcBindingError::AlreadyBound] {
+        for error in [IpcBindingError::AlreadyBound, IpcBindingError::InvalidName] {
             let raw = ErrorCode::from(error).to_reg();
             assert_ne!(raw & ERROR_BIT, 0);
-            assert_eq!(ErrorCode::from(error), ErrorCode::IpcAlreadyBound);
+            assert_eq!(
+                ErrorCode::from(error),
+                match error {
+                    IpcBindingError::AlreadyBound => ErrorCode::IpcAlreadyBound,
+                    IpcBindingError::InvalidName => ErrorCode::IpcInvalidName,
+                }
+            );
             assert_eq!(ErrorCode::from_code(raw), ErrorCode::from(error));
         }
     }

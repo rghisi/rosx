@@ -50,7 +50,7 @@ impl KstatsHost for KernelKstatsHost {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service(KSTATSD_SERVICE_NAME)
+            .bind_service(KSTATSD_SERVICE_NAME, None)
     }
 
     fn accept(&self, binding: IpcBindingHandle, task: TaskHandle) -> Option<FutureHandle> {
@@ -271,7 +271,7 @@ mod tests {
         let binding = services()
             .ipc_manager
             .borrow_mut()
-            .bind_service(KSTATSD_SERVICE_NAME)
+            .bind_service(KSTATSD_SERVICE_NAME, None)
             .unwrap();
         let connection = services()
             .ipc_manager
@@ -327,12 +327,12 @@ mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("KSTATSD-DISCONNECT-TEST")
+            .bind_service("kstats/disconnect-test", None)
             .unwrap();
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("KSTATSD-DISCONNECT-TEST", client)
+            .connect("kstats/disconnect-test", client)
             .unwrap();
         services().ipc_manager.borrow_mut().disconnect(connection);
         let stale = IpcConnectionHandle::from_packed(connection.pack()).unwrap();
@@ -355,12 +355,12 @@ mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("KSTATSD-PROCTABLE")
+            .bind_service("kstats/proctable", None)
             .unwrap();
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("KSTATSD-PROCTABLE", client)
+            .connect("kstats/proctable", client)
             .unwrap();
         let first = services()
             .task_manager

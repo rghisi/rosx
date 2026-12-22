@@ -15,7 +15,7 @@ const CONNECT_RETRY_DELAY_MS: u64 = 100;
 
 const SPEC: Spec = Spec {
     name: "ps2d",
-    summary: "the PS/2 keyboard driver, source PS2KEYBOARD; client: inputd; started by init, do not run by hand",
+    summary: "the PS/2 keyboard driver, source input/ps2keyboard0; client: inputd; started by init, do not run by hand",
     usage: &["ps2d"],
     commands: &[],
     examples: &[],
@@ -69,7 +69,7 @@ fn push_char(inputd: &mut Option<UserConnectionHandle>, c: char) {
 
 fn connect_to_inputd() -> Option<UserConnectionHandle> {
     for _ in 0..CONNECT_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
+        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME_INPUTD) {
             return Some(connection);
         }
         Syscall::sleep(CONNECT_RETRY_DELAY_MS);

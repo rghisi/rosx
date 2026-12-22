@@ -1,4 +1,4 @@
-pub const SERVICE_NAME: &str = "NE2K";
+pub const SERVICE_NAME: &str = "ethernet";
 pub const FRAME_BYTES: usize = 60;
 pub const MAC_BYTES: usize = 6;
 pub const MIN_ETHERNET_BYTES: usize = 60;
