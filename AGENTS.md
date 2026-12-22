@@ -51,6 +51,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Input policy lives in `inputd`, device semantics in driver daemons. — `docs/architecture/input.md`
 - `kstatsd` is kernel-hosted; the ROM is never a VFS volume, and the ROM is not embedded in the kernel — it ships as `INITRD.BIN` on the boot volume and the kernel boots its `init` from it, and `init` releases the ROM's RAM after bootstrap. — `docs/architecture/kstatsd-and-rom.md`
 - Shell semantics. — `docs/architecture/shell.md`
+- Memory models (design target, not built): a port picks its model at compile time, and `kernel/` neither names one nor tests for an MMU. — `docs/architecture/memory-models.md`
 - Every CLI app with more than one argument or option, and every daemon, answers `help`; the system must be usable without a manual. — `docs/architecture/cli-help.md`
 - `ted` is a disk app that saves by delete-then-recreate. — `docs/architecture/text-editor.md`
 - Before changing a subsystem, a trait boundary, a crate dependency or a wire format, read the design-review checklist. — `docs/architecture/design-review-checklist.md`
