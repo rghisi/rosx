@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use runner_core::Capability;
-use system::boot_disk::{APP_DIRECTORIES, Directory};
+use system::boot_disk::{directory_of, APP_DIRECTORIES, Directory, RISCV64_APPS};
 use tests_integration::qemu::QemuSession;
 use tests_integration::shared::{self, SharedSession};
 
@@ -29,13 +29,28 @@ fn requires_ne2k_service_line(case: &str) -> bool {
 }
 
 fn requires_full_app_set(case: &str) -> bool {
-    if shared::disk_root() {
+    if shared::disk_root() || tests_integration::arch::current().facts().name == "riscv64" {
         return true;
     }
     eprintln!(
-        "skip {case}: it sweeps every app of the directory table, and this platform's root carries no device-chain apps"
+        "skip {case}: it sweeps the platform's app roster (the directory table on a disk root, RISCV64_APPS on riscv64), and this platform has neither root shape"
     );
     false
+}
+
+fn help_sweep_roster() -> Vec<(&'static str, Directory)> {
+    if shared::disk_root() {
+        APP_DIRECTORIES.to_vec()
+    } else {
+        RISCV64_APPS
+            .iter()
+            .map(|name| {
+                let directory = directory_of(name)
+                    .unwrap_or_else(|| panic!("the roster app {name} has no directory table entry"));
+                (*name, directory)
+            })
+            .collect()
+    }
 }
 
 #[test]
@@ -54,6 +69,7 @@ fn boot_shell_and_exit_status_share_one_session() {
     group.case("user_panic_reports_an_abnormal_exit_to_the_shell", user_panic_reports_an_abnormal_exit_to_the_shell);
     group.case("malformed_exit_request_reports_usage_and_the_shell_survives", malformed_exit_request_reports_usage_and_the_shell_survives);
     group.case("every_app_answers_help_and_a_daemon_help_starts_no_second_daemon", every_app_answers_help);
+    group.case("init_help_documents_the_plan_grammar", init_help_documents_the_plan_grammar);
 }
 
 fn kernel_boots(session: &mut QemuSession) {
@@ -184,12 +200,32 @@ fn daemon_pids(report: &str) -> Vec<(String, String)> {
     pids
 }
 
+const INIT_PLAN_PRIMITIVES: [(&str, &str); 6] = [
+    ("service", "service rom:vfsd VFS"),
+    ("run", "run rom:mount ram /"),
+    ("handoff", "handoff rom:shell"),
+    ("conf", "conf rom:unpack.recipe"),
+    ("mkdir", "mkdir /bin"),
+    ("copy", "copy rom:shell /bin/shell"),
+];
+
+fn init_help_documents_the_plan_grammar(session: &mut QemuSession) {
+    let mark = session.mark();
+    session.send_line("init help");
+    session.expect_output_since(mark, "usage: init <config>", SHELL_TIMEOUT);
+    for (verb, example) in INIT_PLAN_PRIMITIVES {
+        session.expect_output_since(mark, &format!("  {verb} - "), SHELL_TIMEOUT);
+        session.expect_output_since(mark, &format!("  {example}"), SHELL_TIMEOUT);
+    }
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
 fn every_app_answers_help(session: &mut QemuSession) {
     if !requires_full_app_set("every_app_answers_help_and_a_daemon_help_starts_no_second_daemon") {
         return;
     }
     let before = daemon_pids(&run_ps_snapshot(session));
-    for (name, directory) in APP_DIRECTORIES {
+    for (name, directory) in help_sweep_roster() {
         let invocation = if directory == Directory::Srv {
             format!("/srv/{name} help")
         } else {
