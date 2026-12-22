@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::cmp::min;
 use usrlib::error::DataError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::syscall::Syscall;
 
 const CONNECT_ATTEMPTS: usize = 50;
@@ -77,9 +78,9 @@ pub struct Block {
 }
 
 impl Block {
-    pub fn connect(service: &str) -> Result<Block, ClientError> {
+    pub fn connect(class: &str) -> Result<Block, ClientError> {
         for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(service) {
+            if let Ok(connection) = ipc_connect_class(class) {
                 return Ok(Block { connection });
             }
             Syscall::sleep(CONNECT_RETRY_DELAY_MS);

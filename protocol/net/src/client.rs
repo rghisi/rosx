@@ -5,6 +5,7 @@ use alloc::format;
 use alloc::vec::Vec;
 use usrlib::error::DataError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::syscall::Syscall;
 
 const CONNECT_ATTEMPTS: usize = 50;
@@ -58,7 +59,7 @@ pub struct Ne2k {
 impl Ne2k {
     pub fn connect() -> Result<Ne2k, ClientError> {
         for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
+            if let Ok(connection) = ipc_connect_class(wire::SERVICE_NAME) {
                 return Ok(Ne2k { connection });
             }
             Syscall::sleep(CONNECT_RETRY_DELAY_MS);

@@ -102,6 +102,7 @@ pub fn token_for(c: char) -> Option<&'static str> {
         '\'' => Some("apostrophe"),
         '`' => Some("grave"),
         '\\' => Some("backslash"),
+        '|' => Some("shift-backslash"),
         '[' => Some("bracket_left"),
         ']' => Some("bracket_right"),
         '&' => Some("shift-7"),
@@ -152,6 +153,7 @@ mod tests {
         assert_eq!(token_for('\''), Some("apostrophe"));
         assert_eq!(token_for('`'), Some("grave"));
         assert_eq!(token_for('\\'), Some("backslash"));
+        assert_eq!(token_for('|'), Some("shift-backslash"));
         assert_eq!(token_for('['), Some("bracket_left"));
         assert_eq!(token_for(']'), Some("bracket_right"));
         assert_eq!(token_for('&'), Some("shift-7"));

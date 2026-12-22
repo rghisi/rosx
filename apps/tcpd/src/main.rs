@@ -17,6 +17,7 @@ use usrlib::handle::{
 };
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::bind_instance;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -309,7 +310,7 @@ impl Daemon {
 
 const SPEC: Spec = Spec {
     name: "tcpd",
-    summary: "the TCP daemon, service TCP; client: tcp; started by init, do not run by hand",
+    summary: "the TCP daemon, service tcp/tcp0; client: tcp; started by init, do not run by hand",
     usage: &["tcpd"],
     commands: &[],
     examples: &[],
@@ -366,7 +367,7 @@ fn drain_incoming(token: u32) -> Option<Vec<u8>> {
 
 fn bind_with_retry() -> UserBindingHandle {
     loop {
-        if let Ok(binding) = Syscall::ipc_bind(SERVICE_NAME) {
+        if let Ok(binding) = bind_instance(SERVICE_NAME, "tcp", Syscall::ipc_bind) {
             return binding;
         }
         Syscall::sleep(RETRY_DELAY_MS);

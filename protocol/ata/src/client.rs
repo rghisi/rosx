@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use core::cmp::min;
 use usrlib::error::DataError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::syscall::Syscall;
 
 const CONNECT_ATTEMPTS: usize = 50;
@@ -81,7 +82,7 @@ pub struct Ata {
 impl Ata {
     pub fn connect() -> Result<Ata, ClientError> {
         for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
+            if let Ok(connection) = ipc_connect_class(wire::SERVICE_NAME) {
                 return Ok(Ata { connection });
             }
             Syscall::sleep(CONNECT_RETRY_DELAY_MS);

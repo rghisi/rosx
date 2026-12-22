@@ -3,7 +3,7 @@ pub(crate) mod adapters;
 use crate::handle::FutureHandle;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForReadingTaskRecords, ForReleasingGroupResources,
-    ForRetiringTasks, ForRevokingMmioGrants, ForRevokingPortGrants, ForSettlingCompletions,
+    ForRetiringTasks, ForRevokingIoGrants, ForSettlingCompletions,
 };
 use crate::task::{TaskHandle, TaskState};
 
@@ -17,8 +17,7 @@ pub(crate) struct LifecyclePorts {
     pub(crate) records: &'static dyn ForReadingTaskRecords,
     pub(crate) completions: &'static dyn ForSettlingCompletions,
     pub(crate) discarder: &'static dyn ForDiscardingTaskResources,
-    pub(crate) ports: &'static dyn ForRevokingPortGrants,
-    pub(crate) mmio: &'static dyn ForRevokingMmioGrants,
+    pub(crate) io: &'static dyn ForRevokingIoGrants,
     pub(crate) groups: &'static dyn ForReleasingGroupResources,
     pub(crate) scheduler: &'static dyn ForRetiringTasks,
 }
@@ -60,8 +59,7 @@ impl TaskLifecycle {
         }
         self.ports.records.mark_terminated(task);
         self.ports.discarder.discard(task, completion);
-        self.ports.ports.revoke(task);
-        self.ports.mmio.revoke(task);
+        self.ports.io.revoke(task);
         if let Some(group) = self.ports.records.group(task) {
             if !self.ports.records.group_has_live_members(group) {
                 self.ports.groups.release(group);
@@ -89,7 +87,6 @@ mod tests {
         MarkTerminated(TaskHandle),
         Discard(TaskHandle),
         Revoke(TaskHandle),
-        RevokeMmio(TaskHandle),
         ReleaseGroup(GroupId),
         Retire(TaskHandle),
     }
@@ -119,8 +116,7 @@ mod tests {
             records: f,
             completions: f,
             discarder: f,
-            ports: f,
-            mmio: f,
+            io: f,
             groups: f,
             scheduler: f,
         })
@@ -163,15 +159,9 @@ mod tests {
         }
     }
 
-    impl ForRevokingPortGrants for Fake {
+    impl ForRevokingIoGrants for Fake {
         fn revoke(&self, task: TaskHandle) {
             self.events.borrow_mut().push(Event::Revoke(task));
-        }
-    }
-
-    impl ForRevokingMmioGrants for Fake {
-        fn revoke(&self, task: TaskHandle) {
-            self.events.borrow_mut().push(Event::RevokeMmio(task));
         }
     }
 
@@ -199,7 +189,6 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
-                Event::RevokeMmio(VICTIM),
                 Event::ReleaseGroup(group),
             ]
         );
@@ -217,7 +206,6 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
-                Event::RevokeMmio(VICTIM),
             ]
         );
     }
@@ -234,7 +222,6 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
-                Event::RevokeMmio(VICTIM),
                 Event::ReleaseGroup(group),
             ]
         );
@@ -252,7 +239,6 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
-                Event::RevokeMmio(VICTIM),
             ]
         );
     }
@@ -312,7 +298,6 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
-                Event::RevokeMmio(VICTIM),
                 Event::ReleaseGroup(group),
                 Event::Retire(VICTIM),
             ]

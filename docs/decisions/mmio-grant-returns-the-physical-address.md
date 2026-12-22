@@ -1,7 +1,7 @@
 ---
-status: open
+status: superseded
 date: 2026-12-19
-revisit-when: user space runs outside a single flat address space or gets its own page tables (the same trigger as `rom-map-assumes-flat-address-space.md`)
+revisit-when: none; superseded by `io-windows-are-granted-through-one-syscall-pair.md`
 ---
 
 # MmioAcquire returns the physical address
