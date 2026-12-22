@@ -102,6 +102,10 @@ pub(crate) trait ForReleasingGroupResources: Send + Sync {
     fn release(&self, group: GroupId);
 }
 
+pub(crate) trait ForReleasingGroupServices: Send + Sync {
+    fn release_services(&self, group: GroupId);
+}
+
 pub(crate) trait ForRetiringTasks: Send + Sync {
     fn retire(&self, task: TaskHandle);
 }

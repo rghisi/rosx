@@ -254,6 +254,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipc"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
 name = "ipd"
 version = "0.1.0"
 dependencies = [

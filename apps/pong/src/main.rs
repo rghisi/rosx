@@ -8,6 +8,7 @@ use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use usrlib::handle::UserDataHandle;
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::bind_instance;
 use usrlib::ipc::receive_data;
 use usrlib::println;
 use usrlib::syscall::Syscall;
@@ -48,7 +49,7 @@ impl PingServer {
     }
 
     fn run(&mut self) {
-        if let Ok(binding) = Syscall::ipc_bind("PING") {
+        if let Ok(binding) = bind_instance("ping", "pong", Syscall::ipc_bind) {
             loop {
                 if let Some(fh) = Syscall::ipc_accept_message(binding) {
                     if let Ok(received) = Syscall::wait_for_message(fh) {
@@ -90,7 +91,7 @@ impl PingServer {
 
 const SPEC: Spec = Spec {
     name: "pong",
-    summary: "the ping responder, service PING; client: ping; started by init, do not run by hand",
+    summary: "the ping responder, service ping/pong0; client: ping; started by init, do not run by hand",
     usage: &["pong"],
     commands: &[],
     examples: &[],

@@ -2,6 +2,7 @@ use crate::elf::ElfError;
 use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::{Future, FutureOwner};
 use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
+use crate::irq_guard::IrqCell;
 use crate::kernel::CancelError;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
@@ -11,6 +12,7 @@ use crate::memory::free_list_allocator::report_null_free;
 use crate::platform::portio::PortWidth;
 use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
+use alloc::string::String;
 use alloc::vec::Vec;
 use super::futures::FuturesHost;
 use super::ipc::IpcHost;
@@ -24,6 +26,10 @@ use core::alloc::Layout;
 use core::ptr::NonNull;
 use system::error::ErrorCode;
 use system::ipc::Message;
+use system::ipc_registry::{
+    IPC_OWNER_KERNEL, IPC_SERVICE_STATE_BOUND, IPC_SERVICE_STATE_KERNEL, IpcServiceRecord,
+    encode_class_list, encode_service_list,
+};
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
 
@@ -203,6 +209,8 @@ impl MmioHost for KernelMmioHost {
     }
 }
 
+static IPC_LIST_SECTION: IrqCell = IrqCell::new("ipc_list");
+
 pub(crate) struct KernelIpcHost;
 
 impl IpcHost for KernelIpcHost {
@@ -215,7 +223,7 @@ impl IpcHost for KernelIpcHost {
     }
 
     fn bind(&self, service: &str) -> Result<IpcBindingHandle, ErrorCode> {
-        services().ipc_manager.borrow_mut().bind_service(service).map_err(ErrorCode::from)
+        services().ipc_manager.borrow_mut().bind_service(service, caller_group()).map_err(ErrorCode::from)
     }
 
     fn send_message(&self, envelope: &Message) -> Result<(), ErrorCode> {
@@ -258,6 +266,44 @@ impl IpcHost for KernelIpcHost {
             .borrow_mut()
             .release_data(kernel().execution_state.current_task(), token)
             .map_err(ErrorCode::from)
+    }
+
+    fn list_classes(&self, buffer: &mut [u8]) -> usize {
+        let classes = services().ipc_manager.borrow().list_classes();
+        match encode_class_list(&classes, buffer) {
+            Some(needed) => needed,
+            None => ErrorCode::Unknown.to_reg(),
+        }
+    }
+
+    fn list_services(&self, class: &str, buffer: &mut [u8]) -> usize {
+        let rows = {
+            let _section = IPC_LIST_SECTION.acquire();
+            let task_manager = services().task_manager.borrow();
+            services().ipc_manager.borrow().list_services(&task_manager, class)
+        };
+        let link_slots: Vec<Vec<&str>> = rows
+            .iter()
+            .map(|row| row.links.iter().map(String::as_str).collect())
+            .collect();
+        let records: Vec<IpcServiceRecord<'_>> = rows
+            .iter()
+            .zip(&link_slots)
+            .map(|(row, links)| IpcServiceRecord {
+                path: &row.path,
+                owner: row.owner.map_or(IPC_OWNER_KERNEL, |group| group.value() as u32),
+                state: if row.owner.is_none() {
+                    IPC_SERVICE_STATE_KERNEL
+                } else {
+                    IPC_SERVICE_STATE_BOUND
+                },
+                links,
+            })
+            .collect();
+        match encode_service_list(&records, buffer) {
+            Some(needed) => needed,
+            None => ErrorCode::Unknown.to_reg(),
+        }
     }
 }
 

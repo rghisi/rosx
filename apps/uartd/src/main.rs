@@ -21,7 +21,7 @@ const ESCAPE_TIMER_TAG: u32 = 2;
 
 const SPEC: Spec = Spec {
     name: "uartd",
-    summary: "the UART input driver, source UART; client: inputd; started by init, do not run by hand",
+    summary: "the UART input driver, source uart/uartd0; client: inputd; started by init, do not run by hand",
     usage: &["uartd"],
     commands: &[],
     examples: &[],
@@ -172,7 +172,7 @@ fn push_char(inputd: &mut Option<UserConnectionHandle>, c: char) {
 
 fn connect_to_inputd() -> Option<UserConnectionHandle> {
     for _ in 0..CONNECT_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
+        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME_INPUTD) {
             return Some(connection);
         }
         Syscall::sleep(CONNECT_RETRY_DELAY_MS);

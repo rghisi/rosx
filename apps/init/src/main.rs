@@ -11,6 +11,7 @@ use system::rom::RomImage;
 use usrlib::handle::UserFutureHandle;
 use usrlib::help;
 use usrlib::help::{Command, Spec};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::println;
 use usrlib::rom::RomView;
 use usrlib::syscall::Syscall;
@@ -303,9 +304,7 @@ fn close_watch(watch: Option<UserFutureHandle>) {
 fn await_service(probe: &str, completion: UserFutureHandle) {
     let watch = watch_exit(completion);
     for _ in 0..PROBE_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(probe) {
-            Syscall::ipc_disconnect(connection);
-            close_watch(watch);
+        if probe_ready(probe) {
             println!("[INIT] {probe} ready");
             return;
         }
@@ -318,6 +317,21 @@ fn await_service(probe: &str, completion: UserFutureHandle) {
     }
     close_watch(watch);
     println!("[INIT] {probe} not ready");
+}
+
+fn probe_ready(probe: &str) -> bool {
+    if probe.contains('/') {
+        let Ok(connection) = Syscall::ipc_connect(probe) else {
+            return false;
+        };
+        Syscall::ipc_disconnect(connection);
+        return true;
+    }
+    let Ok(connection) = ipc_connect_class(probe) else {
+        return false;
+    };
+    Syscall::ipc_disconnect(connection);
+    true
 }
 
 fn run_tool(rom: &RomImage<'_>, token: &str, arguments: &[&str]) {

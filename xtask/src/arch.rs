@@ -7,7 +7,7 @@ use system::boot_disk::RISCV64_APPS;
 
 use crate::workspace_root;
 
-pub const USER_APPS: [&str; 47] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "waitset", "inputd", "ps2d", "uartd", "stress", "bench", "fsbench", "atad", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "leaky", "ted", "init", "shell", "exiter", "spinner", "mmio"];
+pub const USER_APPS: [&str; 48] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "waitset", "inputd", "ps2d", "uartd", "stress", "bench", "fsbench", "atad", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "leaky", "ted", "init", "shell", "exiter", "spinner", "mmio"];
 
 pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfsd", "inputd", "ps2d", "shell", "init"];
 

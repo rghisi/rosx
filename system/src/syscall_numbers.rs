@@ -40,6 +40,8 @@ pub enum SyscallNum {
     FutureCancel = 45,
     MmioAcquire = 46,
     MmioRelease = 47,
+    IpcListClasses = 48,
+    IpcListServices = 49,
 }
 
 impl TryFrom<usize> for SyscallNum {
@@ -86,6 +88,8 @@ impl TryFrom<usize> for SyscallNum {
             45 => Ok(Self::FutureCancel),
             46 => Ok(Self::MmioAcquire),
             47 => Ok(Self::MmioRelease),
+            48 => Ok(Self::IpcListClasses),
+            49 => Ok(Self::IpcListServices),
             _ => Err(()),
         }
     }
@@ -147,6 +151,8 @@ mod tests {
             SyscallNum::FutureCancel,
             SyscallNum::MmioAcquire,
             SyscallNum::MmioRelease,
+            SyscallNum::IpcListClasses,
+            SyscallNum::IpcListServices,
         ];
         for number in live {
             assert_eq!(SyscallNum::try_from(number as usize).unwrap(), number);

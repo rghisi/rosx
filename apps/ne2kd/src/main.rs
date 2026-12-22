@@ -17,6 +17,7 @@ use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, Us
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::ipc::ReceivedMessage;
+use usrlib::ipc::bind_instance;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -443,7 +444,7 @@ impl Ne2kServer {
 
 const SPEC: Spec = Spec {
     name: "ne2kd",
-    summary: "the NE2000 driver, service NE2K; clients: ne2k, arp and ipd; started by init, do not run by hand",
+    summary: "the NE2000 driver, service ethernet/ne2k0; clients: ne2k, arp and ipd; started by init, do not run by hand",
     usage: &["ne2kd"],
     commands: &[],
     examples: &[],
@@ -470,7 +471,7 @@ fn main() {
     let events = bind_event_source(irq);
     let mut server = Ne2kServer::new(nic, irq);
     loop {
-        match Syscall::ipc_bind(wire::SERVICE_NAME) {
+        match bind_instance(wire::SERVICE_NAME, "ne2k", Syscall::ipc_bind) {
             Ok(binding) => server.serve(binding, events),
             Err(_) => Syscall::sleep(REBIND_DELAY_MS),
         }

@@ -1,8 +1,8 @@
 use crate::arch;
 use crate::error::{
-    CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcSendError,
-    IrqError, MmioError, PortError, RomMapError, RomReleaseError, TaskExitError, TaskKillError,
-    WaitsetError,
+    CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcRegistryError,
+    IpcSendError, IrqError, MmioError, PortError, RomMapError, RomReleaseError, TaskExitError,
+    TaskKillError, WaitsetError,
 };
 use crate::exit::ExitStatus;
 use crate::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle};
@@ -255,6 +255,38 @@ impl Syscall {
             Ok(raw)
         } else {
             Err(DataError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn ipc_list_classes(buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcListClasses as usize,
+            buffer.as_mut_ptr() as usize,
+            buffer.len(),
+            0,
+        );
+        if is_token(raw) {
+            Ok(raw)
+        } else {
+            Err(IpcRegistryError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn ipc_list_services(class: &str, buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
+        let class_cell = kernel_box(class);
+        if class_cell.is_null() {
+            return Err(IpcRegistryError::from(ErrorCode::Unknown));
+        }
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcListServices as usize,
+            class_cell as usize,
+            buffer.as_mut_ptr() as usize,
+            buffer.len(),
+        );
+        if is_token(raw) {
+            Ok(raw)
+        } else {
+            Err(IpcRegistryError::from(ErrorCode::from_code(raw)))
         }
     }
 

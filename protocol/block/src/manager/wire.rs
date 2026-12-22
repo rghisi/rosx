@@ -2,7 +2,7 @@ use crate::wire::BlockError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub const SERVICE_NAME: &str = "BLOCKD";
+pub const SERVICE_NAME: &str = "block";
 
 pub const FRAME_BYTES: usize = 60;
 pub const NAME_BYTES: usize = 24;
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(REPLY_ERROR, 0x11);
         assert_eq!(REPLY_PROBE, 0x12);
         assert_eq!(REPLY_DATA, 0x13);
-        assert_eq!(SERVICE_NAME, "BLOCKD");
+        assert_eq!(SERVICE_NAME, "block");
         assert_eq!(NAME_BYTES, 24);
         assert_eq!(SERVICE_STRING_BUDGET, 58);
         assert_eq!(DESCRIPTION_BYTES, 44);

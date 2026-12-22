@@ -54,7 +54,7 @@ fn ensure_connection() -> Option<UserConnectionHandle> {
         return Some(connection);
     }
     for _ in 0..CONNECT_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
+        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME_INPUTD) {
             CACHED_CONNECTION.store(connection.value(), Ordering::Relaxed);
             return Some(connection);
         }

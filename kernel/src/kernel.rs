@@ -1054,13 +1054,13 @@ pub(crate) mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("KILL-IPC")
+            .bind_service("kill/ipc", None)
             .expect("bind the kill-ipc service");
         let (victim, completion) = spawn_paired("[T] kill-ipc");
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("KILL-IPC", victim)
+            .connect("kill/ipc", victim)
             .expect("victim connects");
         let server = add_created_task("[T] kill-ipc-server");
 
@@ -1085,13 +1085,13 @@ pub(crate) mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("KILL-PARK")
+            .bind_service("kill/park", None)
             .expect("bind the kill-park service");
         let (victim, completion) = spawn_paired("[T] kill-park");
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("KILL-PARK", victim)
+            .connect("kill/park", victim)
             .expect("victim connects");
         let parked = services()
             .ipc_manager
@@ -1283,13 +1283,13 @@ pub(crate) mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("CANCEL-RECV")
+            .bind_service("cancel/recv", None)
             .expect("bind the cancel-recv service");
         let client = add_created_task("[T] cancel-recv-client");
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("CANCEL-RECV", client)
+            .connect("cancel/recv", client)
             .expect("the client connects");
         let parked = services()
             .ipc_manager
@@ -1321,7 +1321,7 @@ pub(crate) mod tests {
         let binding = services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("CANCEL-ACCEPT")
+            .bind_service("cancel/accept", None)
             .expect("bind the cancel-accept service");
         let server = add_created_task("[T] cancel-accept-server");
         let parked = services()
@@ -1342,7 +1342,7 @@ pub(crate) mod tests {
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("CANCEL-ACCEPT", client)
+            .connect("cancel/accept", client)
             .expect("the client connects");
         let message = system::ipc::Message::new(
             connection.pack() as u32,
@@ -1495,13 +1495,13 @@ pub(crate) mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("CANCEL-PARK-BOUND")
+            .bind_service("cancel/park-bound", None)
             .expect("bind the cancel-park-bound service");
         let client = add_created_task("[T] cancel-park-bound-client");
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("CANCEL-PARK-BOUND", client)
+            .connect("cancel/park-bound", client)
             .expect("the client connects");
         let mut parked = Vec::new();
         for _ in 0..1000 {

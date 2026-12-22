@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 47] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 48] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -58,6 +58,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 47] = [
     ("ping", Directory::Tests),
     ("mem", Directory::Bin),
     ("ps", Directory::Bin),
+    ("ipc", Directory::Bin),
     ("vfsd", Directory::Srv),
     ("vfs", Directory::Bin),
     ("snake", Directory::Games),
@@ -106,7 +107,7 @@ pub fn directory_of(app: &str) -> Option<Directory> {
         .map(|(_, directory)| *directory)
 }
 
-pub const RISCV64_APPS: [&str; 32] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "leaky", "ted", "exiter", "spinner", "mmio"];
+pub const RISCV64_APPS: [&str; 33] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "leaky", "ted", "exiter", "spinner", "mmio"];
 
 #[cfg(test)]
 mod tests {
@@ -120,8 +121,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_forty_seven_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 47);
+    fn table_carries_forty_eight_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 48);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -201,8 +202,8 @@ mod tests {
         assert_eq!(
             apps_in(Directory::Bin).collect::<Vec<&str>>(),
             [
-                "mem", "ps", "vfs", "ata", "format", "mount", "attach", "rm", "cp", "mkdir",
-                "rmdir", "pci", "ne2k", "arp", "ip", "tcp", "ted", "init", "shell",
+                "mem", "ps", "ipc", "vfs", "ata", "format", "mount", "attach", "rm", "cp",
+                "mkdir", "rmdir", "pci", "ne2k", "arp", "ip", "tcp", "ted", "init", "shell",
             ]
         );
     }
@@ -245,8 +246,8 @@ mod tests {
     }
 
     #[test]
-    fn riscv64_roster_carries_thirty_two_unique_apps() {
-        assert_eq!(RISCV64_APPS.len(), 32);
+    fn riscv64_roster_carries_thirty_three_unique_apps() {
+        assert_eq!(RISCV64_APPS.len(), 33);
         for name in RISCV64_APPS {
             assert_eq!(
                 RISCV64_APPS.iter().filter(|other| **other == name).count(),

@@ -8,7 +8,7 @@ use usrlib::error::DataError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::{ipc_receive_value, send_data};
+use usrlib::ipc::{ipc_connect_class, ipc_receive_value, send_data};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -18,7 +18,7 @@ const TOTAL_BYTES: usize = 73728;
 
 const SPEC: Spec = Spec {
     name: "bulk",
-    summary: "exercise the IPC data-object path against the BULKECHO service",
+    summary: "exercise the IPC data-object path against the bulk echo service",
     usage: &["bulk"],
     commands: &[],
     examples: &["bulk"],
@@ -30,7 +30,7 @@ fn payload_for(object_index: usize, length: usize) -> Vec<u8> {
 
 fn connect_to_echo() -> UserConnectionHandle {
     loop {
-        if let Ok(connection) = Syscall::ipc_connect("BULKECHO") {
+        if let Ok(connection) = ipc_connect_class("bulk") {
             return connection;
         }
         Syscall::sleep(100);

@@ -5,6 +5,7 @@ extern crate alloc;
 use usrlib::{println};
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::bind_instance;
 use usrlib::ipc::ipc_send_value;
 use usrlib::syscall::Syscall;
 
@@ -18,7 +19,7 @@ impl RandomGeneratorServer {
     }
 
     fn run(&mut self) {
-        if let Ok(binding) = Syscall::ipc_bind("RANDOM") {
+        if let Ok(binding) = bind_instance("random", "random", Syscall::ipc_bind) {
             loop {
                 if let Some(fh) = Syscall::ipc_accept_message(binding) {
                     if let Ok(received) = Syscall::wait_for_message(fh) {
@@ -40,7 +41,7 @@ impl RandomGeneratorServer {
 
 const SPEC: Spec = Spec {
     name: "randomd",
-    summary: "the random number service, service RANDOM; clients: ping burst and threads; started by init, do not run by hand",
+    summary: "the random number service, service random/random0; clients: ping burst and threads; started by init, do not run by hand",
     usage: &["randomd"],
     commands: &[],
     examples: &[],

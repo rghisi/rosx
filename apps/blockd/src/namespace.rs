@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn provider_source_maps_only_known_services() {
-        assert_eq!(provider_source("ATA"), Some("ata0"));
+        assert_eq!(provider_source("ata"), Some("ata0"));
         assert_eq!(provider_source("SCSI"), None);
         assert_eq!(provider_source(""), None);
     }
