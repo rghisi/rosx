@@ -65,9 +65,35 @@ What it proves: the riscv ROM's help claim is now pinned by a riscv run — 32 `
 
 Commit: `3ea2be8`.
 
+### M3 — init's help documents the config grammar (amendment)
+
+Amendment of 2026-12-21 (maintainer request before close): `init`'s help must print every primitive the config grammar accepts, each with a behavior description and an example.
+
+Edits:
+
+- `apps/init/src/main.rs`: `SPEC` fills `commands` with one `Command` per grammar primitive — `service <program> <probe>`, `run <program> [args...]`, `handoff <program> [args...]`, `conf <rom:<name>|/path>`, `mkdir <path>`, `copy rom:<name> <path>` — each with a one-line behavior description of what `run_one_step` actually does; `examples` carries one real shipped config line per primitive (`service rom:vfsd VFS`, `run rom:mount ram /`, `handoff rom:shell`, `conf rom:unpack.recipe`, `mkdir /bin`, `copy rom:shell /bin/shell` — the riscv64 `init.cfg` and the generated `unpack.recipe`). The existing `usrlib::help` contract carries this as-is; no `Command` change, so no other app moves.
+- `tests-integration/tests/boot_and_exit_status.rs`: new case `init_help_documents_the_plan_grammar` — runs `init help` and pins all six `  <verb> - ` command lines (the renderer emits the dash only for a non-empty summary) plus each example line verbatim. No platform guard: `init` is in `APP_DIRECTORIES` and `RISCV64_APPS` alike, so every port's root carries it.
+- `docs/architecture/boot-plan.md`: one sentence in the Grammar paragraph — `init help` prints the grammar, pinned by the new case.
+- `plans/riscv-help-coverage.md`: the amendment itself — goal D, Design D, milestone M3, header amendment line.
+
+Red first: the case ran against the unchanged code and failed exactly at the first verb needle — `timed out after 10s waiting for output containing "  service - "` (`/home/ghisi/tmp/opencode/m3-red-riscv64.log`); every earlier case in the group, including the help sweep, passed.
+
+Gates:
+
+1. riscv64 after the SPEC change: `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs> cargo test -p tests-integration --test boot_and_exit_status -- --test-threads=1` PASS (`m3-green-riscv64.log`).
+2. x86_64 after `cargo xtask build`: the same file PASS, 22 s (`m3-green-x86_64.log`).
+3. `rom_release` riscv64: `free 255801 KiB, released 2292 KiB` — the 255650 KiB pin holds with the margin unchanged at 151 KiB, no re-pin (released grew 2288 → 2292 KiB with init's strings).
+4. `cargo xtask check` green in the pre-commit hook. Commit: `fb64925`.
+
+Amended merge evidence: `suite.sh verify-m3 cargo xtask verify` (head `fb64925`) FAILED on `partitioned_hdd_flow::slices_are_first_class_devices_on_a_partitioned_disk` — the catalogued Med row for the third time, same signature (60 s `rose>` needle, kernel `HLT=1`, empty capture); the one-target rerun passed in 9 s against the same kernel. A full-suite rerun (`verify-m3-r2`) was killed by this session's own 600 s background timeout and overlapped another agent session's xtask/QEMU run on the host, so it carries no verdict (INCOMPLETE). `suite.sh verify-m3-r3 cargo xtask verify` — **PASS**, exit=0, head `fb6492592b51`, 562 s, clean (no STALE-HEAD, no DIRTY-TREE): the gate, the builds, the integration suites on all three arches and the boot-test all green, with the new case among them. The commit that records this verdict here is docs-only and follows it; the PR body points at it as the amended merge evidence.
+
+What it proves: `init help` lists every primitive the grammar accepts with its behavior and a real example — on both root shapes, in a real boot, pinned by the same sweep family that pins the roster help.
+
 ## V — merge evidence
 
 `bash .claude/skills/xtask-verify/scripts/suite.sh verify-final cargo xtask verify` → **PASS**, exit=0, head `532df49792c6`, 557 s; log `target/suite-logs/verify-final.log`: the gate, the builds, the integration suites on x86_64, x86_32 **and riscv64**, and the boot-test (26 checkpoints, 0 failures, 0 skipped) all green — `boot_and_exit_status` (the help sweep) ran on all three arches. The verdict is clean: no STALE-HEAD, no DIRTY-TREE. It is the merge evidence.
+
+Superseded by the amendment: the plan's final head moved with M3, and the amended merge evidence is `verify-m3-r3` (PASS, head `fb64925`) — see M3.
 
 Run history: the first `verify` (head `3ea2be8`) FAILED on `blockd_refresh_witness::a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace` — a catalogued Low-Med row, 60 s timeout with the kernel idle in HLT and an empty capture; the one-target rerun passed in 3 s against the same kernel. `verify-r2` (same head) PASSed in 555 s but carried DIRTY-TREE (this log's friction line was uncommitted at the time), so it is not merge evidence; the docs-only commit `532df49` cleaned the tree and `verify-final` produced the clean verdict above. The verdict belongs to head `532df49`; the commit that records it here is docs-only and follows it.
 
@@ -101,3 +127,6 @@ M2 | first full x86_64 cargo xtask test failed on partitioned_hdd_flow (60 s 'ro
 V | first cargo xtask verify failed on blockd_refresh_witness (60 s timeout, kernel idle in HLT, empty capture — Low-Med catalogued row); the one-target rerun passed in 3 s against the same kernel; full verify rerun in progress | ENV-TRAP | one rerun round, ~15 min
 review-1 | review round 1 flagged two unrecorded deviations (impl log claimed an approval the plan does not carry; two docs/todo files against the plan's 'No docs/todo/ file' line) and a stale skip message the M2 generalization left naming only the directory table | PLAN-DEFECT | one review-fix commit plus a full verify re-run, ~15 min
 review-2 | PR body's Commits table was refreshed before the friction-line commit was pushed, so the body omitted the head commit 5569c63; the reviewer caught it as the round's one required finding | TASK | one body refresh round, ~5 min
+M3 | verify-m3 FAILED on partitioned_hdd_flow (the catalogued Med row's third occurrence — 60 s rose> needle, kernel HLT=1, empty capture); the one-target rerun passed in 9 s against the same kernel and verify-m3-r3 was clean | ENV-TRAP | one rerun round plus a full verify rerun, ~20 min
+M3 | verify-m3-r2 was killed by this session's 600 s background-command timeout (a full verify needs a little over 10 min on this host) and ran concurrently with another agent session's xtask/QEMU suites on the same host; r3 ran without a kill-timeout behind the quiet-host drain gate | ENV-TRAP | one INCOMPLETE run plus a third verify, ~15 min
+M3 | git push failed twice with 'Temporary failure in name resolution' while direct TCP to GitHub worked; resolvectl query then resolved slowly (~11 s) and the push succeeded — no artifact changed | ENV-TRAP | two failed pushes plus resolver diagnosis, ~5 min
