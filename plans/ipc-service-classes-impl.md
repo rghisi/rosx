@@ -183,6 +183,10 @@ main brought #239 (the boot plan moves from the `BootPlan` builder to arch-owned
 - **The listing tests meet riscv.** verify runs every registered arch, and riscv had never seen these tests: its ROM roster (`RISCV64_APPS`, main's list) lacked `ipc`, and the assertions pinned the x86 device chain. `ipc` joins the riscv roster; the class assertions split on `disk_root()` (riscv carries `input`/`kstats`/`vfs`/`uart`, not `block`/`pci`/ps2d); the ne2k tree test takes the standard `requires_ne2k` skip. Two markers waited on lines the stream had not flushed yet — the markers now name the last asserted column.
 - **The riscv free floor re-pins.** `rom_release`'s riscv free-floor (255650, main's #232 pin) predates this branch's kernel growth and the larger ROM. Re-measured at `208b6e1` on two consecutive boots: 255387 KiB both times; the floor follows the `be6ddff` convention at measured minus 8 KiB — 255379.
 
+### Second merge with origin/main — `8601d52`
+
+main's #237 landed after the first merge: the all-apps help sweep runs on riscv64 and uartd's summary took the driver-daemon phrasing. The merge keeps both sides: uartd's summary reads `source uart/uartd0; client: inputd` (the new phrasing with the class name), `ipc` joins the riscv roster in its new home (`system::boot_disk::RISCV64_APPS`, 33 apps — main moved it out of `xtask`), init's imports union (`Command` for the help sweep, `ipc_connect_class` for the probes), and the boot-plan grammar paragraph keeps the class probes alongside main's new `init help` sentence. main's riscv help sweep panics on a roster app without a directory-table entry; `ipc` carries `Directory::Bin`, so the union is sound.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
