@@ -70,6 +70,8 @@ members = [
     "apps/cp",
     "apps/mkdir",
     "apps/rmdir",
+    "apps/cat",
+    "apps/wc",
     "apps/leaky",
     "xtask",
     "tests-integration",
