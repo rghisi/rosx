@@ -1,6 +1,6 @@
 # usrlib IPC API — implementation evidence log
 
-Parent document: `plans/usrlib-ipc-api.md`. Base: `main@e37263c`. Running log of every milestone gate: what was run, what it printed, what it proved.
+Parent document: `plans/usrlib-ipc-api.md`. Base: `main@61e4363`. Running log of every milestone gate: what was run, what it printed, what it proved.
 
 Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10-02).
 

@@ -1,6 +1,6 @@
 # usrlib IPC API — one typed, safe way to use kernel IPC
 
-> **Status:** planned (2026-12-22). Written against `main@e37263c`. Nothing in this plan is built yet. **Execute only after the IPC bug reproduce-and-fix plan has merged** (families: data-object lifetime, message routing).
+> **Status:** planned (2026-12-22). Written against `main@61e4363`. Nothing in this plan is built yet. **Execute only after `plans/ipc-bug-fixes.md` (PR #248) is built and merged.**
 > **Origin:** design discussion with the maintainer: apps and protocol crates call IPC syscalls directly and repeat the same token, retry, drain, held-data and waitset code.
 > **Evidence base:** `usrlib/src/{ipc,syscall,handle,input}.rs`, `protocol/*/src/*client.rs`, `apps/*/src/main.rs`, `apps/shell/src/{launcher,shell}.rs`, `kernel/src/ipc/{ipc_manager,mailbox_manager,data_manager}.rs`, `docs/architecture/ipc-and-futures.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/ipc-and-futures.md` first.
@@ -21,13 +21,14 @@ Unchanged: the syscall ABI, `system/`, every `wire.rs`, the kernel, the 486 floo
 - Each client and daemon has its own chunked `ipc_data_read` loop.
 - Daemons keep a `Vec<(owner, UserDataHandle)>` of reply objects and release it on that owner's next request. `ne2kd`, `ipd` and `tcpd` also bound it at 32 per owner for pushes or data.
 - Two call sites break ownership on purpose: the `random` command sends on a disconnected handle and prints `RANDOM Stale rejected` (`tests-integration/tests/ipc_random.rs`), and `ping burst` sends without receiving (`ipc_wake_latency.rs`).
+- Kernel pipes added three users: `usrlib/src/stdio.rs` (one `kpiped` connection cached in a static, behind a private `Transport` trait), pipe creation and close in `apps/shell/src/launcher.rs`, and `apps/bench/src/pipe_path.rs`.
 - Multiplexing programs (`uartd`, `ne2kd`, `ipd`, `tcpd`, the shell, `TcpStream::read_timeout`) build a waitset by hand.
 
 Kernel behaviour the design depends on, from reading the code:
 
 - A mailbox delivers to the oldest parked receive.
 - The send direction is chosen by whether the caller is the connecting task.
-- Only the writer can release a data object; disconnect frees the connection's objects.
+- Disconnect frees the connection's data objects. Today only the writer can release one; after PR #248 a task that may read an object may also release it.
 - When a server's group dies its names are unbound and sends fail, but a client receive already parked stays parked. **Unverified:** settle at M0 with a `kernel` unit test that parks a receive, calls `unbind_group` and inspects the future.
 
 ## Design
@@ -63,7 +64,7 @@ impl Channel {                                      // messages arrive on their 
 
 impl DataObject<'_> { pub fn token(&self) -> u32; }                     // Drop releases
 impl Message { pub fn data(&self) -> &Frame; }
-pub fn read_data(token: u32) -> Result<Vec<u8>, IpcError>;
+pub fn read_data(token: u32) -> Result<Vec<u8>, IpcError>;          // releases after the last chunk
 
 impl Service {
     pub fn bind(class: &str, stem: &str) -> Result<Self, IpcError>;     // wraps bind_instance
@@ -71,7 +72,6 @@ impl Service {
     pub fn receive(&self) -> Result<Request<'_>, IpcError>;
     pub fn serve(&self, handler: impl FnMut(Request<'_>)) -> !;
     pub fn attach(&self, peer: Peer, payload: &[u8]) -> Result<DataObject<'_>, IpcError>;
-    pub fn reply_later(&self, peer: Peer, frame: &Frame, object: DataObject<'_>) -> Result<(), IpcError>;
     pub fn push_holding(&self, peer: Peer, frame: &Frame, object: DataObject<'_>) -> Result<(), IpcError>;
 }
 
@@ -106,9 +106,10 @@ impl Selector {
 - **`&self` everywhere.** State lives in `Cell` and `RefCell`, so several open files can share one `Connection`.
 - **One waiting receive.** Each `Channel`, `Service` and `EventSource` owns at most one. A timed-out or unselected receive stays and is reported by the next wait. `Waitable` is sealed.
 - **Mode switch is one way.** `Connection` becomes `Channel` by value. A protocol wrapper that subscribes must consume itself (`Ne2k::watch(self) -> NicLink`), so later request/reply calls do not compile.
-- **Held data.** `reply_holding` and `reply_later` keep an object until that peer's next request, bounded at 32 per peer. `push_holding` and `send_holding` keep the last 32 per peer. A send that answers `Disconnected` drops that peer's objects.
+- **Held data.** `reply_holding` keeps an object until that peer's next request. `push_holding` and `send_holding` keep the last 32 per peer and never release on a request. `tcpd` uses `push_holding` for data, because a request from the client does not prove the data was read (bug B1b). A send that answers `Disconnected` drops that peer's objects.
 - **Frames, not generic codecs.** Some replies borrow from the frame, so typed decoding stays in the protocol crates.
 - **Connect is one attempt by default.** Call sites that retry today pass `Retry` and keep their current count.
+- **Pipes.** `usrlib::stdio` is inside `usrlib` and needs a connection in a static, which `Connection` cannot be. It keeps its own calls.
 - **Transport seam.** `Connection<T: Transport = KernelTransport>` and the other types likewise. Reason for a one-implementation trait: unit tests script message order without QEMU. `Transport` covers only the calls these types make.
 - **Errors.** Protocol `ClientError`s add `From<IpcError>`. Each client keeps the error variants its callers can observe today.
 
@@ -122,7 +123,7 @@ Old and new APIs coexist until M10. Each step removes an old helper with its las
 
 ### M0 — pin the behaviour
 
-Confirm the bug plan has merged and re-read the files it changed. Settle each **Unverified:** claim. List the integration case that covers each program migrated below, and add a characterisation case where there is none (**Unverified:** `threads`, `echo`, `uartd` on riscv64; settle with `ls tests-integration/tests`). Record the size of each migrated binary as the baseline.
+Confirm the bug plan has merged and re-read the files it changed: the release rule, the `TcpStream` read state (B1), `input.rs` (B2) and the `ip` client's payload hand-off (A2). The migration keeps each of those behaviours and `ipc_bugs.rs` stays green. Settle each **Unverified:** claim. List the integration case that covers each program migrated below, and add a characterisation case where there is none (**Unverified:** `threads`, `echo`, `uartd` on riscv64; settle with `ls tests-integration/tests`). Record the size of each migrated binary as the baseline.
 Gate: `cargo xtask verify` green on the unchanged code.
 
 ### Phase 1 — basic clients
@@ -141,13 +142,13 @@ Gate: integration `ipc_ping`, `ipc_bulk`, `ipc_random`.
 **M4 — servers that hold reply data.** `reply_holding`, release-on-next-request. Migrate `pcid`, `blockd`, `atad`, `vfsd`. Delete their `held` vectors and token helpers. Unit tests: release happens on the same peer's next request and not on another's.
 Gate: integration `ipc_vfs`, `vfs_hdd_flow`, `partitioned_hdd_flow`, `fat_partition_flow`, `blockd_refresh_witness`.
 
-**M5 — deferred replies and events.** `Peer`, `EventSource`, `Connection::notify`. Migrate `inputd`, `ps2d` and `usrlib/src/input.rs`. `input.rs` keeps whatever per-task ownership the bug plan chose.
+**M5 — deferred replies and events.** `Peer`, `EventSource`, `Connection::notify`. Migrate `inputd`, `ps2d` and `usrlib/src/input.rs`. `input.rs` keeps connecting per call, as the bug plan leaves it.
 Gate: integration `ctrl_c`, `ted_edit`, `shell_single_shots`.
 
 ### Phase 3 — more than one source
 
-**M6 — `Channel` and `Selector`.** Migrate `TcpStream` (`read_timeout` becomes `receive_timeout`, replies are matched by type), the shell's `ControlWatcher`, `apps/init` service probing, `ping burst` (`send_holding`) and `apps/threads`. `apps/threads` keeps its existing `unsafe` dereference to demonstrate cross-task misrouting.
-Gate: unit tests for timeout-keeps-the-receive and push-before-reply; integration `tcp_slirp`, `ctrl_c`, `shell_background`, `waitset_timer_order`, `ipc_wake_latency`.
+**M6 — `Channel` and `Selector`.** Migrate `TcpStream` (`read_timeout` becomes `receive_timeout`, replies are matched by type), the shell's `ControlWatcher`, `apps/init` service probing, `ping burst` (`send_holding`), the launcher's pipe creation, `apps/bench/src/pipe_path.rs` and `apps/threads`. `apps/threads` keeps its existing `unsafe` dereference to demonstrate cross-task misrouting.
+Gate: unit tests for timeout-keeps-the-receive and push-before-reply; integration `tcp_slirp`, `ctrl_c`, `shell_background`, `waitset_timer_order`, `ipc_wake_latency` and the shell pipeline cases.
 
 **M7 — drivers that multiplex.** Migrate `uartd` and `ne2kd` to `Service`, `EventSource`, `Selector` and `push_holding`.
 Gate: integration `ne2k_smoke`, `ne2k_watch`, `arp_watch`; riscv64 boots to the shell and accepts input.
@@ -157,12 +158,12 @@ Gate: integration `ne2k_smoke`, `ne2k_watch`, `arp_watch`; riscv64 boots to the 
 **M8 — `ipd`.** `Ne2k::watch(self) -> NicLink` with `transmit` and `next_event`; the `ip` client's subscribing side becomes a `Channel` wrapper; `ipd` uses `Service`, `NicLink` and `Selector`. `arp`, `ne2k` and `ip` CLI apps follow the changed client types.
 Gate: integration `ip_slirp`, `ip_inject`, `ip_arp_retry`, `arp_slirp`.
 
-**M9 — `tcpd`.** `Service` with `reply_later` for data, the `ip` wrapper as its second source, `Selector` for its timers.
+**M9 — `tcpd`.** `Service` with `push_holding` for data, the `ip` wrapper as its second source, `Selector` for its timers.
 Gate: integration `tcp_slirp`.
 
 ### Phase 5 — close the door
 
-**M10 — remove the old surface.** Make the IPC functions of `Syscall` and the binding, connection and data handle types crate-private; delete `ipc_send_value`, `ipc_receive_value`, `send_data`, `receive_data` and `ipc_connect_class` if unused. `apps/waitset` sends invalid calls and the `random` command probes a stale handle, both on purpose: give them the smallest opt-in (`usrlib` feature `raw`). Update `docs/architecture/ipc-and-futures.md`.
+**M10 — remove the old surface.** Make the IPC functions of `Syscall` and the binding, connection and data handle types crate-private; move `apps/ipcprobe` to the new API, or to `raw` where it provokes a misuse; delete `ipc_send_value`, `ipc_receive_value`, `send_data`, `receive_data` and `ipc_connect_class` if unused. `apps/waitset` sends invalid calls and the `random` command probes a stale handle, both on purpose: give them the smallest opt-in (`usrlib` feature `raw`). Update `docs/architecture/ipc-and-futures.md`.
 Gate: `grep -rn 'Syscall::ipc_' apps protocol` matches only `apps/waitset` and the stale probe.
 
 ### V — merge evidence
@@ -173,7 +174,7 @@ Each phase is a sensible PR boundary.
 
 ## Risks and coordination
 
-- **PR #242 (kernel pipes)** adds IPC users (`cat`, `wc`, the shell pipeline, `usrlib` stdio). Whichever merges second migrates them.
+- **PR #248 (bug fixes)** must merge first. Its probe app `apps/ipcprobe` adds one more IPC user.
 - **PRs #243 and #244** change `usrlib/src/syscall.rs` beneath `connect` and `bind`. `KernelTransport` is the only new caller, so rebase there.
 - **Selector order.** A client flooding a daemon can starve a later source, as the hand-written loops can today.
 - **`ipd` transmit.** `send_holding` keeps up to 32 frames instead of releasing one per acknowledgement, at most about 48 KiB of the 256 KiB budget.
@@ -183,7 +184,6 @@ Each phase is a sensible PR boundary.
 Each gets a `docs/todo/` file in the milestone that first meets it:
 
 - Waking a parked receive when its server dies (kernel).
-- Freeing a data object once read to the end (kernel).
 - A persistent, fair `Selector`.
 - `call` with a time limit (no caller).
 - Typed wrappers for tasks, processes, time and devices; the non-IPC syscalls.
