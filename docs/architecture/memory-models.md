@@ -1,0 +1,52 @@
+# Memory models
+
+> **Status:** design target (2026-12-22). Nothing here is built yet. `docs/architecture/memory.md` describes the code as it is. The order of work is `plans/mmu-roadmap.md`.
+
+## Invariants (binding from roadmap step R0)
+
+- A port selects its memory model at compile time, as an associated type of `Platform`. There is no runtime switch.
+- `kernel/` defines the trait and names no implementation. It holds no `cfg(feature)` and no "has an MMU" test.
+- An implementation lives in its own crate under `memory/`. A port depends on exactly one, so a flat kernel compiles no paging code.
+- `kernel/` states what it wants (memory for an image, a stack or a heap; release; destroy). It does not state how (pages, tables, permissions).
+- The model chooses where memory goes. `kernel/` assumes no page size.
+- `kernel/` and user space must not assume that a user address is a physical address.
+- Groups share data only by copy or by an explicit grant.
+- User space assumes neither translation nor protection. The same app binaries run on both models of one architecture.
+
+## Shape
+
+```
+kernel/              defines MemoryModel, knows no mode
+memory/flat/         allocate now; faults never happen
+memory/paged/        regions, frames, demand paging; generic over page tables
+arch/x86/x86_64/       Memory = flat
+arch/x86/x86_64-mmu/   Memory = paged over the x86_64 page tables
+```
+
+`Kernel` holds the model as `&'static dyn MemoryModel`, as it holds `ElfArch`. The choice is made at compile time and no generic parameter spreads through the kernel.
+
+## How the trait grows
+
+Each step adds only what it uses. An operation with no caller is not added.
+
+| Step | Operations added |
+|---|---|
+| R0 | allocate image, stack and heap; release one block; destroy a group; count a group's bytes |
+| R3 | activate a group's space on a context switch; prepare the first entry to user mode |
+| R4 | permit or refuse a user access; grant a range to a group (`RomMap`, `MmioAcquire`) |
+| R5 | copy in and copy out through a translation |
+| R6 | resolve a fault: done, waiting for a page, or kill |
+
+A flat model implements the later operations trivially. `kernel/` still handles every answer, so it needs no test for the mode: a flat port never reports a fault.
+
+## Requirements that R6 places on earlier steps
+
+- The disk and filesystem drivers are user-space daemons. A page fault that needs a disk becomes a request to a pager task while the faulting task waits.
+- The pager, `vfsd` and `blockd` must never fault on the paging path. Their memory is pinned.
+- A user copy can block. The kernel copies before it borrows a manager, never while it holds one.
+- The borrowed ELF image (`docs/decisions/elf-image-is-borrowed-at-load.md`, PR #244) must be pinned or copied.
+- Lazy ELF loading breaks the invariant that the kernel keeps no ELF bytes after a load. The MMU ports must change it explicitly.
+
+## Out of scope
+
+Memory protection units (`docs/decisions/no-mpu-support.md`).
