@@ -9,8 +9,7 @@ mod elf_arch;
 mod interrupts;
 
 use kernel::Platform;
-use kernel::platform::mmio::MmioRange;
-use kernel::platform::portio::PortRange;
+use kernel::platform::io::IoRange;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 
 struct X86_32Platform;
@@ -20,8 +19,7 @@ impl Platform for X86_32Platform {
     type ElfArch = elf_arch::X86_32ElfArch;
     type PortIo = x86_generic::port::X86PortIo;
     type Algorithm = MlfqStrategy;
-    const PORT_POOL: &'static [PortRange] = x86_generic::port::X86_PORT_POOL;
-    const MMIO_POOL: &'static [MmioRange] = &[];
+    const IO_POOL: &'static [IoRange] = x86_generic::pool::X86_PORT_POOL;
 }
 
 use core::panic::PanicInfo;
@@ -35,6 +33,8 @@ static DEBUG_CONSOLE: x86_generic::debug_console::QemuDebugConsole = x86_generic
 static VGA_OUTPUT: x86_generic::vga_buffer::VgaOutput = x86_generic::vga_buffer::VgaOutput;
 static OUTPUTS: &[&dyn kernel::platform::output::KernelOutput] = &[&VGA_OUTPUT, &DEBUG_CONSOLE];
 static MULTIPLEXED_OUTPUT: MultiplexOutput = MultiplexOutput::new(OUTPUTS);
+
+const INIT_ARGV: &[u8] = b"init\0rom:init.cfg\0";
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
@@ -68,20 +68,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, kernel::future::FutureOwner::Kernel);
     let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, kernel::future::FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
-    let boot_plan = system::boot_plan::BootPlan::new()
-        .service("rom:atad", ata_protocol::wire::SERVICE_NAME)
-        .service("rom:blockd", block_protocol::manager::wire::SERVICE_NAME)
-        .run("rom:attach", &["ATA"])
-        .service("rom:vfsd", vfs_protocol::wire::SERVICE_NAME)
-        .service("rom:inputd", input_protocol::wire::SERVICE_NAME)
-        .service("rom:ps2d", input_protocol::wire::SOURCE_NAME_PS2KEYBOARD)
-        .run("rom:mount", &["ata0d0p0", "/"])
-        .conf("/init.cfg")
-        .service("/srv/pcid", pci_protocol::wire::SERVICE_NAME)
-        .service("/srv/ne2kd", "NE2K")
-        .handoff("/bin/shell", &[])
-        .handoff("rom:shell", &[]);
-    if let Err(error) = kernel.load_elf_program("init", init_elf, boot_plan.encode(), kernel::future::FutureOwner::Kernel) {
+    if let Err(error) = kernel.load_elf_program("init", init_elf, INIT_ARGV.to_vec(), kernel::future::FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");
     }
     kernel::kprintln!("[KERNEL] Starting");

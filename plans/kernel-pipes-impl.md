@@ -215,6 +215,18 @@ No required findings at first; the review then raised the 64 KiB read-buffer not
 
 Gate on the fix head: `cargo xtask check` green; `kpiped` unit tests 30/30. The kernel changes, so the merge evidence is re-run (`v8-verify`, under V above; the first attempt `v6-verify` died on the known `vfs_hdd_flow` flake row, whose target rerun passed, and `v7-verify` was DIRTY-TREE).
 
+## Merge with main (#237–#241)
+
+The branch merged `origin/main` at `e37263c` after main moved five commits ahead of the branch point. Textual conflicts in three files, all app-roster merges; two semantic conflicts the text merge could not see.
+
+**Textual.** `system/src/boot_disk.rs`: main added the `ipc` app (48 entries), the branch added `cat` and `wc` (49) — the merged table carries 50; the count test and the bin taxonomy pin the union (Bin: `ipc` after `ps`, `cat`/`wc` after `rmdir`). `xtask/src/arch.rs`: main moved `RISCV64_APPS` out of this file into `system/src/boot_disk.rs` (importing it back); the merged roster keeps main's location and carries the union — 35 entries with `cat`/`wc` added to main's 33 — and the roster test pins thirty-five. `USER_APPS` is main's 48 plus `cat`/`wc` (50). `tests-integration/tests/rom_release.rs`: the riscv64 free pin — re-measured on the merged tree (below).
+
+**Semantic 1 — the service name.** Main's #238 makes service names `class/instance` paths; the bare `"KPIPED"` this branch binds and connects is now an invalid name — `kpiped` could not bind at all on the merged tree. `KPIPED_SERVICE_NAME` becomes `"kpiped/kpiped0"`, mirroring the `kstatsd` pattern (`"kstats/kstatsd0"`) that `kpiped` mirrors; kernel-hosted services bind with owner `None`, as `kstatsd` does. Both halves of the wire read the one constant, so the rename is self-consistent; `docs/architecture/pipes.md` and `shell.md` name the new path. Two branch tests in `ipc_manager.rs` used pre-#238 names (`"DATA-SRV-RELEASE"`, `"PIPE-LIMITS"`) — renamed to `"data/release"` and `"pipe/limits"`.
+
+**Semantic 2 — the free pins.** The merged app set is the union of both sides, so the `rom_release` free pins moved on two arches: x86_64 measured 127775 KiB (pin 127848 failed) and riscv64 253426 KiB (pin 255379 failed); x86_32 (128134) and the vfsd cap (6144) were re-measured and still hold. The release invariant was verified on the merged tree before re-pinning (one release per boot, 832 KiB x86_64 / 3420 KiB riscv64, no `BAD-FREE`, no `[IRQGUARD]`); re-pin per `docs/decisions/merge-free-pin-repin.md`.
+
+Gate on the merged tree: `cargo xtask check` green. The merge changes the kernel, `system` and every app, so the full evidence is re-run (`v9-verify`, under V above).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -240,3 +252,5 @@ V | ps_listing's cap claim said 'measured 3046 KiB' while main actually measured
 V | v4-verify died at 435 s on fat_partition_flow's reboot case — the assessment's known Med load-sensitive row (an earlier 75 s timeout on record); the 9 s rerun on the same head passed, but the wasted run left the other arches unrun and cost a full verify rerun | ENV-TRAP | ~15 min (dead run + rerun + v5); the rerun-failed path is the right first move, the assessment line should be read before launching a verify on a busy host
 V | v6-verify died at 328 s on vfs_hdd_flow's register/format case — the assessment's other known Med row (historic zero-echo flake), on a quiet host (load 0.32), empty stderr tail; the 16 s rerun passed on the same head | ENV-TRAP | ~12 min (dead run + rerun + v7); two Med rows now killed full verifies on quiet hosts — the assessment's 'fails only under contention' wording does not cover the zero-echo class
 V | v7-verify came back PASS but DIRTY-TREE: the impl log was edited while the verify run was in flight, and the start stamp caught the dirty tree, so the verdict is not merge evidence and a clean-tree rerun (v8) was needed | TASK | ~12 min wasted; commit doc edits before launching a long run, never during one
+merge | the write tool dropped the final newline in docs/decisions/merge-free-pin-repin.md — sixth occurrence (M1, M2, M3, M4, round-2 record, this); appended by hand before the gate ran | TASK | one check, no rerun
+merge | the text merge left three conflicted files that resolved cleanly, but the tree did not compile: main's #238 turned service names into class/instance paths, so the branch's bare "KPIPED" bind name and two pre-#238 test names broke — git showed no conflict there; the gate caught it | MISSING-FACT | ~20 min; run the gate immediately after resolving textual conflicts, before believing a merge

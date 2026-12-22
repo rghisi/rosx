@@ -30,11 +30,15 @@ impl Display for IpcConnectionError {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum IpcBindingError {
     AlreadyBound,
+    InvalidName,
 }
 
 impl From<ErrorCode> for IpcBindingError {
-    fn from(_code: ErrorCode) -> Self {
-        Self::AlreadyBound
+    fn from(code: ErrorCode) -> Self {
+        match code {
+            ErrorCode::IpcInvalidName => Self::InvalidName,
+            _ => Self::AlreadyBound,
+        }
     }
 }
 
@@ -42,6 +46,55 @@ impl Display for IpcBindingError {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         match self {
             IpcBindingError::AlreadyBound => write!(f, "Service already bound"),
+            IpcBindingError::InvalidName => write!(f, "Invalid service name"),
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum IpcRegistryError {
+    Refused,
+    Malformed,
+}
+
+impl From<ErrorCode> for IpcRegistryError {
+    fn from(_code: ErrorCode) -> Self {
+        Self::Refused
+    }
+}
+
+impl Display for IpcRegistryError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            IpcRegistryError::Refused => write!(f, "Service registry listing refused"),
+            IpcRegistryError::Malformed => write!(f, "Service registry listing malformed"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectClassError {
+    List(IpcRegistryError),
+    Connect(IpcConnectionError),
+}
+
+impl From<IpcRegistryError> for ConnectClassError {
+    fn from(error: IpcRegistryError) -> Self {
+        Self::List(error)
+    }
+}
+
+impl From<IpcConnectionError> for ConnectClassError {
+    fn from(error: IpcConnectionError) -> Self {
+        Self::Connect(error)
+    }
+}
+
+impl Display for ConnectClassError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            ConnectClassError::List(error) => write!(f, "Class listing failed: {error}"),
+            ConnectClassError::Connect(error) => write!(f, "Class connect failed: {error}"),
         }
     }
 }
@@ -164,64 +217,36 @@ impl Display for WaitsetError {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum PortError {
-    Denied,
-    Invalid,
-    Busy,
-    Exhausted,
-}
-
-impl From<ErrorCode> for PortError {
-    fn from(code: ErrorCode) -> Self {
-        match code {
-            ErrorCode::PortAccessDenied => Self::Denied,
-            ErrorCode::PortRangeBusy => Self::Busy,
-            ErrorCode::PortGrantTableFull => Self::Exhausted,
-            _ => Self::Invalid,
-        }
-    }
-}
-
-impl Display for PortError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
-        match self {
-            PortError::Denied => write!(f, "Port access denied"),
-            PortError::Invalid => write!(f, "Port request invalid"),
-            PortError::Busy => write!(f, "Port range already acquired"),
-            PortError::Exhausted => write!(f, "Port grant table full"),
-        }
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum MmioError {
+pub enum IoError {
     Denied,
     Invalid,
     NotInPool,
     Busy,
     Exhausted,
+    WrongSpace,
 }
 
-impl From<ErrorCode> for MmioError {
+impl From<ErrorCode> for IoError {
     fn from(code: ErrorCode) -> Self {
         match code {
-            ErrorCode::MmioAccessDenied => Self::Denied,
-            ErrorCode::MmioRangeNotInPool => Self::NotInPool,
-            ErrorCode::MmioRangeBusy => Self::Busy,
-            ErrorCode::MmioGrantTableFull => Self::Exhausted,
+            ErrorCode::IoAccessDenied => Self::Denied,
+            ErrorCode::IoRangeNotInPool => Self::NotInPool,
+            ErrorCode::IoRangeBusy => Self::Busy,
+            ErrorCode::IoGrantTableFull => Self::Exhausted,
             _ => Self::Invalid,
         }
     }
 }
 
-impl Display for MmioError {
+impl Display for IoError {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         match self {
-            MmioError::Denied => write!(f, "MMIO access denied"),
-            MmioError::Invalid => write!(f, "MMIO request invalid"),
-            MmioError::NotInPool => write!(f, "MMIO range not in the platform pool"),
-            MmioError::Busy => write!(f, "MMIO range already acquired"),
-            MmioError::Exhausted => write!(f, "MMIO grant table full"),
+            IoError::Denied => write!(f, "I/O access denied"),
+            IoError::Invalid => write!(f, "I/O request invalid"),
+            IoError::NotInPool => write!(f, "I/O range not in the platform pool"),
+            IoError::Busy => write!(f, "I/O range already acquired"),
+            IoError::Exhausted => write!(f, "I/O grant table full"),
+            IoError::WrongSpace => write!(f, "grant names the other I/O space"),
         }
     }
 }
@@ -380,7 +405,7 @@ impl Display for RomReleaseError {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 34] = [
+    const ALL_ERROR_CODES: [ErrorCode; 35] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -393,6 +418,7 @@ mod tests {
         ErrorCode::IpcDataBudgetExceeded,
         ErrorCode::IpcDataNotFound,
         ErrorCode::IpcDataNotReadable,
+        ErrorCode::IpcInvalidName,
         ErrorCode::WaitsetFull,
         ErrorCode::WaitsetChildInvalid,
         ErrorCode::WaitsetNestingForbidden,
@@ -403,11 +429,11 @@ mod tests {
         ErrorCode::FutureAlreadyCompleted,
         ErrorCode::FutureNotCancellable,
         ErrorCode::FutureCancelled,
-        ErrorCode::PortAccessDenied,
-        ErrorCode::PortRequestInvalid,
-        ErrorCode::PortRangeNotInPool,
-        ErrorCode::PortRangeBusy,
-        ErrorCode::PortGrantTableFull,
+        ErrorCode::IoAccessDenied,
+        ErrorCode::IoRequestInvalid,
+        ErrorCode::IoRangeNotInPool,
+        ErrorCode::IoRangeBusy,
+        ErrorCode::IoGrantTableFull,
         ErrorCode::ExitCodeOutOfRange,
         ErrorCode::TaskKillTargetTerminated,
         ErrorCode::TaskKillTargetRunning,
@@ -422,12 +448,12 @@ mod tests {
         for code in ALL_ERROR_CODES {
             let connection = IpcConnectionError::from(code);
             let binding = IpcBindingError::from(code);
+            let registry = IpcRegistryError::from(code);
             let send = IpcSendError::from(code);
             let receive = IpcReceiveError::from(code);
             let data = DataError::from(code);
             let waitset = WaitsetError::from(code);
-            let port = PortError::from(code);
-            let mmio = MmioError::from(code);
+            let io = IoError::from(code);
             let task_exit = TaskExitError::from(code);
             let task_kill = TaskKillError::from(code);
             let cancel = CancelError::from(code);
@@ -440,6 +466,11 @@ mod tests {
                 }
                 _ => IpcConnectionError::ServerNotFound,
             };
+            let expected_binding = match code {
+                ErrorCode::IpcInvalidName => IpcBindingError::InvalidName,
+                _ => IpcBindingError::AlreadyBound,
+            };
+            let expected_registry = IpcRegistryError::Refused;
             let expected_send = match code {
                 ErrorCode::IpcSendConnectionCongested => IpcSendError::ConnectionCongested,
                 _ => IpcSendError::ConnectionNotFound,
@@ -463,18 +494,12 @@ mod tests {
                 ErrorCode::FutureCapacityExhausted => WaitsetError::CapacityExhausted,
                 _ => WaitsetError::NotFound,
             };
-            let expected_port = match code {
-                ErrorCode::PortAccessDenied => PortError::Denied,
-                ErrorCode::PortRangeBusy => PortError::Busy,
-                ErrorCode::PortGrantTableFull => PortError::Exhausted,
-                _ => PortError::Invalid,
-            };
-            let expected_mmio = match code {
-                ErrorCode::MmioAccessDenied => MmioError::Denied,
-                ErrorCode::MmioRangeNotInPool => MmioError::NotInPool,
-                ErrorCode::MmioRangeBusy => MmioError::Busy,
-                ErrorCode::MmioGrantTableFull => MmioError::Exhausted,
-                _ => MmioError::Invalid,
+            let expected_io = match code {
+                ErrorCode::IoAccessDenied => IoError::Denied,
+                ErrorCode::IoRangeNotInPool => IoError::NotInPool,
+                ErrorCode::IoRangeBusy => IoError::Busy,
+                ErrorCode::IoGrantTableFull => IoError::Exhausted,
+                _ => IoError::Invalid,
             };
             let expected_task_exit = match code {
                 ErrorCode::FutureAlreadyConsumed => TaskExitError::AlreadyConsumed,
@@ -500,13 +525,13 @@ mod tests {
             };
 
             assert_eq!(connection, expected_connection);
-            assert_eq!(binding, IpcBindingError::AlreadyBound);
+            assert_eq!(binding, expected_binding);
+            assert_eq!(registry, expected_registry);
             assert_eq!(send, expected_send);
             assert_eq!(receive, expected_receive);
             assert_eq!(data, expected_data);
             assert_eq!(waitset, expected_waitset);
-            assert_eq!(port, expected_port);
-            assert_eq!(mmio, expected_mmio);
+            assert_eq!(io, expected_io);
             assert_eq!(task_exit, expected_task_exit);
             assert_eq!(task_kill, expected_task_kill);
             assert_eq!(cancel, expected_cancel);
@@ -526,6 +551,10 @@ mod tests {
             IpcBindingError::AlreadyBound
         );
         assert_eq!(
+            IpcRegistryError::from(ErrorCode::Unknown),
+            IpcRegistryError::Refused
+        );
+        assert_eq!(
             IpcSendError::from(ErrorCode::Unknown),
             IpcSendError::ConnectionNotFound
         );
@@ -535,8 +564,7 @@ mod tests {
         );
         assert_eq!(DataError::from(ErrorCode::Unknown), DataError::NotFound);
         assert_eq!(WaitsetError::from(ErrorCode::Unknown), WaitsetError::NotFound);
-        assert_eq!(PortError::from(ErrorCode::Unknown), PortError::Invalid);
-        assert_eq!(MmioError::from(ErrorCode::Unknown), MmioError::Invalid);
+        assert_eq!(IoError::from(ErrorCode::Unknown), IoError::Invalid);
         assert_eq!(TaskExitError::from(ErrorCode::Unknown), TaskExitError::NotFound);
         assert_eq!(TaskKillError::from(ErrorCode::Unknown), TaskKillError::TargetTerminated);
         assert_eq!(CancelError::from(ErrorCode::Unknown), CancelError::Consumed);

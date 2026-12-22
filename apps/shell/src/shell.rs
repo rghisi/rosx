@@ -1,7 +1,7 @@
 use usrlib::{print, println};
 use usrlib::exit::ExitStatus;
 use usrlib::handle::{UserConnectionHandle, UserFutureHandle};
-use usrlib::ipc::{ipc_receive_value, ipc_send_value};
+use usrlib::ipc::{ipc_connect_class, ipc_receive_value, ipc_send_value};
 use usrlib::syscall::Syscall;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -254,7 +254,7 @@ fn sleep(_cmd: &Command) {
 fn random(_cmd: &Command) {
     let mut first: Option<UserConnectionHandle> = None;
     for _ in 1..260 {
-        let ipc_connection_result = Syscall::ipc_connect("RANDOM");
+        let ipc_connection_result = ipc_connect_class("random");
         if let Ok(ipc_connection) = ipc_connection_result {
             if first.is_none() {
                 first = Some(ipc_connection);
@@ -284,7 +284,7 @@ fn random(_cmd: &Command) {
             Err(_) => println!("RANDOM Stale rejected"),
             Ok(()) => println!("RANDOM Stale accepted"),
         }
-        if let Ok(fresh) = Syscall::ipc_connect("RANDOM") {
+        if let Ok(fresh) = ipc_connect_class("random") {
             match ipc_send_value(fresh, 123456) {
                 Ok(_) => match ipc_receive_value(fresh) {
                     Ok(value) => println!("RANDOM Fresh value: {}", value),

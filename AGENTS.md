@@ -44,8 +44,8 @@ Each line links the file holding the detail; every file starts with its own inva
 - A task's exit status rides its completion future; future slots are owned by loaded-image groups and swept with the group, and a dying task's own futures and connections are reaped on both `Exit` and `Kill`. — `docs/architecture/exit-status-and-ownership.md`
 - User memory is owned by loaded-image groups; task stacks are not freed by group reclaim. — `docs/architecture/memory.md`
 - The ELF image and argv are group-owned, loaded eagerly at the load call; the kernel retains no ELF bytes after a load. — `docs/architecture/memory.md`
-- Boot is plan-driven by `system::boot_plan`; failure policy is log-and-continue. — `docs/architecture/boot-plan.md`
-- Block devices come only from `blockd`; the ATA face is a diagnostic sharp knife; ports are won through `PortAcquire`; the probe's DrivePresent rule (`!BSY && !DRDY` = nothing attached) is judged only while waiting for DRQ — during reset/select a present drive reads the same and must not be refused. — `docs/architecture/disk-and-blockd.md`
+- Boot is plan-driven by the per-port `init.cfg` the kernel hands `init` as its only argument; failure policy is log-and-continue. — `docs/architecture/boot-plan.md`
+- Block devices come only from `blockd`; the ATA face is a diagnostic sharp knife; I/O windows — port or memory — are won through `IoAcquire` over the one `IO_POOL` whose entry names the space; the probe's DrivePresent rule (`!BSY && !DRDY` = nothing attached) is judged only while waiting for DRQ — during reset/select a present drive reads the same and must not be refused. — `docs/architecture/disk-and-blockd.md`
 - `vfsd` owns no storage and speaks the `Engine` treaty; the mount table is the root. — `docs/architecture/vfs.md`; engines — `docs/architecture/fs-engines.md`
 - Ethernet lives in `ne2kd`, L3 in `ipd`; pushed data handles stay parked until read. — `docs/architecture/network-and-ip.md`
 - Input policy lives in `inputd`, device semantics in driver daemons. — `docs/architecture/input.md`

@@ -36,6 +36,7 @@ members = [
     "apps/mem",
     "apps/mmio",
     "apps/ps",
+    "apps/ipc",
     "apps/vfsd",
     "apps/vfs",
     "apps/snake",

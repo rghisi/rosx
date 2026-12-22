@@ -9,20 +9,19 @@ mod interrupt_controller;
 mod interrupts;
 mod virt;
 
-use crate::cpu::{Riscv64, RiscvPortIo};
+use crate::cpu::Riscv64;
 use crate::elf_arch::Riscv64ElfArch;
 use core::panic::PanicInfo;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
 use kernel::kprintln;
 use kernel::memory::{BlockUse, MemoryBlock, MemoryBlocks};
-use kernel::platform::mmio::MmioRange;
+use kernel::platform::io::{IoRange, IoSpace};
 use kernel::platform::output::KernelOutput;
-use kernel::platform::portio::PortRange;
+use kernel::platform::portio::NoPortIo;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 use kernel::Platform;
 use riscv_generic::fdt::{self, MemoryRegion};
-use system::boot_plan::BootPlan;
 
 core::arch::global_asm!(include_str!("boot.S"));
 
@@ -31,13 +30,10 @@ struct Riscv64Platform;
 impl Platform for Riscv64Platform {
     type Cpu = Riscv64;
     type ElfArch = Riscv64ElfArch;
-    type PortIo = RiscvPortIo;
+    type PortIo = NoPortIo;
     type Algorithm = MlfqStrategy;
-    const PORT_POOL: &'static [PortRange] = &[];
-    const MMIO_POOL: &'static [MmioRange] = &[MmioRange {
-        base: virt::UART0,
-        len: virt::UART0_LEN,
-    }];
+    const IO_POOL: &'static [IoRange] =
+        &[IoRange::new(IoSpace::Memory, virt::UART0, virt::UART0_LEN)];
 }
 
 struct SbiConsole;
@@ -51,6 +47,8 @@ impl KernelOutput for SbiConsole {
 }
 
 static OUTPUT: SbiConsole = SbiConsole;
+
+const INIT_ARGV: &[u8] = b"init\0rom:init.cfg\0";
 
 #[cfg_attr(not(test), panic_handler)]
 fn panic(info: &PanicInfo) -> ! {
@@ -79,15 +77,7 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
     let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
-    let boot_plan = BootPlan::new()
-        .service("rom:vfsd", vfs_protocol::wire::SERVICE_NAME)
-        .service("rom:inputd", input_protocol::wire::SERVICE_NAME)
-        .service("rom:uartd", input_protocol::wire::SOURCE_NAME_UART)
-        .run("rom:mount", &["ram", "/"])
-        .conf("rom:unpack.recipe")
-        .handoff("/bin/shell", &[])
-        .handoff("rom:shell", &[]);
-    if let Err(error) = kernel.load_elf_program("init", init_elf, boot_plan.encode(), FutureOwner::Kernel) {
+    if let Err(error) = kernel.load_elf_program("init", init_elf, INIT_ARGV.to_vec(), FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");
     }
     kprintln!("[KERNEL] Starting");

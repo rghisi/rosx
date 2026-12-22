@@ -45,7 +45,7 @@ impl KpipedHost for KernelKpipedHost {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service(KPIPED_SERVICE_NAME)
+            .bind_service(KPIPED_SERVICE_NAME, None)
     }
 
     fn accept(&self, binding: IpcBindingHandle, task: TaskHandle) -> Option<FutureHandle> {
@@ -1479,7 +1479,7 @@ mod tests {
         let binding = services()
             .ipc_manager
             .borrow_mut()
-            .bind_service(KPIPED_SERVICE_NAME)
+            .bind_service(KPIPED_SERVICE_NAME, None)
             .unwrap();
         let connection = services()
             .ipc_manager

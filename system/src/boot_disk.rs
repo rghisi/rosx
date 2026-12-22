@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 49] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 50] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -58,6 +58,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 49] = [
     ("ping", Directory::Tests),
     ("mem", Directory::Bin),
     ("ps", Directory::Bin),
+    ("ipc", Directory::Bin),
     ("vfsd", Directory::Srv),
     ("vfs", Directory::Bin),
     ("snake", Directory::Games),
@@ -108,6 +109,8 @@ pub fn directory_of(app: &str) -> Option<Directory> {
         .map(|(_, directory)| *directory)
 }
 
+pub const RISCV64_APPS: [&str; 35] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,8 +123,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_forty_nine_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 49);
+    fn table_carries_fifty_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 50);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -201,8 +204,9 @@ mod tests {
         assert_eq!(
             apps_in(Directory::Bin).collect::<Vec<&str>>(),
             [
-                "mem", "ps", "vfs", "ata", "format", "mount", "attach", "rm", "cp", "mkdir",
-                "rmdir", "cat", "wc", "pci", "ne2k", "arp", "ip", "tcp", "ted", "init", "shell",
+                "mem", "ps", "ipc", "vfs", "ata", "format", "mount", "attach", "rm", "cp",
+                "mkdir", "rmdir", "cat", "wc", "pci", "ne2k", "arp", "ip", "tcp", "ted",
+                "init", "shell",
             ]
         );
     }
@@ -242,5 +246,33 @@ mod tests {
                 "pcid", "ne2kd", "ipd", "tcpd",
             ]
         );
+    }
+
+    #[test]
+    fn riscv64_roster_carries_thirty_five_unique_apps() {
+        assert_eq!(RISCV64_APPS.len(), 35);
+        for name in RISCV64_APPS {
+            assert_eq!(
+                RISCV64_APPS.iter().filter(|other| **other == name).count(),
+                1,
+                "duplicate app in the roster: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn riscv64_roster_resolves_every_name_in_the_directory_table() {
+        for name in RISCV64_APPS {
+            assert!(
+                directory_of(name).is_some(),
+                "roster app has no directory entry: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn riscv64_roster_carries_uartd_and_mmio() {
+        assert!(RISCV64_APPS.contains(&"uartd"));
+        assert!(RISCV64_APPS.contains(&"mmio"));
     }
 }

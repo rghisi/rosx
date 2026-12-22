@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-pub const SERVICE_NAME: &str = "IP";
+pub const SERVICE_NAME: &str = "ip";
 pub const FRAME_BYTES: usize = 60;
 pub const IPV4_BYTES: usize = 4;
 pub const MAC_BYTES: usize = 6;

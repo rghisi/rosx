@@ -16,13 +16,13 @@ kernel/src/syscall/*	syscall-edge.md	1,5
 kernel/src/future/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3
 kernel/src/ipc/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3,5
 kernel/src/handle.rs	ipc-and-futures.md,exit-status-and-ownership.md	2,5
-kernel/src/port_authority.rs	disk-and-blockd.md	2
-kernel/src/mmio_authority.rs	syscall-edge.md,exit-status-and-ownership.md	2,5
+kernel/src/io_authority.rs	disk-and-blockd.md,syscall-edge.md,exit-status-and-ownership.md	2,5
+kernel/src/platform/io.rs	disk-and-blockd.md,syscall-edge.md	2,5
+kernel/src/grant_table.rs	disk-and-blockd.md,syscall-edge.md,exit-status-and-ownership.md	2
 kernel/src/ports/*	scheduling-and-interrupts.md	1
 kernel/src/rom.rs	kstatsd-and-rom.md	2
 kernel/src/kstatsd.rs	kstatsd-and-rom.md	6
 kernel/src/platform/*	boot-media-and-harness.md	1
-system/src/boot_plan.rs	boot-plan.md	5
 system/src/boot_disk.rs	boot-media-and-harness.md	5
 system/src/ipc.rs	ipc-and-futures.md	5
 system/src/syscall_numbers.rs	syscall-edge.md	5
@@ -47,6 +47,7 @@ apps/blockd/*	disk-and-blockd.md	1,2
 apps/atad/*	disk-and-blockd.md	1,2
 apps/ata/*	disk-and-blockd.md	1
 apps/attach/*	disk-and-blockd.md	1
+apps/mmio/*	disk-and-blockd.md	1
 apps/ne2k*	network-and-ip.md	1,2
 apps/ipd/*	network-and-ip.md	1,2
 apps/tcpd/*	network-and-ip.md	1,2
@@ -72,4 +73,5 @@ arch/riscv/riscv64/*	riscv64-virt.md,boot-media-and-harness.md,boot-plan.md	4,7
 arch/runner-core/*	boot-media-and-harness.md	1,7
 arch/runner-registry/*	boot-media-and-harness.md	1,7
 tests-integration/*	boot-media-and-harness.md	7
+xtask/src/*	boot-media-and-harness.md,kstatsd-and-rom.md	6,7
 docs/architecture/*	design-review-checklist.md	7
