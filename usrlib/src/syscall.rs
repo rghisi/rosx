@@ -1,8 +1,8 @@
 use crate::arch;
 use crate::error::{
     CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcRegistryError,
-    IpcSendError, IrqError, MmioError, PortError, RomMapError, RomReleaseError, TaskExitError,
-    TaskKillError, WaitsetError,
+    IpcSendError, IoError, IrqError, RomMapError, RomReleaseError, TaskExitError, TaskKillError,
+    WaitsetError,
 };
 use crate::exit::ExitStatus;
 use crate::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle};
@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use core::alloc::Layout;
 use core::fmt;
 use system::error::{ErrorCode, is_token};
+use system::io::IoGrant;
 use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message};
 use system::rom::RomRef;
 use system::syscall_numbers::SyscallNum;
@@ -373,7 +374,7 @@ impl Syscall {
         arch::raw_syscall(SyscallNum::WaitsetDrop as usize, set.value(), 0, 0);
     }
 
-    pub fn port_in(port: u16, width: usize) -> Result<u32, PortError> {
+    pub fn port_in(port: u16, width: usize) -> Result<u32, IoError> {
         let mut slot: u32 = 0;
         let raw = arch::raw_syscall(
             SyscallNum::PortIn as usize,
@@ -384,52 +385,40 @@ impl Syscall {
         if is_token(raw) {
             Ok(slot)
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
-    pub fn port_out(port: u16, value: usize, width: usize) -> Result<(), PortError> {
+    pub fn port_out(port: u16, value: usize, width: usize) -> Result<(), IoError> {
         let raw = arch::raw_syscall(SyscallNum::PortOut as usize, port as usize, value, width);
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
-    pub fn port_acquire(base: u16, end: u16) -> Result<(), PortError> {
-        let raw = arch::raw_syscall(SyscallNum::PortAcquire as usize, base as usize, end as usize, 0);
+    pub fn io_acquire(base: usize, len: usize) -> Result<IoGrant, IoError> {
+        let mut grant = IoGrant { base: 0, space: 0 };
+        let raw = arch::raw_syscall(
+            SyscallNum::IoAcquire as usize,
+            base,
+            len,
+            &mut grant as *mut IoGrant as usize,
+        );
+        if is_token(raw) {
+            Ok(grant)
+        } else {
+            Err(IoError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn io_release(base: usize, len: usize) -> Result<(), IoError> {
+        let raw = arch::raw_syscall(SyscallNum::IoRelease as usize, base, len, 0);
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
-        }
-    }
-
-    pub fn port_release(base: u16, end: u16) -> Result<(), PortError> {
-        let raw = arch::raw_syscall(SyscallNum::PortRelease as usize, base as usize, end as usize, 0);
-        if is_token(raw) {
-            Ok(())
-        } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
-        }
-    }
-
-    pub fn mmio_acquire(base: usize, len: usize) -> Result<usize, MmioError> {
-        let raw = arch::raw_syscall(SyscallNum::MmioAcquire as usize, base, len, 0);
-        if is_token(raw) {
-            Ok(raw)
-        } else {
-            Err(MmioError::from(ErrorCode::from_code(raw)))
-        }
-    }
-
-    pub fn mmio_release(base: usize, len: usize) -> Result<(), MmioError> {
-        let raw = arch::raw_syscall(SyscallNum::MmioRelease as usize, base, len, 0);
-        if is_token(raw) {
-            Ok(())
-        } else {
-            Err(MmioError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
@@ -451,7 +440,7 @@ impl Syscall {
         }
     }
 
-    pub fn port_in_words(port: u16, destination: &mut [u16]) -> Result<(), PortError> {
+    pub fn port_in_words(port: u16, destination: &mut [u16]) -> Result<(), IoError> {
         let raw = arch::raw_syscall(
             SyscallNum::PortInBlock as usize,
             port as usize,
@@ -461,11 +450,11 @@ impl Syscall {
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
-    pub fn port_out_words(port: u16, source: &[u16]) -> Result<(), PortError> {
+    pub fn port_out_words(port: u16, source: &[u16]) -> Result<(), IoError> {
         let raw = arch::raw_syscall(
             SyscallNum::PortOutBlock as usize,
             port as usize,
@@ -475,7 +464,7 @@ impl Syscall {
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 }

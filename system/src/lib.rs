@@ -7,6 +7,7 @@ pub mod args;
 pub mod boot_disk;
 pub mod boot_info;
 pub mod syscall_numbers;
+pub mod io;
 pub mod ipc;
 pub mod ipc_registry;
 pub mod error;

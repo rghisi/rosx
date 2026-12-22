@@ -3,6 +3,7 @@ use crate::memory::free_list_allocator::report_null_free;
 use crate::ports::driven::ForGroupMemory;
 use core::alloc::Layout;
 use core::ptr::NonNull;
+use system::io::IoGrant;
 use system::ipc::Message;
 use system::rom::RomRef;
 use system::waitset::WaitEvent;
@@ -34,6 +35,8 @@ pub(crate) trait UserMemory {
     fn write_wait_event(&self, at: UserAddr, event: WaitEvent);
 
     fn write_rom_ref(&self, at: UserAddr, view: RomRef);
+
+    fn write_io_grant(&self, at: UserAddr, grant: IoGrant);
 }
 
 pub(crate) struct KernelUserMemory;
@@ -148,6 +151,10 @@ impl UserMemory for KernelUserMemory {
 
     fn write_rom_ref(&self, at: UserAddr, view: RomRef) {
         self.poke(at, view);
+    }
+
+    fn write_io_grant(&self, at: UserAddr, grant: IoGrant) {
+        self.poke(at, grant);
     }
 }
 
@@ -294,6 +301,10 @@ pub(crate) mod tests {
 
         fn write_rom_ref(&self, at: UserAddr, rom_view: RomRef) {
             self.poke(at, rom_view);
+        }
+
+        fn write_io_grant(&self, at: UserAddr, grant: IoGrant) {
+            self.poke(at, grant);
         }
     }
 

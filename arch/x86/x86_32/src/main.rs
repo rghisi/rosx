@@ -9,8 +9,7 @@ mod elf_arch;
 mod interrupts;
 
 use kernel::Platform;
-use kernel::platform::mmio::MmioRange;
-use kernel::platform::portio::PortRange;
+use kernel::platform::io::IoRange;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 
 struct X86_32Platform;
@@ -20,8 +19,7 @@ impl Platform for X86_32Platform {
     type ElfArch = elf_arch::X86_32ElfArch;
     type PortIo = x86_generic::port::X86PortIo;
     type Algorithm = MlfqStrategy;
-    const PORT_POOL: &'static [PortRange] = x86_generic::port::X86_PORT_POOL;
-    const MMIO_POOL: &'static [MmioRange] = &[];
+    const IO_POOL: &'static [IoRange] = x86_generic::pool::X86_PORT_POOL;
 }
 
 use core::panic::PanicInfo;
