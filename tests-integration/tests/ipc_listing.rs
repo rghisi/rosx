@@ -1,6 +1,7 @@
 use std::time::Duration;
+use tests_integration::arch::requires_ne2k;
 use tests_integration::qemu::QemuSession;
-use tests_integration::shared::{SharedSession, start_ipd};
+use tests_integration::shared::{self, SharedSession, start_ipd};
 
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const BOOT_BUDGET: Duration = Duration::from_secs(240);
@@ -24,27 +25,41 @@ fn run_ipc(session: &mut QemuSession, command: &str, marker: &str) -> String {
 
 fn ipc_classes_lists_the_boot_classes(session: &mut QemuSession) {
     let output = run_ipc(session, "ipc classes", "vfs");
-    for class in ["input", "kstats", "block", "pci", "vfs"] {
+    let classes: &[&str] = if shared::disk_root() {
+        &["input", "kstats", "block", "pci", "vfs"]
+    } else {
+        &["input", "kstats", "vfs"]
+    };
+    for class in classes {
         assert!(output.contains(class), "missing class {class}: {output}");
     }
 }
 
 fn ipc_ls_shows_boot_services_under_their_class_names(session: &mut QemuSession) {
-    let input = run_ipc(session, "ipc ls input", "input/ps2keyboard0");
+    let marker = if shared::disk_root() {
+        "input/ps2keyboard0"
+    } else {
+        "input/inputd0"
+    };
+    let input = run_ipc(session, "ipc ls input", marker);
     assert!(input.contains("PATH"), "header missing: {input}");
     assert!(input.contains("input/inputd0"), "inputd missing: {input}");
-    assert!(input.contains("input/ps2keyboard0"), "ps2d missing: {input}");
+    if shared::disk_root() {
+        assert!(input.contains("input/ps2keyboard0"), "ps2d missing: {input}");
+    }
 
-    let block = run_ipc(session, "ipc ls block", "block/blockd0");
-    assert!(block.contains("block/blockd0"), "blockd missing: {block}");
+    if shared::disk_root() {
+        let block = run_ipc(session, "ipc ls block", "block/blockd0");
+        assert!(block.contains("block/blockd0"), "blockd missing: {block}");
 
-    let pci = run_ipc(session, "ipc ls pci", "pci/pcid0");
-    assert!(pci.contains("pci/pcid0"), "pcid missing: {pci}");
+        let pci = run_ipc(session, "ipc ls pci", "pci/pcid0");
+        assert!(pci.contains("pci/pcid0"), "pcid missing: {pci}");
+    }
 
     let vfs = run_ipc(session, "ipc ls vfs", "vfs/vfsd0");
     assert!(vfs.contains("vfs/vfsd0"), "vfsd missing: {vfs}");
 
-    let kstats = run_ipc(session, "ipc ls kstats", "kstats/kstatsd0");
+    let kstats = run_ipc(session, "ipc ls kstats", "kernel");
     assert!(kstats.contains("kstats/kstatsd0"), "kstatsd missing: {kstats}");
     assert!(kstats.contains("kernel"), "kstatsd is kernel-hosted: {kstats}");
 }
@@ -66,6 +81,9 @@ fn ipc_help_lists_its_commands(session: &mut QemuSession) {
 
 #[test]
 fn ipc_tree_shows_ipd_linked_to_ne2kd() {
+    if !requires_ne2k("ipc_tree_shows_ipd_linked_to_ne2kd") {
+        return;
+    }
     let mut session = QemuSession::spawn_ne2k_isa("230.0.0.9:19477");
     session.expect_output("rose>", BOOT_BUDGET);
     session.expect_disk_boot();
