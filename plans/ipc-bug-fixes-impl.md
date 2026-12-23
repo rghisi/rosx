@@ -298,6 +298,10 @@ Two comments after round 2.
 
 Docs-only round; the round-2 merge evidence (`r2-verify` PASS head `0b3df82`) still covers the code, which this round does not touch.
 
+### M8 step 0: the ring is 1024 bytes
+
+Merged `origin/main` (`5bbbde8`, gate PASS 144 s). `RING_BYTES` 4096 to 1024, `pipes.md` and `docs/decisions/pipe-ring-is-1-kib.md`.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

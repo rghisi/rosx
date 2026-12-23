@@ -2,7 +2,7 @@ use crate::ipc::MESSAGE_PAYLOAD_BYTES;
 
 pub const KPIPED_SERVICE_NAME: &str = "kpiped/kpiped0";
 pub const MAX_PIPES: usize = 16;
-pub const RING_BYTES: usize = 4096;
+pub const RING_BYTES: usize = 1024;
 pub const STDIO_MARKER_BYTE: u8 = 0x01;
 
 pub const OP_CREATE: u8 = 1;
