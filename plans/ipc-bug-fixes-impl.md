@@ -41,6 +41,8 @@ Gate 3, x86_64: `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<target/rosx/release/rosx> …
 
 Gate 4, x86_32: same command with `ROSX_ARCH=x86_32` and the i486 kernel — `PASS m1-x86_32 exit=0 seconds=27`; same two tests ok.
 
+Clean head after the M1 commit `d9c106a`: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-gate-clean cargo xtask check` — `PASS m1-gate-clean exit=0 head=d9c106aebc93 seconds=25`. Friction: the final-newline gate rejected the commit twice because the three new files lacked a trailing newline; fixed at the cause, no gate loosened. Lesson: none — the gate did its job on first contact.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -48,3 +50,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M1 | commit rejected twice: three new files lacked the final newline; the gate caught it both times | TASK | two commit attempts
