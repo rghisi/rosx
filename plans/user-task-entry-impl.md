@@ -92,6 +92,8 @@ M1 is green: the gate, all 150 app ELFs entering at `_start`, and the integratio
 
 M2 is green: the gate, the entry verification on all 150 ELFs, and the integration suites of all three arches.
 
+**Recorded head.** M2 landed as `bae59e7`; the verdicts above ran on its content (the pre-commit hook re-ran the full `cargo xtask check` gate green on the committed tree). Next step: V — merge evidence.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -102,3 +104,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | cargo xtask test first run failed on fat_partition_flow slow first boot after kernel rebuild; single-target rerun passed, full rerun passed | ENV-TRAP | one rerun of the failed target plus one full-suite rerun (~6 min)
 M1 | cargo xtask check first run failed: unused_doc_comments on the extern main block (rustdoc does not document extern blocks); moved the rationale link onto _start | ENV-TRAP | one gate rerun (~40 s)
 M1 | x86_32 suite first run failed: boot chain not staged (target/boot32/stage1.bin); CI runs cargo xtask build x86_32 before the suite and I started the suite first | ENV-TRAP | one 7 s failing run plus one build (~1 min)
+M2 | x86_32 full-suite first run failed on partitioned_hdd_flow and vfs_hdd_flow with 60 s empty-transcript timeouts right after a kernel rebuild; both targets reran green in ~15 s and the full suite rerun passed | ENV-TRAP | two target reruns plus one full-suite rerun (~12 min)
+M2 | cargo xtask check first run failed: new rationale file missing final newline (write tool strips it) | ENV-TRAP | one 0 s gate rerun
