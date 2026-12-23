@@ -24,6 +24,7 @@ Gate:
 
 - `cargo test -p kernel -- --test-threads=1` — 830 passed, 0 failed; the six new tests pass by name.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=b1d7a8555d44 seconds=139 DIRTY-TREE`. DIRTY-TREE because the tests were uncommitted at run time; the gate result stands for the tree it ran on, and the same tree is what the commit carries.
+- Clean-head re-run on the committed tree: `PASS m0-check-clean exit=0 head=72c1072ecc07 seconds=25`. M0 commit: `72c1072`.
 
 What it proves: every behaviour the plan's "Today" section names — the zero-cell answers, the LoadElf check order, the bytes that reach `connect`/`bind`/`load_elf` — is pinned by a test that fails on the wrong change, so M2 and M3 cannot alter the pinned behaviour silently.
 
@@ -52,3 +53,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+takeover | resume.sh refused: the worktree held an uncommitted copy of main's tree on the branch head, 5 commits behind origin; recovered by stashing (byte-identical to ca6f913, no unique work) and fast-forwarding | ENV-TRAP | one investigation cycle before the takeover could start
