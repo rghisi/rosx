@@ -68,6 +68,8 @@ Gate:
 
 What it proves: the fourth argument rides all three entry paths into `handle_syscall` with zero behaviour change — no syscall reads `a4` yet — and the whole integration suite boots to the shell on x86_64, x86_32 and riscv64 with the new entry code. The x86_32 first-run failure is the catalogued partitioned-disk flake, not the ABI change: the same kernel passes the full suite on rerun, and the failing case passes in 10 s alone.
 
+- Clean-head gate re-run: `PASS m1-check-clean exit=0 head=60f980b8b183 seconds=28`. M1 commit: `60f980b`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -76,3 +78,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 takeover | resume.sh refused: the worktree held an uncommitted copy of main's tree on the branch head, 5 commits behind origin; recovered by stashing (byte-identical to ca6f913, no unique work) and fast-forwarding | ENV-TRAP | one investigation cycle before the takeover could start
+M1 | x86_32 integration first run failed on slices_are_first_class_devices_on_a_partitioned_disk (prompt timeout); catalogued partitioned_hdd_flow flake, single-target rerun passed in 10 s, full-suite rerun passed | ENV-TRAP | one rerun cycle (~5 min)
