@@ -8,7 +8,7 @@ use uartd::uart::{UartInput, IER, IER_RX_ENABLED, LSR, LSR_DATA_READY, RBR};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserFutureHandle};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::mmio::MmioWindow;
+use usrlib::io::IoWindow;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -21,7 +21,7 @@ const ESCAPE_TIMER_TAG: u32 = 2;
 
 const SPEC: Spec = Spec {
     name: "uartd",
-    summary: "the UART input driver, service UART; started by init, do not run by hand",
+    summary: "the UART input driver, source uart/uartd0; client: inputd; started by init, do not run by hand",
     usage: &["uartd"],
     commands: &[],
     examples: &[],
@@ -36,7 +36,7 @@ fn main() {
     println!("[UARTD] UART input driver");
     let _probe = bind_probe();
     let events = bind_event_source(UART0_IRQ);
-    match MmioWindow::acquire(UART0, UART0_LEN) {
+    match IoWindow::acquire_memory(UART0, UART0_LEN) {
         Ok(window) => {
             if let Err(error) = window.write8(IER, IER_RX_ENABLED) {
                 println!("[UARTD] receive interrupt refused ({error})");
@@ -78,7 +78,7 @@ fn bind_event_source(irq: u32) -> Option<UserBindingHandle> {
     }
 }
 
-fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
+fn serve(events: Option<UserBindingHandle>, window: &IoWindow) {
     let mut input = UartInput::new();
     let mut inputd: Option<UserConnectionHandle> = None;
     let mut event_future: Option<UserFutureHandle> = None;
@@ -141,7 +141,7 @@ fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
     }
 }
 
-fn drain(window: &MmioWindow, input: &mut UartInput, inputd: &mut Option<UserConnectionHandle>) {
+fn drain(window: &IoWindow, input: &mut UartInput, inputd: &mut Option<UserConnectionHandle>) {
     loop {
         let Ok(status) = window.read8(LSR) else {
             return;
@@ -172,7 +172,7 @@ fn push_char(inputd: &mut Option<UserConnectionHandle>, c: char) {
 
 fn connect_to_inputd() -> Option<UserConnectionHandle> {
     for _ in 0..CONNECT_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
+        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME_INPUTD) {
             return Some(connection);
         }
         Syscall::sleep(CONNECT_RETRY_DELAY_MS);

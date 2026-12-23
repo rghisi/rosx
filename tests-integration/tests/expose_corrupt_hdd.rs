@@ -30,7 +30,7 @@ fn a_corrupt_partition_table_exposes_the_whole_drive_for_rescue() {
     session.expect_output("[BLOCKD] ready", BOOT_BUDGET);
     session.expect_output("rose>", BOOT_BUDGET);
 
-    let listing = run(&mut session, "attach ATA", "attach registered ATA");
+    let listing = run(&mut session, "attach ata", "attach registered ata");
     assert!(
         listing.contains("ata0d1  ") && listing.contains("corrupt"),
         "the corrupt drive must be listed whole with its honest state: {listing}"

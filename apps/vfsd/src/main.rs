@@ -6,6 +6,7 @@ use alloc::format;
 use alloc::vec::Vec;
 use core::cmp::min;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
+use usrlib::ipc::bind_instance;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 use vfs_protocol::wire::{self, Reply, Request, VfsError};
@@ -17,7 +18,7 @@ const INCOMING_READ_CHUNK_BYTES: usize = 4096;
 
 const SPEC: Spec = Spec {
     name: "vfsd",
-    summary: "the VFS service; clients: cp, rm, mkdir, rmdir, mount, format, ted and vfs; started by init, do not run by hand",
+    summary: "the VFS service, service vfs/vfsd0; clients: cp, rm, mkdir, rmdir, mount, format, ted and vfs; started by init, do not run by hand",
     usage: &["vfsd"],
     commands: &[],
     examples: &[],
@@ -37,7 +38,7 @@ impl VfsServer {
     }
 
     fn run(&mut self) {
-        if let Ok(binding) = Syscall::ipc_bind(wire::SERVICE_NAME) {
+        if let Ok(binding) = bind_instance(wire::SERVICE_NAME, "vfsd", Syscall::ipc_bind) {
             loop {
                 if let Some(future) = Syscall::ipc_accept_message(binding) {
                     if let Ok(received) = Syscall::wait_for_message(future) {

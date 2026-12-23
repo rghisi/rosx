@@ -7,6 +7,7 @@ bench: system usrlib
 block-protocol: usrlib
 blockd: block-protocol rxpart usrlib
 bulk: system usrlib
+cat: usrlib vfs-protocol
 conway: system usrlib
 cp: usrlib vfs-protocol
 dummy: system usrlib
@@ -22,6 +23,8 @@ input-protocol: system
 inputd: input-protocol system usrlib
 ip: ip-protocol net-protocol usrlib
 ip-protocol: system usrlib
+ipc: system usrlib
+ipcprobe: ip-protocol tcp-protocol usrlib vfs-protocol
 ipd: ip-protocol net-protocol usrlib
 kernel: system
 leaky: system usrlib
@@ -74,6 +77,7 @@ vfs: system usrlib vfs-protocol
 vfs-protocol: system usrlib
 vfsd: block-protocol fs-core ramfs rxfat rxfs usrlib vfs-protocol
 waitset: system usrlib
+wc: usrlib vfs-protocol
 x86-generic: kernel spin volatile
 x86-runner: runner-core rxpart tempfile
 xtask: libc rxpart runner-core runner-registry system

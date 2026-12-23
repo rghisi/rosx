@@ -42,7 +42,7 @@ Summarize the plan in a few lines: goal, milestones, out of scope, open risks. A
 
 ## 5. Commit, push and open the PR
 
-1. Commit the plan, the evidence log and any decision or todo files. Use no message prefix and a short imperative subject. End the message with the attribution lines your harness requires. Push to the working branch.
+1. Commit the plan, the evidence log and any decision or todo files. Use no message prefix — the plan's step-name prefix belongs to the step commits, not to the plan-creating commit — and a short imperative subject. End the message with the attribution lines your harness requires. Push to the working branch.
 2. Write the PR body with `bash .claude/skills/pr-description/scripts/body-skeleton.sh > <body-file>`. Fill each placeholder:
    - What this is: the feature and the plan file.
    - Commits: `plan commit` and "Adds the plan and the empty evidence log. No code yet."

@@ -5,7 +5,7 @@ use crate::handle::{Handle, IpcConnectionHandle, IpcDataHandle};
 use crate::ipc::errors::DataError;
 use crate::task::TaskHandle;
 
-const MAX_DATA_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_DATA_BYTES: usize = 64 * 1024;
 const DATA_BUDGET_BYTES: usize = 256 * 1024;
 
 pub(crate) struct DataObject {
@@ -61,10 +61,18 @@ impl IpcDataManager {
         caller: TaskHandle,
         token: IpcDataHandle,
     ) -> Result<(IpcConnectionHandle, TaskHandle), DataError> {
-        let object = self.objects.borrow(token.into()).map_err(|_| DataError::NotFound)?;
-        if caller == object.writer {
+        let (connection, writer) = self.object_endpoints(token)?;
+        if caller == writer {
             return Err(DataError::NotReadable);
         }
+        Ok((connection, writer))
+    }
+
+    pub(crate) fn object_endpoints(
+        &self,
+        token: IpcDataHandle,
+    ) -> Result<(IpcConnectionHandle, TaskHandle), DataError> {
+        let object = self.objects.borrow(token.into()).map_err(|_| DataError::NotFound)?;
         Ok((object.connection, object.writer))
     }
 
@@ -79,15 +87,8 @@ impl IpcDataManager {
         count
     }
 
-    pub(crate) fn release(
-        &mut self,
-        caller: TaskHandle,
-        token: IpcDataHandle,
-    ) -> Result<(), DataError> {
+    pub(crate) fn release(&mut self, token: IpcDataHandle) -> Result<(), DataError> {
         let object = self.objects.borrow(token.into()).map_err(|_| DataError::NotFound)?;
-        if caller != object.writer {
-            return Err(DataError::NotFound);
-        }
         let writer = object.writer;
         let size = object.payload.len();
         self.refund(writer, size);
@@ -245,7 +246,25 @@ mod tests {
             manager.write(WRITER_TASK, CONNECTION_A, &chunk),
             Err(DataError::BudgetExceeded)
         );
-        assert_eq!(manager.release(WRITER_TASK, tokens[0]), Ok(()));
+        assert_eq!(manager.release(tokens[0]), Ok(()));
+        assert!(manager.write(WRITER_TASK, CONNECTION_A, &chunk).is_ok());
+    }
+
+    #[test]
+    fn server_reply_budget_is_refunded_when_the_object_is_released() {
+        let mut manager = IpcDataManager::new();
+        let chunk = vec![9u8; MAX_DATA_BYTES];
+        let mut tokens = Vec::new();
+        for _ in 0..4 {
+            tokens.push(manager.write(WRITER_TASK, CONNECTION_A, &chunk).unwrap());
+        }
+        assert_eq!(outstanding(&manager, WRITER_TASK), DATA_BUDGET_BYTES);
+
+        manager.locate(READER_TASK, tokens[0]).unwrap();
+        let mut dst = vec![0u8; 16];
+        assert_eq!(manager.copy_out(tokens[0], &mut dst), 16);
+        assert_eq!(manager.release(tokens[0]), Ok(()));
+        assert_eq!(outstanding(&manager, WRITER_TASK), DATA_BUDGET_BYTES - MAX_DATA_BYTES);
         assert!(manager.write(WRITER_TASK, CONNECTION_A, &chunk).is_ok());
     }
 
@@ -279,19 +298,21 @@ mod tests {
     fn double_release_is_not_found() {
         let mut manager = IpcDataManager::new();
         let token = manager.write(WRITER_TASK, CONNECTION_A, b"twice").unwrap();
-        assert_eq!(manager.release(WRITER_TASK, token), Ok(()));
-        assert_eq!(manager.release(WRITER_TASK, token), Err(DataError::NotFound));
+        assert_eq!(manager.release(token), Ok(()));
+        assert_eq!(manager.release(token), Err(DataError::NotFound));
     }
 
     #[test]
-    fn release_by_non_writer_is_not_found() {
+    fn release_takes_no_caller_the_read_rule_lives_above() {
         let mut manager = IpcDataManager::new();
         let token = manager.write(WRITER_TASK, CONNECTION_A, b"owned").unwrap();
-        assert_eq!(manager.release(READER_TASK, token), Err(DataError::NotFound));
         manager.locate(READER_TASK, token).unwrap();
         let mut dst = [0u8; 5];
         assert_eq!(manager.copy_out(token, &mut dst), 5);
         assert_eq!(&dst, b"owned");
+        assert_eq!(manager.release(token), Ok(()));
+        assert_eq!(outstanding(&manager, WRITER_TASK), 0);
+        assert_eq!(manager.locate(READER_TASK, token), Err(DataError::NotFound));
     }
 
     #[test]
@@ -305,10 +326,10 @@ mod tests {
     fn stale_generation_token_rejected_after_slot_reuse() {
         let mut manager = IpcDataManager::new();
         let first = manager.write(WRITER_TASK, CONNECTION_A, &[1u8]).unwrap();
-        manager.release(WRITER_TASK, first).unwrap();
+        manager.release(first).unwrap();
         for _ in 1..PAGE_SLOTS {
             let filler = manager.write(WRITER_TASK, CONNECTION_A, &[2u8]).unwrap();
-            manager.release(WRITER_TASK, filler).unwrap();
+            manager.release(filler).unwrap();
         }
         let second = manager.write(WRITER_TASK, CONNECTION_A, &[3u8]).unwrap();
         assert_eq!(second.index(), first.index());
@@ -362,8 +383,8 @@ mod tests {
         let b1 = manager.write(READER_TASK, CONNECTION_B, &payload).unwrap();
         let b2 = manager.write(READER_TASK, CONNECTION_B, &payload).unwrap();
         assert_eq!(manager.locate(WRITER_TASK, b2), Ok((CONNECTION_B, READER_TASK)));
-        manager.release(WRITER_TASK, a2).unwrap();
-        manager.release(READER_TASK, b1).unwrap();
+        manager.release(a2).unwrap();
+        manager.release(b1).unwrap();
         manager.gc_connection(CONNECTION_B);
         assert_eq!(manager.locate(WRITER_TASK, b2), Err(DataError::NotFound));
         assert!(manager.by_connection.get(&CONNECTION_B).is_none());
@@ -389,7 +410,7 @@ mod tests {
         let second = manager.write(WRITER_TASK, CONNECTION_A, &payload).unwrap();
         assert_eq!(outstanding(&manager, WRITER_TASK), 200);
         assert_eq!(manager.by_connection.get(&CONNECTION_A).unwrap().len(), 2);
-        manager.release(WRITER_TASK, first).unwrap();
+        manager.release(first).unwrap();
         assert_eq!(outstanding(&manager, WRITER_TASK), 100);
         let indexed = manager.by_connection.get(&CONNECTION_A).unwrap();
         assert_eq!(indexed.len(), 1);

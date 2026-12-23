@@ -96,6 +96,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cat"
+version = "0.1.0"
+dependencies = [
+ "usrlib",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -251,6 +259,24 @@ version = "0.1.0"
 dependencies = [
  "system",
  "usrlib",
+]
+
+[[package]]
+name = "ipc"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
+name = "ipcprobe"
+version = "0.1.0"
+dependencies = [
+ "ip-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
 ]
 
 [[package]]
@@ -789,6 +815,14 @@ version = "0.1.0"
 dependencies = [
  "system",
  "usrlib",
+]
+
+[[package]]
+name = "wc"
+version = "0.1.0"
+dependencies = [
+ "usrlib",
+ "vfs-protocol",
 ]
 
 [[package]]

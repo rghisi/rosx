@@ -1,7 +1,7 @@
 pub const FRAME_BYTES: usize = 60;
 pub const RPC_MAX_DATA_BYTES: usize = 64 * 1024;
 pub const MAX_NAME_BYTES: usize = 57;
-pub const SERVICE_NAME: &str = "VFS";
+pub const SERVICE_NAME: &str = "vfs";
 
 pub const MOUNT_STRING_BUDGET: usize = FRAME_BYTES - 3;
 

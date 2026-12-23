@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::min;
 use core::fmt::{Display, Formatter};
-use usrlib::error::PortError;
+use usrlib::error::IoError;
 
 pub const ETHERNET_MIN_BYTES: usize = 60;
 pub const ETHERNET_MAX_BYTES: usize = 1514;
@@ -73,10 +73,10 @@ const DMA_POLL_ATTEMPTS: usize = 200;
 const POLL_SLEEP_MS: u64 = 1;
 
 pub trait NicBus {
-    fn read_byte(&mut self, port: u16) -> Result<u8, PortError>;
-    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), PortError>;
-    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), PortError>;
-    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), PortError>;
+    fn read_byte(&mut self, port: u16) -> Result<u8, IoError>;
+    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), IoError>;
+    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), IoError>;
+    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), IoError>;
     fn sleep_ms(&mut self, millis: u64);
 }
 
@@ -89,7 +89,7 @@ pub enum NicFault {
     TransmitFailed,
     ParMismatch,
     Oversize,
-    Denied(PortError),
+    Denied(IoError),
 }
 
 impl Display for NicFault {
@@ -672,19 +672,19 @@ mod tests {
     }
 
     impl NicBus for Ne2000Sim {
-        fn read_byte(&mut self, port: u16) -> Result<u8, PortError> {
+        fn read_byte(&mut self, port: u16) -> Result<u8, IoError> {
             let value = self.register_read(port - BASE);
             self.transcript.push(BusOp::In(port, value));
             Ok(value)
         }
 
-        fn write_byte(&mut self, port: u16, value: u8) -> Result<(), PortError> {
+        fn write_byte(&mut self, port: u16, value: u8) -> Result<(), IoError> {
             self.transcript.push(BusOp::Out(port, value));
             self.register_write(port - BASE, value);
             Ok(())
         }
 
-        fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), PortError> {
+        fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), IoError> {
             self.transcript.push(BusOp::ReadWords(port, destination.len()));
             for slot in destination.iter_mut() {
                 let at = self.rsar as usize;
@@ -694,7 +694,7 @@ mod tests {
             Ok(())
         }
 
-        fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), PortError> {
+        fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), IoError> {
             self.transcript.push(BusOp::WriteWords(port, source.len()));
             for word in source {
                 let at = self.rsar as usize;
@@ -713,19 +713,19 @@ mod tests {
     struct DeadBus;
 
     impl NicBus for DeadBus {
-        fn read_byte(&mut self, _port: u16) -> Result<u8, PortError> {
+        fn read_byte(&mut self, _port: u16) -> Result<u8, IoError> {
             Ok(0)
         }
 
-        fn write_byte(&mut self, _port: u16, _value: u8) -> Result<(), PortError> {
+        fn write_byte(&mut self, _port: u16, _value: u8) -> Result<(), IoError> {
             Ok(())
         }
 
-        fn read_words(&mut self, _port: u16, _destination: &mut [u16]) -> Result<(), PortError> {
+        fn read_words(&mut self, _port: u16, _destination: &mut [u16]) -> Result<(), IoError> {
             Ok(())
         }
 
-        fn write_words(&mut self, _port: u16, _source: &[u16]) -> Result<(), PortError> {
+        fn write_words(&mut self, _port: u16, _source: &[u16]) -> Result<(), IoError> {
             Ok(())
         }
 

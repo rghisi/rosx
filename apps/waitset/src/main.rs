@@ -15,7 +15,7 @@ use usrlib::help::Spec;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
-const SERVICE_PREFIX: &str = "WAITSET";
+const SERVICE_PREFIX: &str = "waitset/ws";
 const SERVICE_BIND_ATTEMPTS: usize = 8;
 const ROUND_TAGS: [u32; 3] = [11, 22, 33];
 const GUARD_TAG: u32 = 44;
@@ -27,9 +27,9 @@ const TIMER_LONG_TAG: u32 = 99;
 const TIMER_SHORT_MS: u64 = 30;
 const TIMER_LONG_MS: u64 = 60;
 const MISSING_CHILD_PROBE: usize = 0x7FFF_FFFF;
-const CANCEL_SERVICE_PREFIX: &str = "WAITSETW";
-const CANCEL_ACCEPT_PREFIX: &str = "WAITSETA";
-const CANCEL_COMPLETED_PREFIX: &str = "WAITSETC";
+const CANCEL_SERVICE_PREFIX: &str = "waitset/cancel";
+const CANCEL_ACCEPT_PREFIX: &str = "waitset/accept";
+const CANCEL_COMPLETED_PREFIX: &str = "waitset/completed";
 const CANCEL_HANDOFF_TAG: u32 = 101;
 const CANCEL_RECV_TAG: u32 = 102;
 const CANCEL_ACCEPT_TAG: u32 = 103;
@@ -142,6 +142,7 @@ fn absent_child_is_rejected(set: UserFutureHandle) -> bool {
         set.value(),
         MISSING_CHILD_PROBE,
         99,
+        0,
     ) == ErrorCode::WaitsetChildInvalid.to_reg()
 }
 
@@ -156,7 +157,7 @@ fn waitfuture_on_waitset_is_guarded(
     if Syscall::waitset_attach(set, child, GUARD_TAG).is_err() {
         return false;
     }
-    if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, set.value(), 0, 0)
+    if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, set.value(), 0, 0, 0)
         != ErrorCode::WaitsetLeafRequired.to_reg()
     {
         return false;
@@ -265,7 +266,7 @@ fn timer_events_are_ordered(
             if pong.data()[0] != TIMER_IPC_TAG as u8 {
                 return false;
             }
-        } else if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, child.value(), 0, 0) != 0
+        } else if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, child.value(), 0, 0, 0) != 0
         {
             return false;
         }

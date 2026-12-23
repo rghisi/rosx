@@ -1,7 +1,7 @@
 use crate::arch;
 use crate::error::{
-    CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcSendError,
-    IrqError, MmioError, PortError, RomMapError, RomReleaseError, TaskExitError, TaskKillError,
+    CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcRegistryError,
+    IpcSendError, IoError, IrqError, RomMapError, RomReleaseError, TaskExitError, TaskKillError,
     WaitsetError,
 };
 use crate::exit::ExitStatus;
@@ -9,9 +9,9 @@ use crate::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, Use
 use crate::ipc::ReceivedMessage;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::alloc::Layout;
 use core::fmt;
 use system::error::{ErrorCode, is_token};
+use system::io::IoGrant;
 use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message};
 use system::rom::RomRef;
 use system::syscall_numbers::SyscallNum;
@@ -19,32 +19,19 @@ use system::waitset::WaitEvent;
 
 pub struct Syscall {}
 
-fn kernel_box<T>(value: T) -> *mut T {
-    let layout = Layout::new::<T>();
-    let cell =
-        arch::raw_syscall(SyscallNum::Alloc as usize, layout.size(), layout.align(), 0) as *mut T;
-    if !cell.is_null() {
-        unsafe { cell.write(value) };
-    }
-    cell
-}
-
 impl Syscall {
     pub fn spawn(entrypoint: usize) -> Option<UserFutureHandle> {
-        let raw = arch::raw_syscall(SyscallNum::Spawn as usize, entrypoint as usize, 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::Spawn as usize, entrypoint as usize, 0, 0, 0);
         UserFutureHandle::from_token(raw)
     }
 
     pub fn load_with_args(elf: &[u8], args: &[String]) -> Option<UserFutureHandle> {
-        let elf_cell = kernel_box(elf);
-        if elf_cell.is_null() {
-            return None;
-        }
         let blob = encode_arguments(args);
         let (blob_ptr, blob_len) = wire_pair(&blob);
         let raw = arch::raw_syscall(
             SyscallNum::LoadElf as usize,
-            elf_cell as usize,
+            elf.as_ptr() as usize,
+            elf.len(),
             blob_ptr,
             blob_len,
         );
@@ -52,16 +39,17 @@ impl Syscall {
     }
 
     pub fn task_yield() {
-        arch::raw_syscall(SyscallNum::Yield as usize, 0, 0, 0);
+        arch::raw_syscall(SyscallNum::Yield as usize, 0, 0, 0, 0);
     }
 
     pub fn exit(code: u32) -> ! {
-        arch::raw_syscall(SyscallNum::Exit as usize, code as usize, 0, 0);
+        crate::stdio::detach();
+        arch::raw_syscall(SyscallNum::Exit as usize, code as usize, 0, 0, 0);
         loop {}
     }
 
     pub fn timer_start(ms: u64) -> Option<UserFutureHandle> {
-        let raw = arch::raw_syscall(SyscallNum::TimerStart as usize, ms as usize, 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::TimerStart as usize, ms as usize, 0, 0, 0);
         UserFutureHandle::from_token(raw)
     }
 
@@ -73,11 +61,11 @@ impl Syscall {
     }
 
     pub fn now() -> u64 {
-        arch::raw_syscall(SyscallNum::Now as usize, 0, 0, 0) as u64
+        arch::raw_syscall(SyscallNum::Now as usize, 0, 0, 0, 0) as u64
     }
 
     pub fn wait_future(handle: UserFutureHandle) {
-        arch::raw_syscall(SyscallNum::WaitFuture as usize, handle.value(), 0, 0);
+        arch::raw_syscall(SyscallNum::WaitFuture as usize, handle.value(), 0, 0, 0);
     }
 
     pub fn wait_for_message(handle: UserFutureHandle) -> Result<ReceivedMessage, IpcReceiveError> {
@@ -86,6 +74,7 @@ impl Syscall {
             SyscallNum::WaitFuture as usize,
             handle.value(),
             &mut envelope as *mut Message as usize,
+            0,
             0,
         );
         if is_token(raw) {
@@ -102,6 +91,7 @@ impl Syscall {
             handle.value(),
             &mut status as *mut i32 as usize,
             0,
+            0,
         );
         if is_token(raw) {
             Ok(ExitStatus::from(status))
@@ -112,12 +102,12 @@ impl Syscall {
 
     pub fn is_future_completed(handle: UserFutureHandle) -> bool {
         let result =
-            arch::raw_syscall(SyscallNum::IsFutureCompleted as usize, handle.value(), 0, 0);
+            arch::raw_syscall(SyscallNum::IsFutureCompleted as usize, handle.value(), 0, 0, 0);
         result != 0
     }
 
     pub fn future_cancel(handle: UserFutureHandle) -> Result<(), CancelError> {
-        let raw = arch::raw_syscall(SyscallNum::FutureCancel as usize, handle.value(), 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::FutureCancel as usize, handle.value(), 0, 0, 0);
         if is_token(raw) {
             Ok(())
         } else {
@@ -126,7 +116,7 @@ impl Syscall {
     }
 
     pub fn kill(task_completion: UserFutureHandle) -> Result<(), TaskKillError> {
-        let raw = arch::raw_syscall(SyscallNum::Kill as usize, task_completion.value(), 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::Kill as usize, task_completion.value(), 0, 0, 0);
         if is_token(raw) {
             Ok(())
         } else {
@@ -136,7 +126,7 @@ impl Syscall {
 
     pub fn print(args: fmt::Arguments) {
         let s = alloc::fmt::format(args);
-        arch::raw_syscall(SyscallNum::Print as usize, s.as_ptr() as usize, s.len(), 0);
+        arch::raw_syscall(SyscallNum::Print as usize, s.as_ptr() as usize, s.len(), 0, 0);
     }
 
     pub fn read_char() -> char {
@@ -148,19 +138,21 @@ impl Syscall {
     }
 
     pub fn alloc(size: usize, align: usize) -> *mut u8 {
-        arch::raw_syscall(SyscallNum::Alloc as usize, size, align, 0) as *mut u8
+        arch::raw_syscall(SyscallNum::Alloc as usize, size, align, 0, 0) as *mut u8
     }
 
     pub fn dealloc(ptr: *mut u8, size: usize, align: usize) {
-        arch::raw_syscall(SyscallNum::Dealloc as usize, ptr as usize, size, align);
+        arch::raw_syscall(SyscallNum::Dealloc as usize, ptr as usize, size, align, 0);
     }
 
     pub fn ipc_connect(service: &str) -> Result<UserConnectionHandle, IpcConnectionError> {
-        let service_cell = kernel_box(service);
-        if service_cell.is_null() {
-            return Err(IpcConnectionError::from(ErrorCode::Unknown));
-        }
-        let raw = arch::raw_syscall(SyscallNum::IpcConnect as usize, service_cell as usize, 0, 0);
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcConnect as usize,
+            service.as_ptr() as usize,
+            service.len(),
+            0,
+            0,
+        );
         match UserConnectionHandle::from_token(raw) {
             Some(handle) => Ok(handle),
             None => Err(IpcConnectionError::from(ErrorCode::from_code(raw))),
@@ -173,15 +165,18 @@ impl Syscall {
             connection_handle.value(),
             0,
             0,
+            0,
         );
     }
 
     pub fn ipc_bind(service: &str) -> Result<UserBindingHandle, IpcBindingError> {
-        let service_cell = kernel_box(service);
-        if service_cell.is_null() {
-            return Err(IpcBindingError::from(ErrorCode::Unknown));
-        }
-        let raw = arch::raw_syscall(SyscallNum::IpcBind as usize, service_cell as usize, 0, 0);
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcBind as usize,
+            service.as_ptr() as usize,
+            service.len(),
+            0,
+            0,
+        );
         match UserBindingHandle::from_token(raw) {
             Some(handle) => Ok(handle),
             None => Err(IpcBindingError::from(ErrorCode::from_code(raw))),
@@ -196,6 +191,7 @@ impl Syscall {
         let raw = arch::raw_syscall(
             SyscallNum::IpcSendMessage as usize,
             &envelope as *const Message as usize,
+            0,
             0,
             0,
         );
@@ -214,6 +210,7 @@ impl Syscall {
             connection_handle.value(),
             0,
             0,
+            0,
         );
         UserFutureHandle::from_token(raw)
     }
@@ -222,6 +219,7 @@ impl Syscall {
         let raw = arch::raw_syscall(
             SyscallNum::IpcAcceptMessage as usize,
             binding_handle.value(),
+            0,
             0,
             0,
         );
@@ -237,6 +235,7 @@ impl Syscall {
             connection.value(),
             payload.as_ptr() as usize,
             payload.len(),
+            0,
         );
         match UserDataHandle::from_token(raw) {
             Some(handle) => Ok(handle),
@@ -250,6 +249,7 @@ impl Syscall {
             token,
             dst.as_mut_ptr() as usize,
             dst.len(),
+            0,
         );
         if is_token(raw) {
             Ok(raw)
@@ -258,8 +258,38 @@ impl Syscall {
         }
     }
 
+    pub fn ipc_list_classes(buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcListClasses as usize,
+            buffer.as_mut_ptr() as usize,
+            buffer.len(),
+            0,
+            0,
+        );
+        if is_token(raw) {
+            Ok(raw)
+        } else {
+            Err(IpcRegistryError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn ipc_list_services(class: &str, buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcListServices as usize,
+            class.as_ptr() as usize,
+            class.len(),
+            buffer.as_mut_ptr() as usize,
+            buffer.len(),
+        );
+        if is_token(raw) {
+            Ok(raw)
+        } else {
+            Err(IpcRegistryError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
     pub fn rom_map(out: &mut RomRef) -> Result<(), RomMapError> {
-        let raw = arch::raw_syscall(SyscallNum::RomMap as usize, out as *mut RomRef as usize, 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::RomMap as usize, out as *mut RomRef as usize, 0, 0, 0);
         if is_token(raw) {
             Ok(())
         } else {
@@ -268,7 +298,7 @@ impl Syscall {
     }
 
     pub fn rom_release() -> Result<usize, RomReleaseError> {
-        let raw = arch::raw_syscall(SyscallNum::RomRelease as usize, 0, 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::RomRelease as usize, 0, 0, 0, 0);
         if is_token(raw) {
             Ok(raw)
         } else {
@@ -277,7 +307,7 @@ impl Syscall {
     }
 
     pub fn waitset_create() -> Result<UserFutureHandle, WaitsetError> {
-        let raw = arch::raw_syscall(SyscallNum::WaitsetCreate as usize, 0, 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::WaitsetCreate as usize, 0, 0, 0, 0);
         match UserFutureHandle::from_token(raw) {
             Some(handle) => Ok(handle),
             None => Err(WaitsetError::from(ErrorCode::from_code(raw))),
@@ -294,6 +324,7 @@ impl Syscall {
             set.value(),
             child.value(),
             tag as usize,
+            0,
         );
         if is_token(raw) {
             Ok(())
@@ -311,6 +342,7 @@ impl Syscall {
             set.value(),
             child.value(),
             0,
+            0,
         );
         if is_token(raw) {
             Ok(())
@@ -326,6 +358,7 @@ impl Syscall {
             set.value(),
             &mut event as *mut WaitEvent as usize,
             0,
+            0,
         );
         if is_token(raw) {
             match UserFutureHandle::from_token(event.child as usize) {
@@ -338,71 +371,61 @@ impl Syscall {
     }
 
     pub fn waitset_drop(set: UserFutureHandle) {
-        arch::raw_syscall(SyscallNum::WaitsetDrop as usize, set.value(), 0, 0);
+        arch::raw_syscall(SyscallNum::WaitsetDrop as usize, set.value(), 0, 0, 0);
     }
 
-    pub fn port_in(port: u16, width: usize) -> Result<u32, PortError> {
+    pub fn port_in(port: u16, width: usize) -> Result<u32, IoError> {
         let mut slot: u32 = 0;
         let raw = arch::raw_syscall(
             SyscallNum::PortIn as usize,
             port as usize,
             width,
             &mut slot as *mut u32 as usize,
+            0,
         );
         if is_token(raw) {
             Ok(slot)
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
-    pub fn port_out(port: u16, value: usize, width: usize) -> Result<(), PortError> {
-        let raw = arch::raw_syscall(SyscallNum::PortOut as usize, port as usize, value, width);
+    pub fn port_out(port: u16, value: usize, width: usize) -> Result<(), IoError> {
+        let raw = arch::raw_syscall(SyscallNum::PortOut as usize, port as usize, value, width, 0);
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
-    pub fn port_acquire(base: u16, end: u16) -> Result<(), PortError> {
-        let raw = arch::raw_syscall(SyscallNum::PortAcquire as usize, base as usize, end as usize, 0);
+    pub fn io_acquire(base: usize, len: usize) -> Result<IoGrant, IoError> {
+        let mut grant = IoGrant { base: 0, space: 0 };
+        let raw = arch::raw_syscall(
+            SyscallNum::IoAcquire as usize,
+            base,
+            len,
+            &mut grant as *mut IoGrant as usize,
+            0,
+        );
+        if is_token(raw) {
+            Ok(grant)
+        } else {
+            Err(IoError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn io_release(base: usize, len: usize) -> Result<(), IoError> {
+        let raw = arch::raw_syscall(SyscallNum::IoRelease as usize, base, len, 0, 0);
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
-        }
-    }
-
-    pub fn port_release(base: u16, end: u16) -> Result<(), PortError> {
-        let raw = arch::raw_syscall(SyscallNum::PortRelease as usize, base as usize, end as usize, 0);
-        if is_token(raw) {
-            Ok(())
-        } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
-        }
-    }
-
-    pub fn mmio_acquire(base: usize, len: usize) -> Result<usize, MmioError> {
-        let raw = arch::raw_syscall(SyscallNum::MmioAcquire as usize, base, len, 0);
-        if is_token(raw) {
-            Ok(raw)
-        } else {
-            Err(MmioError::from(ErrorCode::from_code(raw)))
-        }
-    }
-
-    pub fn mmio_release(base: usize, len: usize) -> Result<(), MmioError> {
-        let raw = arch::raw_syscall(SyscallNum::MmioRelease as usize, base, len, 0);
-        if is_token(raw) {
-            Ok(())
-        } else {
-            Err(MmioError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
     pub fn irq_subscribe(irq: u32) -> Result<(), IrqError> {
-        let raw = arch::raw_syscall(SyscallNum::IrqSubscribe as usize, irq as usize, 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::IrqSubscribe as usize, irq as usize, 0, 0, 0);
         if is_token(raw) {
             Ok(())
         } else {
@@ -411,7 +434,7 @@ impl Syscall {
     }
 
     pub fn irq_clear(irq: u32) -> Result<(), IrqError> {
-        let raw = arch::raw_syscall(SyscallNum::IrqClear as usize, irq as usize, 0, 0);
+        let raw = arch::raw_syscall(SyscallNum::IrqClear as usize, irq as usize, 0, 0, 0);
         if is_token(raw) {
             Ok(())
         } else {
@@ -419,31 +442,33 @@ impl Syscall {
         }
     }
 
-    pub fn port_in_words(port: u16, destination: &mut [u16]) -> Result<(), PortError> {
+    pub fn port_in_words(port: u16, destination: &mut [u16]) -> Result<(), IoError> {
         let raw = arch::raw_syscall(
             SyscallNum::PortInBlock as usize,
             port as usize,
             destination.as_mut_ptr() as usize,
             destination.len(),
+            0,
         );
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 
-    pub fn port_out_words(port: u16, source: &[u16]) -> Result<(), PortError> {
+    pub fn port_out_words(port: u16, source: &[u16]) -> Result<(), IoError> {
         let raw = arch::raw_syscall(
             SyscallNum::PortOutBlock as usize,
             port as usize,
             source.as_ptr() as usize,
             source.len(),
+            0,
         );
         if is_token(raw) {
             Ok(())
         } else {
-            Err(PortError::from(ErrorCode::from_code(raw)))
+            Err(IoError::from(ErrorCode::from_code(raw)))
         }
     }
 }

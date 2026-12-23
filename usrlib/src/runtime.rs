@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use core::ffi::CStr;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+use system::pipe::{Marker, STDIO_MARKER_BYTE, parse_marker};
 use system::syscall_numbers::SyscallNum;
 
 #[global_allocator]
@@ -16,7 +17,11 @@ static ARGUMENT_VECTORS: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 fn start<T: 'static>(main: fn() -> T, argc: isize, argv: *const *const u8, _sigpipe: u8) -> isize {
     ARGUMENT_COUNT.store(argc as i32, Ordering::Relaxed);
     ARGUMENT_VECTORS.store(argv as *mut u8, Ordering::Relaxed);
+    if let Some(marker) = startup_marker() {
+        crate::stdio::init(marker);
+    }
     main();
+    crate::stdio::detach();
     0
 }
 
@@ -28,18 +33,39 @@ pub fn argv() -> *const *const u8 {
     ARGUMENT_VECTORS.load(Ordering::Relaxed) as *const *const u8
 }
 
-pub fn args() -> Vec<&'static str> {
+fn for_each_arg(visit: &mut dyn FnMut(&'static str)) {
     let argv = argv();
     if argv.is_null() {
-        return Vec::new();
+        return;
     }
-    (0..argc())
-        .filter_map(|index| {
+    for index in 0..argc() {
+        if let Ok(text) =
             unsafe { CStr::from_ptr(argv.add(index as usize).read() as *const core::ffi::c_char) }
                 .to_str()
-                .ok()
-        })
-        .collect()
+        {
+            visit(text);
+        }
+    }
+}
+
+pub fn args() -> Vec<&'static str> {
+    let mut collected = Vec::new();
+    for_each_arg(&mut |text| {
+        if !text.starts_with(STDIO_MARKER_BYTE as char) {
+            collected.push(text);
+        }
+    });
+    collected
+}
+
+fn startup_marker() -> Option<Marker> {
+    let mut found = None;
+    for_each_arg(&mut |text| {
+        if found.is_none() {
+            found = parse_marker(text);
+        }
+    });
+    found
 }
 
 #[panic_handler]
@@ -54,6 +80,7 @@ fn panic(info: &PanicInfo) -> ! {
         None => print_raw("panic"),
     }
     print_raw("\n");
+    crate::stdio::detach();
     crate::syscall::Syscall::exit(system::exit::EXIT_CODE_PANIC)
 }
 
@@ -62,6 +89,7 @@ fn print_raw(text: &str) {
         SyscallNum::Print as usize,
         text.as_ptr() as usize,
         text.len(),
+        0,
         0,
     );
 }

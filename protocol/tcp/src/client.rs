@@ -5,6 +5,7 @@ use crate::wire::{
 };
 use usrlib::error::CancelError;
 use usrlib::handle::{UserConnectionHandle, UserDataHandle, UserFutureHandle};
+use usrlib::ipc::ipc_connect_class;
 use usrlib::syscall::Syscall;
 
 const CONNECT_ATTEMPTS: usize = 50;
@@ -128,7 +129,7 @@ pub struct Tcp {
 impl Tcp {
     pub fn connect_service() -> Result<Tcp, TcpClientError> {
         for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(SERVICE_NAME) {
+            if let Ok(connection) = ipc_connect_class(SERVICE_NAME) {
                 return Ok(Tcp { connection });
             }
             Syscall::sleep(CONNECT_RETRY_DELAY_MS);
@@ -140,8 +141,43 @@ impl Tcp {
 pub struct TcpStream {
     tcp: Tcp,
     conn: u32,
-    pending: Option<UserFutureHandle>,
-    outbound: Vec<UserDataHandle>,
+    read: ReadState,
+}
+
+#[derive(Copy, Clone)]
+enum ReadState {
+    Idle,
+    Waiting(UserFutureHandle),
+    Arrived(Reply),
+}
+
+enum SendStep {
+    Done {
+        accepted: usize,
+        rearm_read: bool,
+    },
+    Deferred(Reply),
+    Closed {
+        reply: Reply,
+        error: TcpClientError,
+    },
+    Failed(TcpClientError),
+}
+
+fn send_step(reply: Reply, read_outstanding: bool) -> SendStep {
+    match reply {
+        Reply::Sent { accepted, .. } => SendStep::Done {
+            accepted: accepted as usize,
+            rearm_read: read_outstanding,
+        },
+        Reply::Data { .. } => SendStep::Deferred(reply),
+        Reply::Closed { reason, .. } => SendStep::Closed {
+            reply,
+            error: reason.into(),
+        },
+        Reply::Err { code, .. } => SendStep::Failed(code.into()),
+        Reply::Ack { .. } | Reply::Connected { .. } => SendStep::Failed(TcpClientError::Protocol),
+    }
 }
 
 impl TcpStream {
@@ -163,8 +199,7 @@ impl TcpStream {
             Outcome::Connected(conn) => Ok(TcpStream {
                 tcp,
                 conn,
-                pending: None,
-                outbound: Vec::new(),
+                read: ReadState::Idle,
             }),
             Outcome::Failed(error) => Err(error),
             _ => Err(TcpClientError::Protocol),
@@ -179,7 +214,10 @@ impl TcpStream {
         if out.is_empty() {
             return Ok(0);
         }
-        let future = self.next_recv_future(out.len())?;
+        if let Some(reply) = self.take_arrived() {
+            return Ok(self.reply_outcome(reply, out)?.unwrap_or(0));
+        }
+        let future = self.recv_future(out.len())?;
         Ok(self.recv_reply(future, out)?.unwrap_or(0))
     }
 
@@ -191,7 +229,10 @@ impl TcpStream {
         if out.is_empty() {
             return Ok(Some(0));
         }
-        let future = self.next_recv_future(out.len())?;
+        if let Some(reply) = self.take_arrived() {
+            return Ok(self.reply_outcome(reply, out)?.map_or(Some(0), Some));
+        }
+        let future = self.recv_future(out.len())?;
         let Some(timer) = Syscall::timer_start(ms) else {
             return Ok(self.recv_reply(future, out)?.map_or(Some(0), Some));
         };
@@ -216,12 +257,12 @@ impl TcpStream {
             Ok((child, TIMER_TAG)) => {
                 Syscall::waitset_drop(set);
                 Syscall::wait_future(child);
-                self.pending = Some(future);
+                self.read = ReadState::Waiting(future);
                 Ok(None)
             }
             _ => {
                 Syscall::waitset_drop(set);
-                self.pending = Some(future);
+                self.read = ReadState::Waiting(future);
                 Ok(None)
             }
         }
@@ -246,24 +287,80 @@ impl TcpStream {
         .encode()
         .map_err(|_| TcpClientError::Protocol)?;
         Syscall::ipc_send(self.tcp.connection, &frame).map_err(|_| TcpClientError::Transport)?;
-        self.outbound.push(object);
-        let future =
-            Syscall::ipc_receive_message(self.tcp.connection).ok_or(TcpClientError::Transport)?;
-        let received =
-            Syscall::wait_for_message(future).map_err(|_| TcpClientError::Transport)?;
-        if received.connection().is_none() {
-            return Err(TcpClientError::Transport);
+        let mut waiter = match self.read {
+            ReadState::Waiting(future) => Some(future),
+            _ => None,
+        };
+        if waiter.is_some() {
+            self.read = ReadState::Idle;
         }
-        self.release_outbound();
-        match outcome(Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?) {
-            Outcome::Sent(accepted) => Ok(accepted),
-            Outcome::Failed(error) => Err(error),
-            _ => Err(TcpClientError::Protocol),
+        let object = Some(object);
+        let mut outstanding = waiter.is_some();
+        loop {
+            let received = match waiter {
+                Some(future) => {
+                    Syscall::wait_for_message(future).map_err(|_| TcpClientError::Transport)?
+                }
+                None => {
+                    let future = Syscall::ipc_receive_message(self.tcp.connection)
+                        .ok_or(TcpClientError::Transport)?;
+                    Syscall::wait_for_message(future).map_err(|_| TcpClientError::Transport)?
+                }
+            };
+            if received.connection().is_none() {
+                return Err(TcpClientError::Transport);
+            }
+            let reply = Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?;
+            match send_step(reply, outstanding) {
+                SendStep::Done {
+                    accepted,
+                    rearm_read,
+                } => {
+                    drop(object);
+                    if rearm_read {
+                        let future = Syscall::ipc_receive_message(self.tcp.connection)
+                            .ok_or(TcpClientError::Transport)?;
+                        self.read = ReadState::Waiting(future);
+                    }
+                    return Ok(accepted);
+                }
+                SendStep::Deferred(stored) => {
+                    outstanding = false;
+                    if !matches!(self.read, ReadState::Arrived(_)) {
+                        self.read = ReadState::Arrived(stored);
+                    }
+                    let future = Syscall::ipc_receive_message(self.tcp.connection)
+                        .ok_or(TcpClientError::Transport)?;
+                    waiter = Some(future);
+                }
+                SendStep::Closed { reply: stored, error } => {
+                    drop(object);
+                    if !matches!(self.read, ReadState::Arrived(_)) {
+                        self.read = ReadState::Arrived(stored);
+                    }
+                    return Err(error);
+                }
+                SendStep::Failed(error) => {
+                    drop(object);
+                    return Err(error);
+                }
+            }
         }
     }
 
-    fn next_recv_future(&mut self, capacity: usize) -> Result<UserFutureHandle, TcpClientError> {
-        if let Some(future) = self.pending.take() {
+    fn take_arrived(&mut self) -> Option<Reply> {
+        match self.read {
+            ReadState::Arrived(reply) => {
+                self.read = ReadState::Idle;
+                Some(reply)
+            }
+            _ => None,
+        }
+    }
+
+    fn recv_future(&mut self, capacity: usize) -> Result<UserFutureHandle, TcpClientError> {
+        if let ReadState::Waiting(future) = self.read {
+            self.read = ReadState::Idle;
             return Ok(future);
         }
         let frame = Request::Recv {
@@ -286,8 +383,16 @@ impl TcpStream {
         if received.connection().is_none() {
             return Err(TcpClientError::Transport);
         }
-        self.release_outbound();
-        match outcome(Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?) {
+        let reply = Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?;
+        self.reply_outcome(reply, out)
+    }
+
+    fn reply_outcome(
+        &mut self,
+        reply: Reply,
+        out: &mut [u8],
+    ) -> Result<Option<usize>, TcpClientError> {
+        match outcome(reply) {
             Outcome::Data { token, length } => {
                 let bytes = drain_data_object(token)?;
                 let taken = bytes.len().min(out.len()).min(length as usize);
@@ -305,26 +410,35 @@ impl TcpStream {
             .encode()
             .map_err(|_| TcpClientError::Protocol)?;
         Syscall::ipc_send(self.tcp.connection, &frame).map_err(|_| TcpClientError::Transport)?;
-        self.release_outbound();
-        if let Some(future) = self.pending.take() {
-            match Syscall::future_cancel(future) {
-                Ok(()) => {}
-                Err(CancelError::AlreadyCompleted) => {
-                    let received =
-                        Syscall::wait_for_message(future).map_err(|_| TcpClientError::Transport)?;
-                    if received.connection().is_none() {
-                        return Err(TcpClientError::Transport);
-                    }
-                    let reply =
-                        Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?;
-                    if let Outcome::Data { token, .. } = outcome(reply) {
-                        drain_data_object(token)?;
-                    }
-                }
-                Err(CancelError::Consumed | CancelError::NotCancellable) => {
-                    return Err(TcpClientError::Transport);
+        match self.read {
+            ReadState::Arrived(reply) => {
+                self.read = ReadState::Idle;
+                if let Outcome::Data { token, .. } = outcome(reply) {
+                    drain_data_object(token)?;
                 }
             }
+            ReadState::Waiting(future) => {
+                self.read = ReadState::Idle;
+                match Syscall::future_cancel(future) {
+                    Ok(()) => {}
+                    Err(CancelError::AlreadyCompleted) => {
+                        let received = Syscall::wait_for_message(future)
+                            .map_err(|_| TcpClientError::Transport)?;
+                        if received.connection().is_none() {
+                            return Err(TcpClientError::Transport);
+                        }
+                        let reply =
+                            Reply::decode(received.data()).map_err(|_| TcpClientError::Protocol)?;
+                        if let Outcome::Data { token, .. } = outcome(reply) {
+                            drain_data_object(token)?;
+                        }
+                    }
+                    Err(CancelError::Consumed | CancelError::NotCancellable) => {
+                        return Err(TcpClientError::Transport);
+                    }
+                }
+            }
+            ReadState::Idle => {}
         }
         loop {
             let future = Syscall::ipc_receive_message(self.tcp.connection)
@@ -344,13 +458,6 @@ impl TcpStream {
                 Outcome::Connected(_) | Outcome::Sent(_) | Outcome::Eof | Outcome::Failed(_) => {}
             }
         }
-    }
-
-    fn release_outbound(&mut self) {
-        for object in self.outbound.iter_mut() {
-            let _ = object.release();
-        }
-        self.outbound.clear();
     }
 }
 
@@ -472,5 +579,87 @@ mod tests {
             Some(TcpClientError::Reset)
         );
         assert_eq!(write_chunks(&[], |_| panic!("empty data sends nothing")).expect("zero"), 0);
+    }
+
+    #[test]
+    fn a_sent_reply_finishes_the_write_and_rearms_an_outstanding_read() {
+        let reply = Reply::Sent {
+            conn: 7,
+            accepted: 12,
+        };
+        assert!(matches!(
+            send_step(reply, true),
+            SendStep::Done {
+                accepted: 12,
+                rearm_read: true
+            }
+        ));
+        assert!(matches!(
+            send_step(reply, false),
+            SendStep::Done {
+                accepted: 12,
+                rearm_read: false
+            }
+        ));
+    }
+
+    #[test]
+    fn a_data_reply_is_deferred_to_the_read_whatever_the_read_state() {
+        let reply = Reply::Data {
+            conn: 7,
+            token: 3,
+            length: 9,
+        };
+        assert!(matches!(send_step(reply, true), SendStep::Deferred(_)));
+        assert!(matches!(send_step(reply, false), SendStep::Deferred(_)));
+    }
+
+    #[test]
+    fn an_eof_reply_is_deferred_like_data() {
+        let reply = Reply::Data {
+            conn: 7,
+            token: 0,
+            length: 0,
+        };
+        assert!(matches!(send_step(reply, true), SendStep::Deferred(_)));
+    }
+
+    #[test]
+    fn a_closed_reply_answers_the_write_and_keeps_its_reply_for_the_read() {
+        let reply = Reply::Closed {
+            conn: 7,
+            reason: Reason::Reset,
+        };
+        match send_step(reply, true) {
+            SendStep::Closed { reply: stored, error } => {
+                assert_eq!(stored, reply);
+                assert_eq!(error, TcpClientError::Reset);
+            }
+            _ => panic!("a closed reply must answer the write"),
+        }
+    }
+
+    #[test]
+    fn an_err_reply_is_the_writes_answer() {
+        let reply = Reply::Err {
+            conn: 7,
+            code: ErrCode::Busy,
+        };
+        assert!(matches!(
+            send_step(reply, true),
+            SendStep::Failed(TcpClientError::Busy)
+        ));
+    }
+
+    #[test]
+    fn a_stray_ack_or_connected_reply_is_a_protocol_error() {
+        assert!(matches!(
+            send_step(Reply::Ack { conn: 7 }, false),
+            SendStep::Failed(TcpClientError::Protocol)
+        ));
+        assert!(matches!(
+            send_step(Reply::Connected { conn: 7 }, false),
+            SendStep::Failed(TcpClientError::Protocol)
+        ));
     }
 }

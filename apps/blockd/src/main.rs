@@ -12,6 +12,7 @@ use blockd::provider::{AtaProvider, Provider, ATA_SERVICE};
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::bind_instance;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -47,7 +48,7 @@ fn open_provider(service: &str) -> Result<Box<dyn Provider>, BlockError> {
 
 const SPEC: Spec = Spec {
     name: "blockd",
-    summary: "the block device manager, service BLOCKD; clients: attach; started by init, do not run by hand",
+    summary: "the block device manager, service block/blockd0; clients: attach; started by init, do not run by hand",
     usage: &["blockd"],
     commands: &[],
     examples: &[],
@@ -63,7 +64,7 @@ fn main() {
     let mut table = DeviceTable::new();
     let mut held: Vec<(u32, UserDataHandle)> = Vec::new();
     loop {
-        match Syscall::ipc_bind(wire::SERVICE_NAME) {
+        match bind_instance(wire::SERVICE_NAME, "blockd", Syscall::ipc_bind) {
             Ok(binding) => {
                 println!("[BLOCKD] ready");
                 serve(&mut table, &mut held, binding);
