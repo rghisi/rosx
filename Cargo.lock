@@ -334,6 +334,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "memory-flat"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+ "system",
+]
+
+[[package]]
 name = "mkdir"
 version = "0.1.0"
 dependencies = [
@@ -504,6 +512,7 @@ name = "riscv64"
 version = "0.1.0"
 dependencies = [
  "kernel",
+ "memory-flat",
  "riscv-generic",
  "system",
 ]
@@ -530,6 +539,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "kernel",
+ "memory-flat",
  "pic8259",
  "spin",
  "system",
@@ -563,6 +573,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "kernel",
+ "memory-flat",
  "spin",
  "system",
  "volatile 0.2.7",

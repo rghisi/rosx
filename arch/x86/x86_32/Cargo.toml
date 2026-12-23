@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 kernel = { path = "../../../kernel" }
+memory-flat = { path = "../../../memory/flat" }
 x86-generic = { path = "../x86-generic" }
 system = { path = "../../../system" }
 input-protocol = { path = "../../../protocol/input" }

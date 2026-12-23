@@ -27,6 +27,7 @@ use crate::handle::FutureHandle;
 use crate::memory::memory_manager::MEMORY_MANAGER;
 #[cfg(not(test))]
 use crate::memory::MemoryBlocks;
+use crate::platform::memory::MemoryModel;
 use crate::kernel_cell::KernelCell;
 
 static KERNEL_PTR: KernelCell<*mut Kernel> = KernelCell::new(null_mut());
@@ -66,8 +67,9 @@ impl Kernel {
         let io_authority = Box::leak(Box::new(IoAuthority::new(P::IO_POOL)));
         let port_io: &'static dyn PortIo = Box::leak(Box::new(P::PortIo::default()));
         crate::kernel_services::init();
+        let memory: &'static dyn MemoryModel = Box::leak(Box::new(P::Memory::new(&MEMORY_MANAGER)));
         crate::irq_guard::init_cpu(cpu);
-        let task_factory = TaskFactory::new(services().memory_manager, elf_arch);
+        let task_factory = TaskFactory::new(memory, elf_arch);
         let scheduler_task =
             task_factory.task("[K] Main Thread", main_thread_run as *const () as usize, 0);
         let scheduler_task_handler = services()
@@ -98,7 +100,7 @@ impl Kernel {
                 io: io_authority,
                 bus: port_io,
             },
-            lifecycle: TaskLifecycle::production(io_authority),
+            lifecycle: TaskLifecycle::production(io_authority, memory),
             execution_state: ExecutionState::new(scheduler_task_handler, cpu),
         }
     }
@@ -193,7 +195,7 @@ impl Kernel {
         match self.schedule_with_task_handle(task, owner) {
             Ok((_task_handle, future_handle)) => Ok(future_handle),
             Err(()) => {
-                unsafe { self.task_factory.blocks().sweep(group) };
+                unsafe { self.task_factory.memory().destroy(group) };
                 Err(ElfError::CannotBeScheduled)
             }
         }
@@ -361,8 +363,8 @@ pub(crate) mod tests {
     use crate::future::FutureReport;
     use crate::platform::elf::ElfArch;
     use crate::platform::io::{IoRange, IoSpace};
-    use crate::platform::portio::PortIo;
     use crate::platform::memory::BlockStore;
+    use crate::platform::portio::PortIo;
     use crate::state::ExecutionContext;
     use crate::task::Task;
     use system::error::ErrorCode;
@@ -413,6 +415,12 @@ pub(crate) mod tests {
         services().task_manager.borrow_mut().add_task(Task::new(name, 0x1000, 0)).unwrap()
     }
 
+    pub(crate) fn test_memory() -> &'static dyn MemoryModel {
+        Box::leak(Box::new(crate::memory::test_blocks::TestMemoryModel::new(
+            &crate::memory::memory_manager::MEMORY_MANAGER,
+        )))
+    }
+
     pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
         let io_authority = Box::leak(Box::new(IoAuthority::new(STUB_IO_POOL)));
@@ -425,14 +433,14 @@ pub(crate) mod tests {
         let kernel: &'static mut Kernel = Box::leak(Box::new(Kernel {
             cpu,
             task_factory: TaskFactory::new(
-                services().memory_manager,
+                test_memory(),
                 Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
             ),
             ports: IoAccess {
                 io: io_authority,
                 bus: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
             },
-            lifecycle: TaskLifecycle::production(io_authority),
+            lifecycle: TaskLifecycle::production(io_authority, test_memory()),
             execution_state,
         }));
         kernel

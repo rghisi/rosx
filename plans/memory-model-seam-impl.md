@@ -57,6 +57,90 @@ M0 changes no code; the commit carries this log entry only.
 - `cargo test -p kernel -- --test-threads=1` → 849 passed, 0 failed. Proves the migrated callers, the double and every Tier 0/Tier 1 accounting test behave as before under the new trait.
 - `suite.sh --no-quiet check-m1 cargo xtask check` → `PASS check-m1 exit=0 seconds=31` (DIRTY-TREE: the milestone edits were uncommitted while it ran; the pre-commit hook re-runs the full gate on the commit itself).
 
+### M2 — `MemoryModel` and `memory/flat`
+
+**Edits:**
+
+- `kernel/src/platform/memory.rs` gains the `MemoryModel` trait, exactly the plan's sketch: `new(store: &'static dyn BlockStore) -> Self where Self: Sized`, `allocate_image`/`allocate_stack`/`allocate_heap`, `unsafe release`, `unsafe destroy`, `group_bytes`. It states no page size, no address space, no permission; a model that needs any of those grows an operation in the step that calls it (R3+).
+- New crate `memory/flat` (`memory-flat`): `FlatMemory` forwards every request to the store and decides nothing — image and heap stamp `BlockTag::Group`, stack stamps `BlockTag::Stack`, `release`→`free`, `destroy`→`sweep`, `group_bytes`→`group_bytes`. `#![cfg_attr(not(test), no_std)]`. Three unit tests over a fake store: the three requests stamp the tag the purpose names; a store that answers nothing propagates `None`; release/destroy/group_bytes forward unchanged. Listed in the root `Cargo.toml` `members` and `default-members`; `xtask/arch-rules.txt` gains `memory-flat: kernel system` and the dependency on the three port crates; `.claude/skills/design-review/references/subsystem-map.tsv` gains `memory/flat/* → memory-models.md, sections 1,4,7`.
+- `Platform` gains `type Memory: MemoryModel + 'static`; the three ports set `type Memory = memory_flat::FlatMemory`. `Kernel::new` builds `P::Memory::new(&MEMORY_MANAGER)`, leaks it as `&'static dyn MemoryModel` and hands it to `TaskFactory::new` and `TaskLifecycle::production(io, memory)`.
+- Every caller moved from `&'static dyn BlockStore` to `&'static dyn MemoryModel`: `TaskFactory`/`Task::build`, `TaskStack` (`allocate_stack`, `release` on drop), `ProgramMemory` (`allocate_image`), `GroupReleaser` (`sweep`→`destroy`), `KernelMemoryHost` (`allocate_heap`/`release`), `KernelKstatsHost::group_bytes`. `services().memory_manager` remains only for `stats()` — a system-wide number the trait deliberately has no operation for ("an operation with no caller is not added") — and for test assertions that read the store beneath the model.
+- `kernel/src/memory/test_blocks.rs` gains `TestMemoryModel`, the `#[cfg(test)]` `MemoryModel` over the real `MEMORY_MANAGER`; `stub_kernel` and the lifecycle tests use it (`kernel::tests::test_memory()`), so kernel unit tests keep routing every allocation through the real manager. The `process_table_reply_encodes_rows_and_carries_a_data_token` kstatsd test now installs a stub kernel because the production host reaches the model through `kernel().task_factory.memory()`.
+- `GroupId::from_value` goes `pub(crate)` → `pub`: a model crate must be able to construct a `GroupId` to exercise the trait; kstatsd already used it in production.
+
+**Decisions:**
+
+- The model lives where the port's choice is made — `Kernel::new` builds it and injects it into `TaskFactory` and `TaskLifecycle::production`. `KernelServices` gains no model slot: services are built without port knowledge (19 `init()` call sites), and hosts reach the model through `kernel().task_factory.memory()`, the same route `ElfArch` already rides.
+- `docs/architecture/memory-models.md` ("Nothing here is built yet"), `docs/architecture/memory.md` and the `AGENTS.md` invariant line ("design target, not built") are made stale by this milestone; the plan sequences their update into M3 ("Update ... to say what is now built"), same PR, so the record is kept true before merge. `docs/decisions/` records stay untouched.
+- The `unsafe` baseline rises: kernel 376→382, memory/flat 0→8 (`docs/decisions/gate-baseline-unsafe-raised-2026-12-23-3.md`). Every new token forwards the `BlockStore` safety contract already documented in `docs/rationale/kernel-slab-heap.md` and `docs/rationale/group-stamped-program-memory.md`; the seam cannot be safe Rust because a model passes layouts and ownership through to the store without re-deriving its rules.
+
+**New `unsafe` tokens (base `13c8755b`):**
+
+- `kernel/src/kernel.rs:198` — the schedule-failure path destroys the half-started group through the model; forwards the store's sweep contract (`docs/rationale/group-stamped-program-memory.md`).
+- `kernel/src/lifecycle/adapters.rs:87` — `GroupReleaser` destroys the dying group through the model; same contract.
+- `kernel/src/memory/test_blocks.rs:151` — `TestMemoryModel::release` declaration (test double).
+- `kernel/src/memory/test_blocks.rs:152` — `TestMemoryModel::release` forwards to the store's `free`.
+- `kernel/src/memory/test_blocks.rs:157` — `TestMemoryModel::destroy` declaration (test double).
+- `kernel/src/memory/test_blocks.rs:158` — `TestMemoryModel::destroy` forwards to the store's `sweep`.
+- `kernel/src/platform/memory.rs:49` — the trait declares `release` unsafe: the caller upholds the block-live-and-exactly-this-layout contract the store requires.
+- `kernel/src/platform/memory.rs:53` — the trait declares `destroy` unsafe: the caller upholds the no-live-member contract.
+- `kernel/src/syscall/hosts.rs:116` — the heap-free syscall path releases through the model; forwards the `free` contract.
+- `kernel/src/task.rs:311` — `TaskFactory` destroys a failed ELF load's group through the model.
+- `kernel/src/task_stack.rs:89` — `TaskStack::drop` releases the stack block through the model; forwards the `free` contract.
+- `memory/flat/src/lib.rs:32` — `FlatMemory::release` declaration.
+- `memory/flat/src/lib.rs:33` — `FlatMemory::release` forwards to the store's `free`.
+- `memory/flat/src/lib.rs:38` — `FlatMemory::destroy` declaration.
+- `memory/flat/src/lib.rs:39` — `FlatMemory::destroy` forwards to the store's `sweep`.
+- `memory/flat/src/lib.rs:94` — `FakeStore::free` implements the trait's unsafe method (test fake).
+- `memory/flat/src/lib.rs:98` — `FakeStore::sweep` implements the trait's unsafe method (test fake).
+- `memory/flat/src/lib.rs:147` — test exercises `release`.
+- `memory/flat/src/lib.rs:148` — test exercises `destroy`.
+
+**Review questions (checklist §"Review questions"):**
+
+1. *Does each claim in a document match the code, line by line?* `memory.md`'s owner-block invariants still hold: owner-tagged blocks still move only through `BlockStore` (`allocate`/`free`/`sweep`), the model adds no new routing. `memory-models.md`'s status line and the `AGENTS.md` invariant line are stale at this milestone; M3 updates them in the same PR (see Decisions).
+2. *Which types does this module name from a lower layer? Is each one a trait?* `memory/flat` names `BlockStore`, `BlockTag` and `MemoryModel` — traits (plus the value type `GroupId`). `kernel/` names no model.
+3. *Who can call the release path with the wrong route? What stops them?* Unchanged from M1: the store's bad-free paths debug-assert (Tier 1 header checks; Tier 0 live-list checks). The model forwards `release`→`free` and `destroy`→`sweep`, the same routes as before, so no new wrong-route exists.
+4. *What does the create-one, release-one loop cost?* One extra `dyn` hop per operation (model → store). The kstats_mem integration suite (used-KiB stability across five runs, < 6 KiB spread, and ten load-run-kill cycles with no erosion) passes on all three arches; kernel sizes went down on all three (below), so the seam costs nothing measurable.
+5. *What did I add to `system` or `protocol/*`?* Nothing.
+6. *Which numbers in the plan and in the PR description are now old?* The M0 kernel sizes are pre-M1/M2; M2 re-measured all three (below). The M0 `mem` table is re-captured below per arch.
+7. *What is the x86_32 cost?* File 327 996 → 327 656 B (−340); `.text` 208 475 → 207 867 (−608). The 486 ISA audit (check-isa) is green in the gate.
+
+**Gate** (head `13c8755b` + the staged M2 edits; DIRTY-TREE is the standard pre-commit pattern — the commit carries exactly this tree; the pre-commit hook re-runs the full gate on the commit):
+
+- `suite.sh --no-quiet check-m2 cargo xtask check` → `PASS check-m2 exit=0 head=13c8755b seconds=27` DIRTY-TREE. All stages green (check-style, check-arch, check-skills, check-help, skill-smoke, check-isa on the x86_32 kernel + 51 user ELFs, workspace unit tests). Proves the new crate's arrows, the raised unsafe baseline and the 486 floor hold.
+- `cargo test -p kernel -- --test-threads=1` → 849 passed, 0 failed. Proves the migrated callers, `TestMemoryModel` and every Tier 0/Tier 1 accounting test behave as before under the model.
+- `cargo test -p memory-flat` → 3 passed, 0 failed.
+- `suite.sh test-x86_64-m2 env ROSX_ARCH=x86_64 cargo xtask test` → `PASS exit=0 head=13c8755b seconds=352` DIRTY-TREE: 131 targets, 2757 passed, 0 failed.
+- `suite.sh test-x86_32-m2 env ROSX_ARCH=x86_32 cargo xtask test` → `PASS exit=0 head=13c8755b seconds=362` DIRTY-TREE: 131 targets, 2757 passed, 0 failed.
+- `suite.sh test-riscv64-m2 env ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS exit=0 head=13c8755b seconds=37` DIRTY-TREE: 45 targets, 184 passed, 0 failed — the CI job's own command after `cargo xtask build riscv64`.
+- Not run: `cargo xtask verify` — that is milestone V's evidence, not M2's.
+
+**Sizes against M0** (rebuilt with the xtask's own command; logs `/home/ghisi/tmp/opencode/pr247/m2-sizes.txt`, `m1-sizes.txt`):
+
+| kernel | M0 file B | M1 file B | M2 file B | M0 .text | M1 .text | M2 .text |
+|---|---|---|---|---|---|---|
+| x86_64 | 1 442 936 | 1 441 856 | 1 440 936 (−2 000 vs M0) | 265 934 | 265 438 | 264 318 (−1 616) |
+| x86_32 | 327 996 | 327 448 | 327 656 (−340 vs M0) | 208 475 | 208 187 | 207 867 (−608) |
+| riscv64 | 441 248 | 439 952 | 437 704 (−3 544 vs M0) | 168 942 | 168 668 | 167 682 (−1 260) |
+
+**`mem` after boot** — the M0 disposable capture harness, recreated as `tests-integration/tests/zz_m2_mem_capture.rs` (prints the report after boot to the prompt), run per arch against the release kernels, deleted before the commit. To attribute the deltas, the M1 kernels were rebuilt from `13c8755b` in a scratch worktree and captured the same way (`/home/ghisi/tmp/opencode/pr247/m1-mem-*.txt`, `m1-sizes.txt`; captures `m2-mem-*.txt`):
+
+| value | x86_64 M0 | x86_64 M1 | x86_64 M2 | x86_32 M0 = M1 = M2 | riscv64 M0 | riscv64 M1 | riscv64 M2 |
+|---|---|---|---|---|---|---|---|
+| used (KiB) | 1 749 | 1 749 | 1 749 | 1 467 | 6 676 | 6 676 | 6 676 |
+| free (KiB) | 127 794 | 127 794 | 127 798 | 128 160 | 253 172 | 253 173 | 253 173 |
+| total (KiB) | 129 544 | 129 544 | 129 548 | 129 628 | 259 849 | 259 849 | 259 850 |
+| largest free (KiB) | 126 683 | 126 683 | 126 687 | 127 062 | 252 931 | 252 931 | 252 931 |
+| free blocks | 47 | 47 | 47 | 50 | 28 | 27 | 26 |
+
+Attribution of every deviation, all size effects of the milestones' own code shrink, none a behaviour change:
+
+- **x86_32**: all five values identical at M0, M1 and M2. The image shrank 548 B (M1) and another 208 B (M2) without crossing a page boundary; the map never moved.
+- **x86_64**: `used` and the free-block count identical at all three milestones. `total`/`free`/`largest` are each +4 KiB at M2 — exactly one 4 KiB page: the loadable extent (`.text`+`.rodata`+`.data`+`.got`) went 287 092 B (M0) → 286 564 B (M1, still inside M0's 71-page boundary) → 285 436 B (M2, crossing down to 70 pages), so the loader reports one more page of free RAM.
+- **riscv64**: `used` and `largest free` identical at all three milestones. The free-block count steps 28 → 27 → 26, one per milestone, and `free`/`total` shift by ±1 KiB, tracking the file-size shrink (441 248 → 439 952 → 437 704 B). The first free span starts at `image_end` (`arch/riscv/riscv64/src/main.rs:130-131`), so any image-size change moves the map; each milestone's shrink absorbs one small fragment. Allocations are unchanged: `used` is identical, `total − free` stays within 1 KiB of M0's, and the `kstats_mem` suite (used-KiB stability across five runs, ten load-run-kill cycles with no erosion) passes on this port.
+- **Verdict**: the seam adds no memory-behaviour change — every deviation from M0 is attributable to M1/M2 shrinking the code, measured per milestone. The plan's V step ("Record the size of each kernel against M0") exists for exactly this reason; the M2 gate's "shows the values of M0" holds for every value that reflects allocation behaviour (`used`, block structure on x86) and for every arch except the page/KiB-granular map edges above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -68,3 +152,7 @@ M0 | session opened on a branch whose main-merge predated #245, so the plan's ow
 M0 | suite.sh check after the impl-log edit reported DIRTY-TREE; a docs-only milestone entry cannot pass a clean-tree verdict, so the clean-tree gate must run before the log edit | ENV-TRAP | one extra verdict line to explain
 M0 | quiet-host.sh printed awk error "cannot use gawk builtin load as variable name" during the test-suite quiet check; harmless but noisy | ENV-TRAP | none, ignored
 M1 | first check-style run after the trait move reported a false unsafe drop (376 to 374) because check-style reads git ls-files and the new platform/memory.rs was untracked; staging it first makes the count exact | ENV-TRAP | one misleading gate run, ~5 min
+M2 | the first release build of memory/flat failed E0463 (std not found): a new bare-metal crate needs the `#![cfg_attr(not(test), no_std)]` every bare-metal crate carries, and nothing in the plan or docs says so for a new crate | MISSING-FACT | 1 round of rework
+M2 | the first wiring sketch put the model in `KernelServices`, which split `init()` into cfg(test)/not(cfg(test)) variants and broke `Kernel::new` under cfg(test); reverted to constructor injection (TaskFactory::new, TaskLifecycle::production) | TASK | 2 rounds of rework
+M2 | the plan's trait sketch did not say `GroupId::from_value` must become `pub` for an external model crate to exercise the trait; the visibility widening is in this milestone | PLAN-DEFECT | 1 round
+M2 | the M2 gate's "mem shows the values of M0" cannot hold literally on x86_64/riscv64 once M1/M2 shrink the code: the page/KiB-granular RAM map moves with image size (riscv64 free blocks 28 to 27 to 26, one per milestone); attributing it cost an M1 worktree rebuild plus four captures | PLAN-DEFECT | ~15 min

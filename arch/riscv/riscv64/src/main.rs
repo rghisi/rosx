@@ -32,6 +32,7 @@ impl Platform for Riscv64Platform {
     type ElfArch = Riscv64ElfArch;
     type PortIo = NoPortIo;
     type Algorithm = MlfqStrategy;
+    type Memory = memory_flat::FlatMemory;
     const IO_POOL: &'static [IoRange] =
         &[IoRange::new(IoSpace::Memory, virt::UART0, virt::UART0_LEN)];
 }

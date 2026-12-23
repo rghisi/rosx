@@ -8,7 +8,7 @@ use crate::elf::{inspect, load_into, ElfError};
 use crate::handle::FutureHandle;
 use crate::memory::program_memory::ProgramMemory;
 use crate::platform::elf::ElfArch;
-use crate::platform::memory::BlockStore;
+use crate::platform::memory::MemoryModel;
 use crate::task_stack::{StackObservation, TaskStack, STACK_GUARD_BYTES};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use system::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
@@ -88,7 +88,7 @@ impl GroupId {
         GroupId(NEXT_GROUP_ID.fetch_add(1, Ordering::Relaxed))
     }
 
-    pub(crate) fn from_value(value: usize) -> GroupId {
+    pub fn from_value(value: usize) -> GroupId {
         GroupId(value)
     }
 
@@ -126,9 +126,9 @@ impl Task {
         entry_param: usize,
         entry_argument: usize,
         group: GroupId,
-        blocks: &'static dyn BlockStore,
+        memory: &'static dyn MemoryModel,
     ) -> SharedTask {
-        let stack = TaskStack::new(group, blocks);
+        let stack = TaskStack::new(group, memory);
         let stack_pointer = stack.top();
         Box::new(Task {
             name: TaskName::new(name),
@@ -234,24 +234,24 @@ impl Task {
 }
 
 pub(crate) struct TaskFactory {
-    blocks: &'static dyn BlockStore,
+    memory: &'static dyn MemoryModel,
     elf_arch: &'static dyn ElfArch,
 }
 
 impl TaskFactory {
     pub(crate) fn new(
-        blocks: &'static dyn BlockStore,
+        memory: &'static dyn MemoryModel,
         elf_arch: &'static dyn ElfArch,
     ) -> TaskFactory {
-        TaskFactory { blocks, elf_arch }
+        TaskFactory { memory, elf_arch }
     }
 
-    pub(crate) fn blocks(&self) -> &'static dyn BlockStore {
-        self.blocks
+    pub(crate) fn memory(&self) -> &'static dyn MemoryModel {
+        self.memory
     }
 
     pub(crate) fn task(&self, name: &str, entry_point: usize, entry_param: usize) -> SharedTask {
-        Task::build(name, entry_point, entry_param, 0, GroupId::allocate(), self.blocks)
+        Task::build(name, entry_point, entry_param, 0, GroupId::allocate(), self.memory)
     }
 
     pub(crate) fn entrypoint(
@@ -266,7 +266,7 @@ impl TaskFactory {
             entry,
             argument,
             group,
-            self.blocks,
+            self.memory,
         )
     }
 
@@ -277,7 +277,7 @@ impl TaskFactory {
             job as usize,
             0,
             GroupId::allocate(),
-            self.blocks,
+            self.memory,
         )
     }
 
@@ -289,7 +289,7 @@ impl TaskFactory {
             cpu_ptr,
             0,
             GroupId::allocate(),
-            self.blocks,
+            self.memory,
         )
     }
 
@@ -302,13 +302,13 @@ impl TaskFactory {
         let layout = inspect(elf)?;
         let group = GroupId::allocate();
         let plan = ProgramPlan::new(layout.span, &arguments_blob);
-        let mut block = ProgramMemory::allocate(self.blocks, group, plan.total_len, layout.align)
+        let mut block = ProgramMemory::allocate(self.memory, group, plan.total_len, layout.align)
             .ok_or(ElfError::OutOfMemory)?;
         let image_len = layout.span;
         let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, self.elf_arch) {
             Ok(entry) => entry,
             Err(error) => {
-                unsafe { self.blocks.sweep(group) };
+                unsafe { self.memory.destroy(group) };
                 return Err(error);
             }
         };
@@ -322,16 +322,18 @@ impl TaskFactory {
             base + plan.record_at,
             0,
             group,
-            self.blocks,
+            self.memory,
         ))
     }
 }
 
 #[cfg(test)]
-fn test_blocks() -> &'static dyn BlockStore {
+fn test_blocks() -> &'static dyn MemoryModel {
     crate::kernel_services::init();
     <MemoryManager>::ensure_test_memory();
-    crate::kernel_services::services().memory_manager
+    Box::leak(Box::new(crate::memory::test_blocks::TestMemoryModel::new(
+        &crate::memory::memory_manager::MEMORY_MANAGER,
+    )))
 }
 
 #[cfg(test)]
@@ -474,6 +476,7 @@ mod tests {
         elf64_file_larger_than_span_fixture, elf64_with_unreachable_reloc_fixture,
         minimal_elf64_fixture,
     };
+    use crate::platform::memory::BlockStore;
     use crate::task_stack::STACK_WATERMARK;
 
     fn make_future_handle() -> FutureHandle {
@@ -597,7 +600,10 @@ mod tests {
 
     fn fake_factory() -> (TaskFactory, &'static crate::memory::test_blocks::CountingBlocks) {
         let blocks = fake_blocks();
-        (TaskFactory::new(blocks, &StubElfArch), blocks)
+        let memory: &'static dyn MemoryModel = Box::leak(Box::new(
+            crate::memory::test_blocks::TestMemoryModel::new(blocks),
+        ));
+        (TaskFactory::new(memory, &StubElfArch), blocks)
     }
 
     #[test]

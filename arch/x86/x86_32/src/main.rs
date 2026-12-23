@@ -19,6 +19,7 @@ impl Platform for X86_32Platform {
     type ElfArch = elf_arch::X86_32ElfArch;
     type PortIo = x86_generic::port::X86PortIo;
     type Algorithm = MlfqStrategy;
+    type Memory = memory_flat::FlatMemory;
     const IO_POOL: &'static [IoRange] = x86_generic::pool::X86_PORT_POOL;
 }
 

@@ -6,7 +6,6 @@ use crate::irq_guard::IrqCell;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::memory_manager::MemoryStats;
-use crate::platform::memory::BlockStore;
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::ProcessSnapshot;
 use alloc::vec;
@@ -84,7 +83,7 @@ impl KstatsHost for KernelKstatsHost {
     }
 
     fn group_bytes(&self, group: GroupId) -> usize {
-        services().memory_manager.group_bytes(group)
+        kernel().task_factory.memory().group_bytes(group)
     }
 
     fn write_table(
@@ -216,6 +215,7 @@ fn snapshot(stats: MemoryStats, uptime_ms: u64) -> MemorySnapshot {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::memory::BlockStore;
     use super::*;
     use crate::handle::{IpcConnectionHandle, IpcDataHandle};
     use crate::kernel_cell::KernelCell;
@@ -350,6 +350,8 @@ mod tests {
     #[test]
     fn process_table_reply_encodes_rows_and_carries_a_data_token() {
         init_services();
+        let scheduler = crate::kernel::tests::add_created_task("[T] kstats-proc-sched");
+        crate::kernel::tests::install_stub_kernel(scheduler, None, false, false);
         let client = TaskHandle::new(11, 1);
         let writer = TaskHandle::new(12, 1);
         services()
@@ -427,6 +429,7 @@ mod tests {
             row_b.mem_bytes,
             services().memory_manager.group_bytes(second_group) as u64
         );
+        crate::kernel::tests::uninstall_stub_kernel();
     }
 
     struct FakeKstatsHost;

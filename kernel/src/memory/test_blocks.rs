@@ -2,7 +2,7 @@ use std::alloc::{alloc, dealloc, Layout};
 use std::sync::Mutex;
 
 use crate::memory::free_list_allocator::BlockOwner;
-use crate::platform::memory::{BlockStore, BlockTag};
+use crate::platform::memory::{BlockStore, BlockTag, MemoryModel};
 use crate::task::GroupId;
 use core::ptr::NonNull;
 
@@ -122,6 +122,44 @@ impl BlockStore for CountingBlocks {
             .filter(|block| group_of(block.tag) == group)
             .map(|block| block.layout.size())
             .sum()
+    }
+}
+
+pub(crate) struct TestMemoryModel {
+    store: &'static dyn BlockStore,
+}
+
+impl MemoryModel for TestMemoryModel {
+    fn new(store: &'static dyn BlockStore) -> Self {
+        TestMemoryModel { store }
+    }
+
+    fn allocate_image(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.store.allocate(layout, BlockTag::Group(group))
+    }
+
+    fn allocate_stack(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.store.allocate(layout, BlockTag::Stack(group))
+    }
+
+    fn allocate_heap(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.store.allocate(layout, BlockTag::Group(group))
+    }
+
+    /// Safety: the block came from this model with exactly this layout and is live.
+    /// See docs/rationale/kernel-slab-heap.md.
+    unsafe fn release(&self, block: NonNull<u8>, layout: Layout) {
+        unsafe { self.store.free(block, layout) };
+    }
+
+    /// Safety: the group has no live member and no borrow into its blocks survives.
+    /// See docs/rationale/group-stamped-program-memory.md.
+    unsafe fn destroy(&self, group: GroupId) {
+        unsafe { self.store.sweep(group) };
+    }
+
+    fn group_bytes(&self, group: GroupId) -> usize {
+        self.store.group_bytes(group)
     }
 }
 
