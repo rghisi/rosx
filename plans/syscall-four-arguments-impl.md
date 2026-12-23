@@ -90,6 +90,8 @@ Gate:
 
 What it proves: a service name now travels as raw bytes on both sides of the wire — the kernel allocates no cell for it, the edge owns the cap and the UTF-8 gate with the manager's own bound, and every daemon on all three ports still binds and connects through the new path (the boot plan binds `ne2k`, `atad`, `blockd`, `pcid`, `inputd`, `tcp`, `ip` over it before the shell appears). The two x86_32 first-run failures of this PR (`partitioned_hdd_flow` at M1, `fat_partition_flow` here) are both catalogued ATA-flow flakes with the same prompt-timeout signature; both passed on single-target rerun and on the full-suite rerun.
 
+- Clean-head gate re-run: `PASS m2-check-clean exit=0 head=0475ea6467cd seconds=26`. M2 commit: `0475ea6`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -99,3 +101,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 takeover | resume.sh refused: the worktree held an uncommitted copy of main's tree on the branch head, 5 commits behind origin; recovered by stashing (byte-identical to ca6f913, no unique work) and fast-forwarding | ENV-TRAP | one investigation cycle before the takeover could start
 M1 | x86_32 integration first run failed on slices_are_first_class_devices_on_a_partitioned_disk (prompt timeout); catalogued partitioned_hdd_flow flake, single-target rerun passed in 10 s, full-suite rerun passed | ENV-TRAP | one rerun cycle (~5 min)
+M2 | x86_32 integration first run failed on fat_partition_mounts_by_autodetection_and_survives_reboot (prompt timeout); catalogued fat_partition_flow flake, single-target rerun passed in 10 s, full-suite rerun passed | ENV-TRAP | one rerun cycle (~6 min)
