@@ -50,10 +50,9 @@ header — and reads no memory outside a matched live block.
   blocks (`Group`, `Stack`) are allocated and freed through the
   `ForGroupMemory` port (`allocate_image`, `allocate_stack`, `allocate_heap`,
   `free_owned`; the bulk sweep reaches Tier 0 `deallocate_by_owner`) and never see Tier 1. The
-  `LoadElf`/`IpcConnect`/`IpcBind` handlers free their `kernel_box` argument
-  cells through the port's `free_owned` for the same reason: user space allocated
-  them with the `Alloc` syscall, so a `Box::from_raw` drop would free a
-  Tier 0 block through the Tier 1 route.
+  syscall ABI carries no kernel-allocated cells for the handlers to free — the old
+  boxed-argument wire of `LoadElf`/`IpcConnect`/`IpcBind` was retired by
+  `plans/syscall-four-arguments.md`, and `free_owned` at the edge went with it.
 - A slab page is on its class partial list from its first free slot
   through full capacity: `free_count` `0 → 1` links it, `→ 0` unlinks it.
   Reaching full capacity retires the page to its arena **unless it is the

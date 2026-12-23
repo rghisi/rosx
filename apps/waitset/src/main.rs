@@ -142,6 +142,7 @@ fn absent_child_is_rejected(set: UserFutureHandle) -> bool {
         set.value(),
         MISSING_CHILD_PROBE,
         99,
+        0,
     ) == ErrorCode::WaitsetChildInvalid.to_reg()
 }
 
@@ -156,7 +157,7 @@ fn waitfuture_on_waitset_is_guarded(
     if Syscall::waitset_attach(set, child, GUARD_TAG).is_err() {
         return false;
     }
-    if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, set.value(), 0, 0)
+    if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, set.value(), 0, 0, 0)
         != ErrorCode::WaitsetLeafRequired.to_reg()
     {
         return false;
@@ -265,7 +266,7 @@ fn timer_events_are_ordered(
             if pong.data()[0] != TIMER_IPC_TAG as u8 {
                 return false;
             }
-        } else if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, child.value(), 0, 0) != 0
+        } else if usrlib::arch::raw_syscall(SyscallNum::WaitFuture as usize, child.value(), 0, 0, 0) != 0
         {
             return false;
         }

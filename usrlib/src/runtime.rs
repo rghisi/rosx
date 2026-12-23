@@ -90,6 +90,7 @@ fn print_raw(text: &str) {
         text.as_ptr() as usize,
         text.len(),
         0,
+        0,
     );
 }
 

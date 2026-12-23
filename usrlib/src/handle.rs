@@ -121,7 +121,7 @@ impl UserDataHandle {
             return Ok(());
         };
         let result =
-            arch::raw_syscall(SyscallNum::IpcDataRelease as usize, raw as usize, 0, 0);
+            arch::raw_syscall(SyscallNum::IpcDataRelease as usize, raw as usize, 0, 0, 0);
         if is_token(result) {
             Ok(())
         } else {
