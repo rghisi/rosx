@@ -39,6 +39,11 @@ const SPEC: Spec = Spec {
             summary: "a write after a timed-out read must return, and the echo must arrive",
         },
         help::Command {
+            name: "b1-2w",
+            usage: "ipcprobe b1-2w <ip> <port>",
+            summary: "an echo stored during a chunked write must survive the next chunk",
+        },
+        help::Command {
             name: "b1b",
             usage: "ipcprobe b1b <ip> <port>",
             summary: "data held after a timed-out read must survive a later write",
@@ -83,6 +88,10 @@ fn main() {
         Some(&"a3") => a3(),
         Some(&"b1") => match target(&arguments) {
             Some((address, port)) => b1(address, port),
+            None => println!("{}", help::usage_error(&SPEC)),
+        },
+        Some(&"b1-2w") => match target(&arguments) {
+            Some((address, port)) => b1_2w(address, port),
             None => println!("{}", help::usage_error(&SPEC)),
         },
         Some(&"b1b") => match target(&arguments) {
@@ -243,6 +252,60 @@ fn b1(address: [u8; 4], port: u16) {
     }
     let _ = stream.close();
     println!("IPCPROBE B1 done");
+}
+
+const B1_2W_ECHO_WAIT_MS: u64 = 500;
+const B1_2W_LARGE_WRITE: usize = 5000;
+
+fn b1_2w(address: [u8; 4], port: u16) {
+    let mut stream = match TcpStream::connect(address, port) {
+        Ok(stream) => stream,
+        Err(error) => {
+            println!("IPCPROBE B1-2W connect failed: {:?}", error);
+            return;
+        }
+    };
+    let mut buffer = [0u8; 64];
+    match stream.read_timeout(&mut buffer, B1B_TIMEOUT_MS) {
+        Ok(None) => println!("IPCPROBE B1-2W timeout"),
+        Ok(Some(count)) => println!("IPCPROBE B1-2W early read {}", count),
+        Err(error) => {
+            println!("IPCPROBE B1-2W timeout read failed: {:?}", error);
+            return;
+        }
+    }
+    match stream.write(b"one\n") {
+        Ok(_) => println!("IPCPROBE B1-2W wrote one"),
+        Err(error) => {
+            println!("IPCPROBE B1-2W first write failed: {:?}", error);
+            return;
+        }
+    }
+    if let Some(timer) = Syscall::timer_start(B1_2W_ECHO_WAIT_MS) {
+        Syscall::wait_future(timer);
+    }
+    let large = vec![b'x'; B1_2W_LARGE_WRITE];
+    match stream.write(&large) {
+        Ok(count) if count == large.len() => println!("IPCPROBE B1-2W wrote large"),
+        Ok(count) => {
+            println!("IPCPROBE B1-2W large write short {}", count);
+            return;
+        }
+        Err(error) => {
+            println!("IPCPROBE B1-2W large write failed: {:?}", error);
+            return;
+        }
+    }
+    match stream.read_timeout(&mut buffer, B1B_TIMEOUT_MS) {
+        Ok(Some(count)) => {
+            let text = core::str::from_utf8(&buffer[..count]).unwrap_or("?");
+            println!("IPCPROBE B1-2W data {} {}", count, text.trim_end());
+        }
+        Ok(None) => println!("IPCPROBE B1-2W echo lost"),
+        Err(error) => println!("IPCPROBE B1-2W read failed: {:?}", error),
+    }
+    let _ = stream.close();
+    println!("IPCPROBE B1-2W done");
 }
 
 fn b1b(address: [u8; 4], port: u16) {

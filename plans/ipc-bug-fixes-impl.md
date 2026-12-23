@@ -212,6 +212,27 @@ Final merge evidence for the branch head, from the `xtask-verify` verdict files:
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+## PR review round 2: four required findings
+
+The maintainer left four required inline findings on PR #248 (all `usrlib/src/stdio.rs`-anchored except the first):
+
+1. `protocol/tcp/src/client.rs:294` — `send_chunk` overwrites a stored `ReadState::Arrived(reply)` with `Idle`, so a second write (or the second chunk of one large write) drops the echo stored during the first, loses the TCP data and leaves the object charged to tcpd.
+2. `kernel/src/kpiped.rs` — per-call connections break the dead-peer notice: `reader_conn`/`writer_conn` are recorded only at the first `Read`/`Write`, so `peer_died` for a parked request on a later connection finds no pipe end.
+3. `kernel/src/kpiped.rs` — the `bulks` map grows without a limit: one entry per connection that gets a `DataBulk` reply, removed only when the same connection gets a second bulk reply, which per-call connections never do.
+4. `docs/architecture/pipes.md` states rules the code no longer follows (writer-only release, one bulk object per reader connection, first-`Read`/`Write` connection binding).
+
+### Finding 1: the stored read reply survives `send_chunk`
+
+Reproduced test-first, exactly as the finding describes: the `b1-2w` probe case does a timed-out read, one small write, waits 500 ms for the echo to queue, then one 5000-byte write (two `send_chunk` calls over `MAX_PAYLOAD_BYTES`), then reads. The first chunk's wait receives the queued `Data` before its `Sent` (`Deferred` stores it as `Arrived`); the second chunk's `send_chunk` entry overwrote it with `Idle`. Pre-fix the probe prints `IPCPROBE B1-2W echo lost`; post-fix `IPCPROBE B1-2W data 10 echo: one`.
+
+Fix, exactly as prescribed: `send_chunk` sets `Idle` only when it takes a `Waiting` future; an `Arrived` state survives the call and the next `read`/`read_timeout` takes it through `take_arrived`. The `Done` path re-arms only when the entry state was `Waiting` (`outstanding`), so the preserved `Arrived` is never overwritten. `finish` already drains an `Arrived` object on close/abort.
+
+Gate evidence (x86_64, head `6973975` + working tree):
+
+- Pre-fix: `b1-2w-before` FAILED exit=101 (report shows `echo lost` — the finding's observable).
+- Post-fix: `b1-2w-after2` PASS exit=0 seconds=8; `b1-family` PASS exit=0 seconds=26 (`ipc_bugs` b1, b1b, b1b-close, b1-2w: 4 passed).
+- `b1-gate` PASS exit=0 seconds=32, `cargo xtask check` all stages green.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -223,3 +244,5 @@ M6 | the plan's guessed B1 mechanism (write never returns) was wrong; the Data r
 M7 | the first benchmark cut (3 runs per tree) landed exactly on the 2x stop line on x86_64 (30 to 60 ms); five more runs per tree were needed to settle the medians at 1.7x | TASK | ten extra VM runs and two rebuilds
 V | the a3 harness race (needle a strict prefix of the asserted line) surfaced only in the full verify; every milestone run had missed it | UNGUARDED | one failed 711 s verify run and a rebuild cycle
 V | the riscv64 phase of verify caught a stale free pin the plan never priced in: adding ipcprobe to the diskless roster moves free RAM by 265 KiB | MISSING-FACT | one failed 677 s verify, a base-worktree attribution build and a re-pin cycle
+R2 | the session worktree reset mid-analysis and the uncommitted reading notes vanished; the four findings had to be re-fetched and the code re-read before the first edit | ENV-TRAP | one full re-analysis pass
+R2 | the b1-2w assertion needle counted 9 bytes for "echo: one\n" (10), so the post-fix run failed on the needle while the fix itself worked | TASK | one extra 8 s QEMU run and a needle fix

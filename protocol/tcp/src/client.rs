@@ -291,7 +291,9 @@ impl TcpStream {
             ReadState::Waiting(future) => Some(future),
             _ => None,
         };
-        self.read = ReadState::Idle;
+        if waiter.is_some() {
+            self.read = ReadState::Idle;
+        }
         let object = Some(object);
         let mut outstanding = waiter.is_some();
         loop {

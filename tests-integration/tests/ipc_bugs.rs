@@ -163,6 +163,30 @@ fn b1_write_after_a_timed_out_read_returns() {
 }
 
 #[test]
+fn b1_two_writes_keep_the_first_echo_across_the_chunked_write() {
+    if !tests_integration::arch::requires_ne2k("b1_two_writes_keep_the_first_echo_across_the_chunked_write") {
+        return;
+    }
+    let port = echo_line_server();
+    let mut session = QemuSession::spawn_ne2k_pci();
+    bring_up_tcpd(&mut session);
+    let mark = session.mark();
+    session.run_command(
+        &format!("ipcprobe b1-2w 10.0.2.2 {port}"),
+        |delta| delta.contains("IPCPROBE B1-2W done"),
+        2,
+        B1_TIMEOUT,
+    );
+    let report = session.content_since(mark);
+    eprintln!("B1-2W REPORT START\n{report}\nB1-2W REPORT END");
+    assert!(
+        report.contains("IPCPROBE B1-2W data 10 echo: one"),
+        "the echo stored during the chunked write never reached the read, got:\n{report}"
+    );
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
+#[test]
 fn b2_read_char_from_a_spawned_task_gets_its_key() {
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
