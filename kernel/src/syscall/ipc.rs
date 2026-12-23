@@ -1,5 +1,7 @@
 use super::user_memory::{UserAddr, UserMemory};
+use alloc::vec;
 use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
+use crate::ipc::data_manager::MAX_DATA_BYTES;
 use system::error::ErrorCode;
 use system::ipc::Message;
 use system::syscall_numbers::SyscallNum;
@@ -139,8 +141,11 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
                 Err(error) => error.to_reg(),
             }
         }
-        Request::SendMessage { envelope_ptr } => match host.send_message(user.read_message(envelope_ptr)) {
-            Ok(()) => 0,
+        Request::SendMessage { envelope_ptr } => match user.read_message(envelope_ptr) {
+            Ok(message) => match host.send_message(&message) {
+                Ok(()) => 0,
+                Err(error) => error.to_reg(),
+            },
             Err(error) => error.to_reg(),
         },
         Request::Receive { connection } => match host.receive(connection) {
@@ -152,16 +157,25 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             None => ErrorCode::FutureCapacityExhausted.to_reg(),
         },
         Request::WriteData { connection, src_ptr, len } => {
-            let payload = user.read_bytes(src_ptr, len);
-            match host.write_data(connection, payload) {
+            if len > MAX_DATA_BYTES {
+                return ErrorCode::IpcDataTooLarge.to_reg();
+            }
+            let mut payload = vec![0u8; len];
+            if let Err(error) = user.copy_in(src_ptr, &mut payload) {
+                return error.to_reg();
+            }
+            match host.write_data(connection, &payload) {
                 Ok(handle) => handle.pack(),
                 Err(error) => error.to_reg(),
             }
         }
         Request::ReadData { token, dst_ptr, len } => {
-            let destination = user.write_bytes_mut(dst_ptr, len);
-            match host.read_data(token, destination) {
-                Ok(bytes_copied) => bytes_copied,
+            let mut buffer = vec![0u8; core::cmp::min(len, MAX_DATA_BYTES)];
+            match host.read_data(token, &mut buffer) {
+                Ok(count) => match user.copy_out(dst_ptr, &buffer[..count]) {
+                    Ok(()) => count,
+                    Err(error) => error.to_reg(),
+                },
                 Err(error) => error.to_reg(),
             }
         }
@@ -170,8 +184,15 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             Err(error) => error.to_reg(),
         },
         Request::ListClasses { buf_ptr, buf_len } => {
-            let buffer = user.write_bytes_mut(buf_ptr, buf_len);
-            host.list_classes(buffer)
+            if buf_len > MAX_DATA_BYTES {
+                return ErrorCode::IpcDataTooLarge.to_reg();
+            }
+            let mut buffer = vec![0u8; buf_len];
+            let needed = host.list_classes(&mut buffer);
+            match user.copy_out(buf_ptr, &buffer) {
+                Ok(()) => needed,
+                Err(error) => error.to_reg(),
+            }
         }
         Request::ListServices {
             class_ptr,
@@ -181,8 +202,15 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             let Some(class): Option<&str> = user.take_boxed(class_ptr) else {
                 return ErrorCode::IpcInvalidName.to_reg();
             };
-            let buffer = user.write_bytes_mut(buf_ptr, buf_len);
-            host.list_services(class, buffer)
+            if buf_len > MAX_DATA_BYTES {
+                return ErrorCode::IpcDataTooLarge.to_reg();
+            }
+            let mut buffer = vec![0u8; buf_len];
+            let needed = host.list_services(class, &mut buffer);
+            match user.copy_out(buf_ptr, &buffer) {
+                Ok(()) => needed,
+                Err(error) => error.to_reg(),
+            }
         }
     }
 }
@@ -389,11 +417,11 @@ mod tests {
     }
 
     #[test]
-    fn send_message_borrows_the_envelope_for_the_manager_call() {
+    fn send_message_forwards_a_copy_of_the_envelope_to_the_manager() {
         let message = Message::new(7, &[0x5A; MESSAGE_PAYLOAD_BYTES]);
         let fake = FakeUserMemory::new();
         let base = fake.alloc(core::mem::size_of::<Message>());
-        fake.write_message(UserAddr(base), message);
+        fake.write_message(UserAddr(base), &message).unwrap();
 
         let host = FakeHost::new();
         host.statuses.borrow_mut().push(Ok(()));
@@ -439,6 +467,18 @@ mod tests {
     }
 
     #[test]
+    fn write_data_forwards_a_zero_length_payload() {
+        let fake = FakeUserMemory::new();
+        let src = fake.alloc(8);
+        let host = FakeHost::new();
+        host.tokens.borrow_mut().push(Ok(IpcDataHandle::new(5, 1)));
+        let connection = IpcConnectionHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        let value = handle(&host, &fake, Request::WriteData { connection, src_ptr: UserAddr(src), len: 0 });
+        assert_eq!(value, IpcDataHandle::new(5, 1).pack());
+        assert_eq!(host.payloads.borrow().as_slice(), &[Vec::new()]);
+    }
+
+    #[test]
     fn data_read_writes_through_the_host_and_answers_the_byte_count() {
         let host = FakeHost::new();
         host.read_fills.borrow_mut().push((b"abc".to_vec(), 3));
@@ -448,6 +488,19 @@ mod tests {
         let value = handle(&host, &fake, Request::ReadData { token, dst_ptr: UserAddr(dst), len: 4 });
         assert_eq!(value, 3);
         assert_eq!(fake.bytes_at(dst, 4), b"abc\0");
+    }
+
+    #[test]
+    fn read_data_answers_a_host_error_and_leaves_the_destination_untouched() {
+        let host = FakeHost::new();
+        host.read_fills.borrow_mut().push((Vec::new(), 0));
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        fake.put_bytes(dst, b"keep");
+        let token = IpcDataHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        let value = handle(&host, &fake, Request::ReadData { token, dst_ptr: UserAddr(dst), len: 4 });
+        assert_eq!(value, ErrorCode::IpcDataNotReadable.to_reg());
+        assert_eq!(fake.bytes_at(dst, 4), b"keep");
     }
 
     #[test]

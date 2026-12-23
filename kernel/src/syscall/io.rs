@@ -38,10 +38,10 @@ pub(crate) fn handle<H: IoHost>(host: &H, user: &impl UserMemory, request: Reque
                 return ErrorCode::IoRequestInvalid.to_reg();
             }
             match host.acquire(raw_base, raw_len) {
-                Ok(grant) => {
-                    user.write_io_grant(out_ptr, grant);
-                    0
-                }
+                Ok(grant) => match user.write_io_grant(out_ptr, grant) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                },
                 Err(error) => error.to_reg(),
             }
         }
