@@ -121,15 +121,15 @@ pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: 
                 return ErrorCode::FutureAlreadyConsumed.to_reg();
             };
             match future.report() {
-                FutureReport::Message(message) if out_ptr.0 != 0 => {
-                    user.write_message(out_ptr, message);
-                    0
-                }
+                FutureReport::Message(message) if out_ptr.0 != 0 => match user.write_message(out_ptr, &message) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                },
                 FutureReport::Message(_) => 0,
-                FutureReport::Status(status) if out_ptr.0 != 0 => {
-                    user.write_i32(out_ptr, status);
-                    0
-                }
+                FutureReport::Status(status) if out_ptr.0 != 0 => match user.write_i32(out_ptr, status) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                },
                 FutureReport::Status(_) => 0,
                 FutureReport::Failed(code) => code.to_reg(),
                 FutureReport::Nothing => 0,
@@ -155,12 +155,11 @@ pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: 
             Err(error) => attach_error(error).to_reg(),
         },
         Request::WaitWaitset { set, out_ptr } => match host.wait_waitset(set) {
-            Ok(event) => {
-                if out_ptr.0 != 0 {
-                    user.write_wait_event(out_ptr, event);
-                }
-                0
-            }
+            Ok(event) if out_ptr.0 != 0 => match user.write_wait_event(out_ptr, event) {
+                Ok(()) => 0,
+                Err(error) => error.to_reg(),
+            },
+            Ok(_) => 0,
             Err(_) => ErrorCode::WaitsetNotFound.to_reg(),
         },
         Request::DropWaitset { set } => {

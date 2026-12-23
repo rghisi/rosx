@@ -15,7 +15,7 @@ use crate::task::GroupId;
 use crate::task::TaskHandle;
 use crate::task_manager::TaskManager;
 
-const MAX_SERVICE_NAME_BYTES: usize = 32;
+pub(crate) const MAX_SERVICE_NAME_BYTES: usize = 32;
 
 fn valid_service_name(name: &str) -> bool {
     if name.is_empty() || name.len() > MAX_SERVICE_NAME_BYTES {
@@ -1097,7 +1097,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_cell_bind_answers_before_the_real_manager_and_registers_nothing() {
+    fn a_null_pointer_bind_never_reaches_the_real_manager() {
         use crate::syscall::hosts::KernelIpcHost;
         use crate::syscall::ipc::{Request, handle};
         use crate::syscall::user_memory::UserAddr;
@@ -1106,11 +1106,11 @@ mod tests {
 
         init_services();
         let fake = FakeUserMemory::new();
-        let value = handle(&KernelIpcHost, &fake, Request::Bind { name_ptr: UserAddr(0) });
-        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
+        let value = handle(&KernelIpcHost, &fake, Request::Bind { name_ptr: UserAddr(0), name_len: 3 });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg());
         {
             let manager = services().ipc_manager.borrow();
-            assert!(!manager.registry.contains_key(""), "a zero-cell Bind registers no service");
+            assert!(!manager.registry.contains_key(""), "no pointer-less Bind registers a service");
         }
         assert!(services().ipc_manager.borrow_mut().bind_service("zero/cell-after", None).is_ok(), "the real manager stays usable");
     }

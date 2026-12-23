@@ -101,8 +101,8 @@ unsafe fn seed_task_frame(stack_pointer: usize, entry_point: usize, param1: usiz
 
 /// Rust half of the `int 0x80` path; interrupt-flag discipline in docs/rationale/x86_32-int80-entry.md.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
-    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3);
+unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize, arg4: usize) -> usize {
+    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3, arg4);
     kernel().maybe_resched();
     result
 }
@@ -152,6 +152,7 @@ core::arch::global_asm!(
     //   ebx = arg1
     //   ecx = arg2
     //   edx = arg3
+    //   edi = arg4
     //   return value: eax
     //
     // The CPU pushes [eip, cs, eflags] before entering. iretd restores them on exit,
@@ -166,7 +167,8 @@ core::arch::global_asm!(
     // the or r11,0x200 boundary in x86_64 syscall.S).
     //
     // ebx, ecx, edx are saved/restored so the caller sees them unchanged (mirrors
-    // the Linux int 0x80 ABI and matches the usrlib asm declaration).
+    // the Linux int 0x80 ABI and matches the usrlib asm declaration); edi is an
+    // argument here and is saved/restored by the same frame.
     ".global int80_handler",
     "int80_handler:",
     "    cli",                    // park-registration window must be IRQ-atomic
@@ -176,12 +178,13 @@ core::arch::global_asm!(
     "    push edx",             // save arg3 (caller-saved in cdecl, but we preserve it)
     "    push ecx",             // save arg2
     "    push ebx",             // save arg1
+    "    push edi",             // cdecl arg4
     "    push edx",             // cdecl arg3
     "    push ecx",             // cdecl arg2
     "    push ebx",             // cdecl arg1
     "    push eax",             // cdecl num
     "    call syscall_handler", // result in eax
-    "    add esp, 16",          // discard 4 cdecl args
+    "    add esp, 20",          // discard 5 cdecl args
     "    pop ebx",
     "    pop ecx",
     "    pop edx",

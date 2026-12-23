@@ -202,6 +202,7 @@ pub fn write(bytes: &[u8]) {
                 bytes.as_ptr() as usize,
                 bytes.len(),
                 0,
+                0,
             );
         }
         return;
