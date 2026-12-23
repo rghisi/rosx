@@ -29,10 +29,10 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, _arg2: usize, _arg3: usiz
 pub(crate) fn handle<H: RomHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
         Request::Map { out_ptr } => match host.map() {
-            Ok(view) => {
-                user.write_rom_ref(out_ptr, view);
-                0
-            }
+            Ok(view) => match user.write_rom_ref(out_ptr, view) {
+                Ok(()) => 0,
+                Err(error) => error.to_reg(),
+            },
             Err(error) => error.to_reg(),
         },
         Request::Release => match host.release() {

@@ -1,5 +1,6 @@
 use crate::platform::portio::PortWidth;
 use super::user_memory::{UserAddr, UserMemory};
+use alloc::vec;
 use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
 
@@ -71,8 +72,10 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
             Ok(_) if out_ptr.0 == 0 => ErrorCode::IoRequestInvalid.to_reg(),
             Ok((port, width)) => {
                 let value = host.read(port, width);
-                user.write_u32(out_ptr, value);
-                0
+                match user.write_u32(out_ptr, value) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::Out { raw_port, value, raw_width } => match host.authorize_single(raw_port, raw_width) {
@@ -85,17 +88,25 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
         Request::InBlock { raw_port, dst_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let destination = user.write_words_mut(dst_ptr, count);
-                host.read_words(port, destination);
-                0
+                let mut words = vec![0u16; count];
+                host.read_words(port, &mut words);
+                match user.write_words(dst_ptr, &words) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::OutBlock { raw_port, src_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let source = user.read_words(src_ptr, count);
-                host.write_words(port, source);
-                0
+                let mut words = vec![0u16; count];
+                match user.read_words(src_ptr, &mut words) {
+                    Ok(()) => {
+                        host.write_words(port, &words);
+                        0
+                    }
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::Subscribe { raw_irq } => match host.irq_subscribe(raw_irq) {
@@ -252,7 +263,9 @@ mod tests {
         let dst = fake.alloc(4);
         let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 2 });
         assert_eq!(value, 0);
-        assert_eq!(fake.read_words(UserAddr(dst), 2), &[0xBEEF, 0xBEEF]);
+        let mut words = [0u16; 2];
+        fake.read_words(UserAddr(dst), &mut words).unwrap();
+        assert_eq!(words, [0xBEEF, 0xBEEF]);
 
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 2)));
@@ -262,6 +275,26 @@ mod tests {
         let value = handle(&host, &fake, Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(src), raw_count: 2 });
         assert_eq!(value, 0);
         assert_eq!(host.calls(), vec!["authorize_block 96 2".to_string(), "write_words 96 [17, 34]".to_string()]);
+    }
+
+    #[test]
+    fn port_blocks_with_a_zero_count_pin_only_the_edge_after_a_fake_grant() {
+        let host = FakeHost::new();
+        host.block_grants.borrow_mut().push(Ok((0x60, 0)));
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["authorize_block 96 0".to_string(), "read_words 96".to_string()]);
+        assert_eq!(fake.bytes_at(dst, 4), [0, 0, 0, 0]);
+
+        let host = FakeHost::new();
+        host.block_grants.borrow_mut().push(Ok((0x60, 0)));
+        let fake = FakeUserMemory::new();
+        let src = fake.alloc(4);
+        let value = handle(&host, &fake, Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(src), raw_count: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["authorize_block 96 0".to_string(), "write_words 96 []".to_string()]);
     }
 
     #[test]

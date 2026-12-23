@@ -2,7 +2,8 @@ use crate::elf::ElfError;
 use crate::handle::FutureHandle;
 use crate::lifecycle::KillError;
 use crate::task::{first_argument, validate_arguments_blob};
-use super::user_memory::{UserAddr, UserMemory};
+use super::user_memory::{UserAddr, UserMemError, UserMemory};
+use alloc::vec;
 use alloc::vec::Vec;
 use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
@@ -75,10 +76,10 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
 
 pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
-        Request::Print { text_ptr, len } => {
-            host.print(user.read_str(text_ptr, len));
-            0
-        }
+        Request::Print { text_ptr, len } => match print_text(host, user, text_ptr, len) {
+            Ok(()) => 0,
+            Err(error) => error.to_reg(),
+        },
         Request::Now => host.now() as usize,
         Request::Spawn { entry } => match host.spawn(entry) {
             Some(handle) => handle.pack(),
@@ -97,14 +98,17 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
             if blob_ptr.0 == 0 || blob_len == 0 {
                 return ErrorCode::ElfArgumentBlobMalformed.to_reg();
             }
-            let blob = user.read_bytes(blob_ptr, blob_len);
-            if let Err(code) = validate_arguments_blob(blob) {
+            let mut blob = vec![0u8; blob_len];
+            if let Err(error) = user.copy_in(blob_ptr, &mut blob) {
+                return error.to_reg();
+            }
+            if let Err(code) = validate_arguments_blob(&blob) {
                 return code.to_reg();
             }
-            let Some(name) = first_argument(blob) else {
+            let Some(name) = first_argument(&blob) else {
                 return ErrorCode::ElfArgumentBlobMalformed.to_reg();
             };
-            match host.load_elf(name, elf_bytes, Vec::from(blob)) {
+            match host.load_elf(name, elf_bytes, blob.clone()) {
                 Ok(handle) => handle.pack(),
                 Err(_) => u64::MAX as usize,
             }
@@ -115,6 +119,61 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
             Err(KillError::TargetRunning) => ErrorCode::TaskKillTargetRunning.to_reg(),
         },
     }
+}
+
+const PRINT_CHUNK_BYTES: usize = 128;
+const REPLACEMENT_CHAR: &str = "\u{FFFD}";
+
+fn print_text<H: ProcessHost>(host: &H, user: &impl UserMemory, text_ptr: UserAddr, len: usize) -> Result<(), UserMemError> {
+    if len == 0 {
+        host.print("");
+        return Ok(());
+    }
+    user.validate_span(text_ptr, len)?;
+    let mut buffer = [0u8; PRINT_CHUNK_BYTES];
+    let mut carried: usize = 0;
+    let mut offset: usize = 0;
+    while offset < len {
+        let remaining = len - offset;
+        let want = core::cmp::min(PRINT_CHUNK_BYTES - carried, remaining);
+        let chunk_at = text_ptr.0.checked_add(offset).ok_or(UserMemError::InvalidAddress)?;
+        user.copy_in(UserAddr(chunk_at), &mut buffer[carried..carried + want])?;
+        let filled = carried + want;
+        let mut pos: usize = 0;
+        while pos < filled {
+            match core::str::from_utf8(&buffer[pos..filled]) {
+                Ok(text) => {
+                    host.print(text);
+                    carried = 0;
+                    pos = filled;
+                }
+                Err(error) => {
+                    let valid = pos + error.valid_up_to();
+                    let prefix = core::str::from_utf8(&buffer[pos..valid]).unwrap_or(REPLACEMENT_CHAR);
+                    if !prefix.is_empty() {
+                        host.print(prefix);
+                    }
+                    match error.error_len() {
+                        Some(invalid) => {
+                            host.print(REPLACEMENT_CHAR);
+                            carried = 0;
+                            pos = valid + invalid;
+                        }
+                        None => {
+                            buffer.copy_within(valid..filled, 0);
+                            carried = filled - valid;
+                            pos = filled;
+                        }
+                    }
+                }
+            }
+        }
+        offset += want;
+    }
+    if carried > 0 {
+        host.print(REPLACEMENT_CHAR);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -229,6 +288,95 @@ mod tests {
         let host = FakeHost::new();
         assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Yield), 0);
         assert_eq!(host.calls(), vec!["yield".to_string()]);
+    }
+
+    #[test]
+    fn print_passes_zero_length_and_multibyte_text_through_unchanged() {
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print ".to_string()]);
+
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, "héllo".as_bytes());
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 6 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print héllo".to_string()]);
+    }
+
+    #[test]
+    fn print_replaces_an_invalid_byte_and_a_truncated_tail_with_the_replacement_char() {
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, b"ab\xFFcd");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 5 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print ab".to_string(), "print \u{FFFD}".to_string(), "print cd".to_string()]);
+
+        let fake = FakeUserMemory::new();
+        let text = fake.alloc(8);
+        fake.put_bytes(text, b"abc\xC3");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(text), len: 4 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["print abc".to_string(), "print \u{FFFD}".to_string()]);
+    }
+
+    #[test]
+    fn print_loses_nothing_when_a_code_point_splits_across_two_calls() {
+        let fake = FakeUserMemory::new();
+        let head = fake.alloc(8);
+        fake.put_bytes(head, b"ab\xC3");
+        let host = FakeHost::new();
+        assert_eq!(handle(&host, &fake, Request::Print { text_ptr: UserAddr(head), len: 3 }), 0);
+
+        let tail = fake.alloc(16);
+        fake.put_bytes(tail, b"\xA9 rest\n");
+        assert_eq!(handle(&host, &fake, Request::Print { text_ptr: UserAddr(tail), len: 7 }), 0);
+
+        let printed: String = host.calls().iter().map(|call| call.strip_prefix("print ").unwrap_or(call.as_str()).to_string()).collect();
+        assert_eq!(printed, format!("ab\u{FFFD}\u{FFFD} rest\n"), "every byte of both calls reaches the console; a stateless Print cannot rejoin the split code point, so each fragment carries its own replacement char");
+    }
+
+    #[test]
+    fn print_matches_the_lossy_conversion_across_a_chunk_boundary() {
+        let mut input: Vec<u8> = vec![b'a'; 127];
+        input.extend_from_slice(b"\xC3\xA9x\xFF");
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(input.len());
+        fake.put_bytes(at, &input);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(at), len: input.len() });
+        assert_eq!(value, 0);
+        let printed: String = host.calls().iter().map(|call| call.strip_prefix("print ").unwrap_or(call.as_str()).to_string()).collect();
+        assert_eq!(printed, String::from_utf8_lossy(&input), "the split é completes across the chunk boundary and the single invalid byte yields exactly one replacement char");
+    }
+
+    #[test]
+    fn print_answers_the_pointer_code_for_a_span_that_overflows_before_any_output() {
+        let host = FakeHost::new();
+        let value = handle(&host, &FakeUserMemory::new(), Request::Print { text_ptr: UserAddr(0x10), len: usize::MAX });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg());
+        assert!(host.calls().is_empty(), "the whole-span check answers before the first chunk copy");
+    }
+
+    #[test]
+    fn print_carries_a_multibyte_sequence_across_the_chunk_boundary() {
+        let mut text = "a".repeat(126);
+        text.push('€');
+        text.push_str("tail");
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(text.len());
+        fake.put_bytes(at, text.as_bytes());
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(at), len: text.len() });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec![format!("print {}", "a".repeat(126)), "print €tail".to_string()]);
     }
 
     #[test]
