@@ -43,3 +43,6 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | session opened on a branch whose main-merge predated #245, so the plan's own reading list (plans/mmu-roadmap.md, docs/architecture/memory-models.md) did not exist until origin/main was merged in; resume.sh did not surface it | ENV-TRAP | ~10 min of git archaeology before the first edit
+M0 | suite.sh check after the impl-log edit reported DIRTY-TREE; a docs-only milestone entry cannot pass a clean-tree verdict, so the clean-tree gate must run before the log edit | ENV-TRAP | one extra verdict line to explain
+M0 | quiet-host.sh printed awk error "cannot use gawk builtin load as variable name" during the test-suite quiet check; harmless but noisy | ENV-TRAP | none, ignored
