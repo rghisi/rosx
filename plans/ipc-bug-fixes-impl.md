@@ -273,6 +273,16 @@ Gate evidence:
 
 `docs/architecture/pipes.md` carried four claims the code no longer met: writer-only release (M2 moved release authority to `IpcManager::readable_by`), one bulk object per reader connection released by the next reply (the map is gone), end connections bound at the first `Read`/`Write` (the table now records the current request's connection), and stdio's cached connection (per-call since the B3 fix). The invariants (lines 13–14) and the design text (peer-death matching, bulk ownership, the stdio client half) are rewritten with the fixes above; the subsystem map now routes `kernel/src/kpiped.rs` and `usrlib/src/stdio.rs` to `pipes.md`, which no path rule did before.
 
+### Round-2 review questions
+
+1. Document claims vs code: `pipes.md` now states the current-connection recording, the reader-release rule and the per-call stdio connection; `system::pipe` is untouched; `data-release-follows-read-rule.md` matches `readable_by`.
+2. Lower-layer names: `kpiped` still names only the `KpipedHost` trait and `system::pipe` numbers/layouts; the trait lost its one uncalled method (`release_bulk`), so it is smaller. The tcp client names `usrlib::syscall::Syscall`, the established syscall boundary.
+3. Wrong-route release: a third party releasing a `DataBulk` object is stopped by `release_data` (`readable_by`: the connection must exist and the caller must be its client or the object's writer); kpiped no longer releases at all, so the service side has no release route to misuse.
+4. Create-one/release-one loop: a bulk read used to insert a map entry that per-call connections never removed; it now writes one object the reader releases once, with `gc_connection` as the backstop. The loop no longer accumulates kernel-heap state.
+5. `system`/`protocol/*` additions: none on the wire. `protocol/tcp/src/client.rs` changes the client-side read state machine only, and the change is the maintainer's own inline instruction (finding 1).
+6. Stale numbers: the PR body's earlier verify verdict (`b3-verify`, head `9b9ec67`) is superseded by this round's verify; the b3-bench write-path numbers stand — this round does not touch the stdio write path.
+7. x86_32 cost: no arch-specific code changed and no new feature-floor use; the x86_32 suites in the final verify carry the evidence. A bulk pipe read now costs one extra reader-side release syscall, replacing the dead kernel-side replace-release; no throughput number is claimed for it.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
