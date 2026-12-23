@@ -88,7 +88,7 @@ After the fix:
 - `m3-a3-after` (x86_64): `ipc_bugs` 2 passed, 0 failed.
 - `m3-regress-x86_64` (x86_64): `ipc_bulk`, `ipc_ping`, `ipc_vfs`, `ps_listing`, `ted_edit` — 10 passed, 0 failed.
 - `m3-regress-x86_32` (x86_32): `ipc_bugs` plus the same five — 12 passed, 0 failed. `ipc_vfs` reports its existing `not_ported_to_x86_32` skip guard on x86_32 (0.00 s, passes by skip); that guard predates this plan.
-- Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-gate cargo xtask check` — first run FAIL on the final-newline rule for `apps/ipcprobe/src/main.rs` (fixed at the cause), then `PASS m3-gate exit=0 seconds=29 DIRTY-TREE`. The clean-head verdict follows the commit.
+- Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-gate cargo xtask check` — first run FAIL on the final-newline rule for `apps/ipcprobe/src/main.rs` (fixed at the cause), then `PASS m3-gate exit=0 seconds=29 DIRTY-TREE`. Clean head after the M3 commit `ffe4a03`: `PASS m3-gate-clean exit=0 head=ffe4a03a3dc3 seconds=25` (the commit that cites this verdict is docs-only).
 
 ## V — merge evidence
 
