@@ -101,6 +101,9 @@ M2 is green: the gate, the entry verification on all 150 ELFs, and the integrati
 
 The plan's merge evidence is complete on `c70e15d`.
 
+PASS verify exit=0 head=c70e15ddaaf4 seconds=655
+PASS test-riscv64 exit=0 head=c70e15ddaaf4 seconds=32
+
 ## Review round 1 (rghisi, on `df82387`)
 
 Two required findings, two notes, one question — all about what the checks prove, no code defect found.
@@ -128,6 +131,9 @@ Findings and fixes, with the mutation evidence:
 - `boot_and_exit_status` on x86_32 (the new piped case on the 486 profile): **PASS**, 27.1 s on the same content as `1ab8ffe` (run pre-commit; verify-r1's x86_32 rows are green too).
 - x86_64: the piped case **PASS**es after the mutation revert (26.4 s) and inside verify-r1.
 - `cargo xtask check`: **PASS**, exit 0, 35 s (run at head `df82387` with the round's content uncommitted); the pre-commit hook re-ran the full gate green on the committed tree.
+
+PASS verify-r1 exit=0 head=1ab8ffe829cc seconds=660
+PASS test-riscv64 exit=0 head=1ab8ffe829cc seconds=33
 
 ## Friction log
 
