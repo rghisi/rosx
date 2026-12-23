@@ -6,7 +6,7 @@ use crate::irq_guard::IrqCell;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::memory_manager::MemoryStats;
-use crate::ports::driven::ForGroupMemory;
+use crate::platform::memory::BlockStore;
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::ProcessSnapshot;
 use alloc::vec;

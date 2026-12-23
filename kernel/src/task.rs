@@ -8,7 +8,7 @@ use crate::elf::{inspect, load_into, ElfError};
 use crate::handle::FutureHandle;
 use crate::memory::program_memory::ProgramMemory;
 use crate::platform::elf::ElfArch;
-use crate::ports::driven::ForGroupMemory;
+use crate::platform::memory::BlockStore;
 use crate::task_stack::{StackObservation, TaskStack, STACK_GUARD_BYTES};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use system::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
@@ -126,7 +126,7 @@ impl Task {
         entry_param: usize,
         entry_argument: usize,
         group: GroupId,
-        blocks: &'static dyn ForGroupMemory,
+        blocks: &'static dyn BlockStore,
     ) -> SharedTask {
         let stack = TaskStack::new(group, blocks);
         let stack_pointer = stack.top();
@@ -234,19 +234,19 @@ impl Task {
 }
 
 pub(crate) struct TaskFactory {
-    blocks: &'static dyn ForGroupMemory,
+    blocks: &'static dyn BlockStore,
     elf_arch: &'static dyn ElfArch,
 }
 
 impl TaskFactory {
     pub(crate) fn new(
-        blocks: &'static dyn ForGroupMemory,
+        blocks: &'static dyn BlockStore,
         elf_arch: &'static dyn ElfArch,
     ) -> TaskFactory {
         TaskFactory { blocks, elf_arch }
     }
 
-    pub(crate) fn blocks(&self) -> &'static dyn ForGroupMemory {
+    pub(crate) fn blocks(&self) -> &'static dyn BlockStore {
         self.blocks
     }
 
@@ -308,7 +308,7 @@ impl TaskFactory {
         let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, self.elf_arch) {
             Ok(entry) => entry,
             Err(error) => {
-                unsafe { self.blocks.sweep_group(group) };
+                unsafe { self.blocks.sweep(group) };
                 return Err(error);
             }
         };
@@ -328,7 +328,7 @@ impl TaskFactory {
 }
 
 #[cfg(test)]
-fn test_blocks() -> &'static dyn ForGroupMemory {
+fn test_blocks() -> &'static dyn BlockStore {
     crate::kernel_services::init();
     <MemoryManager>::ensure_test_memory();
     crate::kernel_services::services().memory_manager

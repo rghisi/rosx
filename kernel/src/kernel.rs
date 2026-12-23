@@ -193,7 +193,7 @@ impl Kernel {
         match self.schedule_with_task_handle(task, owner) {
             Ok((_task_handle, future_handle)) => Ok(future_handle),
             Err(()) => {
-                unsafe { self.task_factory.blocks().sweep_group(group) };
+                unsafe { self.task_factory.blocks().sweep(group) };
                 Err(ElfError::CannotBeScheduled)
             }
         }
@@ -362,7 +362,7 @@ pub(crate) mod tests {
     use crate::platform::elf::ElfArch;
     use crate::platform::io::{IoRange, IoSpace};
     use crate::platform::portio::PortIo;
-    use crate::ports::driven::ForGroupMemory;
+    use crate::platform::memory::BlockStore;
     use crate::state::ExecutionContext;
     use crate::task::Task;
     use system::error::ErrorCode;
@@ -861,7 +861,7 @@ pub(crate) mod tests {
         let layout = core::alloc::Layout::from_size_align(2048, 8).unwrap();
         let owned = services()
             .memory_manager
-            .allocate_heap(layout, group);
+            .allocate(layout, crate::platform::memory::BlockTag::Group(group));
         assert!(owned.is_some());
         assert!(services().memory_manager.group_bytes(group) > 0);
 

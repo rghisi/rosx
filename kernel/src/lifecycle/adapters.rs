@@ -4,8 +4,9 @@ use crate::handle::FutureHandle;
 use crate::ipc::ipc_manager::IpcManager;
 use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
+use crate::platform::memory::BlockStore;
 use crate::ports::driven::{
-    ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
+    ForDiscardingTaskResources, ForReadingTaskRecords, ForReleasingGroupResources,
     ForReleasingGroupServices, ForRetiringTasks, ForRevokingIoGrants, ForSettlingCompletions,
 };
 use crate::scheduler::{Scheduler, TimerManager};
@@ -72,7 +73,7 @@ impl ForDiscardingTaskResources for TaskResourceDiscarder {
 struct GroupReleaser {
     future_registry: &'static KernelCell<FutureRegistry>,
     services: &'static dyn ForReleasingGroupServices,
-    blocks: &'static dyn ForGroupMemory,
+    blocks: &'static dyn BlockStore,
 }
 
 /// Last-member group sweep: the dying group forfeits its unreaped futures,
@@ -83,7 +84,7 @@ impl ForReleasingGroupResources for GroupReleaser {
     fn release(&self, group: GroupId) {
         self.services.release_services(group);
         self.future_registry.borrow_mut().reclaim_group(group);
-        unsafe { self.blocks.sweep_group(group) };
+        unsafe { self.blocks.sweep(group) };
     }
 }
 
@@ -221,8 +222,8 @@ mod tests {
         let blocks = Box::leak(Box::new(crate::memory::test_blocks::CountingBlocks::new()));
         let group = GroupId::allocate();
         let layout = core::alloc::Layout::from_size_align(128, 8).unwrap();
-        let _program_like = blocks.allocate_image(layout, group);
-        let _stack_like = blocks.allocate_stack(layout, group);
+        let _program_like = blocks.allocate(layout, crate::platform::memory::BlockTag::Group(group));
+        let _stack_like = blocks.allocate(layout, crate::platform::memory::BlockTag::Stack(group));
         let releaser = GroupReleaser {
             future_registry: services().future_registry,
             services: group_services(),

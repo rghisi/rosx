@@ -1,7 +1,7 @@
 use core::alloc::Layout;
 use core::ptr::NonNull;
 
-use crate::ports::driven::ForGroupMemory;
+use crate::platform::memory::{BlockStore, BlockTag};
 use crate::task::GroupId;
 
 pub(crate) struct ProgramMemory {
@@ -13,13 +13,13 @@ impl ProgramMemory {
     /// Stamps the zeroed block `BlockOwner::Group(group)`; it is freed only by the group's
     /// last-member sweep, never by this type. See docs/rationale/group-stamped-program-memory.md.
     pub(crate) fn allocate(
-        blocks: &'static dyn ForGroupMemory,
+        blocks: &'static dyn BlockStore,
         group: GroupId,
         len: usize,
         align: usize,
     ) -> Option<ProgramMemory> {
         let layout = Layout::from_size_align(len, align).ok()?;
-        let pointer = blocks.allocate_image(layout, group)?;
+        let pointer = blocks.allocate(layout, BlockTag::Group(group))?;
         unsafe { core::slice::from_raw_parts_mut(pointer.as_ptr(), len).fill(0) };
         Some(ProgramMemory { pointer, len })
     }
@@ -38,7 +38,7 @@ impl ProgramMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::test_blocks::{CountingBlocks, Purpose};
+    use crate::memory::test_blocks::CountingBlocks;
 
     fn fake_blocks() -> &'static CountingBlocks {
         Box::leak(Box::new(CountingBlocks::new()))
@@ -55,7 +55,7 @@ mod tests {
         assert_eq!(program.base() % 4096, 0);
         assert!(program.bytes_mut().iter().all(|byte| *byte == 0));
         assert!(blocks.group_bytes(group) >= 8192);
-        assert_eq!(blocks.purposes(group), vec![Purpose::Image]);
+        assert_eq!(blocks.tags(group), vec![BlockTag::Group(group)]);
     }
 
     #[test]
@@ -67,7 +67,7 @@ mod tests {
         let swept = blocks.group_bytes(group);
         assert!(swept > 0);
 
-        unsafe { blocks.sweep_group(group) };
+        unsafe { blocks.sweep(group) };
 
         assert_eq!(blocks.group_bytes(group), 0);
     }
