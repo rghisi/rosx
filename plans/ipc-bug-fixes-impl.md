@@ -108,7 +108,7 @@ Gate:
 - After the fix (x86_64, three runs): `ipc_bugs` 3 passed, 0 failed.
 - `m4-regress-x86_64`: `ip_arp_retry`, `ip_inject`, `ip_slirp`, `tcp_slirp` — 4 passed, 0 failed.
 - `m4-regress-x86_32`: `ipc_bugs` plus the same four — 7 passed, 0 failed.
-- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-gate cargo xtask check` — `PASS m4-gate exit=0 seconds=25 DIRTY-TREE`. The clean-head verdict follows the commit.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-gate cargo xtask check` — `PASS m4-gate exit=0 seconds=25 DIRTY-TREE`. Clean head after the M4 commit `5593310`: `PASS m4-gate-clean exit=0 head=559331009c0e seconds=27` (the commit that cites this verdict is docs-only).
 
 ## V — merge evidence
 
@@ -119,3 +119,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M1 | commit rejected twice: three new files lacked the final newline; the gate caught it both times | TASK | two commit attempts
 M3 | write tool dropped the final newline again; check-style caught it at the gate | ENV-TRAP | one failed gate run
+M4 | the plan's probe sequence (sleep 200 ms after request_status) did not reproduce A2; the park-first order does, 3/3 | PLAN-DEFECT | two probe builds and six QEMU runs
