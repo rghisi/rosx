@@ -118,7 +118,9 @@ Gate: the case fails before (the worker prints `'\0'` with no key) and passes af
 
 Read this whole section first. It is complete: you need no other conversation. It replaces nothing above, except the items under **Changed by this amendment**.
 
-The maintainer asked for both fixes on 2026-12-23. For M8 he chose back pressure by retry: a send answers at once whether it was accepted, and `usrlib` waits and sends again. There is no writer queue and no blocking send. Do not add either one.
+The maintainer asked for both fixes on 2026-12-23. For M8 he chose back pressure by retry: a send answers at once whether it was accepted, and `usrlib` waits and sends again. There is no writer queue and no blocking send. Do not add either one. He also set `RING_BYTES` to 1024 (M8 step 0). That approves the change of this number in `system`.
+
+**Order of work:** merge `origin/main` into the branch first (it has `df3eca8`, a syscall argument change), run `cargo xtask check`, then M8, M9 and V.
 
 ## Changed by this amendment
 
@@ -176,13 +178,27 @@ There is no attempt limit. A writer waits as long as a blocked writer does today
 
 **Accepted limits.** The maintainer accepts polling in place of a notification: a notification only moves the list of writers to another place, and that list needs a bound too. The retry gives no order. A later writer can take the free slot first, so one writer can wait a long time. It loses no data. A parked write is sure to complete.
 
-**Throughput.** A large write now waits for room for all its bytes. A 4096-byte write waits for an empty ring. M8 measures the effect.
+**Throughput.** A large write now waits for room for all its bytes. A write of `RING_BYTES` waits for an empty ring. M8 measures the effect.
 
 ## Milestones (amendment)
 
 For each milestone follow `.claude/skills/new-plan-step/SKILL.md`: gate, impl log entry, commit, push. Name the milestone in the commit subject. The integration cases use the harness that `xtask-verify` and `qemu-integration-debugging` describe. The kernel paths are `target/rosx/release/rosx` (x86_64) and `target/rosx-i486/release/rosx-x86_32` (x86_32, with `ROSX_ARCH=x86_32`). Run `cargo xtask build <arch>` first.
 
 ### M8 — a refused writer waits and sends again
+
+**Step 0: the ring is 1024 bytes, in its own commit.** In `system/src/pipe.rs` set `RING_BYTES` to 1024. In `docs/architecture/pipes.md` change `RING_BYTES` (4096) to (1024). Add `docs/decisions/pipe-ring-is-1-kib.md` (`status: decided`) with the question, the choice, the alternatives 4096 and 512, and these measurements. `revisit-when`: a bulk pipe is too slow in real use, or a program needs unsplit writes above 1024 bytes.
+
+The numbers come from one QEMU host, with a temporary probe: an 8 MB bulk transfer in 4096-byte calls, median of 4 runs.
+
+| `RING_BYTES` | x86_64 | x86_32 | Ring memory with 16 pipes |
+|---|---|---|---|
+| 512 | 4.2 MB/s | 3.1 MB/s | 8 KiB |
+| 1024 | 6.8 MB/s | 5.5 MB/s | 16 KiB |
+| 4096 | 24 MB/s | 22 MB/s | 64 KiB |
+
+500 short lines (about 27 bytes each) took the same time, within noise, from 32 bytes up. A slower bulk transfer is accepted: do not treat it as a regression. A write above 1024 bytes can now be split by another writer.
+
+At 1024, `cargo xtask check` passed, and `pipes`, `ipc_bugs`, `shell_background` and `shell_single_shots` passed on both x86 arches. riscv64 was not run.
 
 **Step 1: the probe and the integration case, before the fix.** In `apps/ipcprobe/src/main.rs` add two `help::Command` rows (`b4`, usage `run as: ipcprobe b4 | ipcprobe b4-slow`; `b4-slow`, the reader of `b4`), two match arms and:
 
@@ -277,7 +293,7 @@ No host test reaches `close_end`, because it calls `Syscall` directly. Say so in
 - Add `docs/decisions/pipe-back-pressure-by-retry.md` (`status: decided`): the question, this design, and the three rejected options (a writer queue in `kpiped`: kernel memory grows; a blocking send: it can block for other causes, such as a dead receiver; a notification: it moves the list and still needs a bound). Add the limits: polling and no order. `revisit-when`: polling shows in a measurement, or a writer is seen to starve.
 - Delete the todo file.
 
-**Step 5: throughput.** Run `bench pipe_path` (see `bench help`) on the tree before M8 and after it, on x86_64 and x86_32, 5 runs each. Record medians, SHAs and the difference in the impl log and the PR body. If a shape is more than twice as slow, stop and ask the maintainer.
+**Step 5: throughput.** Run `bench pipe_path` (see `bench help`) on the step 0 commit and on the M8 head (both with the 1024-byte ring), on x86_64 and x86_32, 5 runs each. Record medians, SHAs and the difference in the impl log and the PR body. If a shape is more than twice as slow, stop and ask the maintainer.
 
 Gate: the new case and the tests that can run before the fix failed before and pass after; `cargo test -p kernel -- --test-threads=1`; `cargo test -p usrlib`; `cargo xtask check`; `ipc_bugs`, `pipes`, `shell_background` and `ctrl_c` pass on both x86 arches. A larger `ipcprobe` can move the riscv64 `rom_release` pin; if V fails there, follow `docs/decisions/ipcprobe-free-pin-repin.md`.
 
@@ -293,6 +309,7 @@ Gate: the new case and the tests that can run before the fix failed before and p
 git worktree add --detach ../b3-base 5bf6613 && cd ../b3-base
 git checkout a8ae33c -- apps/ipcprobe tests-integration/tests/ipc_bugs.rs
 sed -i 's/b3-bench | wc -l/b3-bench | wc/' tests-integration/tests/ipc_bugs.rs
+sed -i 's/RING_BYTES: usize = 4096;/RING_BYTES: usize = 1024;/' system/src/pipe.rs   # same ring as the new tree
 cargo xtask build x86_64 && cargo xtask build x86_32
 ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=$PWD/target/rosx/release/rosx \
   cargo test -p tests-integration --test ipc_bugs b3_bench -- --test-threads=1 --nocapture
