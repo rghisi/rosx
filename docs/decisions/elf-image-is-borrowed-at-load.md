@@ -12,7 +12,7 @@ Does `LoadElf` copy the image into kernel memory, or borrow the caller's bytes?
 
 ## Chosen
 
-Borrow them through `UserMemory::read_image`, after a null and overflow check. The loader copies segments into program memory once. The caller is parked in the syscall, so the bytes are stable.
+Borrow them through `UserMemory::read_image`, after a null check, the overflow check and the `isize::MAX` length cap. The loader copies segments into program memory once. The caller is parked in the syscall, so the bytes are stable.
 
 ## Alternatives
 

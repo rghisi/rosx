@@ -429,6 +429,15 @@ mod tests {
     }
 
     #[test]
+    fn load_elf_answers_the_pointer_code_before_the_blob_limit_for_a_refused_image() {
+        let fake = FakeUserMemory::new();
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(0x10), elf_len: 4, blob_ptr: UserAddr(0x900), blob_len: system::args::MAX_ARGUMENT_BYTES + 1 });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg(), "the image borrow runs before the blob checks, the order syscall-edge.md's invariant states");
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
     fn load_elf_of_an_empty_image_hands_the_host_no_bytes_and_fails() {
         let blob = b"app\0";
         let fake = FakeUserMemory::new();

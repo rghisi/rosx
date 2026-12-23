@@ -5,15 +5,15 @@ RosX has no MMU separation between user and kernel: a register from a syscall is
 kernel address. Each syscall arm used to carry its own raw `from_raw_parts` / `ptr::write`, so
 the same trust was restated a dozen times and no unit test could reach the code. The seam moves
 every raw user access into `kernel/src/syscall/user_memory.rs`, validates it there, and hands
-out copies: `validate_range` refuses null, `addr + len` overflow and a misaligned address
-before any copy happens, `process::print` checks UTF-8 on a kernel-owned chunk buffer, and the
+out copies: `validate_range` refuses null, a length above `isize::MAX`, `addr + len` overflow
+and a misaligned address before any copy happens, `process::print` checks UTF-8 on a kernel-owned chunk buffer, and the
 one borrow that crosses the adapter is the `LoadElf` image, stable while the caller is parked
 in the syscall.
 
 ## Invariants relied on
 - Every user access goes through `validate_range`: a non-zero length refuses address zero, a
-  range that overflows `usize`, and an address not aligned to the accessed type. A zero-length
-  access answers `Ok` without dereferencing.
+  length above `isize::MAX`, a range that overflows `usize`, and an address not aligned to the
+  accessed type. A zero-length access answers `Ok` without dereferencing.
 - The handler works on copies. `copy_in` / `copy_out` move bytes, and the typed methods
   (`read_message`, `write_message`, `write_u32`, `write_i32`, `write_wait_event`,
   `write_rom_ref`, `write_io_grant`, `read_words`, `write_words`) validate first, then copy one
