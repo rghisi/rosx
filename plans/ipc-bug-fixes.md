@@ -1,6 +1,6 @@
 # IPC bug fixes — reproduce, then fix, data object lifetime and message routing bugs
 
-> **Status:** M0–M7 and V are built. M8, M9 and a new V run are planned (2026-12-23, amendment after PR #248 review round 3). M0–M7 were written against `main@ce77c9f`; M8 and M9 against the PR head `0b1f4e3`.
+> **Status:** all milestones are built (2026-12-23): M0–M7, V, the amendment (M8, M9) and the second V run. M0–M7 were written against `main@ce77c9f`; M8 and M9 against the PR head `0b1f4e3`. The impl log holds the evidence per milestone.
 > **Origin:** a code reading by the maintainer and the planning session. None of the bugs was reproduced at runtime.
 > **Evidence base:** `kernel/src/ipc/{data_manager,ipc_manager,mailbox_manager}.rs`, `usrlib/src/{ipc,input,handle}.rs`, `protocol/*/src/client.rs`, `apps/{ipd,tcpd,vfsd,inputd,threads,bulk}`, `apps/tcpd/src/server.rs`, `tests-integration/`, `docs/architecture/ipc-and-futures.md`. One command was run: `cargo test -p kernel release_by_non_writer -- --test-threads=1` (passes).
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first.
