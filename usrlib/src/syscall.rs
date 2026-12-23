@@ -19,9 +19,27 @@ use system::waitset::WaitEvent;
 
 pub struct Syscall {}
 
+/// Thread entry: the kernel enters here with the spawned function's
+/// address; the thread leaves through the Exit syscall, never by
+/// returning into the kernel. It does not detach stdio: those statics
+/// belong to the whole process and the first thread out must not close
+/// them for the rest. See docs/rationale/user-thread-entry.md.
+pub extern "C" fn thread_start(function: usize) -> ! {
+    let job: fn() = unsafe { core::mem::transmute(function) };
+    job();
+    arch::raw_syscall(SyscallNum::Exit as usize, 0, 0, 0, 0);
+    loop {}
+}
+
 impl Syscall {
     pub fn spawn(entrypoint: usize) -> Option<UserFutureHandle> {
-        let raw = arch::raw_syscall(SyscallNum::Spawn as usize, entrypoint as usize, 0, 0, 0);
+        let raw = arch::raw_syscall(
+            SyscallNum::Spawn as usize,
+            thread_start as *const () as usize,
+            entrypoint,
+            0,
+            0,
+        );
         UserFutureHandle::from_token(raw)
     }
 
