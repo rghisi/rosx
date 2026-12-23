@@ -141,6 +141,12 @@ x86_32 size change against the M0 head (`72c1072`, built by detached checkout wi
 
 The code shrank (`.text` −832 B: the cell machinery — `take_boxed`, the zero-cell rule, the three name-cell handlers — is gone) while the file grew by 232 B through section alignment, and the user side grew 372 B in the ROM: `load_with_args` now passes the image directly, and the per-app `kernel_box` helper left usrlib. The whole four-argument ABI costs +232 B of x86_32 kernel file and +372 B of ROM against the M0 head.
 
+Re-verification after the review round (`a36a5fd` caps the span at `isize::MAX`, a kernel change, so the `062bcbb` verdicts above no longer evidence the head):
+
+- `FAIL r244-verify exit=101 head=a36a5fd789c2 seconds=248` — `shell_single_shots_share_one_session` prompt timeout on x86_64, not in the catalog; single-target rerun `PASS ... seconds=5`, a slow first boot per the `xtask-verify` rule.
+- `FAIL r244-verify-b exit=101 head=a36a5fd789c2 seconds=166 DIRTY-TREE` — `fat_partition_flow` prompt timeout on x86_64, catalogued; single-target rerun `PASS ... seconds=9`. DIRTY-TREE because a friction line was appended while the suite ran; the verdict is not merge evidence.
+- Clean-head re-run after committing the log, tree held still: `PASS r244-verify-c exit=0 head=385fe60b59b5 seconds=663` — gate, builds, `check-isa`, full integration on both arches, boot-test 26 checkpoints, 0 failures, 0 skipped, all green. `PASS r244-test-riscv64 exit=0 head=385fe60b59b5 seconds=31`; 172 tests passed, 0 failed. Kernel units at the review head: 837 passed, 0 failed.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
