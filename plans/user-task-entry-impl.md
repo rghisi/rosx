@@ -32,6 +32,32 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 **Recorded head.** M0 landed as `d5f11ae`; the verdicts above ran on its content (the pre-commit hook re-ran the full `cargo xtask check` gate green on the committed tree). Next step: M1 — programs enter at `_start`.
 
+### M1 — programs enter at `_start`
+
+**Edits.**
+
+- `usrlib/src/runtime.rs`: an `unsafe extern "C"` declaration of the generated `main` symbol and `pub extern "C" fn _start(argc, argv) -> !` that calls it and ends with `Syscall::exit(code)`. The `start` lang item stays untouched: it is the body behind the `main` symbol (argc/argv storage, stdio init from the startup marker, the app `main` call, stdio detach), so `_start` adds only the exit. The double `stdio::detach` (inside the generated `main`, then inside `Syscall::exit`) is safe: `detach` swaps the pipe id to `NO_PIPE` and returns on the second call.
+- `usrlib/linker.ld`: `ENTRY(main)` → `ENTRY(_start)`.
+- `docs/rationale/user-program-entry.md`: new, links both unsafe items, records the ABI contract and the idempotent-detach reliance.
+- `docs/architecture/exit-status-and-ownership.md`: new invariant line and the design paragraph now says user programs enter at `_start` and leave through `Exit`, with the shim return path a fallback until R3.
+- `xtask/style-baseline.txt` + `docs/decisions/gate-baseline-unsafe-raised-2026-12-23.md`: unsafe usrlib 67 → 70, reason recorded (the plan anticipated the new unsafe; approval is the plan PR).
+
+**New unsafe tokens** (from `new-unsafe.sh --block`, base `main`):
+
+- `usrlib/src/runtime.rs:19` — the `unsafe extern "C"` block declaring the compiler-generated `main` symbol: the symbol exists in every user binary (rustc emits the `start` lang item body under that name) but its ABI is not checkable in Rust.
+- `usrlib/src/runtime.rs:26` — `#[unsafe(no_mangle)]`, the attribute form the current nightly requires to export `_start` under the fixed name the linker script names.
+- `usrlib/src/runtime.rs:28` — the call through the extern declaration: the argument-forwarding contract (argc/argv passed untouched, per the M0 disassembly evidence) is proven only by the ABI, not by the type system.
+
+**Gate.**
+
+- `cargo xtask check` (suite `check`): first run **FAIL** — `unused_doc_comments` on the extern block (rustdoc does not document extern blocks); the rationale link moved onto `_start`, which contains both unsafe items. Second run **PASS**, exit 0, head `ae9f0b4`, 39 s.
+- Every built app has `_start` as its entry: after `cargo xtask build riscv64`, every ELF under `target/rosx-user/release/`, `target/rosx-i486-user/release/` and `target/rosx-riscv64-user/release/` was compared (`readelf -h` e_entry vs `nm` `_start`): **50 + 50 + 50 ELFs, 0 mismatches**.
+- `cargo xtask test` (x86_64, suite `test`): **PASS**, exit 0, head `ae9f0b4`, 302 s.
+- x86_32 integration suite (`test-x86_32`, CI pattern: `ROSX_ARCH=x86_32` + the built `rosx-x86_32` kernel ELF): first run **FAIL** in 7 s — the boot chain was not staged (`target/boot32/stage1.bin` missing); the harness says to run `cargo xtask build x86_32` first, which CI does. Staged, then rerun: **PASS**, exit 0, head `ae9f0b4`, 279 s; 44 test binaries green, `boot_and_exit_status` (with the new threads case) passed, zero `FAILED` lines.
+- riscv64 integration suite (`test-riscv64`, CI pattern: `ROSX_ARCH=riscv64` + the built `riscv64` kernel ELF, after `cargo xtask build riscv64`): **PASS**, exit 0, head `ae9f0b4`, 31 s; 44 test binaries green, zero `FAILED` lines; the disk/NIC cases skip on this port by the arch guards, the boot-and-exit session ran and passed (3.79 s).
+
+M1 is green: the gate, all 150 app ELFs entering at `_start`, and the integration suites of all three arches.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
