@@ -1,4 +1,5 @@
 use crate::arch;
+use crate::error::IpcSendError;
 use crate::handle::{UserConnectionHandle, UserDataHandle};
 use crate::syscall::Syscall;
 use alloc::fmt;
@@ -6,7 +7,7 @@ use core::cmp::min;
 use core::sync::atomic::{AtomicU32, Ordering};
 use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use system::pipe::{
-    END_READER, END_WRITER, ERROR_BROKEN_PIPE, ERROR_NO_SUCH_PIPE, KPIPED_SERVICE_NAME,
+    END_READER, END_WRITER, ERROR_BROKEN_PIPE, ERROR_BUSY, ERROR_NO_SUCH_PIPE, KPIPED_SERVICE_NAME,
     MAX_DATA_INLINE, MAX_WRITE_INLINE, Marker, PipeId, PipeReply, RING_BYTES, decode_reply,
     encode_close_request, encode_read_request, encode_write_bulk_request, encode_write_request,
 };
@@ -32,6 +33,7 @@ pub(crate) enum Reply {
     DataBulk(u32),
     Eof,
     Error(u8),
+    NotAccepted,
 }
 
 pub(crate) trait Transport {
@@ -39,7 +41,22 @@ pub(crate) trait Transport {
     fn transact(&mut self, request: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Result<Reply, StdioError>;
     fn store_bulk(&mut self, bytes: &[u8]) -> Result<u32, StdioError>;
     fn drop_bulk(&mut self, token: u32);
+    fn wait(&mut self, attempt: u32);
     fn read_bulk(&mut self, token: u32, buf: &mut [u8]) -> Result<usize, StdioError>;
+}
+
+fn backoff_ms(attempt: u32) -> u64 {
+    match attempt {
+        0 => 0,
+        n => 1 << min(n - 1, 3),
+    }
+}
+
+fn pause(attempt: u32) {
+    match backoff_ms(attempt) {
+        0 => Syscall::task_yield(),
+        ms => Syscall::sleep(ms),
+    }
 }
 
 pub(crate) fn write_bytes(
@@ -49,6 +66,7 @@ pub(crate) fn write_bytes(
 ) -> Result<(), StdioError> {
     transport.connect()?;
     let mut offset = 0;
+    let mut attempt = 0;
     while offset < bytes.len() {
         let rest = &bytes[offset..];
         let reply = if rest.len() <= MAX_WRITE_INLINE {
@@ -63,11 +81,16 @@ pub(crate) fn write_bytes(
             reply?
         };
         match reply {
+            Reply::NotAccepted | Reply::Error(ERROR_BUSY) => {
+                transport.wait(attempt);
+                attempt = attempt.saturating_add(1);
+            }
             Reply::Wrote(count) => {
                 if count == 0 {
                     return Err(StdioError::Protocol);
                 }
                 offset += count as usize;
+                attempt = 0;
             }
             Reply::Error(code) if code == ERROR_BROKEN_PIPE || code == ERROR_NO_SUCH_PIPE => {
                 return Err(StdioError::BrokenPipe)
@@ -88,7 +111,17 @@ pub(crate) fn read_bytes(
 ) -> Result<usize, StdioError> {
     transport.connect()?;
     let request = encode_read_request(PipeId::from_raw(id), min(buf.len(), RING_BYTES) as u16);
-    match transport.transact(&request)? {
+    let mut attempt = 0;
+    let reply = loop {
+        match transport.transact(&request)? {
+            Reply::NotAccepted => {
+                transport.wait(attempt);
+                attempt = attempt.saturating_add(1);
+            }
+            reply => break reply,
+        }
+    };
+    match reply {
         Reply::Data(bytes, len) => {
             buf[..len].copy_from_slice(&bytes[..len]);
             Ok(len)
@@ -102,7 +135,7 @@ pub(crate) fn read_bytes(
         Reply::Error(code) if code == ERROR_BROKEN_PIPE || code == ERROR_NO_SUCH_PIPE => {
             Err(StdioError::BrokenPipe)
         }
-        Reply::Error(_) | Reply::Wrote(_) => Err(StdioError::Protocol),
+        Reply::Error(_) | Reply::Wrote(_) | Reply::NotAccepted => Err(StdioError::Protocol),
     }
 }
 
@@ -146,13 +179,21 @@ impl Transport for KernelTransport {
     fn transact(&mut self, request: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Result<Reply, StdioError> {
         self.connect()?;
         let connection = self.connection.ok_or(StdioError::Transport)?;
-        Syscall::ipc_send(connection, request).map_err(|_| StdioError::Transport)?;
+        match Syscall::ipc_send(connection, request) {
+            Ok(()) => {}
+            Err(IpcSendError::ConnectionCongested) => return Ok(Reply::NotAccepted),
+            Err(_) => return Err(StdioError::Transport),
+        }
         let future = Syscall::ipc_receive_message(connection).ok_or(StdioError::Transport)?;
         let received =
             Syscall::wait_for_message(future).map_err(|_| StdioError::Transport)?;
         decode_reply(received.data())
             .and_then(to_reply)
             .ok_or(StdioError::Protocol)
+    }
+
+    fn wait(&mut self, attempt: u32) {
+        pause(attempt);
     }
 
     fn store_bulk(&mut self, bytes: &[u8]) -> Result<u32, StdioError> {
@@ -243,7 +284,13 @@ fn close_end(pipe: &AtomicU32, end: u8) {
     }
     if let Ok(connection) = Syscall::ipc_connect(KPIPED_SERVICE_NAME) {
         let request = encode_close_request(PipeId::from_raw(id), end);
-        let _ = Syscall::ipc_send(connection, &request);
+        let mut attempt = 0;
+        while let Err(IpcSendError::ConnectionCongested) =
+            Syscall::ipc_send(connection, &request)
+        {
+            pause(attempt);
+            attempt = attempt.saturating_add(1);
+        }
         Syscall::ipc_disconnect(connection);
     }
 }
@@ -265,6 +312,7 @@ mod tests {
         connects: usize,
         connect_fails: bool,
         next_token: u32,
+        waits: Vec<u32>,
     }
 
     impl Fake {
@@ -279,6 +327,7 @@ mod tests {
                 connects: 0,
                 connect_fails: false,
                 next_token: 0x10,
+                waits: Vec::new(),
             }
         }
     }
@@ -303,6 +352,10 @@ mod tests {
             let token = self.next_token;
             self.next_token += 1;
             Ok(token)
+        }
+
+        fn wait(&mut self, attempt: u32) {
+            self.waits.push(attempt);
         }
 
         fn drop_bulk(&mut self, token: u32) {
@@ -405,6 +458,77 @@ mod tests {
         assert_eq!(fake.stored[0].len(), 120);
         assert_eq!(fake.stored[1], bytes[50..]);
         assert_eq!(fake.dropped, vec![0x10, 0x11]);
+    }
+
+    #[test]
+    fn a_busy_write_is_sent_again() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Error(ERROR_BUSY));
+        fake.queued.push_back(Reply::Wrote(6));
+        assert_eq!(write_bytes(&mut fake, ID, b"hello\n"), Ok(()));
+        assert_eq!(fake.requests.len(), 2);
+        assert_eq!(fake.requests[0], fake.requests[1]);
+    }
+
+    #[test]
+    fn a_send_that_was_not_accepted_is_sent_again() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::NotAccepted);
+        fake.queued.push_back(Reply::Wrote(6));
+        assert_eq!(write_bytes(&mut fake, ID, b"hello\n"), Ok(()));
+        assert_eq!(fake.requests.len(), 2);
+        assert_eq!(fake.requests[0], fake.requests[1]);
+    }
+
+    #[test]
+    fn a_busy_bulk_write_stores_and_releases_the_bytes_on_each_attempt() {
+        let mut fake = Fake::new();
+        let bytes = vec![b'z'; 120];
+        fake.queued.push_back(Reply::Error(ERROR_BUSY));
+        fake.queued.push_back(Reply::Wrote(120));
+        assert_eq!(write_bytes(&mut fake, ID, &bytes), Ok(()));
+        assert_eq!(fake.stored, vec![bytes.clone(), bytes]);
+        assert_eq!(fake.dropped, vec![0x10, 0x11]);
+    }
+
+    #[test]
+    fn the_attempt_count_starts_again_after_progress() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Error(ERROR_BUSY));
+        fake.queued.push_back(Reply::Error(ERROR_BUSY));
+        fake.queued.push_back(Reply::Wrote(1));
+        fake.queued.push_back(Reply::Error(ERROR_BUSY));
+        fake.queued.push_back(Reply::Wrote(1));
+        assert_eq!(write_bytes(&mut fake, ID, b"hi"), Ok(()));
+        assert_eq!(fake.waits, vec![0, 1, 0]);
+    }
+
+    #[test]
+    fn a_broken_pipe_after_busy_ends_the_write() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::Error(ERROR_BUSY));
+        fake.queued.push_back(Reply::Error(ERROR_BROKEN_PIPE));
+        assert_eq!(
+            write_bytes(&mut fake, ID, b"hi"),
+            Err(StdioError::BrokenPipe)
+        );
+        assert_eq!(fake.waits, vec![0]);
+    }
+
+    #[test]
+    fn a_read_that_was_not_accepted_is_sent_again() {
+        let mut fake = Fake::new();
+        fake.queued.push_back(Reply::NotAccepted);
+        fake.queued.push_back(Reply::Data([b'q'; MAX_DATA_INLINE], 1));
+        let mut buf = [0u8; 8];
+        assert_eq!(read_bytes(&mut fake, ID, &mut buf), Ok(1));
+        assert_eq!(fake.requests.len(), 2);
+    }
+
+    #[test]
+    fn the_backoff_grows_to_its_limit() {
+        let waits: Vec<u64> = (0..7).map(backoff_ms).collect();
+        assert_eq!(waits, vec![0, 1, 2, 4, 8, 8, 8]);
     }
 
     #[test]

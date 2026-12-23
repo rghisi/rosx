@@ -73,6 +73,16 @@ const SPEC: Spec = Spec {
             usage: "run as: ipcprobe b3-bench | wc -l",
             summary: "time 500 piped line writes, one connection transaction per write",
         },
+        help::Command {
+            name: "b4",
+            usage: "run as: ipcprobe b4 | ipcprobe b4-slow",
+            summary: "two tasks writing one pipe must lose and split no line",
+        },
+        help::Command {
+            name: "b4-slow",
+            usage: "",
+            summary: "the reader of b4: wait, drain, count whole lines",
+        },
     ],
     examples: &["ipcprobe a2", "ipcprobe a3", "ipcprobe b1b 10.0.2.2 8024"],
 };
@@ -106,6 +116,8 @@ fn main() {
         Some(&"b2-bench") => b2_bench(),
         Some(&"b3") => b3(),
         Some(&"b3-bench") => b3_bench(),
+        Some(&"b4") => b4(),
+        Some(&"b4-slow") => b4_slow(),
         _ => println!("{}", help::usage_error(&SPEC)),
     }
 }
@@ -423,5 +435,58 @@ fn b3_bench() {
     usrlib::eprintln!(
         "IPCPROBE B3-BENCH {} lines {} ms",
         B3_BENCH_LINES, elapsed
+    );
+}
+
+const B4_LINES: usize = 500;
+const B4_READER_DELAY_MS: u64 = 500;
+const B4_MAIN_PREFIX: &str = "IPCPROBE B4 main line ";
+const B4_WORKER_PREFIX: &str = "IPCPROBE B4 work line ";
+
+fn b4() {
+    let Some(worker) = Syscall::spawn(b4_worker as *const () as usize) else {
+        println!("IPCPROBE B4 spawn failed");
+        return;
+    };
+    for index in 0..B4_LINES {
+        println!("{B4_MAIN_PREFIX}{index}");
+    }
+    Syscall::wait_future(worker);
+}
+
+fn b4_worker() {
+    for index in 0..B4_LINES {
+        println!("{B4_WORKER_PREFIX}{index}");
+    }
+}
+
+fn b4_slow() {
+    if let Some(timer) = Syscall::timer_start(B4_READER_DELAY_MS) {
+        Syscall::wait_future(timer);
+    }
+    let mut chunk = [0u8; 4096];
+    let mut all = alloc::vec::Vec::new();
+    loop {
+        match usrlib::stdio::read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => all.extend_from_slice(&chunk[..count]),
+            Err(error) => {
+                println!("IPCPROBE B4 read failed: {:?}", error);
+                return;
+            }
+        }
+    }
+    let whole = |prefix: &str| {
+        all.split(|byte| *byte == b'\n')
+            .filter_map(|line| core::str::from_utf8(line).ok())
+            .filter_map(|line| line.strip_prefix(prefix))
+            .filter(|rest| rest.parse::<usize>().is_ok())
+            .count()
+    };
+    println!(
+        "IPCPROBE B4 main {} worker {} bytes {}",
+        whole(B4_MAIN_PREFIX),
+        whole(B4_WORKER_PREFIX),
+        all.len()
     );
 }

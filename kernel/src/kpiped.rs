@@ -322,7 +322,8 @@ impl PipeTable {
         if !slot.reader_open {
             return vec![error_outgoing(conn, ERROR_BROKEN_PIPE)];
         }
-        if slot.room() == 0 {
+        let bytes = &bytes[..min(bytes.len(), RING_BYTES)];
+        if bytes.len() > slot.room() {
             slot.parked_write = Some(ParkedWrite {
                 conn,
                 bytes: bytes.to_vec(),
@@ -351,11 +352,10 @@ impl PipeTable {
         if slot.fill() > 0 {
             let bytes = slot.take(max as usize);
             let mut outgoings = vec![data_outgoing(conn, bytes)];
-            if slot.room() > 0 {
-                if let Some(parked) = slot.parked_write.take() {
-                    let count = slot.push(&parked.bytes);
-                    outgoings.push(wrote_outgoing(parked.conn, count as u16));
-                }
+            let room = slot.room();
+            if let Some(parked) = slot.parked_write.take_if(|parked| parked.bytes.len() <= room) {
+                let count = slot.push(&parked.bytes);
+                outgoings.push(wrote_outgoing(parked.conn, count as u16));
             }
             return outgoings;
         }
@@ -754,38 +754,66 @@ mod tests {
         assert_eq!(reply_of(&outgoings[1..]), Some(PipeReply::Wrote { count: 1 }));
     }
 
+    fn write_to(table: &mut PipeTable, conn: u32, id: PipeId, bytes: &[u8]) -> Vec<Outgoing> {
+        table.apply(conn, PipeRequest::WriteBulk { id, token: 0 }, bytes)
+    }
+
     #[test]
-    fn a_parked_write_wakes_with_what_fits_and_the_writer_loops_the_remainder() {
+    fn a_parked_write_wakes_only_when_all_its_bytes_fit() {
         let mut table = PipeTable::new();
         let id = create(&mut table, writer_conn());
-        let filler = vec![b'f'; RING_BYTES];
-        let _ = table.apply(writer_conn(), PipeRequest::WriteBulk { id, token: 0 }, &filler);
-        let parked = vec![b'p'; 30];
-        let outgoings = table.apply(
-            writer_conn(),
-            PipeRequest::WriteBulk { id, token: 0 },
-            &parked,
-        );
-        assert!(outgoings.is_empty());
+        let _ = write_to(&mut table, writer_conn(), id, &vec![b'f'; RING_BYTES]);
+        assert!(write_to(&mut table, writer_conn(), id, &[b'p'; 30]).is_empty());
         let outgoings = table.apply(reader_conn(), PipeRequest::Read { id, max: 10 }, &[]);
-        assert_eq!(outgoings.len(), 2);
-        assert_eq!(
-            reply_of(&outgoings[..1]),
-            Some(PipeReply::Data { bytes: &vec![b'f'; 10] })
-        );
-        assert_eq!(outgoings[1].conn(), writer_conn());
-        assert_eq!(reply_of(&outgoings[1..]), Some(PipeReply::Wrote { count: 10 }));
-        let remainder = vec![b'p'; 20];
-        let outgoings = table.apply(
-            writer_conn(),
-            PipeRequest::WriteBulk { id, token: 0 },
-            &remainder,
-        );
-        assert!(outgoings.is_empty());
+        assert_eq!(outgoings.len(), 1);
         let outgoings = table.apply(reader_conn(), PipeRequest::Read { id, max: 20 }, &[]);
         assert_eq!(outgoings.len(), 2);
         assert_eq!(outgoings[1].conn(), writer_conn());
-        assert_eq!(reply_of(&outgoings[1..]), Some(PipeReply::Wrote { count: 20 }));
+        assert_eq!(reply_of(&outgoings[1..]), Some(PipeReply::Wrote { count: 30 }));
+    }
+
+    #[test]
+    fn a_write_that_does_not_fit_parks_until_it_fits_whole() {
+        let mut table = PipeTable::new();
+        let id = create(&mut table, writer_conn());
+        let _ = write_to(&mut table, writer_conn(), id, &vec![b'f'; RING_BYTES - 10]);
+        assert!(write_to(&mut table, writer_conn(), id, &[b'p'; 12]).is_empty());
+        let outgoings = table.apply(reader_conn(), PipeRequest::Read { id, max: 1 }, &[]);
+        assert_eq!(outgoings.len(), 1);
+        let outgoings = table.apply(reader_conn(), PipeRequest::Read { id, max: 1 }, &[]);
+        assert_eq!(outgoings.len(), 2);
+        assert_eq!(reply_of(&outgoings[1..]), Some(PipeReply::Wrote { count: 12 }));
+    }
+
+    #[test]
+    fn a_short_write_does_not_pass_a_parked_one() {
+        let mut table = PipeTable::new();
+        let id = create(&mut table, writer_conn());
+        let _ = write_to(&mut table, writer_conn(), id, &vec![b'f'; RING_BYTES - 10]);
+        assert!(write_to(&mut table, writer_conn(), id, &[b'p'; 12]).is_empty());
+        let outgoings = write_to(&mut table, writer_conn_later(), id, b"s");
+        assert_eq!(
+            reply_of(&outgoings),
+            Some(PipeReply::Error { code: ERROR_BUSY })
+        );
+    }
+
+    #[test]
+    fn a_busy_write_leaves_the_parked_connection() {
+        let mut table = PipeTable::new();
+        let id = create(&mut table, writer_conn());
+        let _ = write_to(&mut table, writer_conn(), id, &vec![b'f'; RING_BYTES]);
+        assert!(write_to(&mut table, writer_conn(), id, b"parked").is_empty());
+        let _ = write_to(&mut table, writer_conn_later(), id, b"refused");
+        assert!(table.peer_died(writer_conn_later()).is_empty());
+        let outgoings = table.apply(
+            reader_conn(),
+            PipeRequest::Read { id, max: RING_BYTES as u16 },
+            &[],
+        );
+        assert_eq!(outgoings.len(), 2);
+        assert_eq!(outgoings[1].conn(), writer_conn());
+        assert_eq!(reply_of(&outgoings[1..]), Some(PipeReply::Wrote { count: 6 }));
     }
 
     #[test]

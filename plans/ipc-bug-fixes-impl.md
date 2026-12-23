@@ -302,6 +302,18 @@ Docs-only round; the round-2 merge evidence (`r2-verify` PASS head `0b3df82`) st
 
 Merged `origin/main` (`5bbbde8`, gate PASS 144 s). `RING_BYTES` 4096 to 1024, `pipes.md` and `docs/decisions/pipe-ring-is-1-kib.md`.
 
+### M8: a refused writer waits and sends again
+
+Edits: `kpiped` takes a write whole or parks it; `usrlib::stdio` retries `Busy` and `ConnectionCongested` (read and close retry the latter); `ipcprobe b4`; one integration case; `pipes.md`, `pipe-back-pressure-by-retry.md`; the todo file is deleted. No `unsafe`, no comment, no wire change.
+
+Before the fix: `b4_two_tasks_writing_one_pipe_lose_nothing` failed on x86_64 with `IPCPROBE B4 main 21 worker 500 bytes 13405`. `a_parked_write_wakes_only_when_all_its_bytes_fit`, `a_short_write_does_not_pass_a_parked_one`, `a_write_that_does_not_fit_parks_until_it_fits_whole` and `a_busy_write_is_sent_again` (`Err(Protocol)`) failed.
+
+After: `cargo test -p kernel -- --test-threads=1` 847 passed; `cargo test -p usrlib` 100 + 3 passed; `m8-gate` PASS; `ipc_bugs` 12, `pipes`, `shell_background`, `ctrl_c` pass on x86_64 and x86_32; the B4 case passed three more times on x86_64 and once on x86_32 (`main 500 worker 500 bytes 25780`).
+
+No host test reaches `close_end`: it calls `Syscall` directly.
+
+Decisions taken: the existing test `write_beyond_the_room_…` still passes (its second write fits), so it stays; the whole-or-parked test is new. `close_end` and `KernelTransport::wait` share one `pause` function.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

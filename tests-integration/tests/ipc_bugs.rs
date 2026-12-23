@@ -244,6 +244,21 @@ fn b3_a_spawned_task_prints_into_the_pipe() {
 }
 
 #[test]
+fn b4_two_tasks_writing_one_pipe_lose_nothing() {
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", READY_TIMEOUT);
+    let mark = session.mark();
+    session.send_line("ipcprobe b4 | ipcprobe b4-slow");
+    session.expect_output_since(mark, "rose>", B3_TIMEOUT);
+    let report = session.content_since(mark);
+    eprintln!("B4 REPORT START\n{report}\nB4 REPORT END");
+    assert!(
+        report.contains("IPCPROBE B4 main 500 worker 500 bytes 25780"),
+        "a line of one of the two writers was lost or split, got:\n{report}"
+    );
+}
+
+#[test]
 fn b3_bench_completes_its_piped_lines() {
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
