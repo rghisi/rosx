@@ -208,6 +208,8 @@ Gate:
 - `cargo test -p usrlib`: 93 + 3 passed, 0 failed.
 - `b3-gate` PASS, `cargo xtask check` exit=0. Clean head after the fix commit `a8ae33c`: `PASS b3-gate-clean exit=0 head=a8ae33c5dfb0 seconds=27` (the commit that cites this verdict is docs-only).
 
+Final merge evidence for the branch head, from the `xtask-verify` verdict files: `PASS b3-verify exit=0 head=9b9ec6767b39 seconds=734` — `cargo xtask verify`, all seven stages, 387 test-binary results ok, 0 failed; the riscv64 phase ran all 10 `ipc_bugs` cases (b3 included; the NE2K cases skip by their guard). This supersedes `v-verify4` (head `aa245ad`), which predates the stdio fix.
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log
