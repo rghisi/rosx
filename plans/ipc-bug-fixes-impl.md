@@ -7,6 +7,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
+- M2: the release path reaches the predicate through a new caller-blind `IpcDataManager::object_endpoints` instead of `locate`, whose writer guard would refuse the writer's own release before the predicate runs. The predicate stays the single authority, in `IpcManager`.
 
 ## Milestones
 
@@ -42,6 +43,21 @@ Gate 3, x86_64: `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=<target/rosx/release/rosx> …
 Gate 4, x86_32: same command with `ROSX_ARCH=x86_32` and the i486 kernel — `PASS m1-x86_32 exit=0 seconds=27`; same two tests ok.
 
 Clean head after the M1 commit `d9c106a`: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-gate-clean cargo xtask check` — `PASS m1-gate-clean exit=0 head=d9c106aebc93 seconds=25`. Friction: the final-newline gate rejected the commit twice because the three new files lacked a trailing newline; fixed at the cause, no gate loosened. Lesson: none — the gate did its job on first contact.
+
+### M2 — A1: a reader can release
+
+Test-first, per the plan. Added to `kernel/src/ipc/ipc_manager.rs`: `a_client_releases_a_server_object_it_read`, `a_server_releases_a_client_object_it_read` and `a_third_task_cannot_release_a_server_object`. On the unchanged code the first two FAIL as the plan requires (`assertion left == right failed`: `release_data` answered `Err(NotFound)` where the reader's release must be `Ok(())`); the third passes before and after — a refusal stays a refusal.
+
+Edits:
+
+- `kernel/src/ipc/ipc_manager.rs`: the one predicate `readable_by` (not the writer, and either the caller or the writer is the connection's client) routes both `read_data` and `release_data` (checklist §2). `release_data` accepts the writer, or a task the predicate lets read; a refusal stays `DataError::NotFound`. The refund stays on the writer's budget because `refund` runs inside `data_manager.release` with the object's own writer.
+- `kernel/src/ipc/data_manager.rs`: `release` lost its caller parameter — the authority now lives in `IpcManager`, so the data layer is caller-blind. `locate` keeps the read guard (the writer cannot read its own object) and delegates to the new caller-blind `object_endpoints`, which the release path uses to reach the predicate; without it, a writer's own release would fail the read guard before the predicate ever ran.
+- Tests updated to where the authority lives: `release_by_non_writer_is_not_found` became `release_takes_no_caller_the_read_rule_lives_above` (the data layer releases and refunds regardless of caller; the refusal rule is now pinned at the manager layer by `a_third_task_cannot_release_a_server_object`); `server_reply_budget_is_refunded_when_the_writer_releases` became `server_reply_budget_is_refunded_when_the_object_is_released`; `release_of_a_client_written_object_is_writer_only` was deleted — it encoded the refused-reader release the maintainer approved changing on 2026-12-22, and `a_server_releases_a_client_object_it_read` is its replacement.
+- `docs/architecture/ipc-and-futures.md`: the release rule is now an invariant, naming `readable_by`, the `NotFound` refusal, the writer-side refund and the caller-blind `IpcDataManager::release`.
+
+Gate: `cargo test -p kernel ipc -- --test-threads=1` — 105 passed, 0 failed (the two tests pass after the fix). Full kernel suite `cargo test -p kernel -- --test-threads=1` — 828 passed, 0 failed. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-gate cargo xtask check` — `PASS m2-gate exit=0 head=68be0783c446 seconds=29 DIRTY-TREE` (the dirty tree is the M2 edit; the clean-head verdict follows).
+
+Decision taken: the release path reaches the predicate through a new caller-blind `object_endpoints` on `IpcDataManager` rather than through `locate`, because `locate`'s writer guard would refuse the writer's own release before the predicate could accept it. The plan did not name this seam; the predicate stays the single authority in `IpcManager`.
 
 ## V — merge evidence
 
