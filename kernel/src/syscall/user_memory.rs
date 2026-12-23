@@ -22,7 +22,7 @@ fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<usize, UserM
     if len == 0 {
         return Ok(at.0);
     }
-    if at.0 == 0 || at.0.checked_add(len).is_none() || at.0 % align != 0 {
+    if at.0 == 0 || len > isize::MAX as usize || at.0.checked_add(len).is_none() || at.0 % align != 0 {
         return Err(UserMemError::InvalidAddress);
     }
     Ok(at.0)
@@ -464,6 +464,15 @@ pub(crate) mod tests {
     fn a_range_that_overflows_usize_is_rejected() {
         let mut buffer = [0u8; 8];
         assert_eq!(KernelUserMemory.copy_in(UserAddr(usize::MAX - 2), &mut buffer), Err(UserMemError::InvalidAddress));
+    }
+
+    #[test]
+    fn a_length_above_isize_max_is_refused_before_any_borrow() {
+        assert_eq!(
+            KernelUserMemory.read_image(UserAddr(1), isize::MAX as usize + 1),
+            Err(UserMemError::InvalidAddress),
+            "from_raw_parts requires a total size of at most isize::MAX; a register-carried length above it must answer the error, not reach the borrow"
+        );
     }
 
     #[test]

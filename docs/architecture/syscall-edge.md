@@ -3,12 +3,12 @@
 ## Invariants
 
 - `handle_syscall` only routes: it matches the syscall number to a domain and calls that domain's `decode` and `handle`. It holds no handler logic.
-- `decode` is pure: it turns registers into a typed domain request, or answers a `Reply(usize)` for the rejections the registers alone decide (bad packed handle, malformed `Layout`, out-of-range exit code, null boxed-ELF cell). It never calls the kernel.
+- `decode` is pure: it turns registers into a typed domain request, or answers a `Reply(usize)` for the rejections the registers alone decide (bad packed handle, malformed `Layout`, out-of-range exit code, null `elf_ptr`). It never calls the kernel.
 - Only `user_memory.rs` and the `KernelMemoryHost` allocator calls in `hosts.rs` contain `unsafe`. The `UserMemory` adapter holds every user-address dereference; the production host structs in `hosts.rs` hold every call to the `kernel()` and `services()` globals. The two allocator blocks in `KernelMemoryHost` are not user dereferences: their pointer and layout never come from a register read of user memory — `alloc` hands out a fresh kernel block and `dealloc` returns one the allocator itself handed out.
 - A host trait names what its domain needs from the kernel, nothing more; the caller task and the caller's loaded-image group resolve inside the production host, never in a request.
 - A future reports its own result through `Future::report`; the syscall edge never downcasts a future to learn what it carries.
 - Time futures carry relative delays: the kernel computes the deadline from its monotonic clock when `TimerStart` runs; the registers never carry an absolute deadline (`docs/decisions/timer-absolute-deadline-variant.md` stays open on the variant).
-- The order an old arm fixed stays fixed: authorization answers before a null out-pointer (`PortIn`), `IoAcquire` refuses a null out-pointer *before* consulting the grant table (acquiring mutates the table, so a call that cannot report its grant must not create one), the boxed name or ELF cell is taken before the manager or the blob checks run (rejected calls still free the cell), and `Exit` diverges.
+- The order an old arm fixed stays fixed: authorization answers before a null out-pointer (`PortIn`), `IoAcquire` refuses a null out-pointer *before* consulting the grant table (acquiring mutates the table, so a call that cannot report its grant must not create one), `LoadElf` borrows the image through `read_image` before the blob checks run, and `Exit` diverges.
 
 ## Design
 
