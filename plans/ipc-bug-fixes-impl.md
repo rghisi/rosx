@@ -289,6 +289,15 @@ Gate evidence:
 - The riscv64 `rom_release` free pin (253158 KiB) held with the grown ipcprobe: the pin is a floor (`free + FREE_SLACK_KIB >= pinned_free`), not an exact count, and both the x86_32 and riscv64 `rom_is_released_once_after_the_boot_plan` runs pass in this verify.
 - The docs-only commit on top of the verified head records these verdicts; no code changed after `0b3df82`.
 
+### Round-3 review: the false reuse clause and the shared-pipe `Busy` limit
+
+Two comments after round 2.
+
+1. Required, `docs/architecture/pipes.md` line 14: my "so a connection is never reused" clause was false — `apps/bench/src/pipe_path.rs` `drain_loop` holds one connection for all its reads, and kpiped does not control the connection a client uses. The clause is deleted; the invariant keeps the true claims (no per-connection bulk state, no reply waits on an unread object).
+2. Question, `usrlib/src/stdio.rs`: two tasks of one program can write the same pipe; a full ring parks the first `Write` and the second is answered `ERROR_BUSY`, which `write_bytes` maps to `StdioError::Protocol` and `print`/`write` discard — silent output loss. The reviewer offered accepting the limit with a todo; accepted. The fix needs the stdio write entry to report errors (today it swallows because the console path cannot fail) or a per-pipe park queue — both are API-visible changes outside this PR. Recorded in `docs/todo/stdio-swallows-busy-when-two-tasks-share-a-pipe.md`.
+
+Docs-only round; the round-2 merge evidence (`r2-verify` PASS head `0b3df82`) still covers the code, which this round does not touch.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
