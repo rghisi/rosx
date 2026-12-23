@@ -125,6 +125,22 @@ What it proves: `a4`'s first reader is `LoadElf`, and every app launch on all th
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- First `verify` attempt: `FAIL v-verify exit=101 head=062bcbb38bbc seconds=226` — `slices_are_first_class_devices_on_a_partitioned_disk` timed out waiting for the prompt on **x86_64** (64-bit register dump); the catalogued `partitioned_hdd_flow` flake again, this time on the other arch. Single-target rerun: `PASS v-verify-rerun-partitioned_hdd_flow-x86_64 exit=0 head=062bcbb38bbc seconds=9`.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh v-verify-b cargo xtask verify` — `PASS v-verify-b exit=0 head=062bcbb38bbc seconds=649`, clean head, no dirty marker; the log ends `==> verify: gate, build, integration on every arch, and boot-test all green` with boot-test 26 checkpoints, 0 failures, 0 skipped (the real boot disk exists here).
+- riscv64 (verify does not cover it): `cargo xtask build riscv64` green; `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 bash .claude/skills/xtask-verify/scripts/suite.sh v-test-riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` — `PASS v-test-riscv64 exit=0 head=062bcbb38bbc seconds=31`; 172 tests passed, 0 failed.
+
+x86_32 size change against the M0 head (`72c1072`, built by detached checkout with `cargo xtask build x86_32`, `stat` + `size -A`; the final-head artifacts were rebuilt after the checkout):
+
+| Artifact | M0 head `72c1072` | Final head `062bcbb` | Delta |
+|---|---|---|---|
+| kernel `target/rosx-i486/release/rosx-x86_32` | 337,544 B | 337,776 B | +232 B |
+| kernel `.text` | 216,155 B | 215,323 B | −832 B |
+| kernel `.rodata` | 8,278 B | 8,282 B | +4 B |
+| kernel `.data` | 4,852 B | 4,852 B | 0 |
+| ROM `target/rosx-i486-user/rom.img` | 807,174 B | 807,546 B | +372 B |
+
+The code shrank (`.text` −832 B: the cell machinery — `take_boxed`, the zero-cell rule, the three name-cell handlers — is gone) while the file grew by 232 B through section alignment, and the user side grew 372 B in the ROM: `load_with_args` now passes the image directly, and the per-app `kernel_box` helper left usrlib. The whole four-argument ABI costs +232 B of x86_32 kernel file and +372 B of ROM against the M0 head.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -132,3 +148,4 @@ takeover | resume.sh refused: the worktree held an uncommitted copy of main's tr
 M1 | x86_32 integration first run failed on slices_are_first_class_devices_on_a_partitioned_disk (prompt timeout); catalogued partitioned_hdd_flow flake, single-target rerun passed in 10 s, full-suite rerun passed | ENV-TRAP | one rerun cycle (~5 min)
 M2 | x86_32 integration first run failed on fat_partition_mounts_by_autodetection_and_survives_reboot (prompt timeout); catalogued fat_partition_flow flake, single-target rerun passed in 10 s, full-suite rerun passed | ENV-TRAP | one rerun cycle (~6 min)
 M3 | check-style counted the read_image doc block as offending because outer_item_extent stops at the first top-level comma, so a Result<A, B> return type reads as ending before the unsafe block; worked around by leaving the optional doc off, scanner untouched | MISSING-FACT | one investigation cycle; the scanner limitation is unfixed
+V | first verify attempt failed on slices_are_first_class_devices_on_a_partitioned_disk on x86_64 (prompt timeout); catalogued partitioned_hdd_flow flake, single-target rerun passed in 9 s, full verify re-run passed in 649 s | ENV-TRAP | one verify cycle (~11 min)
