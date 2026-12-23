@@ -78,6 +78,20 @@ pcsx-redux -cli -testmode -interpreter -bios openbios.bin -loadexe <image>.ps-ex
 - It has `-gdb` and `-gdb-port` (seen in the source, not exercised).
 - The emulator is GPL-2.0. OpenBIOS ships in the AppImage and its source is in `pcsx-redux/nugget`; that license was not read.
 
+## Development memory: 8 MiB
+
+`pcsx-redux -8mb` gives the guest 8 MiB (measured with both CPU cores: 7 of 7 one-MiB probes above the first MiB keep their value, against 2 under `-2mb`). Retail consoles have 2 MiB, so this is a development setting. Size RAM at boot with an aliasing probe: under 2 MiB, writes above it silently land lower, and `RAM_SIZE` read `0xb88` in both runs.
+
+8 MiB is not enough for the ROM as the apps link today. The 38 apps of the riscv64 roster, which the ROM packs as they are on disk:
+
+| Build | Bytes |
+| --- | --- |
+| as linked (64 KiB max page size, delay filler on, unstripped) | 7,833,748 |
+| 4 KiB max page size, filler off, unstripped | 5,845,584 |
+| 4 KiB max page size, filler off, stripped | 2,979,488 |
+
+So pass `-zmax-page-size=4096` and strip from the start. The ramfs unpack holds a second copy of most apps until `init` releases the ROM. Neither a stripped app nor a full boot has been run.
+
 ## Not verified
 
 - Real PS1 hardware, including its behaviour on `ll`.
