@@ -283,6 +283,12 @@ Gate evidence:
 6. Stale numbers: the PR body's earlier verify verdict (`b3-verify`, head `9b9ec67`) is superseded by this round's verify; the b3-bench write-path numbers stand — this round does not touch the stdio write path.
 7. x86_32 cost: no arch-specific code changed and no new feature-floor use; the x86_32 suites in the final verify carry the evidence. A bulk pipe read now costs one extra reader-side release syscall, replacing the dead kernel-side replace-release; no throughput number is claimed for it.
 
+### Round-2 merge evidence
+
+- `r2-verify` PASS exit=0 head=0b3df82 seconds=752 — `cargo xtask verify`: gate, build, integration on x86_64, x86_32 and riscv64, and boot-test all green ("verify: gate, build, integration on every arch, and boot-test all green", log `target/suite-logs/r2-verify.log`).
+- The riscv64 `rom_release` free pin (253158 KiB) held with the grown ipcprobe: the pin is a floor (`free + FREE_SLACK_KIB >= pinned_free`), not an exact count, and both the x86_32 and riscv64 `rom_is_released_once_after_the_boot_plan` runs pass in this verify.
+- The docs-only commit on top of the verified head records these verdicts; no code changed after `0b3df82`.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
