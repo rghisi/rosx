@@ -29,7 +29,7 @@ Repeat for the milestone that `plan-status.sh` names, in plan order. M0 comes fi
 4. Record each new `unsafe` token as the `record-unsafe-or-baseline-raise` skill says: `new-unsafe.sh --block`, then `--check <impl-file>`.
 5. Run the gate through `xtask-verify`: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet <name> cargo xtask check`. Run the plan's `Gate:` commands too. Fix a failure at its cause. Never skip, loosen or quarantine a gate.
 6. Write the milestone in the impl log: the edits, the exact command, the result and what it proves. Record a benchmark as `new-plan-step` says.
-7. Commit with no message prefix, a short imperative subject and a body that says why. End the message with the attribution lines your harness requires. Push to the PR branch. Write the commit SHA in the impl log in the next commit.
+7. Commit with a short imperative subject that names the plan's step: `plan-table.sh` matches step tokens in the commit subject only, so a step named only in the body counts for no step and `plan-status.sh` then reports the milestone as next. The step-name prefix (`M1: pin the behaviour`) is the permitted form; the no-message-prefix rule forbids other prefixes such as `fix:`. The body says why. End the message with the attribution lines your harness requires. Push to the PR branch. Write the commit SHA in the impl log in the next commit.
 8. Load `retro` and run its step-end mode. Record each friction event with `friction.sh`. Report `Friction:` and `Lesson:` with the commit. A lesson that changes a rule or a doc is a proposal. It lands only after approval, in its own commit.
 9. Run `plan-status.sh` again.
 

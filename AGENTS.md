@@ -91,7 +91,7 @@ Each line links the file holding the detail; every file starts with its own inva
 ## Autonomy
 
 - Proceed without asking whenever a choice is covered by a written invariant, a gate, or an existing pattern in the repo.
-- Commit per small, reviewable step when `cargo xtask check` is green, with no message prefix, and push to the working branch. Never create a PR unless asked.
+- Commit per small, reviewable step when `cargo xtask check` is green, and push to the working branch. A commit message carries no prefix, except a plan's step name on that plan's step commits (`M1: pin the behaviour`): `plan-table.sh` reads subjects only, so the step name belongs in the subject. Never create a PR unless asked.
 - Plan work follows the `new-plan-step` skill: the plan and impl files, the benchmark recording rule, and the `retro` step-end report. A lesson changing rules or docs is a proposal that lands only after approval, in its own commit.
 - Stop and ask only for: breaking an invariant or the architecture principles; new third-party dependencies; ABI or wire changes in `system` or `protocol/*`; widening the 486 feature floor; claims that need hardware evidence; deleting user data or history; anything outward-facing beyond the working branch.
 - Gate failures are fixed at the cause; never skip, loosen or quarantine a gate to get green.
@@ -110,6 +110,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - No bootimage and no carrier: the x86 arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`; riscv64 chain-boots nothing — QEMU's `virt` machine loads OpenSBI itself and the runner hands the kernel ELF over as `-kernel` with the ROM as `-initrd`.
 - `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
 - A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.
+- A long suite (`cargo xtask verify`, an integration run) started as a background shell command carries no explicit timeout: a timeout SIGTERMs the run mid-flight and its verdict is then refused INCOMPLETE, costing a full rerun (`plans/memory-request-purpose-impl.md`, V).
 - Taking over a PR starts with `new-plan-step`'s `resume.sh <PR>`: the session worktree can open on a stale detached HEAD where the plan file does not exist.
 - **A behaviour or size claim names the check that pins it, and that check runs against the real entity the claim is about.** A fake host's canned answer is not evidence of the real host, and a size number without section-level attribution goes stale under codegen layout shifts; both misses arrived as review rounds (`plans/group-memory-port-impl.md` REVIEW-R3, `plans/syscall-host-seam-impl.md` review 4805326900).
 
