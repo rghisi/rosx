@@ -56,7 +56,7 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize, arg4: u
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => memory::handle(&KernelMemoryHost, request),
             },
-            Domain::Ipc => match ipc::decode(request, arg1, arg2, arg3) {
+            Domain::Ipc => match ipc::decode(request, arg1, arg2, arg3, arg4) {
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => ipc::handle(&KernelIpcHost, &user, request),
             },

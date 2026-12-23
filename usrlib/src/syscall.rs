@@ -161,11 +161,13 @@ impl Syscall {
     }
 
     pub fn ipc_connect(service: &str) -> Result<UserConnectionHandle, IpcConnectionError> {
-        let service_cell = kernel_box(service);
-        if service_cell.is_null() {
-            return Err(IpcConnectionError::from(ErrorCode::Unknown));
-        }
-        let raw = arch::raw_syscall(SyscallNum::IpcConnect as usize, service_cell as usize, 0, 0, 0);
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcConnect as usize,
+            service.as_ptr() as usize,
+            service.len(),
+            0,
+            0,
+        );
         match UserConnectionHandle::from_token(raw) {
             Some(handle) => Ok(handle),
             None => Err(IpcConnectionError::from(ErrorCode::from_code(raw))),
@@ -183,11 +185,13 @@ impl Syscall {
     }
 
     pub fn ipc_bind(service: &str) -> Result<UserBindingHandle, IpcBindingError> {
-        let service_cell = kernel_box(service);
-        if service_cell.is_null() {
-            return Err(IpcBindingError::from(ErrorCode::Unknown));
-        }
-        let raw = arch::raw_syscall(SyscallNum::IpcBind as usize, service_cell as usize, 0, 0, 0);
+        let raw = arch::raw_syscall(
+            SyscallNum::IpcBind as usize,
+            service.as_ptr() as usize,
+            service.len(),
+            0,
+            0,
+        );
         match UserBindingHandle::from_token(raw) {
             Some(handle) => Ok(handle),
             None => Err(IpcBindingError::from(ErrorCode::from_code(raw))),
@@ -285,16 +289,12 @@ impl Syscall {
     }
 
     pub fn ipc_list_services(class: &str, buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
-        let class_cell = kernel_box(class);
-        if class_cell.is_null() {
-            return Err(IpcRegistryError::from(ErrorCode::Unknown));
-        }
         let raw = arch::raw_syscall(
             SyscallNum::IpcListServices as usize,
-            class_cell as usize,
+            class.as_ptr() as usize,
+            class.len(),
             buffer.as_mut_ptr() as usize,
             buffer.len(),
-            0,
         );
         if is_token(raw) {
             Ok(raw)

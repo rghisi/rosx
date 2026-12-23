@@ -70,6 +70,26 @@ What it proves: the fourth argument rides all three entry paths into `handle_sys
 
 - Clean-head gate re-run: `PASS m1-check-clean exit=0 head=60f980b8b183 seconds=28`. M1 commit: `60f980b`.
 
+### M2 — `Connect` and `Bind` take `(ptr, len)`
+
+Edits:
+
+- Kernel edge (`kernel/src/syscall/ipc.rs`): `Connect`/`Bind` carry `name_len`; `ListServices` converts to `(class_ptr, class_len, buf_ptr, buf_len)` per the plan's #238-merged clause, so `ipc::decode` reads the fourth argument. All three copy the name through `copy_in` into a bounded `[u8; MAX_SERVICE_NAME_BYTES]` stack buffer and validate UTF-8 on the copy: over-cap or non-UTF-8 answers `IpcInvalidName` before any host call, a bad pointer surfaces `UserPointerInvalid` from the adapter, and the empty name passes through to the manager (Decisions taken). `ipc::decode` gains the fifth parameter; the other domains keep `decode(num, a1, a2, a3)` and `handle_syscall` routes `arg4` to the ipc domain as well.
+- One bound: `MAX_SERVICE_NAME_BYTES` in `kernel/src/ipc/ipc_manager.rs` becomes `pub(crate)`; the edge imports it instead of declaring a second constant.
+- usrlib (`usrlib/src/syscall.rs`): `ipc_connect`, `ipc_bind` and `ipc_list_services` pass the name bytes and lengths straight through — no `kernel_box`, no null-cell branch. `kernel_box` now has exactly one caller left, `load_with_args` (M3 deletes it).
+- Tests: one per settled-table row — exact multi-byte UTF-8 name reaches connect/bind; the longest allowed name (32, inclusive) reaches the manager; over-cap refused before the manager for both connect and bind; non-UTF-8 refused before both; null pointer with a length answers `UserPointerInvalid`; empty name reaches the manager, which refuses it. `ListServices`: class decode, over-cap class refused before the buffer-limit check, non-UTF-8 class, null class pointer, empty class reaches the host. The M0 pinning test in `ipc_manager.rs` re-points to the new semantics: a null-pointer bind never reaches the real manager and registers nothing (`UserPointerInvalid` at the edge); the empty-name refusal is the manager's own and is already pinned by `names_without_class_instance_syntax_are_refused` — the edge test cannot reach `KernelIpcHost` in a unit run because `caller_group()` needs kernel state the unit harness does not initialize.
+- Docs: `docs/architecture/syscall-edge.md` — three stale claims fixed (the fourth-argument routing now names `process` *and* `ipc`; the `ListServices` zero-class-cell sentence becomes the `(ptr, len)` rule; the `take_boxed` paragraph keeps only the `LoadElf` rider until M3). `docs/decisions/ipc-service-name-cap.md` rewritten `status: decided`: the cap is #238's 32 bytes, one shared bound, `IpcInvalidName` at the edge, empty name to the manager — the file's own revisit trigger fired.
+
+Gate:
+
+- `cargo test -p kernel -- --test-threads=1` — 836 passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` — first run `FAIL` on a missing final newline in the rewritten decision record, fixed at the cause; re-run `PASS m2-check exit=0 head=6dd3c7f28b08 seconds=44 DIRTY-TREE`.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh m2-test-x86_64 cargo xtask test` — `PASS m2-test-x86_64 exit=0 head=6dd3c7f28b08 seconds=305`; 2716 tests passed, 0 failed; boot-test 26 checkpoints, 0 failures, 2 skipped.
+- x86_32 first run: `FAIL m2-test-x86_32 exit=101 head=6dd3c7f28b08 seconds=189` — `fat_partition_mounts_by_autodetection_and_survives_reboot` timed out waiting for the prompt; the catalog records `fat_partition_flow` timing out once before (`plans/integration-flakiness-assessment-2026-11-20.md`, risk Med, "Keep"). Single-target rerun: `PASS m2-test-x86_32-rerun-fat_partition_flow-x86_32 exit=0 seconds=10`. Full-suite rerun: `PASS m2-test-x86_32b exit=0 head=6dd3c7f28b08 seconds=317`; 2716 tests passed, 0 failed; boot-test 26 checkpoints, 0 failures, 2 skipped.
+- riscv64: `cargo xtask build riscv64` green; `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 bash .claude/skills/xtask-verify/scripts/suite.sh m2-test-riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` — `PASS m2-test-riscv64 exit=0 head=6dd3c7f28b08 seconds=30`; 172 tests passed, 0 failed.
+
+What it proves: a service name now travels as raw bytes on both sides of the wire — the kernel allocates no cell for it, the edge owns the cap and the UTF-8 gate with the manager's own bound, and every daemon on all three ports still binds and connects through the new path (the boot plan binds `ne2k`, `atad`, `blockd`, `pcid`, `inputd`, `tcp`, `ip` over it before the shell appears). The two x86_32 first-run failures of this PR (`partitioned_hdd_flow` at M1, `fat_partition_flow` here) are both catalogued ATA-flow flakes with the same prompt-timeout signature; both passed on single-target rerun and on the full-suite rerun.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
