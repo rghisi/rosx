@@ -1,5 +1,5 @@
 ---
-status: open
+status: decided
 date: 2026-12-21
 revisit-when: user space gets its own page tables, or a second CPU can write a caller's memory during its syscall
 ---

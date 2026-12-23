@@ -9,7 +9,6 @@ use crate::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, Use
 use crate::ipc::ReceivedMessage;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::alloc::Layout;
 use core::fmt;
 use system::error::{ErrorCode, is_token};
 use system::io::IoGrant;
@@ -20,16 +19,6 @@ use system::waitset::WaitEvent;
 
 pub struct Syscall {}
 
-fn kernel_box<T>(value: T) -> *mut T {
-    let layout = Layout::new::<T>();
-    let cell =
-        arch::raw_syscall(SyscallNum::Alloc as usize, layout.size(), layout.align(), 0, 0) as *mut T;
-    if !cell.is_null() {
-        unsafe { cell.write(value) };
-    }
-    cell
-}
-
 impl Syscall {
     pub fn spawn(entrypoint: usize) -> Option<UserFutureHandle> {
         let raw = arch::raw_syscall(SyscallNum::Spawn as usize, entrypoint as usize, 0, 0, 0);
@@ -37,18 +26,14 @@ impl Syscall {
     }
 
     pub fn load_with_args(elf: &[u8], args: &[String]) -> Option<UserFutureHandle> {
-        let elf_cell = kernel_box(elf);
-        if elf_cell.is_null() {
-            return None;
-        }
         let blob = encode_arguments(args);
         let (blob_ptr, blob_len) = wire_pair(&blob);
         let raw = arch::raw_syscall(
             SyscallNum::LoadElf as usize,
-            elf_cell as usize,
+            elf.as_ptr() as usize,
+            elf.len(),
             blob_ptr,
             blob_len,
-            0,
         );
         UserFutureHandle::from_token(raw)
     }

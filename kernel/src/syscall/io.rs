@@ -117,8 +117,9 @@ mod tests {
         let at = fake.alloc(16);
         let value = handle(&host, &fake, Request::Acquire { raw_base: 0x1000_0000, raw_len: 0x100, out_ptr: UserAddr(at) });
         assert_eq!(value, 0);
-        let written: IoGrant = fake.take_boxed(UserAddr(at)).unwrap();
-        assert_eq!(written, grant(0x1000_0000, 1));
+        let expected_grant = grant(0x1000_0000, 1);
+        let expected: Vec<u8> = [expected_grant.base, expected_grant.space].iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_eq!(fake.bytes_at(at, core::mem::size_of::<IoGrant>()), expected);
         assert_eq!(host.calls(), vec!["acquire 268435456 256".to_string()]);
     }
 
