@@ -145,6 +145,11 @@ PASS test-riscv64 exit=0 head=1ab8ffe829cc seconds=33
 
 **The no-detach decision is unchanged by #248.** Per-call connections do not alter `detach`'s closing of the pipe ends; a thread exiting through `Syscall::exit` still strands every later print outside the pipe — the mutation now counts 9 lines instead of 1, and the raised floor catches it again.
 
+Full merge-evidence verify on the post-floor-fix head (`8e65d8a8`): gate, x86_64, x86_32 and riscv64 integration and boot-test all green in one run (765 s; the log's verify stage lines confirm every arch ran, riscv64 integration included). The standalone riscv64 suite re-run on the same head: PASS, 38 s.
+
+PASS verify-merged2 exit=0 head=8e65d8a81c9e seconds=765
+PASS test-riscv64-merged2 exit=0 head=8e65d8a81c9e seconds=38
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
