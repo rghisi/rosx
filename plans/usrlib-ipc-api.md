@@ -109,7 +109,7 @@ impl Selector {
 - **Held data.** `reply_holding` keeps an object until that peer's next request. `push_holding` and `send_holding` keep the last 32 per peer and never release on a request. `tcpd` uses `push_holding` for data, because a request from the client does not prove the data was read (bug B1b). A send that answers `Disconnected` drops that peer's objects.
 - **Frames, not generic codecs.** Some replies borrow from the frame, so typed decoding stays in the protocol crates.
 - **Connect is one attempt by default.** Call sites that retry today pass `Retry` and keep their current count.
-- **Pipes.** `usrlib::stdio` is inside `usrlib` and needs a connection in a static, which `Connection` cannot be. It keeps its own calls.
+- **Pipes.** `usrlib::stdio` is inside `usrlib` and needs a connection in a static, which `Connection` cannot be. It keeps its own calls. Sharing that connection between tasks may be a bug: M0 settles it.
 - **Transport seam.** `Connection<T: Transport = KernelTransport>` and the other types likewise. Reason for a one-implementation trait: unit tests script message order without QEMU. `Transport` covers only the calls these types make.
 - **Errors.** Protocol `ClientError`s add `From<IpcError>`. Each client keeps the error variants its callers can observe today.
 
@@ -123,7 +123,9 @@ Old and new APIs coexist until M10. Each step removes an old helper with its las
 
 ### M0 — pin the behaviour
 
-Confirm the bug plan has merged and re-read the files it changed: the release rule, the `TcpStream` read state (B1), `input.rs` (B2) and the `ip` client's payload hand-off (A2). The migration keeps each of those behaviours and `ipc_bugs.rs` stays green. Settle each **Unverified:** claim. List the integration case that covers each program migrated below, and add a characterisation case where there is none (**Unverified:** `threads`, `echo`, `uartd` on riscv64; settle with `ls tests-integration/tests`). Record the size of each migrated binary as the baseline.
+Confirm the bug plan has merged and re-read the files it changed: the release rule, the `TcpStream` read state (B1), `input.rs` (B2) and the `ip` client's payload hand-off (A2). The migration keeps each of those behaviours and `ipc_bugs.rs` stays green.
+
+Check the suspected pipe bug, which has the shape of B2. `usrlib/src/stdio.rs` caches `STDIN_CONNECTION` and `STDOUT_CONNECTION` in process-wide statics, and the send direction depends on whether the caller is the connecting task. So a second task that prints into a pipe may send into its own mailbox. **Unverified:** settle by running a program with piped output where the main task prints first and a spawned task prints next. If PR #248 fixed it, record the fix and its test in the evidence log. If not, report it on PR #248 (or to the maintainer if #248 is closed) and do not start M1 until the maintainer says where it is fixed. Settle each **Unverified:** claim. List the integration case that covers each program migrated below, and add a characterisation case where there is none (**Unverified:** `threads`, `echo`, `uartd` on riscv64; settle with `ls tests-integration/tests`). Record the size of each migrated binary as the baseline.
 Gate: `cargo xtask verify` green on the unchanged code.
 
 ### Phase 1 — basic clients
