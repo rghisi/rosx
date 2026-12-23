@@ -121,6 +121,14 @@ Findings and fixes, with the mutation evidence:
 
 **Found out of scope while building the pin (todo filed).** The piped diagnostic showed the `threads` workers' own prints vanish entirely under a pipe: `IpcManager::send_message` routes to the server mailbox only when the caller is the connection's `client_task`, so a worker printing on main's cached kpiped connection sends its write request into the client's own mailbox, and the worker's receive future consumes it as a bogus reply — a `Protocol` error that `stdio::print` swallows (`let _ =`). The bytes never reach kpiped; the same misrouting is the threads app's S3 scenario (`worker_message_misrouted_not_rejected`). Pre-existing: this PR does not touch `kernel/src/ipc/ipc_manager.rs` or `usrlib/src/stdio.rs`. Filed as `docs/todo/spawned-task-stdio-pipe-writes-misroute.md`. It does not weaken anything in this PR: the no-detach decision is pinned by main's prints (the mutation evidence above), and the S5 status check never touches stdio.
 
+**Verdicts for the review round.** The fixes landed as `1ab8ffe`; its content ran through the pre-commit gate.
+
+- `cargo xtask verify` (suite `verify-r1`): **PASS**, exit 0, head `1ab8ffe`, 660 s — no STALE-HEAD, no DIRTY-TREE; the gate, the full integration on both x86 arches and the boot test.
+- riscv64 integration suite (suite `test-riscv64`): **PASS**, exit 0, head `1ab8ffe`, 33 s.
+- `boot_and_exit_status` on x86_32 (the new piped case on the 486 profile): **PASS**, 27.1 s on the same content as `1ab8ffe` (run pre-commit; verify-r1's x86_32 rows are green too).
+- x86_64: the piped case **PASS**es after the mutation revert (26.4 s) and inside verify-r1.
+- `cargo xtask check`: **PASS**, exit 0, 35 s (run at head `df82387` with the round's content uncommitted); the pre-commit hook re-ran the full gate green on the committed tree.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -129,3 +137,6 @@ M1 | cargo xtask check first run failed: unused_doc_comments on the extern main 
 M1 | x86_32 suite first run failed: boot chain not staged (target/boot32/stage1.bin); CI runs cargo xtask build x86_32 before the suite and I started the suite first | ENV-TRAP | one 7 s failing run plus one build (~1 min)
 M2 | x86_32 full-suite first run failed on partitioned_hdd_flow and vfs_hdd_flow with 60 s empty-transcript timeouts right after a kernel rebuild; both targets reran green in ~15 s and the full suite rerun passed | ENV-TRAP | two target reruns plus one full-suite rerun (~12 min)
 M2 | cargo xtask check first run failed: new rationale file missing final newline (write tool strips it) | ENV-TRAP | one 0 s gate rerun
+R1 | review round: the two witness claims (impl log, rationale) had no check behind them; fixed with the piped case, the S5 status pin and the mutation evidence | UNGUARDED | one review round (~50 min)
+R1 | temporary diagnostic swap of the piped case's assertion left PIPED_THREADS_MIN_PIPE_BYTES and wc_counts_line unused; -D unused failed the build twice until the panic message referenced them | ENV-TRAP | two compile failures (~1 min)
+R1 | while blocked on the background verify I spun no-op calls instead of ending the turn until the user forced recovery; recovered with one blocking wait on the suite PID (tail --pid) | ENV-TRAP | one user interruption
