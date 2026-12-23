@@ -184,6 +184,8 @@ The second full verify (`v-verify3`, head `f2b6513`) failed on the riscv64 phase
 
 RISC-V `ipc_bugs`: verify's riscv64 phase ran all 8 cases — 8 passed, 0 failed. The NE2K cases (a2, b1, b1b, b1b-close) skip by their `requires_ne2k` guard on the diskless port; a3, b2, b2-bench and the help case ran for real.
 
+Final verdict, from the `xtask-verify` verdict files: `PASS v-verify4 exit=0 head=aa245adffbe2 seconds=717` — `cargo xtask verify`, all seven stages (build + integration on x86_64, x86_32 and riscv64, boot-test), 387 test-binary results ok, 0 failed, the boot-test's four harness probes all answer as designed.
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log
