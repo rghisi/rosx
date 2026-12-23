@@ -96,7 +96,10 @@ M2 is green: the gate, the entry verification on all 150 ELFs, and the integrati
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+- `cargo xtask verify` (suite `verify`): **PASS**, exit 0, head `c70e15d`, 655 s — no STALE-HEAD, no DIRTY-TREE. The gate, the full integration on both x86 arches and the boot test, on the final head.
+- riscv64 integration suite (suite `test-riscv64`, the CI pattern: `ROSX_ARCH=riscv64` + the built `riscv64` kernel ELF): **PASS**, exit 0, head `c70e15d`, 32 s.
+
+The plan's merge evidence is complete on `c70e15d`.
 
 ## Friction log
 
