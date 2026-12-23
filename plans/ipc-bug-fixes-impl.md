@@ -180,6 +180,10 @@ The first full-verify run (`v-verify2`, head `602afb0`) failed on `a3_five_idle_
 
 After the fix: the A3 case passed 3/3 on x86_64 and 3/3 on x86_32, the full `ipc_bugs` suite passed 8/8 on x86_64 (`v-flake-gate` PASS, `cargo xtask check` exit=0).
 
+The second full verify (`v-verify3`, head `f2b6513`) failed on the riscv64 phase's `rom_release`: free 253158 KiB against the pin 253426. Attribution by measurement: the base tree (merge commit `1d6f0ec`, no fixes) measures free 253423 KiB and passes; the fixed tree measures 253158 KiB, stable across three runs. The growth is the plan's own footprint — `ipcprobe` (178 KiB, new in the riscv64 roster), 36 apps relinked against the changed usrlib (+0.5–1.1 KiB each), +260 B kernel text — and riscv64 rides its whole app set in the ramfs root, so the ROM's 3420 → 3619 KiB growth lands on free RAM. The release invariant itself held on the fixed tree (one release, 3619 KiB, no `BAD-FREE`, no `[IRQGUARD]`). Re-pinned 253426 → 253158 with the decision record `docs/decisions/ipcprobe-free-pin-repin.md`, the ratchet both earlier pin records prescribed; the x86 pins and the vfsd cap are untouched. Gate after the re-pin: `v-repin-gate` PASS, `cargo xtask check` exit=0; the riscv64 `rom_release` passes with the new pin.
+
+RISC-V `ipc_bugs`: verify's riscv64 phase ran all 8 cases — 8 passed, 0 failed. The NE2K cases (a2, b1, b1b, b1b-close) skip by their `requires_ne2k` guard on the diskless port; a3, b2, b2-bench and the help case ran for real.
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log
@@ -192,3 +196,4 @@ M5 | tcpd reads the IP config only at its bind-time Status reply; the tcp_slirp 
 M6 | the plan's guessed B1 mechanism (write never returns) was wrong; the Data reply lands on the write's future and fails with Protocol, though the gate's observable held | PLAN-DEFECT | one 125 s pre-fix suite run and the trace through the mailbox waiter order
 M7 | the first benchmark cut (3 runs per tree) landed exactly on the 2x stop line on x86_64 (30 to 60 ms); five more runs per tree were needed to settle the medians at 1.7x | TASK | ten extra VM runs and two rebuilds
 V | the a3 harness race (needle a strict prefix of the asserted line) surfaced only in the full verify; every milestone run had missed it | UNGUARDED | one failed 711 s verify run and a rebuild cycle
+V | the riscv64 phase of verify caught a stale free pin the plan never priced in: adding ipcprobe to the diskless roster moves free RAM by 265 KiB | MISSING-FACT | one failed 677 s verify, a base-worktree attribution build and a re-pin cycle
