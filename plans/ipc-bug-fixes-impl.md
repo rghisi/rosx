@@ -165,7 +165,7 @@ Benchmark (1000 `try_read_char` calls, `Syscall::now` around the loop, guest-sid
 
 - x86_64: baseline median 35 ms (samples 30,30,30,30,40,40,40,40), new median 60 ms (50,50,50,60,60,60,60,60) — **+71% (1.7x)**.
 - x86_32: baseline median 60 ms (60,60,60), new median 90 ms (90,90,100) — **+50% (1.5x)**.
-- The plan's stop line is "more than twice as slow"; neither arch crosses it, so the work continues. The worst single-sample pairing on x86_64 (30 vs 60 ms) is exactly 2x, not more. The new tree SHA is filled in by the docs commit that cites the clean-head verdict.
+- The plan's stop line is "more than twice as slow"; neither arch crosses it, so the work continues. The worst single-sample pairing on x86_64 (30 vs 60 ms) is exactly 2x, not more. New tree SHA: `5f6c7a4` (the M7 commit); its clean head: `PASS m7-gate-clean exit=0 head=5f6c7a4300c5 seconds=27` (the commit that cites this verdict is docs-only).
 
 Gate:
 
@@ -186,3 +186,4 @@ M3 | write tool dropped the final newline again; check-style caught it at the ga
 M4 | the plan's probe sequence (sleep 200 ms after request_status) did not reproduce A2; the park-first order does, 3/3 | PLAN-DEFECT | two probe builds and six QEMU runs
 M5 | tcpd reads the IP config only at its bind-time Status reply; the tcp_slirp bring-up order made the first probe run answer NotConfigured and burned 240 s of retry budget per case | ENV-TRAP | one 258 s suite run and a stash/rebuild cycle to re-confirm the pre-fix failure
 M6 | the plan's guessed B1 mechanism (write never returns) was wrong; the Data reply lands on the write's future and fails with Protocol, though the gate's observable held | PLAN-DEFECT | one 125 s pre-fix suite run and the trace through the mailbox waiter order
+M7 | the first benchmark cut (3 runs per tree) landed exactly on the 2x stop line on x86_64 (30 to 60 ms); five more runs per tree were needed to settle the medians at 1.7x | TASK | ten extra VM runs and two rebuilds
