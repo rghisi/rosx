@@ -23,7 +23,7 @@ impl UserMemError {
     }
 }
 
-pub(crate) fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<usize, UserMemError> {
+fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<usize, UserMemError> {
     if len == 0 {
         return Ok(at.0);
     }

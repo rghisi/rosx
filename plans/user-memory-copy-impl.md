@@ -84,8 +84,8 @@ Edits:
 
 New `unsafe` tokens (record per `record-unsafe-or-baseline-raise`; net count drops 13 → 9 in `user_memory.rs`):
 
-- `kernel/src/syscall/user_memory.rs:87` — `peek_slice`: one `copy_nonoverlapping` into a kernel slice; callers validate range and `align_of::<T>()` first (reason: the slice-copy primitive behind every typed read).
-- `kernel/src/syscall/user_memory.rs:97` — `poke_slice`: one `copy_nonoverlapping` from a kernel slice; callers validate range and `align_of::<T>()` first (reason: the slice-copy primitive behind every typed write).
+- `kernel/src/syscall/user_memory.rs:88` — `peek_slice`: one `copy_nonoverlapping` into a kernel slice; callers validate range and `align_of::<T>()` first (reason: the slice-copy primitive behind every typed read).
+- `kernel/src/syscall/user_memory.rs:98` — `poke_slice`: one `copy_nonoverlapping` from a kernel slice; callers validate range and `align_of::<T>()` first (reason: the slice-copy primitive behind every typed write).
 
 Gate:
 
@@ -139,6 +139,13 @@ Four findings; all applied in one commit.
 2. **Required — `ErrorCode::UserTextNotUtf8` had no producer.** Removed per the review: the variant, its `from_code` arm and its `ALL_ERROR_CODES` entry (41 → 40). The plan approved two codes; `main` never had either, so removing this one before merge changes no value on `main` and no decision record is needed (the review's keep-option — a `docs/decisions/` record — does not apply). The M1 entry above is history; this section is the correction. `syscall-edge.md` and the PR body no longer claim the code exists.
 3. **Note — the handler called `validate_range` directly, outside the trait.** The span check moved behind the adapter: `UserMemory::validate_span` is a trait method, `KernelUserMemory` delegates it to `validate_range` (which stays private) and `FakeUserMemory` adds its arena bound. The impl-log statements — `validate_range` private to `user_memory.rs`, no call site checks a range itself — are true again. New test `print_answers_the_pointer_code_for_a_span_that_overflows_before_any_output` pins the overflow answer with no output.
 4. **Note — `stdio::write` is not byte-exact for valid text on the console.** `pipes.md` and the `AGENTS.md` invariant line now say only the pipe path is byte-exact: a code point split across two `Print` calls prints as two `U+FFFD` characters and the split code point's bytes do not reach the console as that code point; nothing is silently dropped.
+
+## Review fixes (round 3 — review of `02ab790`)
+
+One required finding; applied in one commit.
+
+1. **Required — `validate_range` was still `pub(crate)` while the documents say it is private.** Round 2 moved the span check behind `UserMemory::validate_span` and reprieved the two impl-log statements, but the function itself kept the crate-wide visibility commit `444fea9` had given it. `pub(crate)` removed; nothing outside `user_memory.rs` calls the function (the test module reaches it as a descendant module), and `syscall-edge.md` plus the round-2 entry are true as written.
+2. The review's checked list also noted the two `unsafe` tokens sit at lines 88 and 98, not the 87 and 97 the impl log and PR body give; both updated.
 
 ## Friction log
 
