@@ -129,17 +129,17 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 - `bash .claude/skills/xtask-verify/scripts/suite.sh v-verify-b cargo xtask verify` — `PASS v-verify-b exit=0 head=062bcbb38bbc seconds=649`, clean head, no dirty marker; the log ends `==> verify: gate, build, integration on every arch, and boot-test all green` with boot-test 26 checkpoints, 0 failures, 0 skipped (the real boot disk exists here).
 - riscv64 (verify does not cover it): `cargo xtask build riscv64` green; `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 bash .claude/skills/xtask-verify/scripts/suite.sh v-test-riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` — `PASS v-test-riscv64 exit=0 head=062bcbb38bbc seconds=31`; 172 tests passed, 0 failed.
 
-x86_32 size change against the M0 head (`72c1072`, built by detached checkout with `cargo xtask build x86_32`, `stat` + `size -A`; the final-head artifacts were rebuilt after the checkout):
+x86_32 size change against the M0 head (`72c1072`, built by detached checkout with `cargo xtask build x86_32`, `stat` + `size -A`), re-measured at the final code head `6c01bf9` after the review round's kernel change (the first measurement, at `062bcbb`, is superseded — the review flagged that the table outlived the code head):
 
-| Artifact | M0 head `72c1072` | Final head `062bcbb` | Delta |
+| Artifact | M0 head `72c1072` | Code head `6c01bf9` | Delta |
 |---|---|---|---|
-| kernel `target/rosx-i486/release/rosx-x86_32` | 337,544 B | 337,776 B | +232 B |
-| kernel `.text` | 216,155 B | 215,323 B | −832 B |
-| kernel `.rodata` | 8,278 B | 8,282 B | +4 B |
+| kernel `target/rosx-i486/release/rosx-x86_32` | 337,544 B | 337,512 B | −32 B |
+| kernel `.text` | 216,155 B | 215,227 B | −928 B |
+| kernel `.rodata` | 8,278 B | 8,290 B | +12 B |
 | kernel `.data` | 4,852 B | 4,852 B | 0 |
 | ROM `target/rosx-i486-user/rom.img` | 807,174 B | 807,546 B | +372 B |
 
-The code shrank (`.text` −832 B: the cell machinery — `take_boxed`, the zero-cell rule, the three name-cell handlers — is gone) while the file grew by 232 B through section alignment, and the user side grew 372 B in the ROM: `load_with_args` now passes the image directly, and the per-app `kernel_box` helper left usrlib. The whole four-argument ABI costs +232 B of x86_32 kernel file and +372 B of ROM against the M0 head.
+The code shrank (`.text` −928 B: the cell machinery — `take_boxed`, the zero-cell rule, the three name-cell handlers — is gone) and the whole four-argument ABI now costs **−32 B** of x86_32 kernel file; the user side grew 372 B in the ROM because `load_with_args` passes the image directly while the per-app `kernel_box` helper left usrlib. (The intermediate measurement at `062bcbb` was +232 B file / −832 B `.text`; the `isize::MAX` cap and the order test moved codegen slightly.)
 
 Re-verification after the review round (`a36a5fd` caps the span at `isize::MAX`, a kernel change, so the `062bcbb` verdicts above no longer evidence the head):
 
