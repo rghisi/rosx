@@ -104,7 +104,10 @@ command after boot and times out after 60 s waiting for `uptime:`
 after mark 3803; the captured tail ends at the echoed `mem` line and
 nothing after. No `[UARTD]` line in the log. The `qemu registers:`
 block shows `pc` and `sepc` at `0x8020049e` and `scause` at
-`0x8000000000000005` (pending supervisor external interrupt). Read
+`0x8000000000000005` — the last trap is the supervisor timer
+interrupt (`CAUSE_S_TIMER` in `arch/riscv/riscv64/src/interrupts.rs`;
+`scause` records the last trap's cause, and the external cause is
+`0x8000000000000009`). Read
 against this build's symbol map, `0x8020049e` is `Riscv64Cpu::halt +
 4` — the instruction after `wfi`, the same `pc` the local snapshots
 above showed — so by the rule below this is a live idle guest with the
@@ -130,7 +133,7 @@ flag — far more than `pc` alone, so no `-d int` round is needed for
 first attribution. The measured caveat: both riscv64 snapshots showed
 the same `pc` (`0x8020049e`, `Cpu::halt + 4`, the instruction after
 `wfi`) — a constant `pc` is what a live idle guest looks like, with
-`scause` showing the pending supervisor external interrupt. So the
+`scause` showing the last trap was the supervisor timer interrupt. So the
 attribution reads `pc` against the kernel's symbol map plus the
 interrupt state: a `pc` inside a known idle symbol under an empty tail
 means a live guest with the input path suspect; a `pc` outside any
