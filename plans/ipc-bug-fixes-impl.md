@@ -269,6 +269,10 @@ Gate evidence:
 - `f3-pipes` PASS exit=0 seconds=66 (x86_64: `ipc_bugs` 11, `ipc_bulk` 1 — the 73 KiB echo, budget and refund paths — and `pipes` 1, whose `cat /bin/shell | wc` rides the bulk reply path).
 - The `bench` pipe-path release is compile-checked only; no integration case runs that app.
 
+### Finding 4: `pipes.md` states the rules the code now follows
+
+`docs/architecture/pipes.md` carried four claims the code no longer met: writer-only release (M2 moved release authority to `IpcManager::readable_by`), one bulk object per reader connection released by the next reply (the map is gone), end connections bound at the first `Read`/`Write` (the table now records the current request's connection), and stdio's cached connection (per-call since the B3 fix). The invariants (lines 13–14) and the design text (peer-death matching, bulk ownership, the stdio client half) are rewritten with the fixes above; the subsystem map now routes `kernel/src/kpiped.rs` and `usrlib/src/stdio.rs` to `pipes.md`, which no path rule did before.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
