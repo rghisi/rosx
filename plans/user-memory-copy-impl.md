@@ -130,6 +130,15 @@ Five findings; all applied in one commit.
 4. **Note — the IF=0 line claimed validation caps every length.** Corrected in the impl log **and in the code**: `print_text` now runs `validate_range` over the whole span before the first copy, so an overflowing range answers `UserPointerInvalid` before any output; the `syscall-edge.md` sentence is accurate for the whole span again.
 5. **Note — `blob.clone()` is not cost-identical to `Vec::from`.** The M2 decision and the PR body now say two allocations plus a zeroing (bounded: the blob is ≤ 512 B), and why the clone stayed.
 
+## Review fixes (round 2 — review of `ef64804`)
+
+Four findings; all applied in one commit.
+
+1. **Required — `print_text` printed extra `U+FFFD` after carrying a split code point.** The `error_len Some` arm advanced `pos` but left `carried` at its stale value, so a chunk that started with carried bytes and ended with an invalid sequence tripped the end-of-input check and printed one replacement char too many (the reviewer's 127 `a`s + `\xC3\xA9x\xFF` gave two `U+FFFD` for one invalid byte). Fixed by setting `carried = 0` on that path — every path that consumes the carried bytes now resets it; the parse position `pos`, not `carried`, gates the inner loop, so the reset is safe mid-buffer. New test `print_matches_the_lossy_conversion_across_a_chunk_boundary` compares the printed text with `String::from_utf8_lossy` for the reviewer's exact input.
+2. **Required — `ErrorCode::UserTextNotUtf8` had no producer.** Removed per the review: the variant, its `from_code` arm and its `ALL_ERROR_CODES` entry (41 → 40). The plan approved two codes; `main` never had either, so removing this one before merge changes no value on `main` and no decision record is needed (the review's keep-option — a `docs/decisions/` record — does not apply). The M1 entry above is history; this section is the correction. `syscall-edge.md` and the PR body no longer claim the code exists.
+3. **Note — the handler called `validate_range` directly, outside the trait.** The span check moved behind the adapter: `UserMemory::validate_span` is a trait method, `KernelUserMemory` delegates it to `validate_range` (which stays private) and `FakeUserMemory` adds its arena bound. The impl-log statements — `validate_range` private to `user_memory.rs`, no call site checks a range itself — are true again. New test `print_answers_the_pointer_code_for_a_span_that_overflows_before_any_output` pins the overflow answer with no output.
+4. **Note — `stdio::write` is not byte-exact for valid text on the console.** `pipes.md` and the `AGENTS.md` invariant line now say only the pipe path is byte-exact: a code point split across two `Print` calls prints as two `U+FFFD` characters and the split code point's bytes do not reach the console as that code point; nothing is silently dropped.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

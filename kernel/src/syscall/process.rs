@@ -2,7 +2,7 @@ use crate::elf::ElfError;
 use crate::handle::FutureHandle;
 use crate::lifecycle::KillError;
 use crate::task::{first_argument, validate_arguments_blob};
-use super::user_memory::{UserAddr, UserMemError, UserMemory, validate_range};
+use super::user_memory::{UserAddr, UserMemError, UserMemory};
 use alloc::vec;
 use alloc::vec::Vec;
 use system::error::ErrorCode;
@@ -129,7 +129,7 @@ fn print_text<H: ProcessHost>(host: &H, user: &impl UserMemory, text_ptr: UserAd
         host.print("");
         return Ok(());
     }
-    validate_range(text_ptr, len, 1)?;
+    user.validate_span(text_ptr, len)?;
     let mut buffer = [0u8; PRINT_CHUNK_BYTES];
     let mut carried: usize = 0;
     let mut offset: usize = 0;
@@ -156,6 +156,7 @@ fn print_text<H: ProcessHost>(host: &H, user: &impl UserMemory, text_ptr: UserAd
                     match error.error_len() {
                         Some(invalid) => {
                             host.print(REPLACEMENT_CHAR);
+                            carried = 0;
                             pos = valid + invalid;
                         }
                         None => {
@@ -340,6 +341,28 @@ mod tests {
 
         let printed: String = host.calls().iter().map(|call| call.strip_prefix("print ").unwrap_or(call.as_str()).to_string()).collect();
         assert_eq!(printed, format!("ab\u{FFFD}\u{FFFD} rest\n"), "every byte of both calls reaches the console; a stateless Print cannot rejoin the split code point, so each fragment carries its own replacement char");
+    }
+
+    #[test]
+    fn print_matches_the_lossy_conversion_across_a_chunk_boundary() {
+        let mut input: Vec<u8> = vec![b'a'; 127];
+        input.extend_from_slice(b"\xC3\xA9x\xFF");
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(input.len());
+        fake.put_bytes(at, &input);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Print { text_ptr: UserAddr(at), len: input.len() });
+        assert_eq!(value, 0);
+        let printed: String = host.calls().iter().map(|call| call.strip_prefix("print ").unwrap_or(call.as_str()).to_string()).collect();
+        assert_eq!(printed, String::from_utf8_lossy(&input), "the split é completes across the chunk boundary and the single invalid byte yields exactly one replacement char");
+    }
+
+    #[test]
+    fn print_answers_the_pointer_code_for_a_span_that_overflows_before_any_output() {
+        let host = FakeHost::new();
+        let value = handle(&host, &FakeUserMemory::new(), Request::Print { text_ptr: UserAddr(0x10), len: usize::MAX });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg());
+        assert!(host.calls().is_empty(), "the whole-span check answers before the first chunk copy");
     }
 
     #[test]

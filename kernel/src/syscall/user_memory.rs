@@ -34,6 +34,8 @@ pub(crate) fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<u
 }
 
 pub(crate) trait UserMemory {
+    fn validate_span(&self, at: UserAddr, len: usize) -> Result<(), UserMemError>;
+
     fn copy_in(&self, at: UserAddr, dst: &mut [u8]) -> Result<(), UserMemError>;
 
     fn copy_out(&self, at: UserAddr, src: &[u8]) -> Result<(), UserMemError>;
@@ -98,6 +100,11 @@ impl KernelUserMemory {
 }
 
 impl UserMemory for KernelUserMemory {
+    fn validate_span(&self, at: UserAddr, len: usize) -> Result<(), UserMemError> {
+        validate_range(at, len, 1)?;
+        Ok(())
+    }
+
     fn copy_in(&self, at: UserAddr, dst: &mut [u8]) -> Result<(), UserMemError> {
         let start = validate_range(at, dst.len(), 1)?;
         self.peek_slice(start, dst);
@@ -279,6 +286,11 @@ pub(crate) mod tests {
     }
 
     impl UserMemory for FakeUserMemory {
+        fn validate_span(&self, at: UserAddr, len: usize) -> Result<(), UserMemError> {
+            self.validated(at, len, 1)?;
+            Ok(())
+        }
+
         fn copy_in(&self, at: UserAddr, dst: &mut [u8]) -> Result<(), UserMemError> {
             let start = self.validated(at, dst.len(), 1)?;
             if !dst.is_empty() {

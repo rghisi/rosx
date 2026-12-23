@@ -20,13 +20,14 @@ borrow of user memory crosses the adapter.
   adapter.
 - `UserMemError` never crosses the edge: `to_reg` answers it as
   `ErrorCode::UserPointerInvalid` (`0x0A01`) for `InvalidAddress`.
-- `process::print` validates the whole text span before the first chunk copy, then copies user
+- `process::print` asks the adapter to validate the whole text span (`UserMemory::validate_span`) before the first chunk copy, then copies user
   bytes in bounded 128-byte chunks and validates UTF-8 on the kernel-owned buffer. A valid code
   point split across a chunk boundary prints cleanly (an incomplete trailing sequence of at most
   3 bytes is carried into the next chunk). Invalid UTF-8 never fails the call and never drops
   bytes: each invalid sequence — including one truncated at the end of the input — prints one
-  `U+FFFD` replacement character in its place, because `Print` is stateless and a chunk split
-  by the caller (the `stdio::write` path of `cat`) is indistinguishable from a broken sequence.
+  `U+FFFD` replacement character in its place. `Print` is stateless, so a code point split
+  across two calls cannot be rejoined: each fragment carries its own replacement character;
+  only the pipe path is byte-exact (`docs/architecture/pipes.md`).
 - `take_boxed` is the one unvalidated path left, out of scope until MMU isolation: it reads
   the value out of usrlib's `kernel_box` cell and frees the cell with the `ForGroupMemory`
   port's `free_owned`; the freed cell is the box, not the bytes it points at. A cell at
