@@ -118,11 +118,11 @@ Gate: the case fails before (the worker prints `'\0'` with no key) and passes af
 
 Read this whole section first. It is complete: you need no other conversation. It replaces nothing above, except the items under **Changed by this amendment**.
 
-The maintainer asked for both fixes on 2026-12-23. That request approves one invariant change in `docs/architecture/pipes.md`: `kpiped` queues parked writes. He also requires that a writer with no room waits, and does not get `Busy`. The atomic write and the rule of one parked write per connection are choices of this plan.
+The maintainer asked for both fixes on 2026-12-23. For M8 he chose back pressure by retry: a send answers at once whether it was accepted, and `usrlib` waits and sends again. There is no writer queue and no blocking send. Do not add either one.
 
 ## Changed by this amendment
 
-- M8 completes `docs/todo/stdio-swallows-busy-when-two-tasks-share-a-pipe.md`. Delete that file in the M8 commit. The todo says that each fix changes a visible API. That is wrong for a queue inside `PipeTable`.
+- M8 completes `docs/todo/stdio-swallows-busy-when-two-tasks-share-a-pipe.md`. Delete that file in the M8 commit. The todo says that each fix changes a visible API. A retry inside `usrlib::stdio` changes none.
 - M9 voids the `b3-bench` numbers in the impl log and the PR body.
 - The verify verdicts in the impl log are older than M8. `plan-status.sh` sees an old `PASS` line and can print `NEXT: finish`. Run V again after M8 and M9.
 
@@ -132,50 +132,49 @@ The maintainer asked for both fixes on 2026-12-23. That request approves one inv
 
 **Short writes split lines.** `write` pushes `min(len, room)`. The other task can write before the client sends the rest. A prototype with only a queue delivered all 25780 bytes, but split one line in some runs.
 
+**The M8 design was tried once.** A throwaway prototype of the design below passed the probe with all 25780 bytes, in three runs on x86_64 and three on x86_32, and the `pipes` suite passed. Only `a_parked_write_wakes_with_what_fits_…` failed among the existing `kpiped` tests, as expected. The prototype had none of the new tests and no `Close` retry. It is not committed.
+
 **The benchmark has no reader.** `wc` has no `-l` option. `ipcprobe b3-bench | wc -l` prints `wc cannot read -l: Vfs(InvalidPath)`, and `wc` exits without a read. The test checks only for ` ms`, so it passes. With `| wc` the output ends with `500 2000 13390`.
 
 ## Design (M8)
 
-All changes are in `kernel/src/kpiped.rs`. `system::pipe`, `usrlib::stdio` and the wire do not change. Add no comment and no `unsafe`. `VecDeque` comes from `alloc::collections`.
+The pipe must give back pressure with one parked write per pipe. `kpiped` keeps that one slot and its `Busy` answer. A writer that is refused keeps its own bytes, waits, and sends again. No kernel memory grows with the number of writers.
 
-- `Slot::parked_write` becomes `VecDeque<ParkedWrite>`.
-- The queue has no length limit of its own. One connection can have at most one parked write, across all pipes.
-- Add one function that drains the queue. While the front entry fits whole in `room`: pop it, push all its bytes, emit `Wrote(len)` to its connection. Stop at the first entry that does not fit. No entry passes another.
+`system::pipe`, the wire and the system calls do not change. No public `usrlib` item changes. Add no comment and no `unsafe`.
 
-**`write(conn, id, bytes)`**, in this order:
+Two answers mean "not accepted", and both mean that nothing was consumed:
+
+- `kpiped` answers `Error(ERROR_BUSY)` to a `Write` or `WriteBulk`, because another write is parked.
+- `ipc_send` returns `IpcSendError::ConnectionCongested`, because the `kpiped` mailbox (`MAILBOX_DEPTH`, 32) is full.
+
+**`kernel/src/kpiped.rs`: a write is whole or parked, never short.** The single slot `parked_write` stays.
+
+`write(conn, id, bytes)`, in this order:
 
 1. Unknown id: `NoSuchPipe`.
-2. Cut `bytes` to at most `RING_BYTES`, so that a parked write always fits an empty ring.
-3. Reader closed: set `writer_conn = conn`, answer `BrokenPipe`.
-4. `must_wait` = the queue is not empty, or `bytes.len() > room`.
-5. `must_wait` and `conn` already has a parked write in any slot: answer `Busy`. Do not change `writer_conn`.
-6. Set `writer_conn = conn`.
-7. `must_wait`: push to the back of the queue and reply nothing.
-8. Else push all bytes, answer `Wrote(len)`, and wake a parked read as today.
+2. A write is parked: `Busy`. Do not change `writer_conn`.
+3. Set `writer_conn = conn`.
+4. Reader closed: `BrokenPipe`.
+5. Cut `bytes` to at most `RING_BYTES`, so that a parked write always fits an empty ring.
+6. `bytes.len() > room`: park the write and reply nothing.
+7. Else push all bytes, answer `Wrote(len)`, and wake a parked read as today.
 
-A write is thus whole or parked. `Wrote` always carries the full length. The client loop over a partial `Wrote` stays, because the wire permits it.
+`read`: as today, but after `take`, push the parked write only if **all** its bytes fit. Else it stays parked.
 
-**`read`:** as today, but after `take` call the drain function. The data reply goes first, then the `Wrote` replies.
+This keeps one rule: *a parked write implies a ring that is not empty*. So a parked read and a parked write never exist together. `close` and `peer_died` do not change.
 
-This keeps one rule: *a queue that is not empty implies a ring that is not empty*. So a parked read and a parked write never exist together, and `Eof` never skips queued bytes.
+**`usrlib/src/stdio.rs`: retry.**
 
-**`close`:** `END_READER` answers `BrokenPipe` to every queued writer and empties the queue. `END_WRITER` does not change: queued bytes stay and drain later.
+- Add `Reply::NotAccepted` to the crate-internal `Reply` enum. `KernelTransport::transact` returns it when `ipc_send` returns `ConnectionCongested`. Every other send error stays `StdioError::Transport`. Do not add a `StdioError` variant.
+- Add `fn wait(&mut self, attempt: u32)` to the `Transport` trait.
+- Add a pure `fn backoff_ms(attempt: u32) -> u64`: 0 for attempt 0, then 1, 2, 4, 8, and 8 for each later attempt. `KernelTransport::wait` calls `Syscall::task_yield` for 0 and `Syscall::sleep` for the others.
+- `write_bytes`: on `NotAccepted` or `Error(ERROR_BUSY)`, call `wait`, count the attempt, and send the same bytes again. Do not advance `offset`. Set the count to 0 after each `Wrote`. The loop already stores and releases a bulk object on each pass. Keep that, because `kpiped` reads a data object only once.
+- `read_bytes`: retry on `NotAccepted` only. `Busy` on a read stays an error.
+- `close_end`: send `Close` again while `ipc_send` returns `ConnectionCongested`, with the same waits. A lost `Close` leaves the other end open. This path must stay free of allocations.
 
-**`peer_died(conn)`:**
+There is no attempt limit. A writer waits as long as a blocked writer does today. A closed reader ends the loop with `BrokenPipe`.
 
-- A slot is affected when `conn` is its `reader_conn`, its `writer_conn`, or the connection of a queued entry.
-- Dead reader: as `END_READER`.
-- Then remove each queued entry of `conn`. Its bytes are dropped.
-- If `writer_conn == conn` **and the queue is now empty**: close the writer end and wake a parked read, as today.
-- Else, if you removed an entry, call the drain function.
-
-The queue condition matters. Another writer that still waits is possibly alive. If it is dead too, its `Wrote` reply fails when the queue drains, and `peer_died` closes the end then.
-
-**Back pressure.** A writer with no room waits for its reply, for any number of writers. A normal client sends one write and waits, so it never gets `Busy`. Only a client that sends a second write without a wait gets it.
-
-**Cost.** The kernel allows 1024 connections (`ARENA_MAX_SLOTS`), so the queues hold at most 1024 entries in total. The worst case is 1024 × 4 KiB = 4 MiB of kernel heap, and only a hostile program reaches it. A queue that holds the data token and copies the bytes later is smaller. It is not part of M8.
-
-**One limit remains.** The mailbox of the `kpiped` binding holds 32 messages (`MAILBOX_DEPTH`). A send to a full mailbox fails with `ConnectionCongested`, and `usrlib::stdio` discards the error. More than 32 writers that send before `kpiped` runs can thus lose output. **Unverified:** found by reading the code. M8 records it in a todo file and does not fix it.
+**Accepted limits.** The maintainer accepts polling in place of a notification: a notification only moves the list of writers to another place, and that list needs a bound too. The retry gives no order. A later writer can take the free slot first, so one writer can wait a long time. It loses no data. A parked write is sure to complete.
 
 **Throughput.** A large write now waits for room for all its bytes. A 4096-byte write waits for an empty ring. M8 measures the effect.
 
@@ -183,7 +182,7 @@ The queue condition matters. Another writer that still waits is possibly alive. 
 
 For each milestone follow `.claude/skills/new-plan-step/SKILL.md`: gate, impl log entry, commit, push. Name the milestone in the commit subject. The integration cases use the harness that `xtask-verify` and `qemu-integration-debugging` describe. The kernel paths are `target/rosx/release/rosx` (x86_64) and `target/rosx-i486/release/rosx-x86_32` (x86_32, with `ROSX_ARCH=x86_32`). Run `cargo xtask build <arch>` first.
 
-### M8 — a second writer waits, and a write is whole
+### M8 — a refused writer waits and sends again
 
 **Step 1: the probe and the integration case, before the fix.** In `apps/ipcprobe/src/main.rs` add two `help::Command` rows (`b4`, usage `run as: ipcprobe b4 | ipcprobe b4-slow`; `b4-slow`, the reader of `b4`), two match arms and:
 
@@ -244,33 +243,43 @@ fn b4_slow() {
 
 In `tests-integration/tests/ipc_bugs.rs` add `b4_two_tasks_writing_one_pipe_lose_nothing`, shaped like `b3_a_spawned_task_prints_into_the_pipe`. Send `ipcprobe b4 | ipcprobe b4-slow` and assert that the report contains `IPCPROBE B4 main 500 worker 500 bytes 25780`. Run it on x86_64 and record the failing output. **If it passes before the fix, stop and ask the maintainer.**
 
-**Step 2: unit tests, before the fix**, in the test module of `kpiped.rs`. Give each parked write its own connection constant.
+**Step 2: unit tests, before the fix.**
+
+In `kpiped.rs`:
 
 | Test | Expected behaviour |
 |---|---|
-| `write_into_a_full_ring_parks_and_a_later_read_wakes_it` (change) | The second write parks too. `read` max 20 gives data, then `Wrote(1)` to each writer in order. |
-| `write_beyond_the_room_…` (rename to `a_write_that_does_not_fit_parks_until_it_fits_whole`) | Room 10, write 12: no reply. `read` max 1: data only. `read` max 1: data and `Wrote(12)`. |
+| `a_write_that_does_not_fit_parks_until_it_fits_whole` (new) | Room 10, write 12: no reply. `read` max 1: data only. `read` max 1: data and `Wrote(12)`. |
 | `a_parked_write_wakes_with_what_fits_…` (rename to `a_parked_write_wakes_only_when_all_its_bytes_fit`) | Full ring, write 30: `read` max 10 gives data only. `read` max 20 gives data and `Wrote(30)`. |
-| `a_short_write_does_not_pass_a_queued_one` | Room 10, write 12 parks, then write 1 parks too. |
-| `many_writers_all_wait_and_none_gets_busy` | Full ring, 40 writes of 1 byte on 40 connections: no reply. One large `read` answers 40 `Wrote(1)` in arrival order. |
-| `a_second_parked_write_on_one_connection_answers_busy` | A parked write, then a second write on the same connection, to the same pipe and to another full pipe: each gets `Busy`, and `writer_conn` does not change. |
-| `closing_the_reader_answers_broken_pipe_to_every_queued_writer` | Two queued writers, two `BrokenPipe` replies. |
-| `peer_died_drops_a_queued_write_and_keeps_the_end_open_for_the_others` | Queue A then B, `peer_died(A)`: the next read gives `Wrote` to B only, and the writer end stays open. |
-| `closing_the_writer_keeps_queued_bytes` | Full ring, queue 2 bytes, close the writer: the reads give the ring, then the 2 bytes, then `Eof`. |
-| `peer_died_closes_the_writer_end_when_the_parked_write_used_a_later_connection` (change) | The dead writer's bytes are dropped: the drain read gives no `Wrote`, and the next read gives `Eof`. |
+| `a_short_write_does_not_pass_a_parked_one` (new) | Room 10, write 12 parks, then write 1 gets `Busy`. |
+| `a_busy_write_leaves_the_parked_connection` (new, can pass before) | `peer_died` of the refused connection does not close the writer end. |
+
+The other tests pass without a change. If one does not, find the cause before you edit it.
+
+In the test module of `stdio.rs`, start with `a_busy_write_is_sent_again`: queue `Error(ERROR_BUSY)` then `Wrote(6)`, expect `Ok(())` and two equal requests. It fails before the fix with `Protocol`. Then add, with the new trait items (they do not compile before the fix):
+
+| Test | Expected behaviour |
+|---|---|
+| `a_send_that_was_not_accepted_is_sent_again` | As above with `NotAccepted`. |
+| `a_busy_bulk_write_stores_and_releases_the_bytes_on_each_attempt` | Two stored objects, two releases. |
+| `the_attempt_count_starts_again_after_progress` | The recorded waits restart at 0 after a `Wrote`. |
+| `a_broken_pipe_after_busy_ends_the_write` | `Err(BrokenPipe)` after one wait. |
+| `a_read_that_was_not_accepted_is_sent_again` | The data arrives on the second request. |
+| `the_backoff_grows_to_its_limit` | Attempts 0 to 6 give 0, 1, 2, 4, 8, 8, 8. |
+
+No host test reaches `close_end`, because it calls `Syscall` directly. Say so in the impl log.
 
 **Step 3: implement the design.** Then run step 1 and step 2 again. All must pass. Run the integration case three times on x86_64 and once on x86_32.
 
 **Step 4: documents, same commit.**
 
-- `docs/architecture/pipes.md`: rewrite the invariant "One parked read and one parked write per pipe…" (one parked read; a FIFO of parked writes, at most one per connection; `Busy` only for a second one on the same connection; a write is whole or parked, never short). In the `Close` invariant write "every queued write". Update the two design paragraphs that begin "Each pipe is one slot" and "Backpressure".
-- Add `docs/decisions/pipe-writes-queue-and-are-atomic.md` (`status: decided`): the question, this design, the alternative "retry on `Busy` in `usrlib`" (rejected: it polls), the alternative "report the error" (rejected: the output is still lost), the alternative "a fixed queue length" (rejected: the writer beyond it loses output), and the memory cost. `revisit-when`: kernel heap pressure on 486-class hardware.
+- `docs/architecture/pipes.md`: keep "one parked read and one parked write". Add that `Busy` on a write means "not taken" and that `usrlib::stdio` sends again. Replace "`Write` accepts `min(len, room)`" with the whole-or-parked rule. Add the retry to the `usrlib::stdio` invariant and design paragraph. Update the paragraph that begins "Backpressure".
+- Add `docs/decisions/pipe-back-pressure-by-retry.md` (`status: decided`): the question, this design, and the three rejected options (a writer queue in `kpiped`: kernel memory grows; a blocking send: it can block for other causes, such as a dead receiver; a notification: it moves the list and still needs a bound). Add the limits: polling and no order. `revisit-when`: polling shows in a measurement, or a writer is seen to starve.
 - Delete the todo file.
-- Add `docs/todo/pipe-write-lost-when-kpiped-mailbox-is-full.md` with the mailbox limit from the design (`priority: low`, `date`, `trigger`).
 
 **Step 5: throughput.** Run `bench pipe_path` (see `bench help`) on the tree before M8 and after it, on x86_64 and x86_32, 5 runs each. Record medians, SHAs and the difference in the impl log and the PR body. If a shape is more than twice as slow, stop and ask the maintainer.
 
-Gate: the new case and the unit tests failed before and pass after; `cargo test -p kernel -- --test-threads=1`; `cargo test -p usrlib`; `cargo xtask check`; `ipc_bugs`, `pipes`, `shell_background` and `ctrl_c` pass on both x86 arches. A larger `ipcprobe` can move the riscv64 `rom_release` pin; if V fails there, follow `docs/decisions/ipcprobe-free-pin-repin.md`.
+Gate: the new case and the tests that can run before the fix failed before and pass after; `cargo test -p kernel -- --test-threads=1`; `cargo test -p usrlib`; `cargo xtask check`; `ipc_bugs`, `pipes`, `shell_background` and `ctrl_c` pass on both x86 arches. A larger `ipcprobe` can move the riscv64 `rom_release` pin; if V fails there, follow `docs/decisions/ipcprobe-free-pin-repin.md`.
 
 ### M9 — the piped-write benchmark has a reader
 
@@ -301,4 +310,4 @@ Gate: the strict test failed with `wc -l` and passes with `wc`; `cargo xtask che
 
 ### V (again) — merge evidence
 
-Run `cargo xtask verify` through `xtask-verify` on the final head. Write the verdict lines in the V section of the impl log. Update the PR body: commits table, semantics (the queue and the whole write), verification, benchmarks. Answer the review threads on the todo file and on the benchmark with the commit SHAs. Do not resolve them.
+Run `cargo xtask verify` through `xtask-verify` on the final head. Write the verdict lines in the V section of the impl log. Update the PR body: commits table, semantics (the retry and the whole write), verification, benchmarks. Answer the review threads on the todo file and on the benchmark with the commit SHAs. Do not resolve them.
