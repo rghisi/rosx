@@ -70,7 +70,7 @@ const SPEC: Spec = Spec {
         },
         help::Command {
             name: "b3-bench",
-            usage: "run as: ipcprobe b3-bench | wc -l",
+            usage: "run as: ipcprobe b3-bench | wc",
             summary: "time 500 piped line writes, one connection transaction per write",
         },
         help::Command {

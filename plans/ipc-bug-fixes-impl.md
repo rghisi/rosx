@@ -194,7 +194,7 @@ Reproduced test-first, exactly as predicted: `b3-before` — `ipcprobe b3 | cat`
 
 Fix: the connection cache is gone. `KernelTransport` holds its connection for the duration of one `write`/`read`/`print` call and disconnects after; `close_end` connects fresh for the `Close` request. Per-task connections — the comment's preferred shape — need a task identity the ABI does not expose (no task-id syscall exists), so they stay with the IPC API plan #249. kpiped accepts the per-call shape: pipe identity is the generation-carrying pipe id, not the connection, and a parked peer holds its connection while waiting, so `peer_died` never fires for a live task.
 
-Benchmark (500 piped line writes, `ipcprobe b3-bench | wc -l`, writer and reader both through stdio; baseline = `5bf6613`'s `stdio.rs` plus the bench harness):
+**Void, see M9 below.** Benchmark (500 piped line writes, `ipcprobe b3-bench | wc -l`, writer and reader both through stdio; baseline = `5bf6613`'s `stdio.rs` plus the bench harness):
 
 | arch | baseline (cached) | new (per-call) | difference |
 |---|---|---|---|
@@ -313,6 +313,34 @@ After: `cargo test -p kernel -- --test-threads=1` 847 passed; `cargo test -p usr
 No host test reaches `close_end`: it calls `Syscall` directly.
 
 Decisions taken: the existing test `write_beyond_the_room_…` still passes (its second write fits), so it stays; the whole-or-parked test is new. `close_end` and `KernelTransport::wait` share one `pause` function.
+
+### M8 benchmark: `bench pipe_path`
+
+1 MiB, elapsed ms, median of 5 runs (values), x86 QEMU on one host. Both trees have the 1024-byte ring.
+
+| shape | before (`92001a8`) | M8 (`7a1357b`) |
+|---|---|---|
+| x86_64 inline | 1010 (820, 1390, 740, 1010, 1060) | 570 (820, 560, 570, 550, 760) |
+| x86_64 bulk | 130 (120, 280, 130, 140, 130) | 100 (170, 100, 100, 90, 100) |
+| x86_32 inline | 710 (710, 700, 740, 700, 950) | 700 (700, 710, 700, 690, 820) |
+| x86_32 bulk | 100 (100, 100, 100, 110, 150) | 110 (110, 110, 100, 130, 110) |
+
+WARNING: threshold exceeded: x86_32 bulk 100 to 110 ms (+10%), one tick of the 10 ms clock. The stop line (2x) is not near.
+
+### M9: the piped-write benchmark has a reader
+
+The strict assertion (`500 2000 13390`) failed with `| wc -l` (`wc cannot read -l: Vfs(InvalidPath)`) and passes with `| wc`.
+
+The earlier `b3-bench` table is void: `wc` never read the pipe, so it timed writes with no reader.
+
+`b3_bench_completes_its_piped_lines`, ms, 5 runs. Baseline: `5bf6613` with the probe of `a8ae33c`, `| wc` and a 1024-byte ring. Head: `7a1357b` plus the M9 command.
+
+| arch | baseline | head | change of median |
+|---|---|---|---|
+| x86_64 | 70, 70, 60, 70, 70 | 60, 70, 70, 90, 80 | 70 to 70 |
+| x86_32 | 60, 60, 70, 110, 70 | 90, 90, 80, 80, 80 | 70 to 80 (+14%) |
+
+WARNING: threshold exceeded: x86_32 `b3-bench` +14% (one tick of the 10 ms clock), below the 2x stop line.
 
 ## Friction log
 

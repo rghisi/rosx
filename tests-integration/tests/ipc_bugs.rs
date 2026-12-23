@@ -263,7 +263,7 @@ fn b3_bench_completes_its_piped_lines() {
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
-    session.send_line("ipcprobe b3-bench | wc -l");
+    session.send_line("ipcprobe b3-bench | wc");
     session.expect_output_since(mark, "rose>", B3_TIMEOUT);
     let report = session.content_since(mark);
     let bench = report
@@ -274,6 +274,10 @@ fn b3_bench_completes_its_piped_lines() {
     assert!(
         bench.contains(" ms"),
         "the bench never finished, got:\n{report}"
+    );
+    assert!(
+        report.contains("500 2000 13390"),
+        "wc never read the 500 lines, got:\n{report}"
     );
 }
 
