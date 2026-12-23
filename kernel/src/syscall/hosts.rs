@@ -314,11 +314,11 @@ impl ProcessHost for KernelProcessHost {
         kernel().get_system_time()
     }
 
-    fn spawn(&self, entry: usize) -> Option<FutureHandle> {
+    fn spawn(&self, entry: usize, argument: usize) -> Option<FutureHandle> {
         let caller = kernel().execution_state.current_task();
         let caller_group = services().task_manager.borrow().get_group(caller);
         caller_group.and_then(|group| {
-            let task = kernel().task_factory.entrypoint(entry, group);
+            let task = kernel().task_factory.entrypoint(entry, argument, group);
             kernel().schedule(task, FutureOwner::Group(group)).ok()
         })
     }
