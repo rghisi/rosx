@@ -2,6 +2,7 @@ use super::user_memory::{UserAddr, UserMemory};
 use alloc::vec;
 use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
 use crate::ipc::data_manager::MAX_DATA_BYTES;
+use crate::ipc::ipc_manager::MAX_SERVICE_NAME_BYTES;
 use system::error::ErrorCode;
 use system::ipc::Message;
 use system::syscall_numbers::SyscallNum;
@@ -34,12 +35,14 @@ pub(crate) trait IpcHost {
 pub(crate) enum Request {
     Connect {
         name_ptr: UserAddr,
+        name_len: usize,
     },
     Disconnect {
         connection: IpcConnectionHandle,
     },
     Bind {
         name_ptr: UserAddr,
+        name_len: usize,
     },
     SendMessage {
         envelope_ptr: UserAddr,
@@ -69,20 +72,21 @@ pub(crate) enum Request {
     },
     ListServices {
         class_ptr: UserAddr,
+        class_len: usize,
         buf_ptr: UserAddr,
         buf_len: usize,
     },
 }
 
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize, arg4: usize) -> Decoded<Request> {
     match request {
-        SyscallNum::IpcConnect => Decoded::Request(Request::Connect { name_ptr: UserAddr(arg1) }),
+        SyscallNum::IpcConnect => Decoded::Request(Request::Connect { name_ptr: UserAddr(arg1), name_len: arg2 }),
         SyscallNum::IpcDisconnect => match IpcConnectionHandle::from_packed(arg1) {
             Some(connection) => Decoded::Request(Request::Disconnect { connection }),
             None => Decoded::Reply(0),
         },
-        SyscallNum::IpcBind => Decoded::Request(Request::Bind { name_ptr: UserAddr(arg1) }),
+        SyscallNum::IpcBind => Decoded::Request(Request::Bind { name_ptr: UserAddr(arg1), name_len: arg2 }),
         SyscallNum::IpcSendMessage => Decoded::Request(Request::SendMessage { envelope_ptr: UserAddr(arg1) }),
         SyscallNum::IpcReceiveMessage => match IpcConnectionHandle::from_packed(arg1) {
             Some(connection) => Decoded::Request(Request::Receive { connection }),
@@ -110,8 +114,9 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
         }),
         SyscallNum::IpcListServices => Decoded::Request(Request::ListServices {
             class_ptr: UserAddr(arg1),
-            buf_ptr: UserAddr(arg2),
-            buf_len: arg3,
+            class_len: arg2,
+            buf_ptr: UserAddr(arg3),
+            buf_len: arg4,
         }),
         _ => unreachable!(),
     }
@@ -119,9 +124,16 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
 
 pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Request) -> usize {
     match request {
-        Request::Connect { name_ptr } => {
-            let Some(service): Option<&str> = user.take_boxed(name_ptr) else {
-                return ErrorCode::IpcServerNotFound.to_reg();
+        Request::Connect { name_ptr, name_len } => {
+            if name_len > MAX_SERVICE_NAME_BYTES {
+                return ErrorCode::IpcInvalidName.to_reg();
+            }
+            let mut buffer = [0u8; MAX_SERVICE_NAME_BYTES];
+            if let Err(error) = user.copy_in(name_ptr, &mut buffer[..name_len]) {
+                return error.to_reg();
+            }
+            let Ok(service) = core::str::from_utf8(&buffer[..name_len]) else {
+                return ErrorCode::IpcInvalidName.to_reg();
             };
             match host.connect(service) {
                 Ok(handle) => handle.pack(),
@@ -132,9 +144,16 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
             host.disconnect(connection);
             0
         }
-        Request::Bind { name_ptr } => {
-            let Some(service): Option<&str> = user.take_boxed(name_ptr) else {
-                return ErrorCode::IpcServerNotFound.to_reg();
+        Request::Bind { name_ptr, name_len } => {
+            if name_len > MAX_SERVICE_NAME_BYTES {
+                return ErrorCode::IpcInvalidName.to_reg();
+            }
+            let mut buffer = [0u8; MAX_SERVICE_NAME_BYTES];
+            if let Err(error) = user.copy_in(name_ptr, &mut buffer[..name_len]) {
+                return error.to_reg();
+            }
+            let Ok(service) = core::str::from_utf8(&buffer[..name_len]) else {
+                return ErrorCode::IpcInvalidName.to_reg();
             };
             match host.bind(service) {
                 Ok(handle) => handle.pack(),
@@ -196,10 +215,18 @@ pub(crate) fn handle<H: IpcHost>(host: &H, user: &impl UserMemory, request: Requ
         }
         Request::ListServices {
             class_ptr,
+            class_len,
             buf_ptr,
             buf_len,
         } => {
-            let Some(class): Option<&str> = user.take_boxed(class_ptr) else {
+            if class_len > MAX_SERVICE_NAME_BYTES {
+                return ErrorCode::IpcInvalidName.to_reg();
+            }
+            let mut class_buffer = [0u8; MAX_SERVICE_NAME_BYTES];
+            if let Err(error) = user.copy_in(class_ptr, &mut class_buffer[..class_len]) {
+                return error.to_reg();
+            }
+            let Ok(class) = core::str::from_utf8(&class_buffer[..class_len]) else {
                 return ErrorCode::IpcInvalidName.to_reg();
             };
             if buf_len > MAX_DATA_BYTES {
@@ -339,81 +366,143 @@ mod tests {
 
     #[test]
     fn decode_answers_the_handle_errors_without_requests() {
-        assert!(matches!(decode(SyscallNum::IpcDisconnect, NOT_A_TOKEN, 0, 0), Decoded::Reply(0)));
+        assert!(matches!(decode(SyscallNum::IpcDisconnect, NOT_A_TOKEN, 0, 0, 0), Decoded::Reply(0)));
         assert!(matches!(
-            decode(SyscallNum::IpcReceiveMessage, NOT_A_TOKEN, 0, 0),
+            decode(SyscallNum::IpcReceiveMessage, NOT_A_TOKEN, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::Unknown.to_reg()
         ));
         assert!(matches!(
-            decode(SyscallNum::IpcAcceptMessage, NOT_A_TOKEN, 0, 0),
+            decode(SyscallNum::IpcAcceptMessage, NOT_A_TOKEN, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::Unknown.to_reg()
         ));
         assert!(matches!(
-            decode(SyscallNum::IpcDataWrite, NOT_A_TOKEN, 0, 0),
+            decode(SyscallNum::IpcDataWrite, NOT_A_TOKEN, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::IpcSendConnectionNotFound.to_reg()
         ));
         assert!(matches!(
-            decode(SyscallNum::IpcDataRead, NOT_A_TOKEN, 0, 0),
+            decode(SyscallNum::IpcDataRead, NOT_A_TOKEN, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::IpcDataNotFound.to_reg()
         ));
         assert!(matches!(
-            decode(SyscallNum::IpcDataRelease, NOT_A_TOKEN, 0, 0),
+            decode(SyscallNum::IpcDataRelease, NOT_A_TOKEN, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::IpcDataNotFound.to_reg()
         ));
     }
 
     #[test]
     fn decode_turns_valid_handles_into_domain_requests() {
-        assert!(matches!(decode(SyscallNum::IpcConnect, 0x900, 0, 0), Decoded::Request(Request::Connect { name_ptr: UserAddr(0x900) })));
+        assert!(matches!(decode(SyscallNum::IpcConnect, 0x900, 7, 0, 0), Decoded::Request(Request::Connect { name_ptr: UserAddr(0x900), name_len: 7 })));
         assert!(matches!(
-            decode(SyscallNum::IpcDisconnect, SHAPED_BUT_ABSENT, 0, 0),
+            decode(SyscallNum::IpcDisconnect, SHAPED_BUT_ABSENT, 0, 0, 0),
             Decoded::Request(Request::Disconnect { .. })
         ));
-        assert!(matches!(decode(SyscallNum::IpcBind, 0x900, 0, 0), Decoded::Request(Request::Bind { name_ptr: UserAddr(0x900) })));
+        assert!(matches!(decode(SyscallNum::IpcBind, 0x900, 7, 0, 0), Decoded::Request(Request::Bind { name_ptr: UserAddr(0x900), name_len: 7 })));
         assert!(matches!(
-            decode(SyscallNum::IpcDataWrite, SHAPED_BUT_ABSENT, 0x800, 32),
+            decode(SyscallNum::IpcDataWrite, SHAPED_BUT_ABSENT, 0x800, 32, 0),
             Decoded::Request(Request::WriteData { src_ptr: UserAddr(0x800), len: 32, .. })
         ));
     }
 
     #[test]
-    fn connect_and_bind_take_the_name_before_the_manager_answers() {
-        let cell: &str = "vfs";
+    fn the_exact_name_bytes_reach_connect_and_bind() {
         let fake = FakeUserMemory::new();
-        let name = fake.alloc(core::mem::size_of::<&str>());
-        fake.store(name, cell);
+        let name_at = fake.alloc(16);
+        fake.put_bytes(name_at, "sérvicé".as_bytes());
+        let len = "sérvicé".len();
         let host = FakeHost::new();
-        host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(4, 1)));
-        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(name) });
-        assert_eq!(value, IpcConnectionHandle::new(4, 1).pack());
-        assert_eq!(host.calls(), vec!["connect vfs".to_string()]);
-        assert_eq!(fake.take_boxed_count(), 1);
+        host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(9, 2)));
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(name_at), name_len: len });
+        assert_eq!(value, IpcConnectionHandle::new(9, 2).pack());
+        assert_eq!(host.calls(), vec!["connect sérvicé".to_string()], "every UTF-8 byte of the name reaches the host unchanged");
 
         let fake = FakeUserMemory::new();
-        let name = fake.alloc(core::mem::size_of::<&str>());
-        fake.store(name, cell);
+        let name_at = fake.alloc(16);
+        fake.put_bytes(name_at, "sérvicé".as_bytes());
         let host = FakeHost::new();
-        host.bindings.borrow_mut().push(Err(ErrorCode::IpcServerNotFound));
-        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(name) });
-        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
-        assert_eq!(host.calls(), vec!["bind vfs".to_string()]);
+        host.bindings.borrow_mut().push(Ok(IpcBindingHandle::new(6, 3)));
+        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(name_at), name_len: len });
+        assert_eq!(value, IpcBindingHandle::new(6, 3).pack());
+        assert_eq!(host.calls(), vec!["bind sérvicé".to_string()], "every UTF-8 byte of the name reaches the host unchanged");
     }
 
     #[test]
-    fn a_zero_cell_is_reported_by_the_adapter_and_never_reaches_the_host() {
+    fn the_longest_allowed_name_reaches_the_manager() {
+        let name = "a".repeat(MAX_SERVICE_NAME_BYTES);
         let fake = FakeUserMemory::new();
+        let name_at = fake.alloc(MAX_SERVICE_NAME_BYTES);
+        fake.put_bytes(name_at, name.as_bytes());
         let host = FakeHost::new();
-        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(0) });
-        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg());
-        assert!(host.calls().is_empty(), "a zero cell never reaches host.connect");
-        assert_eq!(fake.take_boxed_count(), 1, "the zero cell reaches the reporting adapter");
+        host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(1, 1)));
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(name_at), name_len: MAX_SERVICE_NAME_BYTES });
+        assert_eq!(value, IpcConnectionHandle::new(1, 1).pack());
+        assert_eq!(host.calls(), vec![format!("connect {name}")], "the 32-byte cap is inclusive");
+    }
+
+    #[test]
+    fn a_name_over_the_cap_is_refused_before_the_manager() {
+        let name = "a".repeat(MAX_SERVICE_NAME_BYTES + 1);
+        let fake = FakeUserMemory::new();
+        let name_at = fake.alloc(MAX_SERVICE_NAME_BYTES + 1);
+        fake.put_bytes(name_at, name.as_bytes());
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(name_at), name_len: MAX_SERVICE_NAME_BYTES + 1 });
+        assert_eq!(value, ErrorCode::IpcInvalidName.to_reg());
+        assert!(host.calls().is_empty(), "an over-cap name never reaches host.connect");
 
         let fake = FakeUserMemory::new();
+        let name_at = fake.alloc(MAX_SERVICE_NAME_BYTES + 1);
+        fake.put_bytes(name_at, name.as_bytes());
         let host = FakeHost::new();
-        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(0) });
-        assert_eq!(value, ErrorCode::IpcServerNotFound.to_reg(), "Bind must not register the empty name");
-        assert!(host.calls().is_empty(), "a zero cell never reaches host.bind");
-        assert_eq!(fake.take_boxed_count(), 1, "the zero cell reaches the reporting adapter");
+        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(name_at), name_len: MAX_SERVICE_NAME_BYTES + 1 });
+        assert_eq!(value, ErrorCode::IpcInvalidName.to_reg());
+        assert!(host.calls().is_empty(), "an over-cap name never reaches host.bind");
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_refused_before_the_manager() {
+        let fake = FakeUserMemory::new();
+        let name_at = fake.alloc(4);
+        fake.put_bytes(name_at, b"ab\xFF");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(name_at), name_len: 3 });
+        assert_eq!(value, ErrorCode::IpcInvalidName.to_reg());
+        assert!(host.calls().is_empty(), "a non-UTF-8 name never reaches host.connect");
+
+        let fake = FakeUserMemory::new();
+        let name_at = fake.alloc(4);
+        fake.put_bytes(name_at, b"ab\xFF");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(name_at), name_len: 3 });
+        assert_eq!(value, ErrorCode::IpcInvalidName.to_reg());
+        assert!(host.calls().is_empty(), "a non-UTF-8 name never reaches host.bind");
+    }
+
+    #[test]
+    fn a_null_name_pointer_with_a_length_answers_the_pointer_code() {
+        let host = FakeHost::new();
+        let value = handle(&host, &FakeUserMemory::new(), Request::Connect { name_ptr: UserAddr(0), name_len: 3 });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg());
+        assert!(host.calls().is_empty());
+
+        let host = FakeHost::new();
+        let value = handle(&host, &FakeUserMemory::new(), Request::Bind { name_ptr: UserAddr(0), name_len: 3 });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg());
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn an_empty_name_reaches_the_manager() {
+        let host = FakeHost::new();
+        host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(2, 1)));
+        let value = handle(&host, &FakeUserMemory::new(), Request::Connect { name_ptr: UserAddr(0), name_len: 0 });
+        assert_eq!(value, IpcConnectionHandle::new(2, 1).pack());
+        assert_eq!(host.calls(), vec!["connect ".to_string()], "the manager, not the edge, answers an empty name");
+
+        let host = FakeHost::new();
+        host.bindings.borrow_mut().push(Err(ErrorCode::IpcInvalidName));
+        let value = handle(&host, &FakeUserMemory::new(), Request::Bind { name_ptr: UserAddr(0), name_len: 0 });
+        assert_eq!(value, ErrorCode::IpcInvalidName.to_reg());
+        assert_eq!(host.calls(), vec!["bind ".to_string()], "the manager refuses the empty name itself");
     }
 
     #[test]
@@ -520,13 +609,14 @@ mod tests {
     #[test]
     fn the_listing_numbers_decode_to_their_requests_without_answering() {
         assert!(matches!(
-            decode(SyscallNum::IpcListClasses, 0x800, 64, 0),
+            decode(SyscallNum::IpcListClasses, 0x800, 64, 0, 0),
             Decoded::Request(Request::ListClasses { buf_ptr: UserAddr(0x800), buf_len: 64 })
         ));
         assert!(matches!(
-            decode(SyscallNum::IpcListServices, 0x900, 0x800, 64),
+            decode(SyscallNum::IpcListServices, 0x900, 8, 0x800, 64),
             Decoded::Request(Request::ListServices {
                 class_ptr: UserAddr(0x900),
+                class_len: 8,
                 buf_ptr: UserAddr(0x800),
                 buf_len: 64
             })
@@ -546,11 +636,10 @@ mod tests {
     }
 
     #[test]
-    fn list_services_takes_the_class_cell_and_writes_the_buffer() {
-        let cell: &str = "ethernet";
+    fn list_services_takes_the_class_bytes_and_writes_the_buffer() {
         let fake = FakeUserMemory::new();
-        let name = fake.alloc(core::mem::size_of::<&str>());
-        fake.store(name, cell);
+        let class_at = fake.alloc(8);
+        fake.put_bytes(class_at, b"ethernet");
         let dst = fake.alloc(8);
         let host = FakeHost::new();
         host.service_writes.borrow_mut().push((vec![7u8; 8], 8));
@@ -558,7 +647,8 @@ mod tests {
             &host,
             &fake,
             Request::ListServices {
-                class_ptr: UserAddr(name),
+                class_ptr: UserAddr(class_at),
+                class_len: 8,
                 buf_ptr: UserAddr(dst),
                 buf_len: 8,
             },
@@ -566,24 +656,83 @@ mod tests {
         assert_eq!(value, 8);
         assert_eq!(fake.bytes_at(dst, 8), vec![7u8; 8]);
         assert_eq!(host.calls(), vec!["list_services ethernet".to_string()]);
-        assert_eq!(fake.take_boxed_count(), 1);
     }
 
     #[test]
-    fn a_zero_class_cell_is_refused_before_the_host_and_the_buffer() {
+    fn a_class_over_the_cap_is_refused_before_the_host_and_the_buffer_limit() {
+        let name = "a".repeat(MAX_SERVICE_NAME_BYTES + 1);
         let fake = FakeUserMemory::new();
+        let class_at = fake.alloc(MAX_SERVICE_NAME_BYTES + 1);
+        fake.put_bytes(class_at, name.as_bytes());
         let host = FakeHost::new();
         let value = handle(
             &host,
             &fake,
             Request::ListServices {
-                class_ptr: UserAddr(0),
+                class_ptr: UserAddr(class_at),
+                class_len: MAX_SERVICE_NAME_BYTES + 1,
+                buf_ptr: UserAddr(0),
+                buf_len: MAX_DATA_BYTES + 1,
+            },
+        );
+        assert_eq!(value, ErrorCode::IpcInvalidName.to_reg(), "the class check stays before the buffer-limit check");
+        assert!(host.calls().is_empty(), "an over-cap class never reaches host.list_services");
+    }
+
+    #[test]
+    fn a_class_that_is_not_utf8_is_refused_before_the_host() {
+        let fake = FakeUserMemory::new();
+        let class_at = fake.alloc(4);
+        fake.put_bytes(class_at, b"ab\xFF");
+        let host = FakeHost::new();
+        let value = handle(
+            &host,
+            &fake,
+            Request::ListServices {
+                class_ptr: UserAddr(class_at),
+                class_len: 3,
                 buf_ptr: UserAddr(0),
                 buf_len: 0,
             },
         );
         assert_eq!(value, ErrorCode::IpcInvalidName.to_reg());
-        assert!(host.calls().is_empty(), "a zero class cell never reaches host.list_services");
-        assert_eq!(fake.take_boxed_count(), 1, "the zero cell reaches the reporting adapter");
+        assert!(host.calls().is_empty(), "a non-UTF-8 class never reaches host.list_services");
+    }
+
+    #[test]
+    fn a_null_class_pointer_with_a_length_answers_the_pointer_code() {
+        let host = FakeHost::new();
+        let value = handle(
+            &host,
+            &FakeUserMemory::new(),
+            Request::ListServices {
+                class_ptr: UserAddr(0),
+                class_len: 3,
+                buf_ptr: UserAddr(0),
+                buf_len: 0,
+            },
+        );
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg());
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn an_empty_class_reaches_the_host() {
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        let host = FakeHost::new();
+        host.service_writes.borrow_mut().push((vec![9u8; 2], 2));
+        let value = handle(
+            &host,
+            &fake,
+            Request::ListServices {
+                class_ptr: UserAddr(0),
+                class_len: 0,
+                buf_ptr: UserAddr(dst),
+                buf_len: 4,
+            },
+        );
+        assert_eq!(value, 2);
+        assert_eq!(host.calls(), vec!["list_services ".to_string()], "the manager decides what an empty class filter answers");
     }
 }

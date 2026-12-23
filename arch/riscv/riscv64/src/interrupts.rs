@@ -67,6 +67,7 @@ impl TrapFrame {
     const A0: usize = 8;
     const A1: usize = 9;
     const A2: usize = 10;
+    const A3: usize = 11;
     const A7: usize = 15;
     const SEPC: usize = 31;
 
@@ -85,7 +86,7 @@ extern "C" fn trap_dispatch(frame: *mut TrapFrame) {
     let scause = read_scause();
     match scause {
         CAUSE_EBREAK => {
-            let result = handle_syscall(frame.get(TrapFrame::A7), frame.get(TrapFrame::A0), frame.get(TrapFrame::A1), frame.get(TrapFrame::A2));
+            let result = handle_syscall(frame.get(TrapFrame::A7), frame.get(TrapFrame::A0), frame.get(TrapFrame::A1), frame.get(TrapFrame::A2), frame.get(TrapFrame::A3));
             frame.set(TrapFrame::A0, result);
             let sepc = frame.get(TrapFrame::SEPC);
             let instruction = unsafe { core::ptr::read_unaligned(sepc as *const u32) };
