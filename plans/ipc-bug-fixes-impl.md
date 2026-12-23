@@ -9,6 +9,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - Each choice the plan left open, and each deviation from the plan, with the reason.
 - M2: the release path reaches the predicate through a new caller-blind `IpcDataManager::object_endpoints` instead of `locate`, whose writer guard would refuse the writer's own release before the predicate runs. The predicate stays the single authority, in `IpcManager`.
 - M3: the probe's file name is `/a3probe.bin`, not a longer name — the FAT root enforces the 8.3 stem. The plan's "root is writable" holds on both x86 arches, so no RAM volume mount was needed.
+- M4: the probe parks before it sends — `request_status` and `send_ip` run back to back with no sleep, then `receive`. The plan's 200 ms sleep let `ipd` pre-process the Status request, and the wake from `send_ip` then handed the CPU to `ipd`, which drained before the probe could release; with the sleep the case never failed (3 runs). The park-first order is the one `tcpd` lost 6/6 with (`plans/tcpd-impl.md` M7), and it fails 3/3 without the fix.
 
 ## Milestones
 
@@ -89,6 +90,25 @@ After the fix:
 - `m3-regress-x86_64` (x86_64): `ipc_bulk`, `ipc_ping`, `ipc_vfs`, `ps_listing`, `ted_edit` — 10 passed, 0 failed.
 - `m3-regress-x86_32` (x86_32): `ipc_bugs` plus the same five — 12 passed, 0 failed. `ipc_vfs` reports its existing `not_ported_to_x86_32` skip guard on x86_32 (0.00 s, passes by skip); that guard predates this plan.
 - Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-gate cargo xtask check` — first run FAIL on the final-newline rule for `apps/ipcprobe/src/main.rs` (fixed at the cause), then `PASS m3-gate exit=0 seconds=29 DIRTY-TREE`. Clean head after the M3 commit `ffe4a03`: `PASS m3-gate-clean exit=0 head=ffe4a03a3dc3 seconds=25` (the commit that cites this verdict is docs-only).
+
+### M4 — A2: payloads live until ipd reads them
+
+The **Unverified** claim is verified, with one deviation in the probe sequence. The plan's `request_status`, sleep 200 ms, `send_ip`, `receive` does **not** reproduce the bug: the sleep lets `ipd` process the Status request while the probe sleeps, so the reply is already queued when `send_ip` runs, and `send_ip`'s wake hands the CPU to `ipd`, which drains the payload before the probe can release it — three runs, no `[IPD] send payload unread`. The sequence that reproduces it is the one `tcpd` empirically lost 6/6 with (`plans/tcpd-impl.md`, M7 friction): park first — `request_status`, `send_ip` back to back with no sleep, then `receive`. The client parks before `ipd` has processed anything, so the Status reply wakes the client mid-queue and its release lands before `ipd` drains the `SendIp` payload. Three runs before the fix, all FAIL with `[IPD] send payload unread`; the deviation is recorded under Decisions taken.
+
+Edits:
+
+- `apps/ipcprobe`: the `a2` case — connect, `request_status`, `send_ip` a small payload, `receive`, sleep, `status`, print `IPCPROBE A2 done`; the app gained its `ip-protocol` dependency (arch-rules row now `ipcprobe: ip-protocol usrlib vfs-protocol`) and a `help` command row.
+- `tests-integration/tests/ipc_bugs.rs`: `a2_the_payload_outlives_the_read_by_ipd` — `requires_ne2k`, `spawn_ne2k_pci`, `start_ipd`; asserts the log has no `[IPD] send payload unread` **and** has the `[IPD] send to ... refused` line, which proves the unconfigured `ipd` drained the payload before refusing it.
+- `apps/ipd/src/main.rs`: the `SendIp` handler releases the payload after `drain_incoming`, on success and on a length mismatch (the new `release_payload` helper; a stale token fails the generation check and is ignored). The reader releases what it drained — allowed by the M2 rule because the writer is the connection's client.
+- `protocol/ip/src/client.rs`: the `outbound` list is gone. `send_ip` hands the handle over with `core::mem::forget` only after `ipc_send` succeeded; every error path before that drops the handle, and `Drop` releases it. `consume_receive`, `transact` and `disconnect` no longer release sent payloads on an incoming message — that release was the bug.
+
+Gate:
+
+- Before the fix (x86_64, three runs): FAILED with `[IPD] send payload unread` every time (`m4-a2-before` was the first, sleep-included, non-reproducing run; the park-first variant failed 3/3).
+- After the fix (x86_64, three runs): `ipc_bugs` 3 passed, 0 failed.
+- `m4-regress-x86_64`: `ip_arp_retry`, `ip_inject`, `ip_slirp`, `tcp_slirp` — 4 passed, 0 failed.
+- `m4-regress-x86_32`: `ipc_bugs` plus the same four — 7 passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-gate cargo xtask check` — `PASS m4-gate exit=0 seconds=25 DIRTY-TREE`. The clean-head verdict follows the commit.
 
 ## V — merge evidence
 

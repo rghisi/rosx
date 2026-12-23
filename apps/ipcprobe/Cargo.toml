@@ -11,6 +11,7 @@ bench = false
 test = false
 
 [dependencies]
+ip-protocol = { path = "../../protocol/ip" }
 usrlib = { path = "../../usrlib" }
 vfs-protocol = { path = "../../protocol/vfs" }
 

@@ -4,11 +4,14 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
+use ip_protocol::client::{Ip, IpEvent};
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::println;
+use usrlib::syscall::Syscall;
 use vfs_protocol::client::{Vfs, VfsFile, MODE_CREATE, MODE_WRITE};
 
+const A2_DESTINATION: [u8; 4] = [10, 0, 2, 2];
 const A3_FILE: &str = "/a3probe.bin";
 const A3_SIZE: usize = 64 * 1024;
 const A3_CONNECTIONS: usize = 5;
@@ -17,12 +20,19 @@ const SPEC: Spec = Spec {
     name: "ipcprobe",
     summary: "probe the IPC lifetime and routing bugs, one case per bug",
     usage: &["ipcprobe <case>"],
-    commands: &[help::Command {
-        name: "a3",
-        usage: "",
-        summary: "five idle connections each hold one 64 KiB read reply",
-    }],
-    examples: &["ipcprobe a3"],
+    commands: &[
+        help::Command {
+            name: "a2",
+            usage: "",
+            summary: "a queued status reply must not free the send payload before ipd reads it",
+        },
+        help::Command {
+            name: "a3",
+            usage: "",
+            summary: "five idle connections each hold one 64 KiB read reply",
+        },
+    ],
+    examples: &["ipcprobe a2", "ipcprobe a3"],
 };
 
 fn main() {
@@ -32,9 +42,42 @@ fn main() {
         return;
     }
     match arguments.get(1) {
+        Some(&"a2") => a2(),
         Some(&"a3") => a3(),
         _ => println!("{}", help::usage_error(&SPEC)),
     }
+}
+
+fn a2() {
+    let mut ip = match Ip::connect() {
+        Ok(ip) => ip,
+        Err(error) => {
+            println!("IPCPROBE A2 connect failed: {:?}", error);
+            return;
+        }
+    };
+    if let Err(error) = ip.request_status() {
+        println!("IPCPROBE A2 status request failed: {:?}", error);
+        return;
+    }
+    let sent = ip.send_ip(A2_DESTINATION, 6, b"ipcprobe a2");
+    let received = ip.receive();
+    match sent {
+        Ok(()) => println!("IPCPROBE A2 sent"),
+        Err(error) => println!("IPCPROBE A2 send failed: {:?}", error),
+    }
+    match received {
+        Ok(IpEvent::Status(_)) => println!("IPCPROBE A2 received status"),
+        Ok(event) => println!("IPCPROBE A2 received other event: {:?}", event),
+        Err(error) => println!("IPCPROBE A2 receive failed: {:?}", error),
+    }
+    Syscall::sleep(200);
+    match ip.status() {
+        Ok(_) => println!("IPCPROBE A2 status ok"),
+        Err(error) => println!("IPCPROBE A2 status failed: {:?}", error),
+    }
+    println!("IPCPROBE A2 done");
+    ip.disconnect();
 }
 
 fn a3() {
