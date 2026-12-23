@@ -158,7 +158,22 @@ Attribution of every deviation, all size effects of the milestones' own code shr
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+**Edits:** this entry only; V changes no code (the kernels verify builds are byte-identical to the M2 head build).
+
+**Verdicts** (head `cc2694a9`, the final code state; from `target/suite-logs/`):
+
+- `suite.sh verify cargo xtask verify` → `PASS verify exit=0 head=cc2694a9ad97 seconds=767`, tree **clean** at suite start: gate stages green, release build + full integration suite on x86_64, x86_32 and riscv64, boot-test 26 checkpoints / 0 failures / 0 skipped. 8 307 `test … ok` lines across 393 test binaries.
+- `suite.sh --no-quiet riscv64-ci-v …` (the CI-exact command: `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1`, after `cargo xtask build riscv64` equivalents from verify) → `PASS riscv64-ci-v exit=0 head=cc2694a9ad97 seconds=37` DIRTY-TREE (this entry's own edits): 184 tests, 0 failures.
+
+**Kernel sizes against M0** (verify's rebuild; identical to the M2 head build — V adds no code):
+
+| Kernel | M0 file bytes | M0 `.text` | V file bytes | V `.text` | Δ file |
+|---|---|---|---|---|---|
+| x86_64 | 1 442 936 | 265 934 | 1 440 936 | 264 318 | −2 000 B |
+| x86_32 | 327 996 | 208 475 | 327 656 | 207 867 | −340 B |
+| riscv64 | 441 248 | 168 942 | 437 704 | 167 682 | −3 544 B |
+
+Every kernel is smaller than at M0: the seam removed more code than it added. The post-boot `mem` behaviour is unchanged (`used` identical on all three arches; the page-granular deltas are attributed in the M2 entry).
 
 ## Friction log
 
@@ -173,3 +188,4 @@ M2 | the plan's trait sketch did not say `GroupId::from_value` must become `pub`
 M2 | the M2 gate's "mem shows the values of M0" cannot hold literally on x86_64/riscv64 once M1/M2 shrink the code: the page/KiB-granular RAM map moves with image size (riscv64 free blocks 28 to 27 to 26, one per milestone); attributing it cost an M1 worktree rebuild plus four captures | PLAN-DEFECT | ~15 min
 M3 | check_modes.rs's `///` helper docs (non-unsafe items, so not exempt) failed check-style only after `git add` — untracked files are invisible to the git ls-files scans, the M1 ENV-TRAP recurring | ENV-TRAP | 1 round
 M3 | the new cfg_attr second-argument test failed on first run: first_argument_end started the paren depth at 0 while scanning from inside the invocation, so the depth-1 comma separator never fired and the attribute argument was judged; the depth now starts at 1 | TASK | 1 round
+V | pushing the M3 commit and every gh API call failed: host-wide DNS resolution outage (the systemd-resolved stub resolves nothing while raw TCP works), outside the session's control; the push and the PR-body update wait for recovery, all local work proceeds | ENV-TRAP | blocked on network, no rework
