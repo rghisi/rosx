@@ -104,6 +104,7 @@ pub struct Task {
     stack_pointer: usize,
     entry_point: usize,
     entry_param: usize,
+    entry_argument: usize,
     stack: TaskStack,
     completion_future: Option<FutureHandle>,
     group: GroupId,
@@ -116,13 +117,14 @@ impl Task {
         entry_point: usize,
         entry_param: usize,
     ) -> SharedTask {
-        Task::build(name, entry_point, entry_param, GroupId::allocate(), test_blocks())
+        Task::build(name, entry_point, entry_param, 0, GroupId::allocate(), test_blocks())
     }
 
     fn build(
         name: &str,
         entry_point: usize,
         entry_param: usize,
+        entry_argument: usize,
         group: GroupId,
         blocks: &'static dyn ForGroupMemory,
     ) -> SharedTask {
@@ -135,6 +137,7 @@ impl Task {
             stack_pointer,
             entry_point,
             entry_param,
+            entry_argument,
             stack,
             completion_future: None,
             group,
@@ -211,6 +214,9 @@ impl Task {
     pub fn entry_param(&self) -> usize {
         self.entry_param
     }
+    pub fn entry_argument(&self) -> usize {
+        self.entry_argument
+    }
     pub(crate) fn group(&self) -> GroupId {
         self.group
     }
@@ -220,7 +226,7 @@ impl Task {
             self.stack_pointer(),
             self.entry_point(),
             self.entry_param(),
-            0,
+            self.entry_argument(),
         );
         self.set_stack_pointer(new_stack_pointer);
         self.set_ready();
@@ -245,14 +251,20 @@ impl TaskFactory {
     }
 
     pub(crate) fn task(&self, name: &str, entry_point: usize, entry_param: usize) -> SharedTask {
-        Task::build(name, entry_point, entry_param, GroupId::allocate(), self.blocks)
+        Task::build(name, entry_point, entry_param, 0, GroupId::allocate(), self.blocks)
     }
 
-    pub(crate) fn entrypoint(&self, entry: usize, group: GroupId) -> SharedTask {
+    pub(crate) fn entrypoint(
+        &self,
+        entry: usize,
+        argument: usize,
+        group: GroupId,
+    ) -> SharedTask {
         Task::build(
             "EPT",
-            task_wrapper as *const () as usize,
+            user_thread_wrapper as *const () as usize,
             entry,
+            argument,
             group,
             self.blocks,
         )
@@ -263,6 +275,7 @@ impl TaskFactory {
             name,
             task_wrapper as *const () as usize,
             job as usize,
+            0,
             GroupId::allocate(),
             self.blocks,
         )
@@ -274,6 +287,7 @@ impl TaskFactory {
             "[K] Idle",
             idle_entry as *const () as usize,
             cpu_ptr,
+            0,
             GroupId::allocate(),
             self.blocks,
         )
@@ -306,6 +320,7 @@ impl TaskFactory {
             name,
             elf_task_wrapper as *const () as usize,
             base + plan.record_at,
+            0,
             group,
             self.blocks,
         ))
@@ -323,8 +338,9 @@ fn test_blocks() -> &'static dyn ForGroupMemory {
 pub fn new_entrypoint_task(entrypoint: usize, group: GroupId) -> SharedTask {
     Task::build(
         "EPT",
-        task_wrapper as *const () as usize,
+        user_thread_wrapper as *const () as usize,
         entrypoint,
+        0,
         group,
         test_blocks(),
     )
@@ -431,6 +447,21 @@ pub(crate) extern "C" fn task_wrapper(entry_point: usize) {
     kernel().execution_state.allow_preemption();
 
     task_entry_point();
+
+    kernel().terminate_and_yield();
+}
+
+/// Entry for a user `Spawn` thread: `entry` is the user's trampoline
+/// (usrlib `thread_start`) and `argument` the spawned function's
+/// address; the kernel enters `entry(argument)`. The call after the
+/// user code stays as the fallback until roadmap step R3. See
+/// docs/rationale/user-thread-entry.md.
+pub(crate) extern "C" fn user_thread_wrapper(entry: usize, argument: usize) {
+    let user_entry: fn(usize) = unsafe { core::mem::transmute(entry) };
+
+    kernel().execution_state.allow_preemption();
+
+    user_entry(argument);
 
     kernel().terminate_and_yield();
 }
@@ -933,6 +964,19 @@ mod tests {
         let caller = Task::new("app", 0, 0);
         let spawned = new_entrypoint_task(0x1000, caller.group());
         assert_eq!(spawned.group(), caller.group());
+    }
+
+    #[test]
+    fn the_entrypoint_task_carries_the_trampoline_and_the_argument() {
+        let (factory, _blocks) = fake_factory();
+        let caller = Task::new("app", 0, 0);
+        let spawned = factory.entrypoint(0xAAAA, 0xBBBB, caller.group());
+        assert_eq!(
+            spawned.entry_point(),
+            user_thread_wrapper as *const () as usize
+        );
+        assert_eq!(spawned.entry_param(), 0xAAAA);
+        assert_eq!(spawned.entry_argument(), 0xBBBB);
     }
 }
 
