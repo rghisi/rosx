@@ -12,6 +12,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M4: the probe parks before it sends — `request_status` and `send_ip` run back to back with no sleep, then `receive`. The plan's 200 ms sleep let `ipd` pre-process the Status request, and the wake from `send_ip` then handed the CPU to `ipd`, which drained before the probe could release; with the sleep the case never failed (3 runs). The park-first order is the one `tcpd` lost 6/6 with (`plans/tcpd-impl.md` M7), and it fails 3/3 without the fix.
 - M5: the B1b cases bring the network up ipd → `ip config` → tcpd, not in the tcp_slirp order. tcpd only learns the configuration from the bind-time Status reply, so the tcp_slirp order makes the first probe run answer `NotConfigured` and doubles the case time (258 s vs 17 s per pair); the pre-fix failure was re-confirmed with the new order.
 - M6: the plan guessed the pre-fix symptom as `write` never returning; the actual symptom is `write failed: Protocol`, because the host's echo `Data` reply lands on the write's future after the `Sent` reply consumed the old one. The gate's observable (no `wrote` line, case FAILED) holds either way, so the fix proceeded.
+- M7: the benchmark runs as a probe case (`b2-bench`) with a test caller, so the "no test-only production surface" rule holds and every suite log carries the number; the bench test asserts completion only, never a timing bound.
 
 ## Milestones
 
@@ -149,6 +150,29 @@ Gate:
 - After the fix (x86_64): `m6-b1-after2` and `m6-regress-x86_64` — `ipc_bugs` 6 passed; three more single-case runs of `b1_write_after_a_timed_out_read_returns`, all passed (5 consecutive). `m6-regress-x86_32` — `ipc_bugs` 6 passed, `tcp_slirp` 1 passed.
 - `cargo test -p tcp-protocol`: 18 passed, 0 failed — including one unit test per arm of the Design (`send_step`: `Sent` with and without an outstanding read, `Data`, `Eof`, `Closed`, `Err`, stray `Ack`/`Connected`).
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-gate cargo xtask check` — `PASS m6-gate exit=0 seconds=29 DIRTY-TREE`. Clean head after the M6 commit `a4f2a86`: `PASS m6-gate-clean exit=0 head=a4f2a8652b58 seconds=25` (the commit that cites this verdict is docs-only).
+
+### M7 — B2: read_char from a spawned task
+
+The **Unverified** claim is verified exactly as the plan predicted. Before the fix the worker prints `IPCPROBE B2 char '\0'` with no key ever involved (`m7-b2-before`): the main task's `try_read_char` cached its connection in the static, the worker's send on that connection never reaches `inputd` as its own request, and the worker's wait gets no reply.
+
+Edits:
+
+- `apps/ipcprobe`: the `b2` case — the main task calls `try_read_char` once, spawns the worker and waits for it; the worker prints `IPCPROBE B2 waiting`, calls `Syscall::read_char` and prints `IPCPROBE B2 char <ch>`; the main task prints `done`. The `b2-bench` case — 1000 `try_read_char` calls timed with `Syscall::now`, printing `IPCPROBE B2-BENCH 1000 calls <ms> ms`.
+- `tests-integration/tests/ipc_bugs.rs`: `b2_read_char_from_a_spawned_task_gets_its_key` — waits for `waiting`, sends one `x` key, asserts `IPCPROBE B2 char 'x'`; `b2_bench_completes_a_thousand_nowait_reads` — runs the bench case and eprintlns the bench line so every suite log carries the number.
+- `usrlib/src/input.rs`: the static connection cache is gone. `transact` connects, exchanges and disconnects per call; the boot-time retry loop (50 attempts, 100 ms) stays in `connect`.
+
+Benchmark (1000 `try_read_char` calls, `Syscall::now` around the loop, guest-side, 3 runs per tree first, 8 for x86_64 after the borderline first cut; baseline tree = `fd38225`'s `usrlib/src/input.rs` plus the bench harness, new tree = the M7 commit):
+
+- x86_64: baseline median 35 ms (samples 30,30,30,30,40,40,40,40), new median 60 ms (50,50,50,60,60,60,60,60) — **+71% (1.7x)**.
+- x86_32: baseline median 60 ms (60,60,60), new median 90 ms (90,90,100) — **+50% (1.5x)**.
+- The plan's stop line is "more than twice as slow"; neither arch crosses it, so the work continues. The worst single-sample pairing on x86_64 (30 vs 60 ms) is exactly 2x, not more. The new tree SHA is filled in by the docs commit that cites the clean-head verdict.
+
+Gate:
+
+- Before the fix (x86_64): FAILED — `IPCPROBE B2 char '\0'`, no key (`m7-b2-before`).
+- After the fix: `m7-regress-x86_64` — `ipc_bugs` 8 passed, `ctrl_c` 1, `shell_background` 1, `ted_edit` 6; `m7-regress-x86_32` — the same, 16 passed, 0 failed.
+- `cargo test -p usrlib`: 93 + 3 passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m7-gate cargo xtask check` — `PASS m7-gate exit=0 seconds=28 DIRTY-TREE`. The clean-head verdict follows the commit.
 
 ## V — merge evidence
 

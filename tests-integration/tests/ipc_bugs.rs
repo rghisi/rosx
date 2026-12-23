@@ -12,6 +12,7 @@ const BOOT_BUDGET: Duration = Duration::from_secs(240);
 const A2_TIMEOUT: Duration = Duration::from_secs(120);
 const B1_TIMEOUT: Duration = Duration::from_secs(60);
 const B1B_TIMEOUT: Duration = Duration::from_secs(120);
+const B2_TIMEOUT: Duration = Duration::from_secs(60);
 const CONFIG_BUDGET: Duration = Duration::from_secs(120);
 
 fn early_server() -> u16 {
@@ -156,6 +157,44 @@ fn b1_write_after_a_timed_out_read_returns() {
     assert!(
         report.contains("IPCPROBE B1 data 9 echo: hi"),
         "the echo of the written line never arrived, got:\n{report}"
+    );
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
+#[test]
+fn b2_read_char_from_a_spawned_task_gets_its_key() {
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", READY_TIMEOUT);
+    let mark = session.mark();
+    session.send_line("ipcprobe b2");
+    session.expect_output_since(mark, "IPCPROBE B2 waiting", SHELL_TIMEOUT);
+    session.send_key('x');
+    session.expect_output_since(mark, "IPCPROBE B2 done", B2_TIMEOUT);
+    let report = session.content_since(mark);
+    eprintln!("B2 REPORT START\n{report}\nB2 REPORT END");
+    assert!(
+        report.contains("IPCPROBE B2 char 'x'"),
+        "the spawned task never got the key typed for it, got:\n{report}"
+    );
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
+#[test]
+fn b2_bench_completes_a_thousand_nowait_reads() {
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", READY_TIMEOUT);
+    let mark = session.mark();
+    session.send_line("ipcprobe b2-bench");
+    session.expect_output_since(mark, "IPCPROBE B2-BENCH 1000 calls", B2_TIMEOUT);
+    let report = session.content_since(mark);
+    let bench = report
+        .lines()
+        .find(|line| line.contains("IPCPROBE B2-BENCH"))
+        .unwrap_or("no bench line");
+    eprintln!("B2-BENCH {bench}");
+    assert!(
+        report.contains("IPCPROBE B2-BENCH 1000 calls"),
+        "the bench never finished, got:\n{report}"
     );
     session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
 }

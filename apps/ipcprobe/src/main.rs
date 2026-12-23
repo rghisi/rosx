@@ -48,6 +48,16 @@ const SPEC: Spec = Spec {
             usage: "ipcprobe b1b-close <ip> <port>",
             summary: "close must drain the held data of the read it cancels",
         },
+        help::Command {
+            name: "b2",
+            usage: "",
+            summary: "read_char from a spawned task must get the key typed for it",
+        },
+        help::Command {
+            name: "b2-bench",
+            usage: "",
+            summary: "time 1000 nowait key reads, one connection transaction per call",
+        },
     ],
     examples: &["ipcprobe a2", "ipcprobe a3", "ipcprobe b1b 10.0.2.2 8024"],
 };
@@ -73,6 +83,8 @@ fn main() {
             Some((address, port)) => b1b_close(address, port),
             None => println!("{}", help::usage_error(&SPEC)),
         },
+        Some(&"b2") => b2(),
+        Some(&"b2-bench") => b2_bench(),
         _ => println!("{}", help::usage_error(&SPEC)),
     }
 }
@@ -280,4 +292,32 @@ fn b1b_close(address: [u8; 4], port: u16) {
         Err(error) => println!("IPCPROBE B1B-CLOSE close failed: {:?}", error),
     }
     println!("IPCPROBE B1B-CLOSE done");
+}
+
+fn b2() {
+    let _ = Syscall::try_read_char();
+    match Syscall::spawn(b2_worker as *const () as usize) {
+        Some(handle) => {
+            Syscall::wait_future(handle);
+            println!("IPCPROBE B2 done");
+        }
+        None => println!("IPCPROBE B2 spawn failed"),
+    }
+}
+
+fn b2_worker() {
+    println!("IPCPROBE B2 waiting");
+    let ch = Syscall::read_char();
+    println!("IPCPROBE B2 char {:?}", ch);
+}
+
+const B2_BENCH_CALLS: usize = 1000;
+
+fn b2_bench() {
+    let start = Syscall::now();
+    for _ in 0..B2_BENCH_CALLS {
+        let _ = Syscall::try_read_char();
+    }
+    let elapsed = Syscall::now().saturating_sub(start);
+    println!("IPCPROBE B2-BENCH {} calls {} ms", B2_BENCH_CALLS, elapsed);
 }
