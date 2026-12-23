@@ -19,7 +19,9 @@ Edits: `kernel/src/ipc/ipc_manager.rs` test module gained two tests. Three of th
 
 Gate 1: `cargo test -p kernel ipc -- --test-threads=1` — 103 passed, 0 failed. The two new tests pass on the unchanged code, which is what M0 requires: the behaviour is pinned, not changed.
 
-Gate 2: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-gate cargo xtask check` — `PASS m0-gate exit=0 head=1d6f0ec6283c seconds=143 DIRTY-TREE`. The dirty tree is the edit itself; the clean-head verdict follows in the next commit, as the riscv64 plan did for its M0.
+Gate 2: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-gate cargo xtask check` — `PASS m0-gate exit=0 head=1d6f0ec6283c seconds=143 DIRTY-TREE`. The dirty tree is the edit itself.
+
+Gate 3, clean head after the M0 commit `5674256`: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-gate-clean cargo xtask check` — `PASS m0-gate-clean exit=0 head=5674256fb320 seconds=28`. The gate is green on the committed M0 head; no document claim changed, so no doc edit accompanies it.
 
 ## V — merge evidence
 
