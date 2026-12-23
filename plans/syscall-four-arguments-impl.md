@@ -147,6 +147,12 @@ Re-verification after the review round (`a36a5fd` caps the span at `isize::MAX`,
 - `FAIL r244-verify-b exit=101 head=a36a5fd789c2 seconds=166 DIRTY-TREE` — `fat_partition_flow` prompt timeout on x86_64, catalogued; single-target rerun `PASS ... seconds=9`. DIRTY-TREE because a friction line was appended while the suite ran; the verdict is not merge evidence.
 - Clean-head re-run after committing the log, tree held still: `PASS r244-verify-c exit=0 head=385fe60b59b5 seconds=663` — gate, builds, `check-isa`, full integration on both arches, boot-test 26 checkpoints, 0 failures, 0 skipped, all green. `PASS r244-test-riscv64 exit=0 head=385fe60b59b5 seconds=31`; 172 tests passed, 0 failed. Kernel units at the review head: 837 passed, 0 failed.
 
+Second review round (order test at `6c01bf9`, sizes at `f47cd7d`) — the order test touches the kernel, so the verdicts re-ran on the final code head, first run, no flake:
+
+- `PASS r244-verify-d exit=0 head=f47cd7d79bcb seconds=650` — gate, builds, `check-isa`, full integration on both arches, boot-test 26 checkpoints, 0 failures, 0 skipped, all green.
+- `PASS r244-test-riscv64-b exit=0 head=f47cd7d79bcb seconds=30`; 172 tests passed, 0 failed.
+- Kernel units at the final head: `cargo test -p kernel -- --test-threads=1` — 838 passed, 0 failed.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
