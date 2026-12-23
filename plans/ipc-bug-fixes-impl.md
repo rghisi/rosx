@@ -176,6 +176,10 @@ Gate:
 
 ## V — merge evidence
 
+The first full-verify run (`v-verify2`, head `602afb0`) failed on `a3_five_idle_connections_keep_their_read_replies_freed`: all five reads succeeded (`IPCPROBE A3 done 5/5` printed in full), but the harness race bit — the test waited for the needle `IPCPROBE A3 done`, a strict prefix of the asserted line, and `content_since` read the buffer before the trailing ` 5/5` chunk arrived. The product output was correct; the defect was in the test. Fix: the needle is now the complete asserted fact (`IPCPROBE A3 done 5/5`); the predicate runs against the accumulated buffer, so chunk splits no longer matter. No other case waits on a prefix of its assertion — every other report assertion checks content printed before the waited needle, which the contiguous buffer covers.
+
+After the fix: the A3 case passed 3/3 on x86_64 and 3/3 on x86_32, the full `ipc_bugs` suite passed 8/8 on x86_64 (`v-flake-gate` PASS, `cargo xtask check` exit=0).
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log
@@ -187,3 +191,4 @@ M4 | the plan's probe sequence (sleep 200 ms after request_status) did not repro
 M5 | tcpd reads the IP config only at its bind-time Status reply; the tcp_slirp bring-up order made the first probe run answer NotConfigured and burned 240 s of retry budget per case | ENV-TRAP | one 258 s suite run and a stash/rebuild cycle to re-confirm the pre-fix failure
 M6 | the plan's guessed B1 mechanism (write never returns) was wrong; the Data reply lands on the write's future and fails with Protocol, though the gate's observable held | PLAN-DEFECT | one 125 s pre-fix suite run and the trace through the mailbox waiter order
 M7 | the first benchmark cut (3 runs per tree) landed exactly on the 2x stop line on x86_64 (30 to 60 ms); five more runs per tree were needed to settle the medians at 1.7x | TASK | ten extra VM runs and two rebuilds
+V | the a3 harness race (needle a strict prefix of the asserted line) surfaced only in the full verify; every milestone run had missed it | UNGUARDED | one failed 711 s verify run and a rebuild cycle

@@ -100,7 +100,7 @@ fn a3_five_idle_connections_keep_their_read_replies_freed() {
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
     session.send_line("ipcprobe a3");
-    session.expect_output_since(mark, "IPCPROBE A3 done", A3_TIMEOUT);
+    session.expect_output_since(mark, "IPCPROBE A3 done 5/5", A3_TIMEOUT);
     let report = session.content_since(mark);
     assert!(
         report.contains("IPCPROBE A3 done 5/5"),
