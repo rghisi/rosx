@@ -79,6 +79,19 @@ Verdict lines in the house format `plan-status.sh` reads:
 PASS verify exit=0 head=05e2d1a seconds=697
 PASS riscv-integration exit=0 head=05e2d1a seconds=28
 
+### Post-merge rerun (review round 2)
+
+The verdicts above predate #243 and #244, which review round 2 required merging before the evidence counts. The merge is `5bd7df7` (the `kernel-slab-heap.md` conflict resolved by keeping the three purpose calls and main's retirement of the boxed-argument wire; the M0 pin test adapted to the fifth `handle_syscall` argument; kernel units on the merged tree 839 / 0, the count the reviewer measured). The rule change is `866e7f8`; the stall bisect is `63f6c89`, a docs-only commit after the code head, as this section's rule requires a note for.
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-merged cargo xtask verify` — FAIL, exit 101, head `866e7f8`, 529 s: x86_32 `slices_are_first_class_devices_on_a_partitioned_disk` timed out after 60 s waiting for `rose>` with the guest halted and no output after the mark.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-merged2 cargo xtask verify` — FAIL, exit 101, head `866e7f8`, 170 s: a different test stalled this time, x86_64 `a_corrupt_partition_table_exposes_the_whole_drive_for_rescue`, same signature.
+- The bisect (recorded in `docs/todo/chase-the-remaining-boot-stalls-under-kvm.md`, commit `63f6c89`): isolated reruns passed; on this host with QEMU 10.2.1 the pre-#243 kernel passed `expose_corrupt_hdd` 5/5 while `df3eca8` stalled 2 of 5, and the merged branch stalled 4 of 10 `partitioned_hdd_flow` runs while pure `df3eca8` passed 8/8 — a post-#243 correlation on this host, too small to prove, never seen on CI (green on x86_32 for both `df3eca8` and the merged head).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-merged3 cargo xtask verify` — **PASS, exit 0, head `63f6c89`, 664 s**, clean tree, no stale-head flag. Log: `target/suite-logs/verify-merged3.log`; gate, per-arch builds, integration on x86_64, x86_32 and riscv64, and the boot-test stage all green; the kernel unit suite inside it prints 839 / 0.
+
+PASS verify-merged3 exit=0 head=63f6c89 seconds=664
+
+The merge evidence for the post-merge head is the `verify-merged3` verdict; the two stalled runs above are recorded, not hidden. The stall class itself is main-side and out of scope here — the todo carries it.
+
 Friction: one event recorded below (the explicit-timeout kill of the first verify run; the quiet-host gawk warning seen in the wrapper output is already cataloged in `docs/todo/quiet-host-load-check-dead-on-gawk.md` and `docs/todo/quiet-host-load-guard-is-dead-on-gawk.md` — no new todo).
 Lesson: none new — the INCOMPLETE verdict correctly refused the killed run instead of being read as a result, which is the ledger rule working as designed.
 
@@ -90,3 +103,4 @@ M0 | the background m0-check suite read INCOMPLETE (no end stamp) when the sessi
 M0 | plan-status.sh attributed the M0 commit 106dd8e to M1 as well (the commit body says 'the behaviour M1 relies on') and NEXT jumped to V while M1 was untouched; fifth occurrence of the plan-table token trap — manual correction: M1 is next | ENV-TRAP | one status read plus this note; M1 commit will name no other step
 M1 | the rewritten test_blocks.rs lost its final newline (write tool) and the first m1-check run failed check-style on it plus the expected unsafe drop; appended the newline, lowered the baseline, rerun green — the ledger'd trap died at the gate as its rule expects | ENV-TRAP | one gate rerun (~30 s warm)
 V | the first verify run carried an explicit 600 s timeout on the background shell and was SIGTERM'd mid-run (exit 143); verdict.sh correctly refused it as INCOMPLETE, rerun without the timeout passed in 697 s — long background suites must run without an explicit timeout | ENV-TRAP | one full verify rerun (~12 min)
+V | post-merge verify stalled twice on different data-disk tests (documented stall class, host-side); bisected on-host (pre-#243 clean, main stalls a fraction, merged branch in between), recorded in the boot-stall todo, third full verify clean — the gate never loosened, the cause is out of this PR's scope | ENV-TRAP | two verify reruns plus the bisect (~40 min)
