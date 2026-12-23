@@ -119,6 +119,8 @@ Gate:
 
 What it proves: `a4`'s first reader is `LoadElf`, and every app launch on all three ports now passes its image as borrowed `(ptr, len)` bytes plus the blob length in `a4` — the suites launch every app through the new wire (shell, `init` spawning the daemons, the IPC and ELF-launch cases). The kernel allocates no cell for an image and frees nothing at the edge: `kernel_box` and `take_boxed` are gone from the tree, the `unsafe` counts fell on both crates, and the borrowed image is stable because the caller is parked in the syscall until the loader copies segments into program memory.
 
+- Clean-head gate re-run: `PASS m3-check-clean exit=0 head=44dcc12788b7 seconds=25`. M3 commit: `44dcc12`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -129,3 +131,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 takeover | resume.sh refused: the worktree held an uncommitted copy of main's tree on the branch head, 5 commits behind origin; recovered by stashing (byte-identical to ca6f913, no unique work) and fast-forwarding | ENV-TRAP | one investigation cycle before the takeover could start
 M1 | x86_32 integration first run failed on slices_are_first_class_devices_on_a_partitioned_disk (prompt timeout); catalogued partitioned_hdd_flow flake, single-target rerun passed in 10 s, full-suite rerun passed | ENV-TRAP | one rerun cycle (~5 min)
 M2 | x86_32 integration first run failed on fat_partition_mounts_by_autodetection_and_survives_reboot (prompt timeout); catalogued fat_partition_flow flake, single-target rerun passed in 10 s, full-suite rerun passed | ENV-TRAP | one rerun cycle (~6 min)
+M3 | check-style counted the read_image doc block as offending because outer_item_extent stops at the first top-level comma, so a Result<A, B> return type reads as ending before the unsafe block; worked around by leaving the optional doc off, scanner untouched | MISSING-FACT | one investigation cycle; the scanner limitation is unfixed
