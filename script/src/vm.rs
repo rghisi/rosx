@@ -2,8 +2,9 @@ mod primitives;
 
 use crate::compiler::{Op, Proto, compile};
 use crate::error::{Error, ErrorKind, Span};
+use crate::ast::Function;
 use crate::parser::parse;
-use crate::value::{Closure, List, Scope, Table, Value};
+use crate::value::{Closure, List, Refusal, Scope, Table, Value};
 use alloc::collections::BTreeMap;
 use alloc::rc::{Rc, Weak};
 use alloc::string::String;
@@ -24,7 +25,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { frames: 1024, nesting: 16, steps: None }
+        Self { frames: 1024, nesting: 12, steps: None }
     }
 }
 
@@ -52,7 +53,8 @@ pub struct Interpreter<H: Host> {
     host: H,
     limits: Limits,
     globals: Rc<Scope>,
-    words: BTreeMap<Rc<str>, Rc<Proto>>,
+    functions: BTreeMap<Rc<str>, Rc<Proto>>,
+    extensions: BTreeMap<Rc<str>, Vec<(Rc<str>, Rc<Proto>)>>,
     captured: Vec<Weak<Scope>>,
     prune_at: usize,
     stack: Vec<Value>,
@@ -70,7 +72,8 @@ impl<H: Host> Interpreter<H> {
             host,
             limits,
             globals: Scope::new(None),
-            words: BTreeMap::new(),
+            functions: BTreeMap::new(),
+            extensions: BTreeMap::new(),
             captured: Vec::new(),
             prune_at: PRUNE_FLOOR,
             stack: Vec::new(),
@@ -83,13 +86,13 @@ impl<H: Host> Interpreter<H> {
 
     pub fn set_arguments(&mut self, arguments: impl IntoIterator<Item = String>) {
         let items = arguments.into_iter().map(|a| Value::Str(a.into())).collect();
-        self.globals.define(&Rc::from("args"), Value::Array(List::new(items)));
+        self.globals.declare(&Rc::from("args"), Value::List(List::new(items)), false);
     }
 
     pub fn run(&mut self, source: &str) -> Result<Outcome, Error> {
         let program = parse(source, self.limits.nesting)?;
-        for definition in &program.definitions {
-            self.words.insert(definition.selector.clone(), compile(&definition.body));
+        for function in &program.functions {
+            self.define(function)?;
         }
         self.stack.clear();
         self.frames.clear();
@@ -109,13 +112,40 @@ impl<H: Host> Interpreter<H> {
         result
     }
 
+    fn define(&mut self, function: &Function) -> Result<(), Error> {
+        let proto = compile(&function.body);
+        let Some(receiver) = &function.receiver else {
+            self.functions.insert(function.name.clone(), proto);
+            return Ok(());
+        };
+        let refuse = |reason| Err(Error::new(ErrorKind::Extension(reason), function.span));
+        if !primitives::EXTENSIBLE.contains(&receiver.as_ref()) {
+            return refuse(alloc::format!("{receiver} is not a type that can be extended"));
+        }
+        if primitives::is_built_in(receiver, &function.name) {
+            return refuse(alloc::format!("{receiver}.{} is built in", function.name));
+        }
+        let entries = self.extensions.entry(function.name.clone()).or_default();
+        entries.retain(|(kind, _)| kind != receiver);
+        entries.push((receiver.clone(), proto));
+        Ok(())
+    }
+
+    fn extension(&self, receiver: &Value, selector: &str) -> Option<Rc<Proto>> {
+        self.extensions
+            .get(selector)?
+            .iter()
+            .find(|(kind, _)| kind.as_ref() == receiver.type_name())
+            .map(|(_, proto)| proto.clone())
+    }
+
     fn execute(&mut self) -> Result<Outcome, Error> {
         loop {
             if let Some(outcome) = self.finished.take() {
                 return Ok(outcome);
             }
             let Some(Frame::Code(frame)) = self.frames.last_mut() else {
-                return Ok(Outcome::Value(Value::Nil));
+                return Ok(Outcome::Value(Value::Null));
             };
             let proto = frame.proto.clone();
             let Some((op, span)) = proto.code.get(frame.next) else {
@@ -141,7 +171,7 @@ impl<H: Host> Interpreter<H> {
     }
 
     fn pop(&mut self) -> Value {
-        self.stack.pop().unwrap_or(Value::Nil)
+        self.stack.pop().unwrap_or(Value::Null)
     }
 
     fn pop_many(&mut self, count: usize) -> Vec<Value> {
@@ -168,41 +198,61 @@ impl<H: Host> Interpreter<H> {
             Op::Push(value) => self.stack.push(value.clone()),
             Op::Load(name) => match self.scope().lookup(name) {
                 Some(value) => self.stack.push(value),
-                None => self.call_word(name, Vec::new(), span)?,
+                None => {
+                    return Err(Error::new(ErrorKind::Undefined(name.as_ref().into()), span));
+                }
             },
-            Op::Store(name) => {
-                let value = self.stack.last().cloned().unwrap_or(Value::Nil);
-                self.scope().assign(name, value);
+            Op::Declare(name, mutable) => {
+                let value = self.pop();
+                self.scope().declare(name, value, *mutable);
+                self.stack.push(Value::Null);
             }
-            Op::Block(proto) => {
+            Op::Assign(name) => {
+                let value = self.pop();
+                self.scope().assign(name, value).map_err(|refusal| {
+                    let name = name.as_ref().into();
+                    let kind = match refusal {
+                        Refusal::Undefined => ErrorKind::Undefined(name),
+                        Refusal::Immutable => ErrorKind::Immutable(name),
+                    };
+                    Error::new(kind, span)
+                })?;
+                self.stack.push(Value::Null);
+            }
+            Op::Lambda(proto) => {
                 let scope = self.scope();
                 self.remember(&scope);
                 let closure = Closure { proto: proto.clone(), scope, home: self.home() };
                 self.stack.push(Value::Block(Rc::new(closure)));
             }
-            Op::Array(count) => {
+            Op::List(count) => {
                 let items = self.pop_many(*count);
-                self.stack.push(Value::Array(List::new(items)));
+                self.stack.push(Value::List(List::new(items)));
             }
-            Op::Map(keys) => {
-                let values = List::new(self.pop_many(keys.len()));
-                let table = Table { keys: RefCell::new(keys.clone()), values };
-                self.stack.push(Value::Map(Rc::new(table)));
-            }
+            Op::Map(count) => self.build_map(*count, span)?,
             Op::Send(selector, count) => {
                 let arguments = self.pop_many(*count);
                 let receiver = self.pop();
+                if let Some(proto) = self.extension(&receiver, selector) {
+                    return self.invoke(proto, Some(receiver), arguments, span);
+                }
                 let reply = primitives::send(receiver, selector, arguments)
                     .map_err(|kind| Error::new(kind, span))?;
                 self.answer(reply, span)?;
             }
-            Op::Word(selector, count) => {
+            Op::Call(name, count) => {
                 let arguments = self.pop_many(*count);
-                self.call_word(selector, arguments, span)?;
+                self.call_name(name, arguments, span)?;
             }
-            Op::Duplicate => {
-                let value = self.stack.last().cloned().unwrap_or(Value::Nil);
-                self.stack.push(value);
+            Op::JumpIfNull(target) => {
+                if matches!(self.stack.last(), Some(Value::Null)) {
+                    self.jump(*target);
+                }
+            }
+            Op::JumpIfPresent(target) => {
+                if !matches!(self.stack.last(), Some(Value::Null)) {
+                    self.jump(*target);
+                }
             }
             Op::Pop => {
                 self.pop();
@@ -212,13 +262,29 @@ impl<H: Host> Interpreter<H> {
         Ok(())
     }
 
+    fn jump(&mut self, target: usize) {
+        if let Some(Frame::Code(frame)) = self.frames.last_mut() {
+            frame.next = target;
+        }
+    }
+
+    fn build_map(&mut self, count: usize, span: Span) -> Result<(), Error> {
+        let table = Table { keys: RefCell::new(Vec::new()), values: List::new(Vec::new()) };
+        let mut entries = self.pop_many(count.saturating_mul(2)).into_iter();
+        while let (Some(key), Some(value)) = (entries.next(), entries.next()) {
+            let Value::Str(key) = key else {
+                let kind = ErrorKind::Type { expected: "String", found: key.type_name() };
+                return Err(Error::new(kind, span));
+            };
+            table.insert(&key, value);
+        }
+        self.stack.push(Value::Map(Rc::new(table)));
+        Ok(())
+    }
+
     fn answer(&mut self, reply: Reply, span: Span) -> Result<(), Error> {
         match reply {
             Reply::Value(value) => self.stack.push(value),
-            Reply::Print(value) => {
-                self.print(&value);
-                self.stack.push(value);
-            }
             Reply::Call(closure, arguments) => self.call_block(&closure, arguments, span)?,
             Reply::Loop(native) => self.resume(native, None, span)?,
         }
@@ -231,30 +297,57 @@ impl<H: Host> Interpreter<H> {
         self.host.print(&text);
     }
 
-    fn call_word(&mut self, selector: &str, mut arguments: Vec<Value>, span: Span) -> Result<(), Error> {
-        if let Some(proto) = self.words.get(selector).cloned() {
-            self.methods = self.methods.saturating_add(1);
-            let id = Some(self.methods);
-            let globals = self.globals.clone();
-            return self.enter(proto, globals, arguments, (id, id), span);
-        }
-        match (selector, arguments.pop()) {
-            ("print:", Some(value)) => {
-                self.print(&value);
-                self.stack.push(value);
-            }
-            ("exit:", Some(Value::Int(code))) => {
-                let code = u32::try_from(code)
-                    .ok()
-                    .filter(|code| *code <= 0x00FF_FFFF)
-                    .ok_or_else(|| Error::new(ErrorKind::OutOfRange, span))?;
-                self.finished = Some(Outcome::Exit(code));
-            }
-            ("exit:", Some(other)) => {
-                let kind = ErrorKind::Type { expected: "Int", found: other.type_name() };
+    fn call_name(&mut self, name: &str, mut arguments: Vec<Value>, span: Span) -> Result<(), Error> {
+        match self.scope().lookup(name) {
+            Some(Value::Block(closure)) => return self.call_block(&closure, arguments, span),
+            Some(other) => {
+                let kind = ErrorKind::Type { expected: "Block", found: other.type_name() };
                 return Err(Error::new(kind, span));
             }
-            _ => return Err(Error::new(ErrorKind::Undefined(selector.into()), span)),
+            None => {}
+        }
+        if let Some(proto) = self.functions.get(name).cloned() {
+            return self.invoke(proto, None, arguments, span);
+        }
+        let arity = |found| {
+            Err(Error::new(ErrorKind::Arity { expected: 1, found }, span))
+        };
+        if !matches!(name, "print" | "exit") {
+            return Err(Error::new(ErrorKind::Undefined(name.into()), span));
+        }
+        let (Some(value), true) = (arguments.pop(), arguments.is_empty()) else {
+            return arity(arguments.len());
+        };
+        if name == "print" {
+            self.print(&value);
+            self.stack.push(Value::Null);
+            return Ok(());
+        }
+        let Value::Int(code) = value else {
+            let kind = ErrorKind::Type { expected: "Int", found: value.type_name() };
+            return Err(Error::new(kind, span));
+        };
+        let code = u32::try_from(code)
+            .ok()
+            .filter(|code| *code <= 0x00FF_FFFF)
+            .ok_or_else(|| Error::new(ErrorKind::OutOfRange, span))?;
+        self.finished = Some(Outcome::Exit(code));
+        Ok(())
+    }
+
+    fn invoke(
+        &mut self,
+        proto: Rc<Proto>,
+        this: Option<Value>,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<(), Error> {
+        self.methods = self.methods.saturating_add(1);
+        let id = Some(self.methods);
+        let globals = self.globals.clone();
+        self.enter(proto, globals, arguments, (id, id), span)?;
+        if let Some(this) = this {
+            self.scope().declare(&Rc::from("this"), this, false);
         }
         Ok(())
     }
@@ -272,7 +365,11 @@ impl<H: Host> Interpreter<H> {
         (home, method): (Option<u64>, Option<u64>),
         span: Span,
     ) -> Result<(), Error> {
-        if proto.parameters.len() != arguments.len() {
+        let fits = match proto.implicit {
+            true => arguments.len() <= 1,
+            false => proto.parameters.len() == arguments.len(),
+        };
+        if !fits {
             let kind = ErrorKind::Arity { expected: proto.parameters.len(), found: arguments.len() };
             return Err(Error::new(kind, span));
         }
@@ -280,8 +377,14 @@ impl<H: Host> Interpreter<H> {
             return Err(Error::new(ErrorKind::Limit("call_depth"), span));
         }
         let scope = Scope::new(Some(parent));
-        for (name, value) in proto.parameters.iter().zip(arguments) {
-            scope.define(name, value);
+        if proto.implicit {
+            if let Some(value) = arguments.into_iter().next() {
+                scope.declare(&Rc::from("it"), value, false);
+            }
+        } else {
+            for (name, value) in proto.parameters.iter().zip(arguments) {
+                scope.declare(name, value, false);
+            }
         }
         let base = self.stack.len();
         self.frames.push(Frame::Code(Code { proto, next: 0, scope, home, method, base }));
@@ -348,4 +451,9 @@ impl<H: Host> Drop for Interpreter<H> {
         }
         drop(self.globals.variables.take());
     }
+}
+
+#[cfg(test)]
+pub(crate) fn built_in_messages(kind: &str) -> &'static [&'static str] {
+    primitives::built_in(kind)
 }

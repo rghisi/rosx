@@ -7,7 +7,6 @@ use alloc::vec::Vec;
 
 pub(super) enum Reply {
     Value(Value),
-    Print(Value),
     Call(Rc<Closure>, Vec<Value>),
     Loop(Native),
 }
@@ -16,19 +15,65 @@ pub(super) enum Reply {
 pub(super) enum Collect {
     Each,
     Map,
-    Select,
+    Filter,
+}
+
+pub(super) enum Source {
+    List(Rc<List>),
+    Range(i64, i64),
+}
+
+impl Source {
+    fn item(&self, index: usize) -> Option<Value> {
+        match self {
+            Source::List(list) => list.items.borrow().get(index).cloned(),
+            Source::Range(start, end) => i64::try_from(index)
+                .ok()
+                .and_then(|index| start.checked_add(index))
+                .filter(|item| item < end)
+                .map(Value::Int),
+        }
+    }
+
+    fn value(self) -> Value {
+        match self {
+            Source::List(list) => Value::List(list),
+            Source::Range(start, end) => Value::Range(start, end),
+        }
+    }
 }
 
 pub(super) enum Native {
     While { condition: Rc<Closure>, body: Rc<Closure>, testing: bool },
-    Count { next: i64, last: i64, body: Rc<Closure>, pass_index: bool, result: Value },
-    Items { list: Rc<List>, index: usize, block: Rc<Closure>, collect: Collect, output: Vec<Value> },
+    Items { source: Source, index: usize, block: Rc<Closure>, collect: Collect, output: Vec<Value> },
     Boolean { block: Rc<Closure>, called: bool },
 }
 
 pub(super) enum Step {
     Done(Value),
     Call(Native, Rc<Closure>, Vec<Value>),
+}
+
+pub(super) const EXTENSIBLE: [&str; 7] =
+    ["Bool", "Int", "String", "List", "Map", "Range", "Block"];
+
+const UNIVERSAL: [&str; 4] = ["==", "!=", "type", "toString"];
+
+pub(super) fn built_in(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "Bool" => &["not", "and", "or", "ifTrue", "ifFalse"],
+        "Int" => &["negate", "times"],
+        "String" => &["size", "get", "split", "toInt"],
+        "List" => &["size", "get", "set", "add", "each", "map", "filter"],
+        "Map" => &["size", "get", "set", "keys"],
+        "Range" => &["size", "each", "map", "filter"],
+        "Block" => &["call", "whileTrue"],
+        _ => &[],
+    }
+}
+
+pub(super) fn is_built_in(kind: &str, selector: &str) -> bool {
+    UNIVERSAL.contains(&selector) || built_in(kind).contains(&selector)
 }
 
 fn boolean(value: &Value) -> Result<bool, ErrorKind> {
@@ -64,10 +109,7 @@ fn index(value: &Value) -> Result<usize, ErrorKind> {
 }
 
 fn key(value: &Value) -> Result<&Rc<str>, ErrorKind> {
-    match value {
-        Value::Str(text) | Value::Symbol(text) => Ok(text),
-        other => Err(ErrorKind::Type { expected: "Symbol", found: other.type_name() }),
-    }
+    string(value)
 }
 
 impl Native {
@@ -76,7 +118,7 @@ impl Native {
             Native::While { condition, body, testing } => match input {
                 Some(value) if testing => {
                     if !boolean(&value)? {
-                        return Ok(Step::Done(Value::Nil));
+                        return Ok(Step::Done(Value::Null));
                     }
                     let again = Native::While { condition, body: body.clone(), testing: false };
                     Ok(Step::Call(again, body, Vec::new()))
@@ -87,43 +129,28 @@ impl Native {
                     Ok(Step::Call(again, next, Vec::new()))
                 }
             },
-            Native::Count { next, last, body, pass_index, result } => {
-                if next > last {
-                    return Ok(Step::Done(result));
-                }
-                let arguments = if pass_index { vec![Value::Int(next)] } else { Vec::new() };
-                let call = body.clone();
-                let again = match next.checked_add(1) {
-                    Some(following) => {
-                        Native::Count { next: following, last, body, pass_index, result }
-                    }
-                    None => Native::Count { next: 1, last: 0, body, pass_index, result },
-                };
-                Ok(Step::Call(again, call, arguments))
-            }
-            Native::Items { list, index, block, collect, mut output } => {
+            Native::Items { source, index, block, collect, mut output } => {
                 if let (Some(value), Some(previous)) = (input, index.checked_sub(1)) {
                     match collect {
                         Collect::Each => {}
                         Collect::Map => output.push(value),
-                        Collect::Select => {
+                        Collect::Filter => {
                             if boolean(&value)?
-                                && let Some(item) = list.items.borrow().get(previous)
+                                && let Some(item) = source.item(previous)
                             {
-                                output.push(item.clone());
+                                output.push(item);
                             }
                         }
                     }
                 }
-                let item = list.items.borrow().get(index).cloned();
-                let Some(item) = item else {
+                let Some(item) = source.item(index) else {
                     return Ok(Step::Done(match collect {
-                        Collect::Each => Value::Array(list),
-                        Collect::Map | Collect::Select => Value::Array(List::new(output)),
+                        Collect::Each => source.value(),
+                        Collect::Map | Collect::Filter => Value::List(List::new(output)),
                     }));
                 };
                 let call = block.clone();
-                let again = Native::Items { list, index: index + 1, block, collect, output };
+                let again = Native::Items { source, index: index + 1, block, collect, output };
                 Ok(Step::Call(again, call, vec![item]))
             }
             Native::Boolean { block, called } => match input {
@@ -152,8 +179,20 @@ fn arithmetic(left: i64, selector: &str, right: i64) -> Result<Option<Value>, Er
         "<=" => Value::Bool(left <= right),
         ">" => Value::Bool(left > right),
         ">=" => Value::Bool(left >= right),
+        ".." => Value::Range(left, right.checked_add(1).ok_or(ErrorKind::Overflow)?),
+        "..<" => Value::Range(left, right),
         _ => return Ok(None),
     }))
+}
+
+fn iterate(source: Source, selector: &str, body: &Value) -> Result<Reply, ErrorKind> {
+    let collect = match selector {
+        "map" => Collect::Map,
+        "filter" => Collect::Filter,
+        _ => Collect::Each,
+    };
+    let block = block(body)?;
+    Ok(Reply::Loop(Native::Items { source, index: 0, block, collect, output: Vec::new() }))
 }
 
 pub(super) fn send(
@@ -169,61 +208,40 @@ pub(super) fn send(
     match (selector, arguments.as_slice()) {
         ("==", [other]) => return value(Value::Bool(receiver == *other)),
         ("!=", [other]) => return value(Value::Bool(receiver != *other)),
-        ("class", []) => return value(Value::Symbol(receiver.type_name().into())),
-        ("asString", []) => return value(Value::Str(format!("{receiver}").into())),
-        ("print", []) => return Ok(Reply::Print(receiver)),
-        ("ifTrue:", [then]) => {
-            return Ok(match boolean(&receiver)? {
-                true => Reply::Call(block(then)?, Vec::new()),
-                false => Reply::Value(Value::Nil),
-            });
-        }
-        ("ifFalse:", [then]) => {
-            return Ok(match boolean(&receiver)? {
-                false => Reply::Call(block(then)?, Vec::new()),
-                true => Reply::Value(Value::Nil),
-            });
-        }
-        ("ifTrue:ifFalse:", [then, otherwise]) => {
-            let chosen = if boolean(&receiver)? { then } else { otherwise };
-            return Ok(Reply::Call(block(chosen)?, Vec::new()));
+        ("type", []) => return value(Value::Str(receiver.type_name().into())),
+        ("toString", []) => return value(Value::Str(format!("{receiver}").into())),
+        ("ifTrue" | "ifFalse", [then, rest @ ..]) if rest.len() <= 1 => {
+            let chosen = match boolean(&receiver)? == (selector == "ifTrue") {
+                true => Some(then),
+                false => rest.first(),
+            };
+            return match chosen {
+                Some(chosen) => Ok(Reply::Call(block(chosen)?, Vec::new())),
+                None => value(Value::Null),
+            };
         }
         _ => {}
     }
     match (&receiver, selector, arguments.as_slice()) {
-        (Value::Int(left), _, [right]) if !selector.ends_with(':') => {
-            match arithmetic(*left, selector, integer(right)?)? {
-                Some(result) => value(result),
-                None => Err(not_understood()),
-            }
+        (Value::Int(times), "times", [body]) => iterate(Source::Range(0, *times), "each", body),
+        (Value::Int(left), _, [right]) => match arithmetic(*left, selector, integer(right)?)? {
+            Some(result) => value(result),
+            None => Err(not_understood()),
+        },
+        (Value::Int(number), "negate", []) => {
+            value(Value::Int(number.checked_neg().ok_or(ErrorKind::Overflow)?))
         }
-        (Value::Int(times), "timesRepeat:", [body]) => Ok(Reply::Loop(Native::Count {
-            next: 1,
-            last: *times,
-            body: block(body)?,
-            pass_index: false,
-            result: Value::Nil,
-        })),
-        (Value::Int(from), "to:do:", [last, body]) => Ok(Reply::Loop(Native::Count {
-            next: *from,
-            last: integer(last)?,
-            body: block(body)?,
-            pass_index: true,
-            result: Value::Nil,
-        })),
         (Value::Bool(left), "not", []) => value(Value::Bool(!left)),
-        (Value::Bool(left), "and:", [right]) => Ok(match left {
+        (Value::Bool(left), "and", [right]) => Ok(match left {
             true => Reply::Loop(Native::Boolean { block: block(right)?, called: false }),
             false => Reply::Value(Value::Bool(false)),
         }),
-        (Value::Bool(left), "or:", [right]) => Ok(match left {
+        (Value::Bool(left), "or", [right]) => Ok(match left {
             false => Reply::Loop(Native::Boolean { block: block(right)?, called: false }),
             true => Reply::Value(Value::Bool(true)),
         }),
-        (Value::Block(closure), "value" | "value:" | "value:value:", _) => {
-            Ok(Reply::Call(closure.clone(), arguments))
-        }
-        (Value::Block(condition), "whileTrue:", [body]) => Ok(Reply::Loop(Native::While {
+        (Value::Block(closure), "call", _) => Ok(Reply::Call(closure.clone(), arguments)),
+        (Value::Block(condition), "whileTrue", [body]) => Ok(Reply::Loop(Native::While {
             condition: condition.clone(),
             body: block(body)?,
             testing: false,
@@ -232,27 +250,33 @@ pub(super) fn send(
             value(Value::Str(format!("{left}{}", string(right)?).into()))
         }
         (Value::Str(text), "size", []) => value(Value::Int(text.chars().count() as i64)),
-        (Value::Str(text), "at:", [at]) => {
+        (Value::Str(text), "get", [at]) => {
             let found = text.chars().nth(index(at)?).ok_or(ErrorKind::OutOfRange)?;
             value(Value::Str(format!("{found}").into()))
         }
-        (Value::Str(text), "split:", [separator]) => {
+        (Value::Str(text), "split", [separator]) => {
             let parts = text
                 .split(string(separator)?.as_ref())
                 .map(|part| Value::Str(part.into()))
                 .collect();
-            value(Value::Array(List::new(parts)))
+            value(Value::List(List::new(parts)))
         }
-        (Value::Str(text), "asNumber", []) => {
-            value(text.trim().parse().map_or(Value::Nil, Value::Int))
+        (Value::Str(text), "toInt", []) => {
+            value(text.trim().parse().map_or(Value::Null, Value::Int))
         }
-        (Value::Str(text), "asSymbol", []) => value(Value::Symbol(text.clone())),
-        (Value::Array(list), "size", []) => value(Value::Int(list.items.borrow().len() as i64)),
-        (Value::Array(list), "at:", [at]) => {
+        (Value::Range(start, end), "size", []) => {
+            let size = end.checked_sub(*start).ok_or(ErrorKind::Overflow)?;
+            value(Value::Int(size.max(0)))
+        }
+        (Value::Range(start, end), "each" | "map" | "filter", [body]) => {
+            iterate(Source::Range(*start, *end), selector, body)
+        }
+        (Value::List(list), "size", []) => value(Value::Int(list.items.borrow().len() as i64)),
+        (Value::List(list), "get", [at]) => {
             let found = list.items.borrow().get(index(at)?).cloned();
             value(found.ok_or(ErrorKind::OutOfRange)?)
         }
-        (Value::Array(list), "at:put:", [at, item]) => {
+        (Value::List(list), "set", [at, item]) => {
             let at = index(at)?;
             let previous = {
                 let mut items = list.items.borrow_mut();
@@ -260,56 +284,29 @@ pub(super) fn send(
                 core::mem::replace(slot, item.clone())
             };
             drop(previous);
-            value(item.clone())
+            value(Value::Null)
         }
-        (Value::Array(list), "push:", [item]) => {
+        (Value::List(list), "add", [item]) => {
             list.items.borrow_mut().push(item.clone());
             value(receiver.clone())
         }
-        (Value::Array(list), "each:" | "map:" | "select:", [body]) => {
-            let collect = match selector {
-                "each:" => Collect::Each,
-                "map:" => Collect::Map,
-                _ => Collect::Select,
-            };
-            Ok(Reply::Loop(Native::Items {
-                list: list.clone(),
-                index: 0,
-                block: block(body)?,
-                collect,
-                output: Vec::new(),
-            }))
+        (Value::List(list), "each" | "map" | "filter", [body]) => {
+            iterate(Source::List(list.clone()), selector, body)
         }
         (Value::Map(table), "size", []) => value(Value::Int(table.keys.borrow().len() as i64)),
         (Value::Map(table), "keys", []) => {
-            let keys = table.keys.borrow().iter().cloned().map(Value::Symbol).collect();
-            value(Value::Array(List::new(keys)))
+            let keys = table.keys.borrow().iter().cloned().map(Value::Str).collect();
+            value(Value::List(List::new(keys)))
         }
-        (Value::Map(table), "at:", [name]) => {
+        (Value::Map(table), "get", [name]) => {
             let name = key(name)?;
             let position = table.keys.borrow().iter().position(|k| k == name);
             let found = position.and_then(|at| table.values.items.borrow().get(at).cloned());
-            value(found.unwrap_or(Value::Nil))
+            value(found.unwrap_or(Value::Null))
         }
-        (Value::Map(table), "at:put:", [name, item]) => {
-            let name = key(name)?;
-            let position = table.keys.borrow().iter().position(|k| k == name);
-            match position {
-                Some(at) => {
-                    let previous = table
-                        .values
-                        .items
-                        .borrow_mut()
-                        .get_mut(at)
-                        .map(|slot| core::mem::replace(slot, item.clone()));
-                    drop(previous);
-                }
-                None => {
-                    table.keys.borrow_mut().push(name.clone());
-                    table.values.items.borrow_mut().push(item.clone());
-                }
-            }
-            value(item.clone())
+        (Value::Map(table), "set", [name, item]) => {
+            table.insert(key(name)?, item.clone());
+            value(Value::Null)
         }
         _ => Err(not_understood()),
     }

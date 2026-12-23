@@ -12,6 +12,8 @@ pub enum ErrorKind {
     Lex(String),
     Parse(String),
     Undefined(String),
+    Immutable(String),
+    Extension(String),
     Type { expected: &'static str, found: &'static str },
     NotUnderstood { receiver: &'static str, selector: String },
     Arity { expected: usize, found: usize },
@@ -40,17 +42,21 @@ impl Display for Error {
         match &self.kind {
             ErrorKind::Lex(message) | ErrorKind::Parse(message) => write!(f, "{message}"),
             ErrorKind::Undefined(name) => write!(f, "undefined: {name}"),
+            ErrorKind::Immutable(name) => {
+                write!(f, "{name} is a val and cannot be assigned")
+            }
+            ErrorKind::Extension(reason) => write!(f, "{reason}"),
             ErrorKind::Type { expected, found } => write!(f, "expected {expected}, found {found}"),
             ErrorKind::NotUnderstood { receiver, selector } => {
-                write!(f, "{receiver} does not understand {selector}")
+                write!(f, "{receiver} has no message {selector}")
             }
             ErrorKind::Arity { expected, found } => {
-                write!(f, "block takes {expected} arguments, given {found}")
+                write!(f, "takes {expected} arguments, given {found}")
             }
             ErrorKind::DivisionByZero => write!(f, "division by zero"),
             ErrorKind::Overflow => write!(f, "integer overflow"),
             ErrorKind::OutOfRange => write!(f, "out of range"),
-            ErrorKind::DeadReturn => write!(f, "^ from a block whose method already returned"),
+            ErrorKind::DeadReturn => write!(f, "return from a block whose function already returned"),
             ErrorKind::Limit(limit) => write!(f, "limit exceeded: {limit}"),
         }
     }

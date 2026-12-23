@@ -1,4 +1,4 @@
-use crate::ast::{Block, Expr, Literal, Message};
+use crate::ast::{Expr, Lambda, Literal, Message, Step};
 use crate::error::Span;
 use crate::value::Value;
 use alloc::rc::Rc;
@@ -8,13 +8,15 @@ use alloc::vec::Vec;
 pub(crate) enum Op {
     Push(Value),
     Load(Rc<str>),
-    Store(Rc<str>),
-    Block(Rc<Proto>),
-    Array(usize),
-    Map(Vec<Rc<str>>),
+    Declare(Rc<str>, bool),
+    Assign(Rc<str>),
+    Lambda(Rc<Proto>),
+    List(usize),
+    Map(usize),
     Send(Rc<str>, usize),
-    Word(Rc<str>, usize),
-    Duplicate,
+    Call(Rc<str>, usize),
+    JumpIfNull(usize),
+    JumpIfPresent(usize),
     Pop,
     Return,
 }
@@ -22,79 +24,98 @@ pub(crate) enum Op {
 #[derive(Debug)]
 pub(crate) struct Proto {
     pub(crate) parameters: Vec<Rc<str>>,
+    pub(crate) implicit: bool,
     pub(crate) code: Vec<(Op, Span)>,
 }
 
-pub(crate) fn compile(block: &Block) -> Rc<Proto> {
+type Code = Vec<(Op, Span)>;
+
+pub(crate) fn compile(lambda: &Lambda) -> Rc<Proto> {
     let mut code = Vec::new();
-    for (index, statement) in block.body.iter().enumerate() {
+    for (index, statement) in lambda.body.iter().enumerate() {
         if index > 0 {
-            code.push((Op::Pop, block.span));
+            code.push((Op::Pop, lambda.span));
         }
         expression(statement, &mut code);
     }
-    if block.body.is_empty() {
-        code.push((Op::Push(Value::Nil), block.span));
+    if lambda.body.is_empty() {
+        code.push((Op::Push(Value::Null), lambda.span));
     }
-    Rc::new(Proto { parameters: block.parameters.clone(), code })
+    Rc::new(Proto { parameters: lambda.parameters.clone(), implicit: lambda.implicit, code })
 }
 
-fn expression(node: &Expr, code: &mut Vec<(Op, Span)>) {
+fn expression(node: &Expr, code: &mut Code) {
     match node {
         Expr::Literal(literal, span) => code.push((Op::Push(constant(literal)), *span)),
         Expr::Variable(name, span) => code.push((Op::Load(name.clone()), *span)),
+        Expr::Declare { name, mutable, value, span } => {
+            expression(value, code);
+            code.push((Op::Declare(name.clone(), *mutable), *span));
+        }
         Expr::Assign(name, value, span) => {
             expression(value, code);
-            code.push((Op::Store(name.clone()), *span));
+            code.push((Op::Assign(name.clone()), *span));
         }
         Expr::Return(value, span) => {
             expression(value, code);
             code.push((Op::Return, *span));
         }
-        Expr::Chain(receiver, messages) => {
-            expression(receiver, code);
-            for message in messages {
-                send(message, code);
+        Expr::Chain(head, steps) => {
+            expression(head, code);
+            for step in steps {
+                chained(step, code);
             }
         }
-        Expr::Cascade(receiver, messages) => {
-            expression(receiver, code);
-            for (index, message) in messages.iter().enumerate() {
-                let last = index + 1 == messages.len();
-                if !last {
-                    code.push((Op::Duplicate, message.span));
-                }
-                send(message, code);
-                if !last {
-                    code.push((Op::Pop, message.span));
-                }
-            }
-        }
-        Expr::Word(message) => {
+        Expr::Call(message) => {
             for argument in &message.arguments {
                 expression(argument, code);
             }
-            let op = Op::Word(message.selector.clone(), message.arguments.len());
+            let op = Op::Call(message.selector.clone(), message.arguments.len());
             code.push((op, message.span));
         }
-        Expr::Block(block) => code.push((Op::Block(compile(block)), block.span)),
-        Expr::Array(items, span) => {
+        Expr::Lambda(lambda) => code.push((Op::Lambda(compile(lambda)), lambda.span)),
+        Expr::List(items, span) => {
             for item in items {
                 expression(item, code);
             }
-            code.push((Op::Array(items.len()), *span));
+            code.push((Op::List(items.len()), *span));
         }
         Expr::Map(entries, span) => {
-            for (_, value) in entries {
+            for (key, value) in entries {
+                expression(key, code);
                 expression(value, code);
             }
-            let keys = entries.iter().map(|(key, _)| key.clone()).collect();
-            code.push((Op::Map(keys), *span));
+            code.push((Op::Map(entries.len()), *span));
         }
     }
 }
 
-fn send(message: &Message, code: &mut Vec<(Op, Span)>) {
+fn chained(step: &Step, code: &mut Code) {
+    match step {
+        Step::Send(message) | Step::Index(message) => send(message, code),
+        Step::SafeSend(message) => {
+            let jump = code.len();
+            code.push((Op::Pop, message.span));
+            send(message, code);
+            patch(code, jump, Op::JumpIfNull(code.len()));
+        }
+        Step::OrElse(fallback, span) => {
+            let jump = code.len();
+            code.push((Op::Pop, *span));
+            code.push((Op::Pop, *span));
+            expression(fallback, code);
+            patch(code, jump, Op::JumpIfPresent(code.len()));
+        }
+    }
+}
+
+fn patch(code: &mut Code, at: usize, op: Op) {
+    if let Some(slot) = code.get_mut(at) {
+        slot.0 = op;
+    }
+}
+
+fn send(message: &Message, code: &mut Code) {
     for argument in &message.arguments {
         expression(argument, code);
     }
@@ -104,10 +125,9 @@ fn send(message: &Message, code: &mut Vec<(Op, Span)>) {
 
 fn constant(literal: &Literal) -> Value {
     match literal {
-        Literal::Nil => Value::Nil,
+        Literal::Null => Value::Null,
         Literal::Bool(value) => Value::Bool(*value),
         Literal::Int(value) => Value::Int(*value),
         Literal::Str(text) => Value::Str(text.clone()),
-        Literal::Symbol(name) => Value::Symbol(name.clone()),
     }
 }

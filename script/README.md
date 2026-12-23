@@ -11,39 +11,50 @@ cargo test -p script
 
 ## Language
 
+Kotlin-like syntax over message passing: there are no `if` or `while` keywords.
+
 | Feature | Form |
 | :--- | :--- |
-| Values | `42`, `'text'`, `:symbol`, `true`, `false`, `nil`, `#(1 2 x)`, `#{ name: 'netd' }` |
-| Statement end | newline or `.`; a line continues after an operator, keyword, `=`, `,`, inside `()`, `#()`, `#{}`, or before `;` |
-| Precedence | unary, then binary (left to right), then keyword |
-| Block | `[ :a :b \| a + b ]`, run with `value`, `value:`, `value:value:` |
-| Cascade | `list push: 1; push: 2` |
-| Definition | `def name [ ... ]`, `def add: a to: b [ ... ]`, called without a receiver |
-| Return | `^ value` leaves the enclosing definition, or the script at top level |
-| Built-in words | `print: value`, `exit: code` |
+| Values | `42`, `"text"`, `"$name ${expr}"`, `true`, `false`, `null`, `[1, 2]`, `["a": 1]`, `[:]`, `0..3`, `0..<3` |
+| Variables | `val x = 1` (fixed), `var y = 2`, `y = 3`, `y += 1` |
+| Statement end | newline or `;`; a line continues after an operator, inside `()` or `[]`, or before `.`, `?.`, `?:`, `&&`, `\|\|`, `else` |
+| Message | `receiver.name(a, b)`, `receiver.name` with no arguments |
+| Lambda | `{ a, b -> a + b }`, or `{ it * 2 }`; a trailing lambda is the last argument |
+| Conditional | `(x > 0).ifTrue { } else { }`, `else (c).ifTrue { }` to chain |
+| Loop | `{ i < 3 }.whileTrue { }`, `3.times { }`, `(0..<3).each { }` |
+| Function | `fun add(a, b) { a + b }` |
+| Extension | `fun List.sum() { ... this ... }` on `Bool`, `Int`, `String`, `List`, `Map`, `Range`, `Block` |
+| Return | `return value` leaves the enclosing function, or the script at top level |
+| Null | `a?.name`, `a ?: fallback` |
+| Built-in functions | `print(value)`, `exit(code)` |
 | Script arguments | `args` |
-| Comment | `#` to end of line, except `#(` and `#{` |
+| Comment | `//`, `/* */` |
 
 | Receiver | Messages |
 | :--- | :--- |
-| any | `==` `!=` `class` `asString` `print` |
-| Int | `+` `-` `*` `/` `%` `<` `<=` `>` `>=` `timesRepeat:` `to:do:` |
-| Bool | `not` `and:` `or:` `ifTrue:` `ifFalse:` `ifTrue:ifFalse:` |
-| String | `+` `size` `at:` `split:` `asNumber` `asSymbol` |
-| Array | `size` `at:` `at:put:` `push:` `each:` `map:` `select:` |
-| Map | `size` `at:` `at:put:` `keys` |
-| Block | `value` `whileTrue:` |
+| any | `==` `!=` `type` `toString` |
+| Int | `+` `-` `*` `/` `%` `<` `<=` `>` `>=` `..` `..<` `times` |
+| Bool | `ifTrue` `ifFalse` `&&` `\|\|` `!` |
+| String | `+` `size` `[i]` `split` `toInt` |
+| List | `size` `[i]` `add` `each` `map` `filter` |
+| Map | `size` `[key]` `keys` |
+| Range | `size` `each` `map` `filter` |
+| Block | `call` `whileTrue` |
 
-Indexes start at 0. Integers are `i64` and overflow is an error. There is no floating point.
+Indexes start at 0. Integers are `i64` and overflow is an error. There is no floating point. Map keys
+are strings. Extensions cannot replace built-in messages.
 
 ## Embedding
 
-Implement `Host`, build an `Interpreter` with `Limits`, call `run`. Variables and definitions
-persist between calls, so one interpreter can back a prompt.
+Implement `Host`, build an `Interpreter` with `Limits`, call `run`. Variables, functions and
+extensions persist between calls, so one interpreter can back a prompt.
 
 ## Known gaps
 
-- `ifFalse:` must be on the same line as the `]` that closes the `ifTrue:` block.
+- A lambda with a condition must be in braces to be re-run: `{ i < 3 }.whileTrue { }`.
+- A lambda that names no parameter accepts zero or one argument and binds `it` when given one.
 - A block stored in a scope it captures forms a cycle that is freed only when the interpreter drops.
 - Releasing a very long chain of closures during a run recurses on the host stack.
 - Allocation failure aborts; no limit bounds the memory a script takes.
+- Source nesting is limited to 12 levels because the parser uses the host stack; a long `else (...)`
+  chain counts one level per link.

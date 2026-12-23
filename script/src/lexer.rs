@@ -5,24 +5,22 @@ use alloc::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Int(i64),
+    Int(u64),
     Str(String),
-    Ident(String),
-    Keyword(String),
-    Symbol(String),
-    Operator(String),
-    Assign,
-    Caret,
-    Semicolon,
-    Comma,
-    OpenParen,
-    CloseParen,
-    OpenBlock,
-    CloseBlock,
-    OpenArray,
-    OpenMap,
-    CloseBrace,
-    End,
+    TemplateStart(String),
+    TemplateMiddle(String),
+    TemplateEnd(String),
+    Name(String),
+    Val,
+    Var,
+    Fun,
+    Return,
+    Else,
+    True,
+    False,
+    Null,
+    Symbol(&'static str),
+    Newline,
     Eof,
 }
 
@@ -35,19 +33,22 @@ pub(crate) struct Token {
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
     Paren,
-    Block,
-    Array,
-    Map,
+    Bracket,
+    Brace,
+    Template,
 }
 
+const SYMBOLS: [&str; 34] = [
+    "..<", "==", "!=", "<=", ">=", "&&", "||", "?:", "?.", "..", "->", "+=", "-=", "+", "-", "*",
+    "/", "%", "<", ">", "!", "=", ".", ",", ":", ";", "(", ")", "[", "]", "{", "}", "?", "&",
+];
+
 struct Lexer<'a> {
-    rest: core::str::Chars<'a>,
+    rest: &'a str,
     span: Span,
     groups: Vec<Group>,
     tokens: Vec<Token>,
 }
-
-const OPERATOR_CHARS: &str = "+-*/<>=~&|%!?";
 
 fn is_name_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
@@ -57,17 +58,29 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-impl Lexer<'_> {
-    fn peek(&self) -> Option<char> {
-        self.rest.clone().next()
+fn word(name: &str) -> Kind {
+    match name {
+        "val" => Kind::Val,
+        "var" => Kind::Var,
+        "fun" => Kind::Fun,
+        "return" => Kind::Return,
+        "else" => Kind::Else,
+        "true" => Kind::True,
+        "false" => Kind::False,
+        "null" => Kind::Null,
+        _ => Kind::Name(name.into()),
     }
+}
 
-    fn peek_second(&self) -> Option<char> {
-        self.rest.clone().nth(1)
+impl<'a> Lexer<'a> {
+    fn peek(&self) -> Option<char> {
+        self.rest.chars().next()
     }
 
     fn bump(&mut self) -> Option<char> {
-        let c = self.rest.next()?;
+        let mut chars = self.rest.chars();
+        let c = chars.next()?;
+        self.rest = chars.as_str();
         if c == '\n' {
             self.span.line = self.span.line.saturating_add(1);
             self.span.col = 1;
@@ -77,167 +90,167 @@ impl Lexer<'_> {
         Some(c)
     }
 
-    fn take_while(&mut self, first: char, accept: impl Fn(char) -> bool) -> String {
-        let mut text = String::from(first);
-        while let Some(c) = self.peek().filter(|c| accept(*c)) {
-            text.push(c);
+    fn take_while(&mut self, accept: impl Fn(char) -> bool) -> &'a str {
+        let start = self.rest;
+        while self.peek().is_some_and(&accept) {
             self.bump();
         }
-        text
+        start.get(..start.len() - self.rest.len()).unwrap_or_default()
+    }
+
+    fn eat(&mut self, text: &str) -> bool {
+        if !self.rest.starts_with(text) {
+            return false;
+        }
+        for _ in text.chars() {
+            self.bump();
+        }
+        true
+    }
+
+    fn fail<T>(&self, message: &str, span: Span) -> Result<T, Error> {
+        Err(Error::new(ErrorKind::Lex(message.into()), span))
     }
 
     fn push(&mut self, kind: Kind, span: Span) {
+        let continues = matches!(
+            kind,
+            Kind::Else | Kind::Symbol("." | "?." | "?:" | "&&" | "||")
+        );
+        if continues && self.last() == Some(&Kind::Newline) {
+            self.tokens.pop();
+        }
         self.tokens.push(Token { kind, span });
     }
 
-    fn after_value(&self) -> bool {
-        matches!(
-            self.tokens.last().map(|token| &token.kind),
-            Some(
-                Kind::Int(_)
-                    | Kind::Str(_)
-                    | Kind::Ident(_)
-                    | Kind::Symbol(_)
-                    | Kind::CloseParen
-                    | Kind::CloseBlock
-                    | Kind::CloseBrace
-            )
-        )
+    fn last(&self) -> Option<&Kind> {
+        self.tokens.last().map(|token| &token.kind)
     }
 
     fn line_break(&mut self, span: Span) {
-        let inside_brackets = matches!(
+        let ignored = matches!(
             self.groups.last(),
-            Some(Group::Paren | Group::Array | Group::Map)
+            Some(Group::Paren | Group::Bracket | Group::Template)
         );
-        let unfinished = matches!(
-            self.tokens.last().map(|token| &token.kind),
-            None | Some(
-                Kind::End
-                    | Kind::Operator(_)
-                    | Kind::Keyword(_)
-                    | Kind::Assign
-                    | Kind::Comma
-                    | Kind::Semicolon
-                    | Kind::OpenBlock
-            )
-        );
-        if !inside_brackets && !unfinished {
-            self.push(Kind::End, span);
+        let unfinished = match self.last() {
+            None | Some(Kind::Newline) => true,
+            Some(Kind::Symbol(symbol)) => !matches!(*symbol, ")" | "]" | "}"),
+            _ => false,
+        };
+        if !ignored && !unfinished {
+            self.push(Kind::Newline, span);
         }
     }
 
-    fn open(&mut self, group: Group, kind: Kind, span: Span) {
-        self.groups.push(group);
-        self.push(kind, span);
-    }
-
-    fn close(&mut self, kind: Kind, span: Span) {
-        self.groups.pop();
-        self.push(kind, span);
-    }
-
-    fn string(&mut self, quote: char, span: Span) -> Result<(), Error> {
+    fn string(&mut self, mut interpolated: bool, span: Span) -> Result<(), Error> {
         let mut text = String::new();
         loop {
-            let unterminated = || Error::new(ErrorKind::Lex("unterminated string".into()), span);
-            let c = self.bump().ok_or_else(unterminated)?;
-            if c == quote {
-                break;
+            let Some(c) = self.bump() else {
+                return self.fail("unterminated string", span);
+            };
+            match c {
+                '"' => {
+                    let kind = match interpolated {
+                        true => Kind::TemplateEnd(text),
+                        false => Kind::Str(text),
+                    };
+                    self.push(kind, span);
+                    return Ok(());
+                }
+                '\\' => match self.bump() {
+                    Some('n') => text.push('\n'),
+                    Some('t') => text.push('\t'),
+                    Some(other) => text.push(other),
+                    None => return self.fail("unterminated string", span),
+                },
+                '$' if self.peek() == Some('{') || self.peek().is_some_and(is_name_start) => {
+                    let part = core::mem::take(&mut text);
+                    let kind = match interpolated {
+                        true => Kind::TemplateMiddle(part),
+                        false => Kind::TemplateStart(part),
+                    };
+                    interpolated = true;
+                    self.push(kind, span);
+                    if self.eat("{") {
+                        self.groups.push(Group::Template);
+                        return Ok(());
+                    }
+                    let start = self.span;
+                    let name = self.take_while(is_name_char);
+                    self.push(word(name), start);
+                }
+                other => text.push(other),
             }
-            if c != '\\' {
-                text.push(c);
-                continue;
-            }
-            text.push(match self.bump().ok_or_else(unterminated)? {
-                'n' => '\n',
-                't' => '\t',
-                other => other,
-            });
         }
-        self.push(Kind::Str(text), span);
-        Ok(())
     }
 
-    fn number(&mut self, first: char, span: Span) -> Result<(), Error> {
-        let text = self.take_while(first, |c| c.is_ascii_digit());
-        if self.peek() == Some('.') && self.peek_second().is_some_and(|c| c.is_ascii_digit()) {
-            let message = "floating point numbers are not supported";
-            return Err(Error::new(ErrorKind::Lex(message.into()), span));
+    fn comment(&mut self, span: Span) -> Result<bool, Error> {
+        if self.rest.starts_with("//") || (self.tokens.is_empty() && self.rest.starts_with("#!")) {
+            self.take_while(|c| c != '\n');
+            return Ok(true);
         }
-        let value = text
-            .parse()
-            .map_err(|_| Error::new(ErrorKind::Overflow, span))?;
-        self.push(Kind::Int(value), span);
+        if !self.eat("/*") {
+            return Ok(false);
+        }
+        while !self.eat("*/") {
+            if self.bump().is_none() {
+                return self.fail("unterminated comment", span);
+            }
+        }
+        Ok(true)
+    }
+
+    fn symbol(&mut self, symbol: &'static str, span: Span) -> Result<(), Error> {
+        match symbol {
+            "(" => self.groups.push(Group::Paren),
+            "[" => self.groups.push(Group::Bracket),
+            "{" => self.groups.push(Group::Brace),
+            "}" if self.groups.last() == Some(&Group::Template) => {
+                self.groups.pop();
+                return self.string(true, span);
+            }
+            ")" | "]" | "}" => {
+                self.groups.pop();
+            }
+            _ => {}
+        }
+        let kind = match symbol {
+            ";" => Kind::Newline,
+            "?" | "&" => return self.fail("unexpected character", span),
+            _ => Kind::Symbol(symbol),
+        };
+        self.push(kind, span);
         Ok(())
     }
 
     fn next_token(&mut self, c: char, span: Span) -> Result<(), Error> {
-        match c {
-            ' ' | '\t' | '\r' => {}
-            '\n' => self.line_break(span),
-            '.' => self.push(Kind::End, span),
-            '#' if self.peek() == Some('(') => {
-                self.bump();
-                self.open(Group::Array, Kind::OpenArray, span);
+        if matches!(c, ' ' | '\t' | '\r') {
+            self.bump();
+        } else if c == '\n' {
+            self.bump();
+            self.line_break(span);
+        } else if self.comment(span)? {
+        } else if c == '"' {
+            self.bump();
+            self.string(false, span)?;
+        } else if c.is_ascii_digit() {
+            let digits = self.take_while(|c| c.is_ascii_digit() || c == '_');
+            let mut after = self.rest.chars();
+            if after.next() == Some('.') && after.next().is_some_and(|c| c.is_ascii_digit()) {
+                return self.fail("floating point numbers are not supported", span);
             }
-            '#' if self.peek() == Some('{') => {
-                self.bump();
-                self.open(Group::Map, Kind::OpenMap, span);
-            }
-            '#' => while self.peek().is_some_and(|c| c != '\n') {
-                self.bump();
-            },
-            '(' => self.open(Group::Paren, Kind::OpenParen, span),
-            ')' => self.close(Kind::CloseParen, span),
-            '[' => self.open(Group::Block, Kind::OpenBlock, span),
-            ']' => self.close(Kind::CloseBlock, span),
-            '}' => self.close(Kind::CloseBrace, span),
-            ';' => {
-                if matches!(self.tokens.last(), Some(Token { kind: Kind::End, .. })) {
-                    self.tokens.pop();
-                }
-                self.push(Kind::Semicolon, span);
-            }
-            ',' => self.push(Kind::Comma, span),
-            '^' => self.push(Kind::Caret, span),
-            '\'' | '"' => self.string(c, span)?,
-            ':' => match self.peek() {
-                Some(next) if is_name_start(next) => {
-                    self.bump();
-                    let name = self.take_while(next, is_name_char);
-                    self.push(Kind::Symbol(name), span);
-                }
-                _ => return Err(Error::new(ErrorKind::Lex("stray ':'".into()), span)),
-            },
-            '-' if self.peek().is_some_and(|c| c.is_ascii_digit())
-                && (!self.after_value() || self.groups.last() == Some(&Group::Array)) =>
-            {
-                self.number(c, span)?;
-            }
-            c if c.is_ascii_digit() => self.number(c, span)?,
-            c if is_name_start(c) => {
-                let mut name = self.take_while(c, is_name_char);
-                if self.peek() == Some(':') {
-                    self.bump();
-                    name.push(':');
-                    self.push(Kind::Keyword(name), span);
-                } else {
-                    self.push(Kind::Ident(name), span);
-                }
-            }
-            c if OPERATOR_CHARS.contains(c) => {
-                let operator = self.take_while(c, |c| OPERATOR_CHARS.contains(c));
-                let kind = match operator.as_str() {
-                    "=" => Kind::Assign,
-                    _ => Kind::Operator(operator),
-                };
-                self.push(kind, span);
-            }
-            other => {
-                let message = format!("unexpected character '{other}'");
-                return Err(Error::new(ErrorKind::Lex(message), span));
-            }
+            let value = digits
+                .replace('_', "")
+                .parse()
+                .map_err(|_| Error::new(ErrorKind::Overflow, span))?;
+            self.push(Kind::Int(value), span);
+        } else if is_name_start(c) {
+            let name = self.take_while(is_name_char);
+            self.push(word(name), span);
+        } else if let Some(symbol) = SYMBOLS.iter().find(|symbol| self.eat(symbol)) {
+            self.symbol(symbol, span)?;
+        } else {
+            return self.fail(&format!("unexpected character '{c}'"), span);
         }
         Ok(())
     }
@@ -245,17 +258,14 @@ impl Lexer<'_> {
 
 pub(crate) fn tokenize(source: &str) -> Result<Vec<Token>, Error> {
     let mut lexer = Lexer {
-        rest: source.chars(),
+        rest: source,
         span: Span { line: 1, col: 1 },
         groups: Vec::new(),
         tokens: Vec::new(),
     };
-    loop {
-        let span = lexer.span;
-        let Some(c) = lexer.bump() else {
-            lexer.push(Kind::Eof, span);
-            return Ok(lexer.tokens);
-        };
-        lexer.next_token(c, span)?;
+    while let Some(c) = lexer.peek() {
+        lexer.next_token(c, lexer.span)?;
     }
+    lexer.push(Kind::Eof, lexer.span);
+    Ok(lexer.tokens)
 }

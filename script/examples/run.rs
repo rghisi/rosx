@@ -45,7 +45,7 @@ fn prompt(interpreter: &mut Interpreter<Console>) -> ExitCode {
             return ExitCode::SUCCESS;
         };
         match interpreter.run(&line) {
-            Ok(Outcome::Value(Value::Nil)) => {}
+            Ok(Outcome::Value(Value::Null)) => {}
             Ok(Outcome::Value(value)) => println!("{value}"),
             Ok(Outcome::Exit(code)) => {
                 return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
