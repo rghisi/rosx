@@ -96,13 +96,21 @@ does not prove it zero, and the fifth sighting above shows the family
 is still alive. The stall stays open work below.
 
 A seventh sighting arrived in CI on 2026-12-23 — the first one there:
-run 51422071330 (head `b7e5ffe3` of PR #245), attempt 1, the
-`Integration Tests (riscv64)` job failed; the failing case sends `mem`
-as the first command after boot and then gets no output, and the rerun
-(attempt 2) passed. The signature — no output after the first command
-after boot — matches the file's first cluster of sightings. The
-attempt-1 job's log is no longer retrievable through the API, so the
-case name is only what the review recorded.
+run 51422071330 (head `b7e5ffe3` of PR #245), attempt 1, job
+158892938793, the `Integration Tests (riscv64)` job failed; the rerun
+(attempt 2) passed. The failing case is
+`rom_is_released_once_after_the_boot_plan`: it sends `mem` as the first
+command after boot and times out after 60 s waiting for `uptime:`
+after mark 3803; the captured tail ends at the echoed `mem` line and
+nothing after. No `[UARTD]` line in the log. The `qemu registers:`
+block shows `pc` and `sepc` at `0x8020049e` and `scause` at
+`0x8000000000000005` (pending supervisor external interrupt). Read
+against this build's symbol map, `0x8020049e` is `Riscv64Cpu::halt +
+4` — the instruction after `wfi`, the same `pc` the local snapshots
+above showed — so by the rule below this is a live idle guest with the
+input path suspect, not a dead one. The signature — no output after
+the first command after boot — matches the file's first cluster of
+sightings.
 
 Work: when it recurs, first read the `qemu registers:` block the harness
 appends to the panic-path timeouts — `QemuSession::expect_output` and

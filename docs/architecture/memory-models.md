@@ -33,7 +33,7 @@ Each step adds only what it uses. An operation with no caller is not added.
 |---|---|
 | R0 | allocate image, stack and heap; release one block; destroy a group; count a group's bytes |
 | R3 | activate a group's space on a context switch; prepare the first entry to user mode |
-| R4 | permit or refuse a user access; grant a range to a group (`RomMap`, `MmioAcquire`) |
+| R4 | permit or refuse a user access; grant a range to a group (`RomMap`, `IoAcquire`) |
 | R5 | copy in and copy out through a translation |
 | R6 | resolve a fault: done, waiting for a page, or kill |
 
