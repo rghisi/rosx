@@ -300,7 +300,7 @@ Docs-only round; the round-2 merge evidence (`r2-verify` PASS head `0b3df82`) st
 
 ### M8 step 0: the ring is 1024 bytes
 
-Merged `origin/main` (`5bbbde8`, gate PASS 144 s). `RING_BYTES` 4096 to 1024, `pipes.md` and `docs/decisions/pipe-ring-is-1-kib.md`.
+Merged `origin/main` (`61adba3`, gate PASS 144 s). `RING_BYTES` 4096 to 1024, `pipes.md` and `docs/decisions/pipe-ring-is-1-kib.md`.
 
 ### M8: a refused writer waits and sends again
 
@@ -342,6 +342,12 @@ The earlier `b3-bench` table is void: `wc` never read the pipe, so it timed writ
 
 WARNING: threshold exceeded: x86_32 `b3-bench` +14% (one tick of the 10 ms clock), below the 2x stop line.
 
+### V after M8 and M9
+
+- `m8m9-verify` FAIL exit=101 head=2d23850 seconds=696: x86_64 and x86_32 passed; the riscv64 integration phase could not spawn `qemu-system-riscv64`, which the session container did not have.
+- `m8m9-verify2` PASS exit=0 head=2d23850 seconds=729, after installing it: gate, build, integration on x86_64, x86_32 and riscv64, and boot-test. `ipc_bugs` 12 passed on each arch; the riscv64 `rom_release` pin held.
+- The commit that records these lines is docs-only; the verdict covers its code.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -355,3 +361,4 @@ V | the a3 harness race (needle a strict prefix of the asserted line) surfaced o
 V | the riscv64 phase of verify caught a stale free pin the plan never priced in: adding ipcprobe to the diskless roster moves free RAM by 265 KiB | MISSING-FACT | one failed 677 s verify, a base-worktree attribution build and a re-pin cycle
 R2 | the session worktree reset mid-analysis and the uncommitted reading notes vanished; the four findings had to be re-fetched and the code re-read before the first edit | ENV-TRAP | one full re-analysis pass
 R2 | the b1-2w assertion needle counted 9 bytes for "echo: one\n" (10), so the post-fix run failed on the needle while the fix itself worked | TASK | one extra 8 s QEMU run and a needle fix
+V2 | the session container had no qemu-system-riscv64, found only in the riscv64 phase of verify | ENV-TRAP | one 696 s verify run
