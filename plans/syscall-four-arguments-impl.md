@@ -10,6 +10,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **#243's names (settled from the merged `kernel/src/syscall/user_memory.rs`).** `UserMemory` carries `copy_in(&self, at, &mut [u8])`, `copy_out` and `validate_span`; the error type is `UserMemError` with the single variant `InvalidAddress`, whose `to_reg` answers `ErrorCode::UserPointerInvalid` (0x0A01). **`UserTextNotUtf8` does not exist** — #243 chose lossy replacement for `Print` instead of a UTF-8 error. The plan's design-table row "not UTF-8 → #243's `UserTextNotUtf8`" is superseded by the plan's own fallback clause: the edge answers the existing wire code `IpcInvalidName` (0x010D) for a name it cannot decode. No `system/` change, as the plan requires.
 - **Merge order (settled).** #238 (`ce77c9f`), #240 (`e37263c`) and #242 (`61e4363`) all merged before this execution. Consequences: `ipc_list_services` exists and takes a boxed class cell, so M2 converts it to `(class_ptr, class_len, buf_ptr, buf_len)`; `usrlib/src/stdio.rs` carries one `raw_syscall` site more than the plan counted (the plan's 41 in `usrlib/src/syscall.rs` still holds; total sites: 41 + `runtime.rs` 1 + `handle.rs` 1 + `stdio.rs` 1 + `apps/waitset` 3). Production `take_boxed` callers: `Connect`, `Bind`, `ListServices` (`kernel/src/syscall/ipc.rs`) and `LoadElf` (`kernel/src/syscall/process.rs`); `kernel_box` callers: four, all in `usrlib/src/syscall.rs`.
 - **Name rules follow #238 (the plan's fallback clause fires).** #238 already defines the service-name rules: `MAX_SERVICE_NAME_BYTES = 32` in `kernel/src/ipc/ipc_manager.rs`, `class/instance` syntax checked at `bind` answering `IpcInvalidName`, and `connect` of an invalid name answering `ServerNotFound` naturally. So M2 copies the name into a bounded 32-byte stack buffer — not the plan's new 64-byte constant — and answers `IpcInvalidName` for a name over the cap or not UTF-8, both before the manager; a bad pointer answers `UserPointerInvalid`. The empty name passes through to the manager: the plan's rationale for an edge rule ("`bind_service("")` would register the empty name as a real service") is false against merged #238, whose manager already refuses an empty name with `IpcInvalidName`; passing through keeps validation in one place and preserves #238's connect/bind asymmetry. M2 lifts the cap constant so the edge and the manager share one bound (make `ipc_manager`'s constant `pub(crate)`) — one piece of code decides the bound — and updates `docs/decisions/ipc-service-name-cap.md` as the plan says.
+- **A3 slot (M1 deviation).** The plan says `const A3: usize = 13`, but `arch/riscv/riscv64/src/trap.S` stores `a3` at offset 88 → slot **11**: the frame lays a0..a7 over slots 8..15, which the existing `A0 = 8`, `A2 = 10` and `A7 = 15` confirm. Slot 13 is `a5`. M1 uses 11.
+- **`_arg4` in M1 (M1 deviation).** `process::decode` takes the fourth argument but reads nothing until M3, and the kernel builds with warnings as errors, so the parameter is named `_arg4` in M1 and renames to `arg4` in M3 when `LoadElf` reads it.
 
 ## Milestones
 
@@ -45,6 +47,26 @@ Review questions, M0 scope:
 7. x86_32 cost: none in M0 (test-only); M1's cost is measured at V, as the plan says.
 
 Not run at M0: the QEMU integration suites — M0 changes no production code, and the plan scopes its integration runs to M1 onward.
+
+### M1 — carry a fourth argument
+
+Edits:
+
+- One `raw_syscall(num, a1, a2, a3, a4)` per port, not a second function — a second `asm!` block would raise the `unsafe` baseline, and M1 adds no `unsafe`: `in("edi")` on x86_32, `in("r10")` on x86_64 (`syscall` overwrites `rcx`; `r10` and `r8` are already saved and restored by the entry stub), `in("a3")` on riscv64.
+- 47 `raw_syscall` call sites pass `0`: 41 in `usrlib/src/syscall.rs`, 1 each in `runtime.rs`, `handle.rs` and `stdio.rs`, 3 in `apps/waitset/src/main.rs`.
+- Entry paths: x86_32 `int80_handler` pushes `edi` as the fifth cdecl argument and discards 20 bytes after the call (`add esp, 20`; the saved frame already carries `edi`); x86_64 `syscall.S` does `mov r8, r10` before the other moves; riscv64 `trap_dispatch` passes `frame.get(TrapFrame::A3)` (slot 11, see Decisions taken).
+- `handle_syscall(num, arg1, arg2, arg3, arg4)`; the fourth argument reaches only `process::decode`, the other domains keep `decode(num, a1, a2, a3)`. 42 `handle_syscall` test call sites and 8 `process::decode` test call sites updated.
+- Docs in the same commit: `docs/architecture/syscall-edge.md` (the Design paragraph), `docs/architecture/riscv64-virt.md` (arguments `a0..a3`), `docs/rationale/x86_32-int80-entry.md` (the calling-convention line).
+
+Gate:
+
+- `cargo test -p kernel -- --test-threads=1` — 830 passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` — `PASS m1-check exit=0 head=e279352b98ab seconds=44 DIRTY-TREE` (dirty: the edits were uncommitted at run time).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh m1-test-x86_64 cargo xtask test` — `PASS m1-test-x86_64 exit=0 head=e279352b98ab seconds=354`; the log shows 2710 tests passed, 0 failed; boot-test 26 checkpoints, 0 failures, 2 skipped (the real-kernel-boot cases need a pre-built boot disk).
+- x86_32 first run: `FAIL m1-test-x86_32 exit=101 head=e279352b98ab seconds=226` — `slices_are_first_class_devices_on_a_partitioned_disk` timed out waiting for the prompt; a catalogued `partitioned_hdd_flow` flake (`plans/integration-flakiness-assessment-2026-11-20.md`). Single-target rerun per the `xtask-verify` rule: `PASS m1-test-x86_32-rerun-partitioned_hdd_flow-x86_32 exit=0 seconds=10`. Full-suite rerun: `PASS m1-test-x86_32b exit=0 head=e279352b98ab seconds=303`; the log shows 2710 tests passed, 0 failed; boot-test 26 checkpoints, 0 failures, 2 skipped.
+- riscv64: `cargo xtask build riscv64` green (user ELFs, ROM and kernel); `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 bash .claude/skills/xtask-verify/scripts/suite.sh m1-test-riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` — `PASS m1-test-riscv64 exit=0 head=e279352b98ab seconds=31`; 172 tests passed, 0 failed (the disk and NIC cases state a skip reason and skip, per the riscv platform guards).
+
+What it proves: the fourth argument rides all three entry paths into `handle_syscall` with zero behaviour change — no syscall reads `a4` yet — and the whole integration suite boots to the shell on x86_64, x86_32 and riscv64 with the new entry code. The x86_32 first-run failure is the catalogued partitioned-disk flake, not the ABI change: the same kernel passes the full suite on rerun, and the failing case passes in 10 s alone.
 
 ## V — merge evidence
 

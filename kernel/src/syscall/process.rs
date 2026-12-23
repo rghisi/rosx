@@ -49,7 +49,7 @@ pub(crate) enum Request {
 }
 
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize, _arg4: usize) -> Decoded<Request> {
     match request {
         SyscallNum::Print => Decoded::Request(Request::Print { text_ptr: UserAddr(arg1), len: arg2 }),
         SyscallNum::Now => Decoded::Request(Request::Now),
@@ -256,22 +256,22 @@ mod tests {
 
     #[test]
     fn decode_answers_the_register_only_rejections() {
-        assert!(matches!(decode(SyscallNum::Now, 0, 0, 0), Decoded::Request(Request::Now)));
-        assert!(matches!(decode(SyscallNum::Yield, 0, 0, 0), Decoded::Request(Request::Yield)));
-        assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0), Decoded::Request(Request::Print { text_ptr: UserAddr(0x900), len: 5 })));
-        assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000 })));
+        assert!(matches!(decode(SyscallNum::Now, 0, 0, 0, 0), Decoded::Request(Request::Now)));
+        assert!(matches!(decode(SyscallNum::Yield, 0, 0, 0, 0), Decoded::Request(Request::Yield)));
+        assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0, 0), Decoded::Request(Request::Print { text_ptr: UserAddr(0x900), len: 5 })));
+        assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000 })));
     }
 
     #[test]
     fn decode_answers_out_of_range_exit_and_null_elf_cell_and_untokenized_kill() {
         assert!(matches!(
-            decode(SyscallNum::Exit, 0x100_0000, 0, 0),
+            decode(SyscallNum::Exit, 0x100_0000, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::ExitCodeOutOfRange.to_reg()
         ));
-        assert!(matches!(decode(SyscallNum::Exit, 7, 0, 0), Decoded::Request(Request::Exit { status }) if status == 7));
-        assert!(matches!(decode(SyscallNum::LoadElf, 0, 0, 0), Decoded::Reply(value) if value == u64::MAX as usize));
+        assert!(matches!(decode(SyscallNum::Exit, 7, 0, 0, 0), Decoded::Request(Request::Exit { status }) if status == 7));
+        assert!(matches!(decode(SyscallNum::LoadElf, 0, 0, 0, 0), Decoded::Reply(value) if value == u64::MAX as usize));
         assert!(matches!(
-            decode(SyscallNum::Kill, NOT_A_TOKEN, 0, 0),
+            decode(SyscallNum::Kill, NOT_A_TOKEN, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::TaskKillTargetTerminated.to_reg()
         ));
     }
