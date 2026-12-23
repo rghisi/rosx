@@ -58,6 +58,8 @@ Gate:
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` — first run FAIL, exit 1: `test_blocks.rs` lost its final newline (the write tool) and the kernel unsafe count dropped 381 -> 380, which the ratchet refuses upwards-only until lowered. Fixed at the cause: newline appended, baseline lowered with `cargo xtask check-style --update-baseline` (a drop needs no reason). Rerun: PASS, exit 0, head `b2d4812`, 30 s, DIRTY-TREE (the M1 edits were uncommitted at run time; the commit carries them).
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-kernel-unit cargo test -p kernel -- --test-threads=1` — PASS, exit 0, head `b2d4812`, 1 s, 812 passed / 0 failed. Proves behaviour is unchanged: the same free list, the same owner tags, the same release paths, now requested by purpose; the purpose records and the M0 heap-sweep pin both hold.
 
+Commit: `7c64713`, pushed to the PR branch; the pre-commit hook re-ran the full gate green on the commit. Clean-head rerun after the commit: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-clean-check cargo xtask check` — PASS, exit 0, head `7c64713`, 26 s, no dirty-tree flag.
+
 Friction: one event recorded below (the final-newline loss, a ledger'd trap that died at the gate as the rule expects).
 Lesson: none new — the ledger rule "a missing final newline dies at the gate, never as a review round" worked as designed.
 
