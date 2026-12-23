@@ -93,7 +93,11 @@ pub(crate) fn read_bytes(
             buf[..len].copy_from_slice(&bytes[..len]);
             Ok(len)
         }
-        Reply::DataBulk(token) => transport.read_bulk(token, buf),
+        Reply::DataBulk(token) => {
+            let read = transport.read_bulk(token, buf);
+            transport.drop_bulk(token);
+            read
+        }
         Reply::Eof => Ok(0),
         Reply::Error(code) if code == ERROR_BROKEN_PIPE || code == ERROR_NO_SUCH_PIPE => {
             Err(StdioError::BrokenPipe)
@@ -455,6 +459,11 @@ mod tests {
         assert_eq!(read_bytes(&mut fake, ID, &mut buf), Ok(12));
         assert_eq!(&buf[..12], b"bulk payload");
         assert_eq!(fake.bulk_reads, vec![(0x77, 32)]);
+        assert_eq!(
+            fake.dropped,
+            vec![0x77],
+            "the reader must release the bulk object it read"
+        );
     }
 
     #[test]

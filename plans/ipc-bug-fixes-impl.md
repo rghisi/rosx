@@ -251,6 +251,24 @@ Gate evidence:
 - `f2-pipes` PASS exit=0 seconds=64 (x86_64: `ipc_bugs` 11 passed including the new b1-2w, `pipes` 1 passed).
 - `f2-gate` PASS exit=0 seconds=31, `cargo xtask check` all stages green.
 
+### Finding 3: the bulk object belongs to the reader; kpiped keeps no per-connection state
+
+The `bulks` map held one entry per connection that received a `DataBulk` reply and removed it only when the same connection received a second bulk reply. Per-call connections never repeat, so every bulk read left one entry in the kernel heap forever; disconnect freed the data object but not the map entry. The map's only job — releasing the previous object when a reply replaced it — died with the cached-connection design.
+
+Fix: the map is gone. `deliver` writes the object and answers the token; `serve_one`, `reply_all` and `main` carry no bulk state; `KpipedHost::release_bulk` has no caller left and is removed from the trait, the kernel host and the fake. Ownership follows the M2 reader-release rule: the reader releases the object after reading it. `usrlib::stdio::read_bytes` now drops the bulk token after `read_bulk` (through the existing `drop_bulk`, best-effort), and the `bench` pipe-path drain loop releases after `ipc_data_read` — it holds one long-lived connection, so without the release its objects would accumulate against kpiped's budget. An object nobody reads is reclaimed by `gc_connection` on disconnect or task death, as before.
+
+Test-first:
+
+- Kernel: the existing replacement-release test was flipped to `FAKE_BULK_RELEASED.is_empty()` — pre-fix FAILED (kpiped released `[9]`). With the recorder removed together with the trait method, the test is now `a_bulk_reply_carries_its_own_object_on_every_read`: every read answers its own `DataBulk` token and writes its own object.
+- usrlib: `a_bulk_reply_is_read_through_the_data_object` now asserts `dropped == [0x77]` — pre-fix FAILED (`dropped` was empty).
+
+Gate evidence:
+
+- `cargo test -p kernel kpiped -- --test-threads=1`: 32 passed post-fix; `cargo test -p usrlib`: 93 + 3 passed.
+- `f3-gate` PASS exit=0 seconds=52, `cargo xtask check` all stages green.
+- `f3-pipes` PASS exit=0 seconds=66 (x86_64: `ipc_bugs` 11, `ipc_bulk` 1 — the 73 KiB echo, budget and refund paths — and `pipes` 1, whose `cat /bin/shell | wc` rides the bulk reply path).
+- The `bench` pipe-path release is compile-checked only; no integration case runs that app.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

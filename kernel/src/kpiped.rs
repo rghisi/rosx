@@ -5,7 +5,6 @@ use crate::ipc::message_future::IpcMessageFuture;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::task::TaskHandle;
-use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::min;
@@ -31,7 +30,6 @@ pub(crate) trait KpipedHost {
         connection: IpcConnectionHandle,
         blob: &[u8],
     ) -> Result<IpcDataHandle, DataError>;
-    fn release_bulk(&self, writer: TaskHandle, token: IpcDataHandle) -> Result<(), DataError>;
 }
 
 pub(crate) struct KernelKpipedHost;
@@ -95,13 +93,6 @@ impl KpipedHost for KernelKpipedHost {
             .ipc_manager
             .borrow_mut()
             .write_data(writer, connection, blob)
-    }
-
-    fn release_bulk(&self, writer: TaskHandle, token: IpcDataHandle) -> Result<(), DataError> {
-        services()
-            .ipc_manager
-            .borrow_mut()
-            .release_data(writer, token)
     }
 }
 
@@ -489,10 +480,9 @@ pub fn main() {
         return;
     };
     let mut table = PipeTable::new();
-    let mut bulks: BTreeMap<u32, IpcDataHandle> = BTreeMap::new();
     let mut scratch = vec![0u8; RING_BYTES];
     loop {
-        if serve_one(&host, binding, &mut table, &mut bulks, &mut scratch) == Served::NoMessage {
+        if serve_one(&host, binding, &mut table, &mut scratch) == Served::NoMessage {
             host.pause();
         }
     }
@@ -502,7 +492,6 @@ fn serve_one<H: KpipedHost>(
     host: &H,
     binding: IpcBindingHandle,
     table: &mut PipeTable,
-    bulks: &mut BTreeMap<u32, IpcDataHandle>,
     scratch: &mut [u8],
 ) -> Served {
     let self_task = host.current_task();
@@ -514,15 +503,15 @@ fn serve_one<H: KpipedHost>(
     };
     let conn = message.conn();
     let Some(request) = decode_request(message.data()) else {
-        return reply_all(host, bulks, self_task, table, vec![error_outgoing(conn, ERROR_MALFORMED)]);
+        return reply_all(host, self_task, table, vec![error_outgoing(conn, ERROR_MALFORMED)]);
     };
     let copied = match request {
         PipeRequest::WriteBulk { token, .. } => {
             let Some(handle) = IpcDataHandle::from_packed(token as usize) else {
-                return reply_all(host, bulks, self_task, table, vec![error_outgoing(conn, ERROR_MALFORMED)]);
+                return reply_all(host, self_task, table, vec![error_outgoing(conn, ERROR_MALFORMED)]);
             };
             let Ok(copied) = host.read_bulk(self_task, handle, scratch) else {
-                return reply_all(host, bulks, self_task, table, vec![error_outgoing(conn, ERROR_MALFORMED)]);
+                return reply_all(host, self_task, table, vec![error_outgoing(conn, ERROR_MALFORMED)]);
             };
             copied
         }
@@ -532,12 +521,11 @@ fn serve_one<H: KpipedHost>(
     if outgoings.is_empty() {
         return Served::Ignored;
     }
-    reply_all(host, bulks, self_task, table, outgoings)
+    reply_all(host, self_task, table, outgoings)
 }
 
 fn reply_all<H: KpipedHost>(
     host: &H,
-    bulks: &mut BTreeMap<u32, IpcDataHandle>,
     task: TaskHandle,
     table: &mut PipeTable,
     outgoings: Vec<Outgoing>,
@@ -545,13 +533,13 @@ fn reply_all<H: KpipedHost>(
     let mut dead: Vec<u32> = Vec::new();
     for outgoing in outgoings {
         let target = outgoing.conn();
-        if !deliver(host, bulks, task, outgoing) {
+        if !deliver(host, task, outgoing) {
             dead.push(target);
         }
     }
     for target in dead {
         for outgoing in table.peer_died(target) {
-            let _ = deliver(host, bulks, task, outgoing);
+            let _ = deliver(host, task, outgoing);
         }
     }
     Served::Replied
@@ -559,16 +547,12 @@ fn reply_all<H: KpipedHost>(
 
 fn deliver<H: KpipedHost>(
     host: &H,
-    bulks: &mut BTreeMap<u32, IpcDataHandle>,
     task: TaskHandle,
     outgoing: Outgoing,
 ) -> bool {
     match outgoing {
         Outgoing::Reply { conn, payload } => send_reply(host, task, conn, &payload),
         Outgoing::BulkReply { conn, bytes } => {
-            if let Some(token) = bulks.remove(&conn) {
-                let _ = host.release_bulk(task, token);
-            }
             let Some(connection) = IpcConnectionHandle::from_packed(conn as usize) else {
                 return false;
             };
@@ -589,7 +573,6 @@ fn deliver<H: KpipedHost>(
             let payload = reply_payload(&PipeReply::DataBulk {
                 token: token.pack() as u32,
             });
-            bulks.insert(conn, token);
             send_reply(host, task, conn, &payload)
         }
     }
@@ -1139,7 +1122,6 @@ mod tests {
     static FAKE_SENDS: KernelCell<Vec<Message>> = KernelCell::new(Vec::new());
     static FAKE_BULK_PAYLOAD: KernelCell<Vec<u8>> = KernelCell::new(Vec::new());
     static FAKE_BULK_WRITES: KernelCell<Vec<Vec<u8>>> = KernelCell::new(Vec::new());
-    static FAKE_BULK_RELEASED: KernelCell<Vec<usize>> = KernelCell::new(Vec::new());
     static FAKE_NEXT_TOKEN: KernelCell<usize> = KernelCell::new(9);
     static FAKE_READ_BULK_FAIL: KernelCell<bool> = KernelCell::new(false);
     static FAKE_READ_BULK_DST_LENS: KernelCell<Vec<usize>> = KernelCell::new(Vec::new());
@@ -1202,11 +1184,6 @@ mod tests {
             *FAKE_NEXT_TOKEN.borrow_mut() = index + 1;
             Ok(IpcDataHandle::from_packed(index).unwrap())
         }
-
-        fn release_bulk(&self, _writer: TaskHandle, token: IpcDataHandle) -> Result<(), DataError> {
-            FAKE_BULK_RELEASED.borrow_mut().push(token.pack());
-            Ok(())
-        }
     }
 
     fn fake_turn(request: Option<Message>) {
@@ -1214,7 +1191,6 @@ mod tests {
         *FAKE_REQUEST.borrow_mut() = request;
         FAKE_SENDS.borrow_mut().clear();
         FAKE_BULK_WRITES.borrow_mut().clear();
-        FAKE_BULK_RELEASED.borrow_mut().clear();
         *FAKE_NEXT_TOKEN.borrow_mut() = 9;
         *FAKE_READ_BULK_FAIL.borrow_mut() = false;
         FAKE_READ_BULK_DST_LENS.borrow_mut().clear();
@@ -1223,21 +1199,18 @@ mod tests {
 
     fn fake_serve(
         table: &mut PipeTable,
-        bulks: &mut BTreeMap<u32, IpcDataHandle>,
         request: Option<Message>,
     ) -> Served {
         fake_turn(request);
         let mut scratch = vec![0u8; RING_BYTES];
-        serve_one(&FakeKpipedHost, BINDING, table, bulks, &mut scratch)
+        serve_one(&FakeKpipedHost, BINDING, table, &mut scratch)
     }
 
     #[test]
     fn a_create_turn_answers_created_on_the_requests_conn() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &encode_create_request())),
         );
         assert_eq!(served, Served::Replied);
@@ -1253,10 +1226,9 @@ mod tests {
     #[test]
     fn an_unknown_op_turn_answers_malformed_on_the_requests_conn() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let mut request = encode_create_request();
         request[0] = 99;
-        let served = fake_serve(&mut table, &mut bulks, Some(Message::new(writer_conn(), &request)));
+        let served = fake_serve(&mut table, Some(Message::new(writer_conn(), &request)));
         assert_eq!(served, Served::Replied);
         assert_eq!(FAKE_SENDS.borrow().len(), 1);
         assert_eq!(FAKE_SENDS.borrow()[0].conn(), writer_conn());
@@ -1271,11 +1243,9 @@ mod tests {
     #[test]
     fn a_write_bulk_with_an_unpacked_token_answers_malformed() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(
                 writer_conn(),
                 &encode_write_bulk_request(id, 0x8000_0000),
@@ -1294,13 +1264,12 @@ mod tests {
     #[test]
     fn a_failed_bulk_read_answers_malformed_instead_of_silently_dropping_the_write() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         let request = encode_write_bulk_request(id, 0x1234);
         fake_turn(Some(Message::new(writer_conn(), &request)));
         *FAKE_READ_BULK_FAIL.borrow_mut() = true;
         let mut scratch = vec![0u8; RING_BYTES];
-        let served = serve_one(&FakeKpipedHost, BINDING, &mut table, &mut bulks, &mut scratch);
+        let served = serve_one(&FakeKpipedHost, BINDING, &mut table, &mut scratch);
         assert_eq!(served, Served::Replied);
         assert_eq!(FAKE_SENDS.borrow().len(), 1);
         assert_eq!(FAKE_SENDS.borrow()[0].conn(), writer_conn());
@@ -1315,20 +1284,18 @@ mod tests {
     #[test]
     fn a_failed_bulk_reply_answers_busy_and_keeps_the_live_reader() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         *FAKE_BULK_PAYLOAD.borrow_mut() = vec![b'k'; 100];
         let write_request = encode_write_bulk_request(id, 0x1234);
         let _ = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &write_request)),
         );
         let read_request = encode_read_request(id, 100);
         fake_turn(Some(Message::new(reader_conn(), &read_request)));
         *FAKE_WRITE_BULK_FAIL.borrow_mut() = Some(DataError::BudgetExceeded);
         let mut scratch = vec![0u8; RING_BYTES];
-        let served = serve_one(&FakeKpipedHost, BINDING, &mut table, &mut bulks, &mut scratch);
+        let served = serve_one(&FakeKpipedHost, BINDING, &mut table, &mut scratch);
         assert_eq!(served, Served::Replied);
         assert_eq!(FAKE_SENDS.borrow().len(), 1);
         assert_eq!(FAKE_SENDS.borrow()[0].conn(), reader_conn());
@@ -1343,26 +1310,23 @@ mod tests {
     #[test]
     fn a_gone_connection_on_a_bulk_reply_evicts_the_peer_without_erroring_the_live_end() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         *FAKE_BULK_PAYLOAD.borrow_mut() = vec![b'k'; 100];
         let write_request = encode_write_bulk_request(id, 0x1234);
         let _ = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &write_request)),
         );
         let read_request = encode_read_request(id, 100);
         fake_turn(Some(Message::new(reader_conn(), &read_request)));
         *FAKE_WRITE_BULK_FAIL.borrow_mut() = Some(DataError::ConnectionNotFound);
         let mut scratch = vec![0u8; RING_BYTES];
-        let served = serve_one(&FakeKpipedHost, BINDING, &mut table, &mut bulks, &mut scratch);
+        let served = serve_one(&FakeKpipedHost, BINDING, &mut table, &mut scratch);
         assert_eq!(served, Served::Replied);
         assert!(FAKE_SENDS.borrow().is_empty());
         let write_request = encode_write_request(id, b"x").unwrap();
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &write_request)),
         );
         assert_eq!(served, Served::Replied);
@@ -1379,13 +1343,11 @@ mod tests {
     #[test]
     fn the_bulk_read_buffer_is_one_ring() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         *FAKE_BULK_PAYLOAD.borrow_mut() = vec![b'k'; 100];
         let request = encode_write_bulk_request(id, 0x1234);
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &request)),
         );
         assert_eq!(served, Served::Replied);
@@ -1395,13 +1357,11 @@ mod tests {
     #[test]
     fn a_bulk_object_larger_than_the_ring_answers_wrote_within_the_ring() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         *FAKE_BULK_PAYLOAD.borrow_mut() = vec![b'k'; RING_BYTES + 100];
         let request = encode_write_bulk_request(id, 0x1234);
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &request)),
         );
         assert_eq!(served, Served::Replied);
@@ -1418,12 +1378,10 @@ mod tests {
     #[test]
     fn a_write_bulk_turn_reads_the_object_then_answers_wrote() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         *FAKE_BULK_PAYLOAD.borrow_mut() = vec![b'k'; 100];
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(
                 writer_conn(),
                 &encode_write_bulk_request(id, 0x1234),
@@ -1438,14 +1396,12 @@ mod tests {
     }
 
     #[test]
-    fn a_bulk_reply_writes_the_object_sends_the_token_and_releases_the_previous_one() {
+    fn a_bulk_reply_carries_its_own_object_on_every_read() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         *FAKE_BULK_PAYLOAD.borrow_mut() = vec![b'k'; 100];
         let _ = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(
                 writer_conn(),
                 &encode_write_bulk_request(id, 0x1234),
@@ -1453,7 +1409,6 @@ mod tests {
         );
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(reader_conn(), &encode_read_request(id, 100))),
         );
         assert_eq!(served, Served::Replied);
@@ -1466,7 +1421,6 @@ mod tests {
         }
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(
                 writer_conn(),
                 &encode_write_bulk_request(id, 0x1234),
@@ -1475,21 +1429,24 @@ mod tests {
         assert_eq!(served, Served::Replied);
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(reader_conn(), &encode_read_request(id, 100))),
         );
         assert_eq!(served, Served::Replied);
-        assert_eq!(FAKE_BULK_RELEASED.borrow().as_slice(), &[9]);
+        assert_eq!(FAKE_BULK_WRITES.borrow().len(), 1);
+        assert_eq!(FAKE_BULK_WRITES.borrow()[0], vec![b'k'; 100]);
+        assert_eq!(FAKE_SENDS.borrow().len(), 1);
+        match decode_reply(FAKE_SENDS.borrow()[0].data()) {
+            Some(PipeReply::DataBulk { token }) => assert_eq!(token, 9),
+            other => panic!("expected DataBulk, got {other:?}"),
+        }
     }
 
     #[test]
     fn a_failed_send_closes_the_dead_end_and_frees_the_slot() {
         let mut table = PipeTable::new();
-        let mut bulks = BTreeMap::new();
         let id = create(&mut table, writer_conn());
         let _ = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(
                 writer_conn(),
                 &encode_write_request(id, b"x").unwrap(),
@@ -1497,20 +1454,17 @@ mod tests {
         );
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(reader_conn(), &encode_read_request(id, 64))),
         );
         assert_eq!(served, Served::Replied);
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(reader_conn(), &encode_read_request(id, 64))),
         );
         assert_eq!(served, Served::Ignored);
         *FAKE_SEND_FAIL_CONN.borrow_mut() = Some(reader_conn());
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &encode_close_request(id, END_WRITER))),
         );
         assert_eq!(served, Served::Replied);
@@ -1518,7 +1472,6 @@ mod tests {
         *FAKE_SEND_FAIL_CONN.borrow_mut() = None;
         let served = fake_serve(
             &mut table,
-            &mut bulks,
             Some(Message::new(writer_conn(), &encode_write_request(id, b"x").unwrap())),
         );
         assert_eq!(served, Served::Replied);
