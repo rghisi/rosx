@@ -29,6 +29,7 @@ fn data_token(handle: &UserDataHandle) -> u32 {
 }
 
 fn drain_data_object(token: u32) -> Result<Vec<u8>, ClientError> {
+    let _object = UserDataHandle::from_token(token as usize);
     let mut payload = Vec::new();
     loop {
         let mut chunk = [0u8; DATA_READ_CHUNK_BYTES];

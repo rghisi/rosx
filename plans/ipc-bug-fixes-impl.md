@@ -8,6 +8,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
 - M2: the release path reaches the predicate through a new caller-blind `IpcDataManager::object_endpoints` instead of `locate`, whose writer guard would refuse the writer's own release before the predicate runs. The predicate stays the single authority, in `IpcManager`.
+- M3: the probe's file name is `/a3probe.bin`, not a longer name — the FAT root enforces the 8.3 stem. The plan's "root is writable" holds on both x86 arches, so no RAM volume mount was needed.
 
 ## Milestones
 
@@ -59,6 +60,36 @@ Gate: `cargo test -p kernel ipc -- --test-threads=1` — 105 passed, 0 failed (t
 
 Decision taken: the release path reaches the predicate through a new caller-blind `object_endpoints` on `IpcDataManager` rather than through `locate`, because `locate`'s writer guard would refuse the writer's own release before the predicate could accept it. The plan did not name this seam; the predicate stays the single authority in `IpcManager`.
 
+### M3 — A3: replies are freed when read
+
+The **Unverified** claim is verified: the root is writable on both x86 arches (FAT), so the probe writes its file directly and needs no RAM volume. One deviation: the file name had to fit the FAT 8.3 stem — the first run failed with `Vfs(InvalidPath)` on `/ipcprobe-a3.bin`; the probe now writes `/a3probe.bin`.
+
+Edits:
+
+- `apps/ipcprobe`: the `a3` case — pre-clean, write a 64 KiB file, open five `Vfs` connections from one task, read 64 KiB on each and keep all five open, print one `IPCPROBE A3 read <n> ...` line per connection, print `IPCPROBE A3 done <k>/5`, then close, disconnect and delete. The app gained its `vfs-protocol` dependency (arch-rules row updated to `ipcprobe: usrlib vfs-protocol`) and a `help` command row.
+- `tests-integration/tests/ipc_bugs.rs`: `a3_five_idle_connections_keep_their_read_replies_freed` asserts the `done 5/5` line.
+- The fix: `usrlib::ipc::receive_data` and the `vfs` client's `drain_data_object` now hold a `UserDataHandle` for the token they drain, so its `Drop` releases the object on every path (read complete, or error). A release of a stale token fails on the generation check and is ignored, which is how the servers' next-request fallback coexists with this.
+
+Callers checked before the change, per the plan: `ping`, `pong`, `echo`, `ps` and the bench `pipe_path` each read a message's payload exactly once and none re-sends the drained token; `apps/bulk` already ignores its release errors (`let _ = handle.release()`), which is what the server releasing first now relies on.
+
+Before the fix, on the M2 kernel with the unfixed client (`m3-a3-before`): the case FAILED with exactly the predicted shape —
+
+```
+IPCPROBE A3 read 0 ok 65536
+IPCPROBE A3 read 1 ok 65536
+IPCPROBE A3 read 2 ok 65536
+IPCPROBE A3 read 3 ok 65536
+IPCPROBE A3 read 4 failed: Vfs(ServerResource)
+IPCPROBE A3 done 4/5
+```
+
+After the fix:
+
+- `m3-a3-after` (x86_64): `ipc_bugs` 2 passed, 0 failed.
+- `m3-regress-x86_64` (x86_64): `ipc_bulk`, `ipc_ping`, `ipc_vfs`, `ps_listing`, `ted_edit` — 10 passed, 0 failed.
+- `m3-regress-x86_32` (x86_32): `ipc_bugs` plus the same five — 12 passed, 0 failed. `ipc_vfs` reports its existing `not_ported_to_x86_32` skip guard on x86_32 (0.00 s, passes by skip); that guard predates this plan.
+- Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-gate cargo xtask check` — first run FAIL on the final-newline rule for `apps/ipcprobe/src/main.rs` (fixed at the cause), then `PASS m3-gate exit=0 seconds=29 DIRTY-TREE`. The clean-head verdict follows the commit.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -67,3 +98,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M1 | commit rejected twice: three new files lacked the final newline; the gate caught it both times | TASK | two commit attempts
+M3 | write tool dropped the final newline again; check-style caught it at the gate | ENV-TRAP | one failed gate run
