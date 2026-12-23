@@ -1058,6 +1058,35 @@ mod tests {
     }
 
     #[test]
+    fn a_task_cannot_read_the_object_it_wrote() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/own");
+        let token = manager.write_data(CLIENT_TASK, connection, b"mine").unwrap();
+
+        let mut dst = [0u8; 16];
+        assert_eq!(manager.read_data(CLIENT_TASK, token, &mut dst), Err(DataError::NotReadable));
+    }
+
+    #[test]
+    fn release_by_the_writer_refunds_the_written_budget() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/refund");
+        let chunk = vec![3u8; 64 * 1024];
+        let mut tokens = Vec::new();
+        for _ in 0..4 {
+            tokens.push(manager.write_data(CLIENT_TASK, connection, &chunk).unwrap());
+        }
+        assert_eq!(
+            manager.write_data(CLIENT_TASK, connection, &chunk),
+            Err(DataError::BudgetExceeded)
+        );
+
+        assert_eq!(manager.release_data(CLIENT_TASK, tokens[0]), Ok(()));
+
+        assert!(manager.write_data(CLIENT_TASK, connection, &chunk).is_ok());
+    }
+
+    #[test]
     fn client_written_object_readable_by_server_task() {
         let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "data/pair");
