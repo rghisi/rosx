@@ -12,6 +12,7 @@ test = false
 
 [dependencies]
 ip-protocol = { path = "../../protocol/ip" }
+tcp-protocol = { path = "../../protocol/tcp" }
 usrlib = { path = "../../usrlib" }
 vfs-protocol = { path = "../../protocol/vfs" }
 

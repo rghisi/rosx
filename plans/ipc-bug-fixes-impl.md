@@ -10,6 +10,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2: the release path reaches the predicate through a new caller-blind `IpcDataManager::object_endpoints` instead of `locate`, whose writer guard would refuse the writer's own release before the predicate runs. The predicate stays the single authority, in `IpcManager`.
 - M3: the probe's file name is `/a3probe.bin`, not a longer name — the FAT root enforces the 8.3 stem. The plan's "root is writable" holds on both x86 arches, so no RAM volume mount was needed.
 - M4: the probe parks before it sends — `request_status` and `send_ip` run back to back with no sleep, then `receive`. The plan's 200 ms sleep let `ipd` pre-process the Status request, and the wake from `send_ip` then handed the CPU to `ipd`, which drained before the probe could release; with the sleep the case never failed (3 runs). The park-first order is the one `tcpd` lost 6/6 with (`plans/tcpd-impl.md` M7), and it fails 3/3 without the fix.
+- M5: the B1b cases bring the network up ipd → `ip config` → tcpd, not in the tcp_slirp order. tcpd only learns the configuration from the bind-time Status reply, so the tcp_slirp order makes the first probe run answer `NotConfigured` and doubles the case time (258 s vs 17 s per pair); the pre-fix failure was re-confirmed with the new order.
 
 ## Milestones
 
@@ -109,6 +110,25 @@ Gate:
 - `m4-regress-x86_64`: `ip_arp_retry`, `ip_inject`, `ip_slirp`, `tcp_slirp` — 4 passed, 0 failed.
 - `m4-regress-x86_32`: `ipc_bugs` plus the same four — 7 passed, 0 failed.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-gate cargo xtask check` — `PASS m4-gate exit=0 seconds=25 DIRTY-TREE`. Clean head after the M4 commit `5593310`: `PASS m4-gate-clean exit=0 head=559331009c0e seconds=27` (the commit that cites this verdict is docs-only).
+
+### M5 — B1b: tcpd keeps unread data
+
+The **Unverified** claim is verified. The plan's probe sequences fail exactly as written: with the unfixed `serve_accepted`, `b1b` prints `IPCPROBE B1B read failed: Transport` and `b1b-close` prints `IPCPROBE B1B-CLOSE close failed: Transport` — tcpd's `release_held(owner)` on every accepted request freed the `Data` object parked for a read that had timed out, before the client drained it.
+
+Edits:
+
+- `apps/ipcprobe`: the `b1b` and `b1b-close` cases (`ipcprobe b1b <ip> <port>`), plus the `tcp-protocol` dependency (arch-rules row now `ipcprobe: ip-protocol tcp-protocol usrlib vfs-protocol`) and two `help` command rows. `b1b`: connect, `read_timeout` 500 ms (prints `timeout`), sleep 4 s, `write`, `read`, print `IPCPROBE B1B data <n> <text>`, `close`, `done`. `b1b-close`: connect, `read_timeout`, sleep 4 s, `close`, print `closed`, `done`.
+- `tests-integration/tests/ipc_bugs.rs`: `early_server` (accept, sleep 1 s, write `early`, keep the socket open draining guest writes) and the two cases `b1b_unread_data_survives_a_later_write` (asserts `IPCPROBE B1B data 5 early`) and `b1b_close_drains_the_held_data_of_its_cancelled_read` (asserts `IPCPROBE B1B-CLOSE closed`), both `requires_ne2k`.
+- `apps/tcpd/src/main.rs`: `serve_accepted` no longer calls `release_held(owner)`. The `DATA_HELD_FRAMES` cap and the `forget_owner` release are unchanged, as the plan requires.
+
+One harness deviation: the cases bring the network up in the order ipd → `ip config` → tcpd, not the tcp_slirp order ipd → tcpd → `ip config`. tcpd learns the configuration only from the Status reply at bind time, and a later `ip config` is never pushed, so with the tcp_slirp order the first probe run always answers `NotConfigured` and `run_command` burns its whole budget retrying — 258 s per pair instead of 17 s. Configuring ipd before tcpd starts removes the race; the pre-fix failure was re-confirmed with the new order (both cases FAILED).
+
+Gate:
+
+- Before the fix (x86_64, with the final harness order): both cases FAILED with the `Transport` lines above.
+- After the fix: `m5-regress-x86_64` — `ipc_bugs` 5 passed, `tcp_slirp` 1 passed. `m5-regress-x86_32` — the same, 6 passed, 0 failed.
+- `cargo test -p tcpd`: 50 passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-gate cargo xtask check` — `PASS m5-gate exit=0 seconds=26 DIRTY-TREE`. The clean-head verdict follows the commit.
 
 ## V — merge evidence
 

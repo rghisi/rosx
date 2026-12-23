@@ -274,6 +274,7 @@ name = "ipcprobe"
 version = "0.1.0"
 dependencies = [
  "ip-protocol",
+ "tcp-protocol",
  "usrlib",
  "vfs-protocol",
 ]

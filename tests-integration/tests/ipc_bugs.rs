@@ -1,12 +1,54 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
 use std::time::Duration;
 use tests_integration::qemu::QemuSession;
-use tests_integration::shared::start_ipd;
+use tests_integration::shared::{start_ipd, start_tcpd};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(15);
 const A3_TIMEOUT: Duration = Duration::from_secs(120);
 const BOOT_BUDGET: Duration = Duration::from_secs(240);
 const A2_TIMEOUT: Duration = Duration::from_secs(120);
+const B1B_TIMEOUT: Duration = Duration::from_secs(120);
+const CONFIG_BUDGET: Duration = Duration::from_secs(120);
+
+fn early_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind the early listener");
+    let port = listener.local_addr().expect("read the early port").port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                return;
+            };
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(1));
+                let _ = stream.write_all(b"early");
+                let _ = stream.flush();
+                let mut sink = [0u8; 64];
+                loop {
+                    match stream.read(&mut sink) {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => {}
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+fn bring_up_tcpd(session: &mut QemuSession) {
+    session.expect_output("rose>", BOOT_BUDGET);
+    start_ipd(session);
+    session.run_command(
+        "ip config 10.0.2.15/24 gw 10.0.2.2",
+        |delta| delta.contains("ip configured 10.0.2.15/24 gw 10.0.2.2"),
+        5,
+        CONFIG_BUDGET,
+    );
+    start_tcpd(session);
+}
 
 #[test]
 fn ipcprobe_answers_help() {
@@ -54,6 +96,56 @@ fn a2_the_payload_outlives_the_read_by_ipd() {
     assert!(
         report.contains("[IPD] send to"),
         "the unconfigured ipd must refuse the send after it drained the payload, got:\n{report}"
+    );
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
+#[test]
+fn b1b_unread_data_survives_a_later_write() {
+    if !tests_integration::arch::requires_ne2k("b1b_unread_data_survives_a_later_write") {
+        return;
+    }
+    let port = early_server();
+    let mut session = QemuSession::spawn_ne2k_pci();
+    bring_up_tcpd(&mut session);
+    let mark = session.mark();
+    session.run_command(
+        &format!("ipcprobe b1b 10.0.2.2 {port}"),
+        |delta| delta.contains("IPCPROBE B1B done"),
+        5,
+        B1B_TIMEOUT,
+    );
+    let report = session.content_since(mark);
+    eprintln!("B1B REPORT START\n{report}\nB1B REPORT END");
+    assert!(
+        report.contains("IPCPROBE B1B data 5 early"),
+        "the held data must survive the write that follows a timed-out read, got:\n{report}"
+    );
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
+#[test]
+fn b1b_close_drains_the_held_data_of_its_cancelled_read() {
+    if !tests_integration::arch::requires_ne2k(
+        "b1b_close_drains_the_held_data_of_its_cancelled_read",
+    ) {
+        return;
+    }
+    let port = early_server();
+    let mut session = QemuSession::spawn_ne2k_pci();
+    bring_up_tcpd(&mut session);
+    let mark = session.mark();
+    session.run_command(
+        &format!("ipcprobe b1b-close 10.0.2.2 {port}"),
+        |delta| delta.contains("IPCPROBE B1B-CLOSE done"),
+        5,
+        B1B_TIMEOUT,
+    );
+    let report = session.content_since(mark);
+    eprintln!("B1B-CLOSE REPORT START\n{report}\nB1B-CLOSE REPORT END");
+    assert!(
+        report.contains("IPCPROBE B1B-CLOSE closed"),
+        "close must drain the held data instead of failing on a freed token, got:\n{report}"
     );
     session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
 }

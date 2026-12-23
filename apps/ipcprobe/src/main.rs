@@ -5,6 +5,8 @@ extern crate alloc;
 use alloc::vec;
 use alloc::vec::Vec;
 use ip_protocol::client::{Ip, IpEvent};
+use ip_protocol::wire::parse_address;
+use tcp_protocol::client::TcpStream;
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::println;
@@ -31,8 +33,18 @@ const SPEC: Spec = Spec {
             usage: "",
             summary: "five idle connections each hold one 64 KiB read reply",
         },
+        help::Command {
+            name: "b1b",
+            usage: "ipcprobe b1b <ip> <port>",
+            summary: "data held after a timed-out read must survive a later write",
+        },
+        help::Command {
+            name: "b1b-close",
+            usage: "ipcprobe b1b-close <ip> <port>",
+            summary: "close must drain the held data of the read it cancels",
+        },
     ],
-    examples: &["ipcprobe a2", "ipcprobe a3"],
+    examples: &["ipcprobe a2", "ipcprobe a3", "ipcprobe b1b 10.0.2.2 8024"],
 };
 
 fn main() {
@@ -44,8 +56,25 @@ fn main() {
     match arguments.get(1) {
         Some(&"a2") => a2(),
         Some(&"a3") => a3(),
+        Some(&"b1b") => match target(&arguments) {
+            Some((address, port)) => b1b(address, port),
+            None => println!("{}", help::usage_error(&SPEC)),
+        },
+        Some(&"b1b-close") => match target(&arguments) {
+            Some((address, port)) => b1b_close(address, port),
+            None => println!("{}", help::usage_error(&SPEC)),
+        },
         _ => println!("{}", help::usage_error(&SPEC)),
     }
+}
+
+fn target(arguments: &[&str]) -> Option<([u8; 4], u16)> {
+    let address = parse_address(arguments.get(2)?)?;
+    let port: u16 = arguments.get(3)?.parse().ok()?;
+    if port == 0 {
+        return None;
+    }
+    Some((address, port))
 }
 
 fn a2() {
@@ -143,4 +172,68 @@ fn a3() {
         Ok(()) => println!("IPCPROBE A3 deleted"),
         Err(error) => println!("IPCPROBE A3 delete failed: {:?}", error),
     }
+}
+
+const B1B_TIMEOUT_MS: u64 = 500;
+const B1B_HOLD_MS: u64 = 4_000;
+
+fn b1b(address: [u8; 4], port: u16) {
+    let mut stream = match TcpStream::connect(address, port) {
+        Ok(stream) => stream,
+        Err(error) => {
+            println!("IPCPROBE B1B connect failed: {:?}", error);
+            return;
+        }
+    };
+    let mut buffer = [0u8; 64];
+    match stream.read_timeout(&mut buffer, B1B_TIMEOUT_MS) {
+        Ok(None) => println!("IPCPROBE B1B timeout"),
+        Ok(Some(count)) => println!("IPCPROBE B1B early read {}", count),
+        Err(error) => {
+            println!("IPCPROBE B1B timeout read failed: {:?}", error);
+            return;
+        }
+    }
+    Syscall::sleep(B1B_HOLD_MS);
+    match stream.write(b"late") {
+        Ok(_) => println!("IPCPROBE B1B wrote"),
+        Err(error) => {
+            println!("IPCPROBE B1B write failed: {:?}", error);
+            return;
+        }
+    }
+    match stream.read(&mut buffer) {
+        Ok(count) => {
+            let text = core::str::from_utf8(&buffer[..count]).unwrap_or("?");
+            println!("IPCPROBE B1B data {count} {text}");
+        }
+        Err(error) => println!("IPCPROBE B1B read failed: {:?}", error),
+    }
+    let _ = stream.close();
+    println!("IPCPROBE B1B done");
+}
+
+fn b1b_close(address: [u8; 4], port: u16) {
+    let mut stream = match TcpStream::connect(address, port) {
+        Ok(stream) => stream,
+        Err(error) => {
+            println!("IPCPROBE B1B-CLOSE connect failed: {:?}", error);
+            return;
+        }
+    };
+    let mut buffer = [0u8; 64];
+    match stream.read_timeout(&mut buffer, B1B_TIMEOUT_MS) {
+        Ok(None) => println!("IPCPROBE B1B-CLOSE timeout"),
+        Ok(Some(count)) => println!("IPCPROBE B1B-CLOSE early read {}", count),
+        Err(error) => {
+            println!("IPCPROBE B1B-CLOSE timeout read failed: {:?}", error);
+            return;
+        }
+    }
+    Syscall::sleep(B1B_HOLD_MS);
+    match stream.close() {
+        Ok(()) => println!("IPCPROBE B1B-CLOSE closed"),
+        Err(error) => println!("IPCPROBE B1B-CLOSE close failed: {:?}", error),
+    }
+    println!("IPCPROBE B1B-CLOSE done");
 }
