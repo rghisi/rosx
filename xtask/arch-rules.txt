@@ -58,6 +58,7 @@ runner-registry: runner-core riscv-runner x86-runner
 rxfat: fs-core
 rxfs: fs-core
 rxpart:
+script:
 shell: input-protocol system usrlib vfs-protocol
 snake: system usrlib
 spinner: system usrlib

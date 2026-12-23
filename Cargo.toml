@@ -73,6 +73,7 @@ members = [
     "apps/cat",
     "apps/wc",
     "apps/leaky",
+    "script",
     "xtask",
     "tests-integration",
 ]

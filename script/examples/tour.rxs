@@ -1,0 +1,37 @@
+# variables, blocks and messages
+greeting = 'hello'
+print: greeting + ' from rosx'
+
+squares = #(1 2 3 4 5) map: [ :n | n * n ]
+squares print
+(squares select: [ :n | n % 2 == 1 ]) print
+
+# definitions are words; ^ leaves the definition, even from inside a block
+def factorial: n [
+  n <= 1 ifTrue: [ ^ 1 ]
+  n * (factorial: n - 1)
+]
+print: (factorial: 10)
+
+def indexOf: wanted in: items [
+  0 to: items size - 1 do: [ :i |
+    (items at: i) == wanted ifTrue: [ ^ i ]
+  ]
+  -1
+]
+print: (indexOf: 9 in: squares)
+
+# a cascade sends several messages to one receiver
+log = #()
+log push: 'boot'
+   ; push: 'run'
+   ; push: 'halt'
+log each: [ :entry | entry print ]
+
+counts = #{ }
+('the quick the end the' split: ' ') each: [ :word |
+  seen = counts at: word
+  seen == nil ifTrue: [ seen = 0 ]
+  counts at: word put: seen + 1
+]
+counts print
