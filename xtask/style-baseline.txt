@@ -43,7 +43,7 @@ unsafe arch/x86/x86-bootloader/stage2 34
 unsafe arch/x86/x86-generic 22
 unsafe arch/x86/x86_32 31
 unsafe arch/x86/x86_64 36
-unsafe kernel 380
+unsafe kernel 381
 unsafe tests-integration 5
 unsafe usrlib 68
 unsafe xtask 5

@@ -240,6 +240,24 @@ mod tests {
     }
 
     #[test]
+    fn the_group_sweep_frees_a_block_the_alloc_syscall_handed_out() {
+        with_stub_kernel(|| {
+            let caller = kernel().execution_state.current_task();
+            let group = services().task_manager.borrow().get_group(caller).unwrap();
+            let before = services().memory_manager.group_bytes(group);
+            let pointer = handle_syscall(SyscallNum::Alloc as usize, 64, 8, 0);
+            assert_ne!(pointer, 0);
+            assert!(services().memory_manager.group_bytes(group) > before);
+            unsafe { services().memory_manager.sweep_group(group) };
+            assert_eq!(
+                services().memory_manager.group_bytes(group),
+                before,
+                "the sweep frees the heap block and spares the caller's stack"
+            );
+        });
+    }
+
+    #[test]
     fn alloc_with_malformed_layout_returns_zero() {
         with_stub_kernel(|| {
             assert_eq!(handle_syscall(SyscallNum::Alloc as usize, 64, 3, 0), 0);
