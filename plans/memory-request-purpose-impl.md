@@ -65,7 +65,15 @@ Lesson: none new — the ledger rule "a missing final newline dies at the gate, 
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+Final head `05e2d1a`, clean tree (verified with `git status --short` before and after both runs).
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify` — PASS, exit 0, head `05e2d1a`, 697 s, no dirty-tree or stale-head flag. Log: `target/suite-logs/verify.log`. Coverage read from the log: gate stages, per-arch build, integration stages for x86_64 (line 37), x86_32 (line 3535) and riscv64 (line 7098) — each a `cargo test --workspace` with `ROSX_ARCH` and the arch's release `ROSX_KERNEL_ELF`, a superset of the CI's `-p tests-integration` recipe — and the boot-test stage. The kernel unit suite inside it prints 812 passed / 0 failed, the count the milestone work landed on.
+- The first verify attempt died mid-run (exit 143, SIGTERM) because the background shell carried an explicit 600 s timeout; `verdict.sh verify` correctly refused it as INCOMPLETE (no end stamp), and the rerun without the timeout is the PASS above.
+- The plan's extra CI-literal riscv64 run: `cargo xtask build riscv64`, then `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet riscv-integration env ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` — PASS, exit 0, head `05e2d1a`, 28 s, 172 passed / 0 failed, clean tree. Log: `target/suite-logs/riscv-integration.log`.
+- Verdict: merge evidence is complete for head `05e2d1a`. The PR carries the branch; merging stays a manual, user-requested act.
+
+Friction: one event recorded below (the explicit-timeout kill of the first verify run; the quiet-host gawk warning seen in the wrapper output is already cataloged in `docs/todo/quiet-host-load-check-dead-on-gawk.md` and `docs/todo/quiet-host-load-guard-is-dead-on-gawk.md` — no new todo).
+Lesson: none new — the INCOMPLETE verdict correctly refused the killed run instead of being read as a result, which is the ledger rule working as designed.
 
 ## Friction log
 
@@ -74,3 +82,4 @@ M0 | first cargo xtask check-style failed 'unsafe: kernel has 381, baseline allo
 M0 | the background m0-check suite read INCOMPLETE (no end stamp) when the session resumed after a pause; a liveness check (process list plus log growth) showed the run alive and the verdict later arrived PASS — treated INCOMPLETE as not-run would have wasted a full gate rerun | ENV-TRAP | ~5 min of verification, no rework
 M0 | plan-status.sh attributed the M0 commit 106dd8e to M1 as well (the commit body says 'the behaviour M1 relies on') and NEXT jumped to V while M1 was untouched; fifth occurrence of the plan-table token trap — manual correction: M1 is next | ENV-TRAP | one status read plus this note; M1 commit will name no other step
 M1 | the rewritten test_blocks.rs lost its final newline (write tool) and the first m1-check run failed check-style on it plus the expected unsafe drop; appended the newline, lowered the baseline, rerun green — the ledger'd trap died at the gate as its rule expects | ENV-TRAP | one gate rerun (~30 s warm)
+V | the first verify run carried an explicit 600 s timeout on the background shell and was SIGTERM'd mid-run (exit 143); verdict.sh correctly refused it as INCOMPLETE, rerun without the timeout passed in 697 s — long background suites must run without an explicit timeout | ENV-TRAP | one full verify rerun (~12 min)
