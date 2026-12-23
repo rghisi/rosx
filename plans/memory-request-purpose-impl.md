@@ -26,6 +26,11 @@ Gate:
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check cargo xtask check` — PASS, exit 0, head `43036d1`, 133 s, DIRTY-TREE (the M0 edits were uncommitted at run time; they are committed with this entry). Proves the full gate — style, arch, ISA, build surfaces and the workspace unit tests — holds on the new test and the raised baseline.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-kernel-unit cargo test -p kernel -- --test-threads=1` — PASS, exit 0, head `43036d1`, 1 s, 812 passed / 0 failed, including `syscall::tests::the_group_sweep_frees_a_block_the_alloc_syscall_handed_out ... ok`. Proves the pinned behaviour on the real `MemoryManager`: the block the heap caller stamped is reclaimed by `sweep_group`, and the group's stack survives the sweep.
 
+Commit: `106dd8e`, pushed to the PR branch; the pre-commit hook re-ran the full gate green on the commit. Clean-head rerun after the commit: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-clean-check cargo xtask check` — PASS, exit 0, head `106dd8e`, 28 s, the log carries 2638 `ok` unit-test lines and `==> check: all stages green`. The DIRTY-TREE flag names only `plans/memory-request-purpose-impl.md` — the evidence log recording this verdict — so the gated code is exactly `106dd8e`.
+
+Friction: three events recorded below (the unsafe-ratchet first run, the overnight INCOMPLETE read, the plan-status token misattribution).
+Lesson: the plan-status token trap is at its fifth occurrence with no sink; the proposal (match step tokens in the commit subject only, `--format=%s` in `plan-table.sh`) is reported to the maintainer and lands only with approval, in its own commit.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -33,3 +38,6 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | first cargo xtask check-style failed 'unsafe: kernel has 381, baseline allows 380' — the M0 pin's sweep_group call is a new unsafe token in test code and the ratchet counts test code; raised with the documented decision record, matching the elf-load-at-syscall M0 precedent | MISSING-FACT | 1 round + decision record
+M0 | the background m0-check suite read INCOMPLETE (no end stamp) when the session resumed after a pause; a liveness check (process list plus log growth) showed the run alive and the verdict later arrived PASS — treated INCOMPLETE as not-run would have wasted a full gate rerun | ENV-TRAP | ~5 min of verification, no rework
+M0 | plan-status.sh attributed the M0 commit 106dd8e to M1 as well (the commit body says 'the behaviour M1 relies on') and NEXT jumped to V while M1 was untouched; fifth occurrence of the plan-table token trap — manual correction: M1 is next | ENV-TRAP | one status read plus this note; M1 commit will name no other step
