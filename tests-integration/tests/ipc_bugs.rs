@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
@@ -10,6 +10,7 @@ const SHELL_TIMEOUT: Duration = Duration::from_secs(15);
 const A3_TIMEOUT: Duration = Duration::from_secs(120);
 const BOOT_BUDGET: Duration = Duration::from_secs(240);
 const A2_TIMEOUT: Duration = Duration::from_secs(120);
+const B1_TIMEOUT: Duration = Duration::from_secs(60);
 const B1B_TIMEOUT: Duration = Duration::from_secs(120);
 const CONFIG_BUDGET: Duration = Duration::from_secs(120);
 
@@ -24,6 +25,37 @@ fn early_server() -> u16 {
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(1));
                 let _ = stream.write_all(b"early");
+                let _ = stream.flush();
+                let mut sink = [0u8; 64];
+                loop {
+                    match stream.read(&mut sink) {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => {}
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+fn echo_line_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind the echo listener");
+    let port = listener.local_addr().expect("read the echo port").port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                return;
+            };
+            thread::spawn(move || {
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    return;
+                }
+                let line = line.trim_end_matches(['\n', '\r']);
+                if stream.write_all(format!("echo: {line}\n").as_bytes()).is_err() {
+                    return;
+                }
                 let _ = stream.flush();
                 let mut sink = [0u8; 64];
                 loop {
@@ -96,6 +128,34 @@ fn a2_the_payload_outlives_the_read_by_ipd() {
     assert!(
         report.contains("[IPD] send to"),
         "the unconfigured ipd must refuse the send after it drained the payload, got:\n{report}"
+    );
+    session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
+#[test]
+fn b1_write_after_a_timed_out_read_returns() {
+    if !tests_integration::arch::requires_ne2k("b1_write_after_a_timed_out_read_returns") {
+        return;
+    }
+    let port = echo_line_server();
+    let mut session = QemuSession::spawn_ne2k_pci();
+    bring_up_tcpd(&mut session);
+    let mark = session.mark();
+    session.run_command(
+        &format!("ipcprobe b1 10.0.2.2 {port}"),
+        |delta| delta.contains("IPCPROBE B1 done"),
+        2,
+        B1_TIMEOUT,
+    );
+    let report = session.content_since(mark);
+    eprintln!("B1 REPORT START\n{report}\nB1 REPORT END");
+    assert!(
+        report.contains("IPCPROBE B1 wrote"),
+        "the write after a timed-out read never returned, got:\n{report}"
+    );
+    assert!(
+        report.contains("IPCPROBE B1 data 9 echo: hi"),
+        "the echo of the written line never arrived, got:\n{report}"
     );
     session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
 }

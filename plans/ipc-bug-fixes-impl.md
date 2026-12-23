@@ -11,6 +11,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M3: the probe's file name is `/a3probe.bin`, not a longer name — the FAT root enforces the 8.3 stem. The plan's "root is writable" holds on both x86 arches, so no RAM volume mount was needed.
 - M4: the probe parks before it sends — `request_status` and `send_ip` run back to back with no sleep, then `receive`. The plan's 200 ms sleep let `ipd` pre-process the Status request, and the wake from `send_ip` then handed the CPU to `ipd`, which drained before the probe could release; with the sleep the case never failed (3 runs). The park-first order is the one `tcpd` lost 6/6 with (`plans/tcpd-impl.md` M7), and it fails 3/3 without the fix.
 - M5: the B1b cases bring the network up ipd → `ip config` → tcpd, not in the tcp_slirp order. tcpd only learns the configuration from the bind-time Status reply, so the tcp_slirp order makes the first probe run answer `NotConfigured` and doubles the case time (258 s vs 17 s per pair); the pre-fix failure was re-confirmed with the new order.
+- M6: the plan guessed the pre-fix symptom as `write` never returning; the actual symptom is `write failed: Protocol`, because the host's echo `Data` reply lands on the write's future after the `Sent` reply consumed the old one. The gate's observable (no `wrote` line, case FAILED) holds either way, so the fix proceeded.
 
 ## Milestones
 
@@ -129,6 +130,25 @@ Gate:
 - After the fix: `m5-regress-x86_64` — `ipc_bugs` 5 passed, `tcp_slirp` 1 passed. `m5-regress-x86_32` — the same, 6 passed, 0 failed.
 - `cargo test -p tcpd`: 50 passed, 0 failed.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-gate cargo xtask check` — `PASS m5-gate exit=0 seconds=26 DIRTY-TREE`. Clean head after the M5 commit `b5f0c85`: `PASS m5-gate-clean exit=0 head=b5f0c85a37b2 seconds=25` (the commit that cites this verdict is docs-only).
+
+### M6 — B1: write after a timed-out read
+
+The **Unverified** claim is verified, with a different symptom than the plan guessed. The plan expected the `Sent` reply to complete the old future so `write` never returns. What happens: the `Sent` reply does complete the old future, but the host's echo `Data` reply then lands on the write's fresh future, and the old `send_chunk` catch-all maps a `Data` reply to `Protocol` — so `write` fails fast with `IPCPROBE B1 write failed: Protocol` instead of hanging. The gate's observable holds either way: no `IPCPROBE B1 wrote` line within the budget, and the case FAILED before the fix (`m6-b1-before`, two 60 s attempts, 125 s).
+
+Edits:
+
+- `apps/ipcprobe`: the `b1` case (`ipcprobe b1 <ip> <port>`) — connect, `read_timeout` 500 ms, `write` `hi\n`, print `IPCPROBE B1 wrote`, `read`, print `IPCPROBE B1 data <n> <text>`, `close`, `done`; one `help` command row.
+- `tests-integration/tests/ipc_bugs.rs`: `echo_line_server` (accept, wait for a line, reply `echo: <line>`, keep the socket open) and `b1_write_after_a_timed_out_read_returns` — asserts `IPCPROBE B1 wrote` and `IPCPROBE B1 data 9 echo: hi`.
+- `protocol/tcp/src/client.rs`: `TcpStream` holds its read state as `ReadState::{Idle, Waiting(future), Arrived(reply)}` instead of `pending` + `outbound`. `send_chunk` waits on the waiting future when there is one and classifies every reply with the pure `send_step(reply, outstanding_read)`: `Sent` finishes the write and re-arms a still-outstanding read; `Data`/`Eof` is stored as arrived, a fresh waiter is parked and the loop waits again for the write's own answer; `Closed` is stored and answers the write with its error; `Err` is the write's answer. `read` and `read_timeout` consume an arrived reply without a new request; `finish` drains or drops it. The sent payload is released only when its own `Send` answer is decoded — the `outbound` list and the release-on-any-reply pattern are gone. No wire change.
+
+One bug found by the suite while fixing, and fixed in the same pass: the first cut re-armed the read from the state at `send_chunk` entry, so a `Data`-then-`Sent` sequence overwrote the stored `Arrived` reply and `b1b` hung on its `read` (`m6-b1-after`, 144 s). The re-arm decision now follows the live state: a deferred `Data`/`Eof` consumed the read, so the `Sent` that follows it does not re-arm.
+
+Gate:
+
+- Before the fix (x86_64): FAILED — `IPCPROBE B1 write failed: Protocol`, no `wrote` line (`m6-b1-before`).
+- After the fix (x86_64): `m6-b1-after2` and `m6-regress-x86_64` — `ipc_bugs` 6 passed; three more single-case runs of `b1_write_after_a_timed_out_read_returns`, all passed (5 consecutive). `m6-regress-x86_32` — `ipc_bugs` 6 passed, `tcp_slirp` 1 passed.
+- `cargo test -p tcp-protocol`: 18 passed, 0 failed — including one unit test per arm of the Design (`send_step`: `Sent` with and without an outstanding read, `Data`, `Eof`, `Closed`, `Err`, stray `Ack`/`Connected`).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-gate cargo xtask check` — `PASS m6-gate exit=0 seconds=29 DIRTY-TREE`. The clean-head verdict follows the commit.
 
 ## V — merge evidence
 

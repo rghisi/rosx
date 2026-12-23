@@ -34,6 +34,11 @@ const SPEC: Spec = Spec {
             summary: "five idle connections each hold one 64 KiB read reply",
         },
         help::Command {
+            name: "b1",
+            usage: "ipcprobe b1 <ip> <port>",
+            summary: "a write after a timed-out read must return, and the echo must arrive",
+        },
+        help::Command {
             name: "b1b",
             usage: "ipcprobe b1b <ip> <port>",
             summary: "data held after a timed-out read must survive a later write",
@@ -56,6 +61,10 @@ fn main() {
     match arguments.get(1) {
         Some(&"a2") => a2(),
         Some(&"a3") => a3(),
+        Some(&"b1") => match target(&arguments) {
+            Some((address, port)) => b1(address, port),
+            None => println!("{}", help::usage_error(&SPEC)),
+        },
         Some(&"b1b") => match target(&arguments) {
             Some((address, port)) => b1b(address, port),
             None => println!("{}", help::usage_error(&SPEC)),
@@ -176,6 +185,41 @@ fn a3() {
 
 const B1B_TIMEOUT_MS: u64 = 500;
 const B1B_HOLD_MS: u64 = 4_000;
+
+fn b1(address: [u8; 4], port: u16) {
+    let mut stream = match TcpStream::connect(address, port) {
+        Ok(stream) => stream,
+        Err(error) => {
+            println!("IPCPROBE B1 connect failed: {:?}", error);
+            return;
+        }
+    };
+    let mut buffer = [0u8; 64];
+    match stream.read_timeout(&mut buffer, B1B_TIMEOUT_MS) {
+        Ok(None) => println!("IPCPROBE B1 timeout"),
+        Ok(Some(count)) => println!("IPCPROBE B1 early read {}", count),
+        Err(error) => {
+            println!("IPCPROBE B1 timeout read failed: {:?}", error);
+            return;
+        }
+    }
+    match stream.write(b"hi\n") {
+        Ok(_) => println!("IPCPROBE B1 wrote"),
+        Err(error) => {
+            println!("IPCPROBE B1 write failed: {:?}", error);
+            return;
+        }
+    }
+    match stream.read(&mut buffer) {
+        Ok(count) => {
+            let text = core::str::from_utf8(&buffer[..count]).unwrap_or("?");
+            println!("IPCPROBE B1 data {} {}", count, text.trim_end());
+        }
+        Err(error) => println!("IPCPROBE B1 read failed: {:?}", error),
+    }
+    let _ = stream.close();
+    println!("IPCPROBE B1 done");
+}
 
 fn b1b(address: [u8; 4], port: u16) {
     let mut stream = match TcpStream::connect(address, port) {
