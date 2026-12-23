@@ -1,8 +1,3 @@
-use crate::kernel_services::services;
-use crate::memory::free_list_allocator::report_null_free;
-use crate::ports::driven::ForGroupMemory;
-use core::alloc::Layout;
-use core::ptr::NonNull;
 use system::error::ErrorCode;
 use system::io::IoGrant;
 use system::ipc::Message;
@@ -27,7 +22,7 @@ fn validate_range(at: UserAddr, len: usize, align: usize) -> Result<usize, UserM
     if len == 0 {
         return Ok(at.0);
     }
-    if at.0 == 0 || at.0.checked_add(len).is_none() || at.0 % align != 0 {
+    if at.0 == 0 || len > isize::MAX as usize || at.0.checked_add(len).is_none() || at.0 % align != 0 {
         return Err(UserMemError::InvalidAddress);
     }
     Ok(at.0)
@@ -56,7 +51,7 @@ pub(crate) trait UserMemory {
 
     fn write_words(&self, at: UserAddr, src: &[u16]) -> Result<(), UserMemError>;
 
-    fn take_boxed<T>(&self, at: UserAddr) -> Option<T>;
+    fn read_image(&self, at: UserAddr, len: usize) -> Result<&[u8], UserMemError>;
 
     fn write_io_grant(&self, at: UserAddr, grant: IoGrant) -> Result<(), UserMemError>;
 }
@@ -65,14 +60,14 @@ pub(crate) struct KernelUserMemory;
 
 impl KernelUserMemory {
     /// Reads `T` bitwise from a user address; callers validate the range
-    /// and alignment first, `take_boxed` excepted.
+    /// and alignment first.
     /// See docs/rationale/user-memory-access.md.
     fn peek<T>(&self, at: UserAddr) -> T {
         unsafe { core::ptr::read(at.0 as *const T) }
     }
 
     /// Writes `value` bitwise to a user address; callers validate the range
-    /// and alignment first, `take_boxed` excepted.
+    /// and alignment first.
     /// See docs/rationale/user-memory-access.md.
     fn poke<T>(&self, at: UserAddr, value: T) {
         unsafe { core::ptr::write(at.0 as *mut T, value) }
@@ -164,20 +159,12 @@ impl UserMemory for KernelUserMemory {
         Ok(())
     }
 
-    /// Reads a `kernel_box` cell and frees it through `free_owned`: the cell
-    /// is an `Alloc` block, so dropping it as a `Box` would route a small
-    /// layout to Tier 1, which never handed it out. A cell at address zero is
-    /// reported through `report_null_free` and returns `None`: no read of
-    /// address zero, no free; each caller picks the answer. See
-    /// docs/rationale/kernel-slab-heap.md and docs/rationale/user-memory-access.md.
-    fn take_boxed<T>(&self, at: UserAddr) -> Option<T> {
-        let Some(block) = NonNull::new(at.0 as *mut u8) else {
-            report_null_free(core::mem::size_of::<T>());
-            return None;
-        };
-        let value = self.peek::<T>(at);
-        unsafe { services().memory_manager.free_owned(block, Layout::new::<T>()) };
-        Some(value)
+    fn read_image(&self, at: UserAddr, len: usize) -> Result<&[u8], UserMemError> {
+        let start = validate_range(at, len, 1)?;
+        if len == 0 {
+            return Ok(&[]);
+        }
+        Ok(unsafe { core::slice::from_raw_parts(start as *const u8, len) })
     }
 
     fn write_io_grant(&self, at: UserAddr, grant: IoGrant) -> Result<(), UserMemError> {
@@ -197,14 +184,13 @@ pub(crate) mod tests {
     pub(crate) struct FakeUserMemory {
         base: usize,
         next: Cell<usize>,
-        take_boxed_count: Cell<usize>,
         writes: RefCell<Vec<(usize, Vec<u8>)>>,
     }
 
     impl FakeUserMemory {
         pub(crate) fn new() -> Self {
             let arena = Box::leak(vec![0u8; ARENA_BYTES].into_boxed_slice());
-            Self { base: arena.as_ptr() as usize, next: Cell::new(0), take_boxed_count: Cell::new(0), writes: RefCell::new(Vec::new()) }
+            Self { base: arena.as_ptr() as usize, next: Cell::new(0), writes: RefCell::new(Vec::new()) }
         }
 
         pub(crate) fn alloc(&self, len: usize) -> usize {
@@ -216,10 +202,6 @@ pub(crate) mod tests {
 
         pub(crate) fn writes(&self) -> Vec<(usize, Vec<u8>)> {
             self.writes.borrow().clone()
-        }
-
-        pub(crate) fn take_boxed_count(&self) -> usize {
-            self.take_boxed_count.get()
         }
 
         pub(crate) fn bytes_at(&self, at: usize, len: usize) -> Vec<u8> {
@@ -234,8 +216,7 @@ pub(crate) mod tests {
             self.view_mut::<u16>(at, words.len()).copy_from_slice(words);
         }
 
-        /// Stores a value — a `kernel_box` cell's fat pointer — bitwise in the
-        /// arena, where `take_boxed` will read it back.
+        /// Stores a value bitwise in the arena.
         /// See docs/rationale/user-memory-access.md.
         pub(crate) fn store<T>(&self, at: usize, value: T) {
             self.in_arena(at, core::mem::size_of::<T>());
@@ -360,16 +341,12 @@ pub(crate) mod tests {
             Ok(())
         }
 
-        /// Reads the value out of the arena without freeing it; the take count
-        /// stands in for the production `dealloc_owned` of the cell.
-        /// See docs/rationale/user-memory-access.md.
-        fn take_boxed<T>(&self, at: UserAddr) -> Option<T> {
-            self.take_boxed_count.set(self.take_boxed_count.get() + 1);
-            if at.0 == 0 {
-                return None;
+        fn read_image(&self, at: UserAddr, len: usize) -> Result<&[u8], UserMemError> {
+            let start = self.validated(at, len, 1)?;
+            if len == 0 {
+                return Ok(&[]);
             }
-            self.in_arena(at.0, core::mem::size_of::<T>());
-            Some(unsafe { core::ptr::read(at.0 as *const T) })
+            Ok(self.view::<u8>(start, len))
         }
 
         fn write_io_grant(&self, at: UserAddr, grant: IoGrant) -> Result<(), UserMemError> {
@@ -428,38 +405,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_fake_reads_a_boxed_value_out_without_freeing_it() {
-        let cell: &[u8] = b"service";
+    fn read_image_borrows_the_arena_bytes_without_copying() {
         let fake = FakeUserMemory::new();
-        let at = fake.alloc(core::mem::size_of::<&[u8]>());
-        fake.store(at, cell);
-        let taken = fake.take_boxed::<&[u8]>(UserAddr(at)).unwrap();
-        assert_eq!(taken, b"service");
-        assert_eq!(fake.take_boxed_count(), 1);
-    }
-
-    #[test]
-    fn take_boxed_on_a_zero_cell_is_reported_and_frees_nothing() {
-        crate::kernel_services::init();
-        <crate::memory::memory_manager::MemoryManager>::ensure_test_memory();
-        let group = crate::task::GroupId::allocate();
-        let bytes_before = services().memory_manager.group_bytes(group);
-        let reports_before = crate::memory::free_list_allocator::BAD_FREE_COUNT.load(core::sync::atomic::Ordering::Relaxed);
-        let taken: Option<&str> = KernelUserMemory.take_boxed(UserAddr(0));
-        assert_eq!(
-            taken, None,
-            "a zero cell returns None for the caller to answer, without reading address zero"
-        );
-        assert_eq!(
-            services().memory_manager.group_bytes(group),
-            bytes_before,
-            "a cell at address zero frees nothing"
-        );
-        assert_eq!(
-            crate::memory::free_list_allocator::BAD_FREE_COUNT.load(core::sync::atomic::Ordering::Relaxed),
-            reports_before + 1,
-            "the zero cell reaches the BAD-FREE counter"
-        );
+        let at = fake.alloc(8);
+        fake.put_bytes(at, b"service");
+        let borrowed = fake.read_image(UserAddr(at), 7).unwrap();
+        assert_eq!(borrowed, b"service");
+        assert_eq!(fake.read_image(UserAddr(0), 0).unwrap(), &[] as &[u8], "a zero-length read never consults the address");
     }
 
     #[test]
@@ -479,10 +431,10 @@ pub(crate) mod tests {
         fake.write_rom_ref(UserAddr(rom_at), rom).unwrap();
 
         assert_eq!(fake.read_message(UserAddr(message_at)).unwrap(), message);
-        let read_event: WaitEvent = fake.take_boxed(UserAddr(event_at)).unwrap();
-        let read_rom: RomRef = fake.take_boxed(UserAddr(rom_at)).unwrap();
-        assert_eq!(read_event, event);
-        assert_eq!(read_rom, rom);
+        let event_bytes: Vec<u8> = [event.child, event.tag].iter().flat_map(|word| word.to_le_bytes()).collect();
+        let rom_bytes: Vec<u8> = [rom.start, rom.len].iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_eq!(fake.bytes_at(event_at, core::mem::size_of::<WaitEvent>()), event_bytes);
+        assert_eq!(fake.bytes_at(rom_at, core::mem::size_of::<RomRef>()), rom_bytes);
         assert_eq!(
             fake.writes().iter().map(|(at, bytes)| (*at, bytes.len())).collect::<Vec<(usize, usize)>>(),
             vec![
@@ -512,6 +464,15 @@ pub(crate) mod tests {
     fn a_range_that_overflows_usize_is_rejected() {
         let mut buffer = [0u8; 8];
         assert_eq!(KernelUserMemory.copy_in(UserAddr(usize::MAX - 2), &mut buffer), Err(UserMemError::InvalidAddress));
+    }
+
+    #[test]
+    fn a_length_above_isize_max_is_refused_before_any_borrow() {
+        assert_eq!(
+            KernelUserMemory.read_image(UserAddr(1), isize::MAX as usize + 1),
+            Err(UserMemError::InvalidAddress),
+            "from_raw_parts requires a total size of at most isize::MAX; a register-carried length above it must answer the error, not reach the borrow"
+        );
     }
 
     #[test]

@@ -39,7 +39,8 @@ pub(crate) enum Request {
         status: i32,
     },
     LoadElf {
-        elf_cell: UserAddr,
+        elf_ptr: UserAddr,
+        elf_len: usize,
         blob_ptr: UserAddr,
         blob_len: usize,
     },
@@ -49,7 +50,7 @@ pub(crate) enum Request {
 }
 
 
-pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize) -> Decoded<Request> {
+pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize, arg4: usize) -> Decoded<Request> {
     match request {
         SyscallNum::Print => Decoded::Request(Request::Print { text_ptr: UserAddr(arg1), len: arg2 }),
         SyscallNum::Now => Decoded::Request(Request::Now),
@@ -63,7 +64,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             if arg1 == 0 {
                 Decoded::Reply(u64::MAX as usize)
             } else {
-                Decoded::Request(Request::LoadElf { elf_cell: UserAddr(arg1), blob_ptr: UserAddr(arg2), blob_len: arg3 })
+                Decoded::Request(Request::LoadElf { elf_ptr: UserAddr(arg1), elf_len: arg2, blob_ptr: UserAddr(arg3), blob_len: arg4 })
             }
         }
         SyscallNum::Kill => match FutureHandle::from_packed(arg1) {
@@ -90,8 +91,11 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
             0
         }
         Request::Exit { status } => host.terminate(status),
-        Request::LoadElf { elf_cell, blob_ptr, blob_len } => {
-            let elf_bytes: &[u8] = user.take_boxed(elf_cell).unwrap_or(&[]);
+        Request::LoadElf { elf_ptr, elf_len, blob_ptr, blob_len } => {
+            let elf_bytes: &[u8] = match user.read_image(elf_ptr, elf_len) {
+                Ok(bytes) => bytes,
+                Err(error) => return error.to_reg(),
+            };
             if blob_len > system::args::MAX_ARGUMENT_BYTES {
                 return ErrorCode::ElfArgumentLimitExceeded.to_reg();
             }
@@ -189,6 +193,7 @@ mod tests {
         calls: RefCell<Vec<String>>,
         spawns: RefCell<Vec<Option<FutureHandle>>>,
         loads: RefCell<Vec<Result<FutureHandle, ElfError>>>,
+        elfs: RefCell<Vec<Vec<u8>>>,
         kills: RefCell<Vec<Result<(), KillError>>>,
         clock: u64,
     }
@@ -199,6 +204,7 @@ mod tests {
                 calls: RefCell::new(Vec::new()),
                 spawns: RefCell::new(Vec::new()),
                 loads: RefCell::new(Vec::new()),
+                elfs: RefCell::new(Vec::new()),
                 kills: RefCell::new(Vec::new()),
                 clock: 1234,
             }
@@ -239,6 +245,7 @@ mod tests {
 
         fn load_elf(&self, name: &str, elf: &[u8], arguments_blob: Vec<u8>) -> Result<FutureHandle, ElfError> {
             self.record(format!("load_elf {name} elf={} blob={}", elf.len(), arguments_blob.len()));
+            self.elfs.borrow_mut().push(elf.to_vec());
             self.loads.borrow_mut().remove(0)
         }
 
@@ -253,22 +260,22 @@ mod tests {
 
     #[test]
     fn decode_answers_the_register_only_rejections() {
-        assert!(matches!(decode(SyscallNum::Now, 0, 0, 0), Decoded::Request(Request::Now)));
-        assert!(matches!(decode(SyscallNum::Yield, 0, 0, 0), Decoded::Request(Request::Yield)));
-        assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0), Decoded::Request(Request::Print { text_ptr: UserAddr(0x900), len: 5 })));
-        assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000 })));
+        assert!(matches!(decode(SyscallNum::Now, 0, 0, 0, 0), Decoded::Request(Request::Now)));
+        assert!(matches!(decode(SyscallNum::Yield, 0, 0, 0, 0), Decoded::Request(Request::Yield)));
+        assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0, 0), Decoded::Request(Request::Print { text_ptr: UserAddr(0x900), len: 5 })));
+        assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000 })));
     }
 
     #[test]
     fn decode_answers_out_of_range_exit_and_null_elf_cell_and_untokenized_kill() {
         assert!(matches!(
-            decode(SyscallNum::Exit, 0x100_0000, 0, 0),
+            decode(SyscallNum::Exit, 0x100_0000, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::ExitCodeOutOfRange.to_reg()
         ));
-        assert!(matches!(decode(SyscallNum::Exit, 7, 0, 0), Decoded::Request(Request::Exit { status }) if status == 7));
-        assert!(matches!(decode(SyscallNum::LoadElf, 0, 0, 0), Decoded::Reply(value) if value == u64::MAX as usize));
+        assert!(matches!(decode(SyscallNum::Exit, 7, 0, 0, 0), Decoded::Request(Request::Exit { status }) if status == 7));
+        assert!(matches!(decode(SyscallNum::LoadElf, 0, 0, 0, 0), Decoded::Reply(value) if value == u64::MAX as usize));
         assert!(matches!(
-            decode(SyscallNum::Kill, NOT_A_TOKEN, 0, 0),
+            decode(SyscallNum::Kill, NOT_A_TOKEN, 0, 0, 0),
             Decoded::Reply(value) if value == ErrorCode::TaskKillTargetTerminated.to_reg()
         ));
     }
@@ -392,79 +399,161 @@ mod tests {
     }
 
     #[test]
-    fn load_elf_takes_the_box_before_the_blob_checks() {
-        let cell: &[u8] = b"ELF";
+    fn load_elf_borrows_the_image_before_the_blob_checks() {
         let fake = FakeUserMemory::new();
-        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
-        fake.store(elf_cell, cell);
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
         let host = FakeHost::new();
-        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(0), blob_len: 0 });
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(0), blob_len: 0 });
         assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
-        assert_eq!(fake.take_boxed_count(), 1);
         assert!(host.calls().is_empty());
 
         let value = handle(
             &host,
             &fake,
-            Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(0x900), blob_len: system::args::MAX_ARGUMENT_BYTES + 1 },
+            Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(0x900), blob_len: system::args::MAX_ARGUMENT_BYTES + 1 },
         );
         assert_eq!(value, ErrorCode::ElfArgumentLimitExceeded.to_reg());
-        assert_eq!(fake.take_boxed_count(), 2);
     }
 
     #[test]
-    fn load_elf_of_a_zero_cell_hands_the_host_an_empty_image_and_fails() {
+    fn load_elf_answers_the_pointer_code_for_an_image_the_adapter_refuses() {
+        let blob = b"app\0";
+        let fake = FakeUserMemory::new();
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(0x10), elf_len: 4, blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg(), "an image outside the address space answers the pointer code before the host");
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn load_elf_answers_the_pointer_code_before_the_blob_limit_for_a_refused_image() {
+        let fake = FakeUserMemory::new();
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(0x10), elf_len: 4, blob_ptr: UserAddr(0x900), blob_len: system::args::MAX_ARGUMENT_BYTES + 1 });
+        assert_eq!(value, ErrorCode::UserPointerInvalid.to_reg(), "the image borrow runs before the blob checks, the order syscall-edge.md's invariant states");
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn load_elf_of_an_empty_image_hands_the_host_no_bytes_and_fails() {
         let blob = b"app\0";
         let fake = FakeUserMemory::new();
         let blob_ptr = fake.alloc(blob.len());
         fake.put_bytes(blob_ptr, blob);
         let host = FakeHost::new();
         host.loads.borrow_mut().push(Err(ElfError::TooSmall));
-        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(0), blob_ptr: UserAddr(blob_ptr), blob_len: blob.len() });
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(0), elf_len: 0, blob_ptr: UserAddr(blob_ptr), blob_len: blob.len() });
         assert_eq!(value, u64::MAX as usize);
-        assert_eq!(host.calls(), vec!["load_elf app elf=0 blob=4".to_string()], "the zero cell is answered with the empty image");
-        assert_eq!(fake.take_boxed_count(), 1);
+        assert_eq!(host.calls(), vec!["load_elf app elf=0 blob=4".to_string()], "a zero-length image reaches the host, which rejects it as TooSmall");
     }
 
     #[test]
     fn load_elf_validates_the_blob_then_hands_name_and_bytes_to_the_host() {
-        let cell: &[u8] = b"ELF";
         let blob = b"rxfs --doom\0";
         let fake = FakeUserMemory::new();
-        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
-        fake.store(elf_cell, cell);
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
         let blob_at = fake.alloc(blob.len());
         fake.put_bytes(blob_at, blob);
         let host = FakeHost::new();
         let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
         host.loads.borrow_mut().push(Ok(future));
-        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
         assert_eq!(value, future.pack());
-        assert_eq!(host.calls(), vec!["load_elf rxfs --doom elf=3 blob=12".to_string()]);
+        assert_eq!(host.calls(), vec!["load_elf rxfs --doom elf=4 blob=12".to_string()]);
+    }
+
+    #[test]
+    fn load_elf_hands_the_host_the_exact_elf_bytes() {
+        let image = b"\x7FELF the image bytes";
+        let blob = b"rxfs\0";
+        let fake = FakeUserMemory::new();
+        let elf_at = fake.alloc(image.len());
+        fake.put_bytes(elf_at, image);
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        host.loads.borrow_mut().push(Ok(future));
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: image.len(), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        assert_eq!(value, future.pack());
+        assert_eq!(host.elfs.borrow().as_slice(), &[image.to_vec()], "the exact image bytes reach the host, byte for byte");
+    }
+
+    #[test]
+    fn load_elf_answers_the_length_limit_before_the_null_or_empty_check() {
+        let fake = FakeUserMemory::new();
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(0), blob_len: system::args::MAX_ARGUMENT_BYTES + 1 });
+        assert_eq!(value, ErrorCode::ElfArgumentLimitExceeded.to_reg(), "a null pointer with an over-limit length answers the limit, so the limit check stays first");
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn load_elf_answers_malformed_for_an_empty_blob_at_a_valid_pointer() {
+        let fake = FakeUserMemory::new();
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(0x900), blob_len: 0 });
+        assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg(), "a zero-length blob is malformed without ever consulting its pointer");
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn load_elf_runs_the_blob_validator_before_the_first_argument() {
+        let blob = b"ab\0\0cd\0";
+        let fake = FakeUserMemory::new();
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
+        assert!(host.calls().is_empty(), "the double terminator fails the validator before first_argument could yield 'ab'");
+    }
+
+    #[test]
+    fn load_elf_answers_malformed_when_the_first_argument_is_not_utf8() {
+        let blob = b"\xFF\0";
+        let fake = FakeUserMemory::new();
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
+        assert!(host.calls().is_empty());
     }
 
     #[test]
     fn load_elf_answers_malformed_blobs_and_rejections() {
-        let cell: &[u8] = b"ELF";
         let fake = FakeUserMemory::new();
-        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
-        fake.store(elf_cell, cell);
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
         let blob = b"\0";
         let blob_at = fake.alloc(blob.len());
         fake.put_bytes(blob_at, blob);
         let host = FakeHost::new();
-        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
         assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
 
         let fake = FakeUserMemory::new();
-        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
-        fake.store(elf_cell, cell);
+        let elf_at = fake.alloc(4);
+        fake.put_bytes(elf_at, b"ELF!");
         let host = FakeHost::new();
         host.loads.borrow_mut().push(Err(ElfError::CannotBeScheduled));
         let blob = b"game\0";
         let blob_at = fake.alloc(blob.len());
         fake.put_bytes(blob_at, blob);
-        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        let value = handle(&host, &fake, Request::LoadElf { elf_ptr: UserAddr(elf_at), elf_len: 4, blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
         assert_eq!(value, u64::MAX as usize);
     }
 
