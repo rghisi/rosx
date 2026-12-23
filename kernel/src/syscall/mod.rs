@@ -1,14 +1,14 @@
 pub(crate) mod futures;
 pub(crate) mod hosts;
+pub(crate) mod io;
 pub(crate) mod ipc;
 pub(crate) mod memory;
-pub(crate) mod mmio;
 pub(crate) mod port;
 pub(crate) mod process;
 pub(crate) mod rom;
 pub(crate) mod user_memory;
 
-use self::hosts::{KernelFuturesHost, KernelIpcHost, KernelMemoryHost, KernelMmioHost, KernelPortHost, KernelProcessHost, KernelRomHost};
+use self::hosts::{KernelFuturesHost, KernelIoHost, KernelIpcHost, KernelMemoryHost, KernelPortHost, KernelProcessHost, KernelRomHost};
 use self::user_memory::KernelUserMemory;
 use system::syscall_numbers::SyscallNum;
 
@@ -25,7 +25,7 @@ enum Domain {
     Ipc,
     Rom,
     Port,
-    Mmio,
+    Io,
 }
 
 fn domain(num: SyscallNum) -> Domain {
@@ -35,8 +35,8 @@ fn domain(num: SyscallNum) -> Domain {
         SyscallNum::Alloc | SyscallNum::Dealloc => Domain::Memory,
         SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease | SyscallNum::IpcListClasses | SyscallNum::IpcListServices => Domain::Ipc,
         SyscallNum::RomMap | SyscallNum::RomRelease => Domain::Rom,
-        SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::PortAcquire | SyscallNum::PortRelease | SyscallNum::IrqSubscribe | SyscallNum::IrqClear => Domain::Port,
-        SyscallNum::MmioAcquire | SyscallNum::MmioRelease => Domain::Mmio,
+        SyscallNum::PortIn | SyscallNum::PortOut | SyscallNum::PortInBlock | SyscallNum::PortOutBlock | SyscallNum::IrqSubscribe | SyscallNum::IrqClear => Domain::Port,
+        SyscallNum::IoAcquire | SyscallNum::IoRelease => Domain::Io,
     }
 }
 
@@ -68,9 +68,9 @@ pub fn handle_syscall(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usiz
                 Decoded::Reply(value) => value,
                 Decoded::Request(request) => port::handle(&KernelPortHost, &user, request),
             },
-            Domain::Mmio => match mmio::decode(request, arg1, arg2, arg3) {
+            Domain::Io => match io::decode(request, arg1, arg2, arg3) {
                 Decoded::Reply(value) => value,
-                Decoded::Request(request) => mmio::handle(&KernelMmioHost, request),
+                Decoded::Request(request) => io::handle(&KernelIoHost, &user, request),
             },
         },
         Err(_) => 0,
@@ -208,15 +208,13 @@ mod tests {
             SyscallNum::PortOut,
             SyscallNum::PortInBlock,
             SyscallNum::PortOutBlock,
-            SyscallNum::PortAcquire,
-            SyscallNum::PortRelease,
             SyscallNum::IrqSubscribe,
             SyscallNum::IrqClear,
         ] {
             assert_eq!(domain(num), Domain::Port, "{num:?}");
         }
-        for num in [SyscallNum::MmioAcquire, SyscallNum::MmioRelease] {
-            assert_eq!(domain(num), Domain::Mmio, "{num:?}");
+        for num in [SyscallNum::IoAcquire, SyscallNum::IoRelease] {
+            assert_eq!(domain(num), Domain::Io, "{num:?}");
         }
     }
 
@@ -447,7 +445,7 @@ mod tests {
             let mut out: u32 = 0;
             assert_eq!(
                 handle_syscall(SyscallNum::PortIn as usize, 0x3F8, 1, &mut out as *mut u32 as usize),
-                ErrorCode::PortAccessDenied.to_reg()
+                ErrorCode::IoAccessDenied.to_reg()
             );
         });
     }
@@ -457,27 +455,43 @@ mod tests {
         with_stub_kernel(|| {
             assert_eq!(
                 handle_syscall(SyscallNum::PortOut as usize, 0x3F8, 0x55, 3),
-                ErrorCode::PortRequestInvalid.to_reg()
+                ErrorCode::IoRequestInvalid.to_reg()
             );
         });
     }
 
     #[test]
-    fn mmio_acquire_with_an_empty_pool_answers_not_in_pool() {
+    fn io_acquire_outside_the_pool_answers_not_in_pool() {
         with_stub_kernel(|| {
+            let mut out: system::io::IoGrant = system::io::IoGrant { base: 0, space: 0 };
             assert_eq!(
-                handle_syscall(SyscallNum::MmioAcquire as usize, 0x1000_0000, 0x100, 0),
-                ErrorCode::MmioRangeNotInPool.to_reg()
+                handle_syscall(
+                    SyscallNum::IoAcquire as usize,
+                    0x1000_0000,
+                    0x100,
+                    &mut out as *mut system::io::IoGrant as usize
+                ),
+                ErrorCode::IoRangeNotInPool.to_reg()
             );
         });
     }
 
     #[test]
-    fn mmio_release_of_a_window_nobody_holds_is_denied() {
+    fn io_release_of_a_pooled_range_nobody_holds_is_denied() {
         with_stub_kernel(|| {
             assert_eq!(
-                handle_syscall(SyscallNum::MmioRelease as usize, 0x1000_0000, 0x100, 0),
-                ErrorCode::MmioAccessDenied.to_reg()
+                handle_syscall(SyscallNum::IoRelease as usize, 0x620, 0x10, 0),
+                ErrorCode::IoAccessDenied.to_reg()
+            );
+        });
+    }
+
+    #[test]
+    fn io_acquire_with_a_null_out_pointer_is_invalid() {
+        with_stub_kernel(|| {
+            assert_eq!(
+                handle_syscall(SyscallNum::IoAcquire as usize, 0x620, 0x10, 0),
+                ErrorCode::IoRequestInvalid.to_reg()
             );
         });
     }

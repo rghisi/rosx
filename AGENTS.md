@@ -45,11 +45,12 @@ Each line links the file holding the detail; every file starts with its own inva
 - User memory is owned by loaded-image groups; task stacks are not freed by group reclaim. — `docs/architecture/memory.md`
 - The ELF image and argv are group-owned, loaded eagerly at the load call; the kernel retains no ELF bytes after a load. — `docs/architecture/memory.md`
 - Boot is plan-driven by the per-port `init.cfg` the kernel hands `init` as its only argument; failure policy is log-and-continue. — `docs/architecture/boot-plan.md`
-- Block devices come only from `blockd`; the ATA face is a diagnostic sharp knife; ports are won through `PortAcquire`; the probe's DrivePresent rule (`!BSY && !DRDY` = nothing attached) is judged only while waiting for DRQ — during reset/select a present drive reads the same and must not be refused. — `docs/architecture/disk-and-blockd.md`
+- Block devices come only from `blockd`; the ATA face is a diagnostic sharp knife; I/O windows — port or memory — are won through `IoAcquire` over the one `IO_POOL` whose entry names the space; the probe's DrivePresent rule (`!BSY && !DRDY` = nothing attached) is judged only while waiting for DRQ — during reset/select a present drive reads the same and must not be refused. — `docs/architecture/disk-and-blockd.md`
 - `vfsd` owns no storage and speaks the `Engine` treaty; the mount table is the root. — `docs/architecture/vfs.md`; engines — `docs/architecture/fs-engines.md`
 - Ethernet lives in `ne2kd`, L3 in `ipd`; pushed data handles stay parked until read. — `docs/architecture/network-and-ip.md`
 - Input policy lives in `inputd`, device semantics in driver daemons. — `docs/architecture/input.md`
 - `kstatsd` is kernel-hosted; the ROM is never a VFS volume, and the ROM is not embedded in the kernel — it ships as `INITRD.BIN` on the boot volume and the kernel boots its `init` from it, and `init` releases the ROM's RAM after bootstrap. — `docs/architecture/kstatsd-and-rom.md`
+- Kernel pipes live in `kpiped` (kernel-hosted, `kstatsd`'s pattern); the wire contract lives only in `system::pipe`; parking and waking stay inside the pure `PipeTable`, a freed slot's generation bumps so a stale id fails closed, and a failed reply send is the only kernel-side peer-death notice; `usrlib::stdio::write` is the raw output entry that `cat` and `wc` ride — only the pipe path is byte-exact, the console `Print` replaces invalid UTF-8 with `U+FFFD`. — `docs/architecture/pipes.md`
 - Shell semantics. — `docs/architecture/shell.md`
 - Every CLI app with more than one argument or option, and every daemon, answers `help`; the system must be usable without a manual. — `docs/architecture/cli-help.md`
 - `ted` is a disk app that saves by delete-then-recreate. — `docs/architecture/text-editor.md`

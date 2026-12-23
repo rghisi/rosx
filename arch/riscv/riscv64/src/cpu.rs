@@ -1,7 +1,6 @@
 use crate::interrupts::SYSTEM_TIME_MS;
 use core::sync::atomic::Ordering::Relaxed;
 use kernel::platform::cpu::Cpu;
-use kernel::platform::portio::{PortIo, PortWidth};
 use riscv_generic::csr::{read_sstatus, write_sstatus, SSTATUS_SIE};
 
 pub struct Riscv64 {}
@@ -73,32 +72,6 @@ impl Cpu for Riscv64 {
         unsafe {
             core::arch::asm!("wfi");
         }
-    }
-}
-
-pub struct RiscvPortIo;
-
-impl Default for RiscvPortIo {
-    fn default() -> Self {
-        RiscvPortIo
-    }
-}
-
-impl PortIo for RiscvPortIo {
-    fn read(&self, _port: u16, _width: PortWidth) -> u32 {
-        panic!("riscv64 has no port-I/O bus");
-    }
-
-    fn write(&self, _port: u16, _value: u32, _width: PortWidth) {
-        panic!("riscv64 has no port-I/O bus");
-    }
-
-    fn read_words(&self, _port: u16, _destination: &mut [u16]) {
-        panic!("riscv64 has no port-I/O bus");
-    }
-
-    fn write_words(&self, _port: u16, _source: &[u16]) {
-        panic!("riscv64 has no port-I/O bus");
     }
 }
 

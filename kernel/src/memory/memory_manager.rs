@@ -13,10 +13,10 @@ use crate::memory::kernel_allocator::{KernelMemoryAllocator, KernelSlabAllocator
 use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
 
-#[cfg_attr(not(test), global_allocator)]
+#[cfg_attr(all(not(test), target_os = "none"), global_allocator)]
 pub(crate) static MEMORY_MANAGER: MemoryManager = MemoryManager::new(KernelSlabAllocator::new());
 
-#[cfg_attr(not(test), alloc_error_handler)]
+#[cfg_attr(all(not(test), target_os = "none"), alloc_error_handler)]
 pub fn alloc_error_handler(layout: Layout) -> ! {
     panic!("allocation error: {:?}", layout)
 }

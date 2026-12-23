@@ -10,8 +10,7 @@ use crate::Platform;
 use crate::scheduler::Scheduler;
 #[cfg(not(test))]
 use crate::kprintln;
-use crate::port_authority::PortAuthority;
-use crate::mmio_authority::MmioAuthority;
+use crate::io_authority::IoAuthority;
 use crate::platform::portio::PortIo;
 
 use crate::lifecycle::{KillError, TaskLifecycle};
@@ -36,9 +35,8 @@ pub fn kernel() -> &'static mut Kernel {
     unsafe { &mut **KERNEL_PTR.borrow() }
 }
 
-pub(crate) struct PortAccess {
-    pub(crate) authority: &'static PortAuthority,
-    pub(crate) mmio: &'static MmioAuthority,
+pub(crate) struct IoAccess {
+    pub(crate) io: &'static IoAuthority,
     pub(crate) bus: &'static dyn PortIo,
 }
 
@@ -56,7 +54,7 @@ pub fn request_resched() {
 pub struct Kernel {
     cpu: &'static dyn Cpu,
     pub(crate) task_factory: TaskFactory,
-    pub(crate) ports: PortAccess,
+    pub(crate) ports: IoAccess,
     lifecycle: TaskLifecycle,
     pub(crate) execution_state: ExecutionState,
 }
@@ -65,8 +63,7 @@ impl Kernel {
     pub fn new<P: Platform>() -> Self {
         let cpu: &'static dyn Cpu = Box::leak(Box::new(P::Cpu::default()));
         let elf_arch: &'static dyn ElfArch = Box::leak(Box::new(P::ElfArch::default()));
-        let port_authority = Box::leak(Box::new(PortAuthority::new(P::PORT_POOL)));
-        let mmio_authority = Box::leak(Box::new(MmioAuthority::new(P::MMIO_POOL)));
+        let io_authority = Box::leak(Box::new(IoAuthority::new(P::IO_POOL)));
         let port_io: &'static dyn PortIo = Box::leak(Box::new(P::PortIo::default()));
         crate::kernel_services::init();
         crate::irq_guard::init_cpu(cpu);
@@ -97,12 +94,11 @@ impl Kernel {
         Kernel {
             cpu,
             task_factory,
-            ports: PortAccess {
-                authority: port_authority,
-                mmio: mmio_authority,
+            ports: IoAccess {
+                io: io_authority,
                 bus: port_io,
             },
-            lifecycle: TaskLifecycle::production(port_authority, mmio_authority),
+            lifecycle: TaskLifecycle::production(io_authority),
             execution_state: ExecutionState::new(scheduler_task_handler, cpu),
         }
     }
@@ -364,15 +360,17 @@ pub(crate) mod tests {
     use crate::future::waitset::WaitsetFuture;
     use crate::future::FutureReport;
     use crate::platform::elf::ElfArch;
-    use crate::platform::mmio::MmioRange;
-    use crate::platform::portio::{PortIo, PortRange};
+    use crate::platform::io::{IoRange, IoSpace};
+    use crate::platform::portio::PortIo;
     use crate::ports::driven::ForGroupMemory;
     use crate::state::ExecutionContext;
     use crate::task::Task;
     use system::error::ErrorCode;
 
-    const STUB_PORT_POOL: &[PortRange] = &[PortRange::new(0x620, 0x62F), PortRange::new(0x630, 0x63F)];
-    const STUB_MMIO_POOL: &[MmioRange] = &[];
+    const STUB_IO_POOL: &[IoRange] = &[
+        IoRange::new(IoSpace::Port, 0x620, 0x10),
+        IoRange::new(IoSpace::Port, 0x630, 0x10),
+    ];
 
     struct StubCpu;
 
@@ -417,8 +415,7 @@ pub(crate) mod tests {
 
     pub(crate) fn stub_kernel(scheduler: TaskHandle, current_task: Option<TaskHandle>, preemption_enabled: bool) -> &'static mut Kernel {
         let cpu = Box::leak(Box::new(StubCpu)) as &'static dyn Cpu;
-        let port_authority = Box::leak(Box::new(PortAuthority::new(STUB_PORT_POOL)));
-        let mmio_authority = Box::leak(Box::new(MmioAuthority::new(STUB_MMIO_POOL)));
+        let io_authority = Box::leak(Box::new(IoAuthority::new(STUB_IO_POOL)));
         let mut execution_state = ExecutionState::new(scheduler, cpu);
         execution_state.current_task = current_task;
         execution_state.execution_context = ExecutionContext::UserTask;
@@ -431,12 +428,11 @@ pub(crate) mod tests {
                 services().memory_manager,
                 Box::leak(Box::new(StubElfArch)) as &'static dyn ElfArch,
             ),
-            ports: PortAccess {
-                authority: port_authority,
-                mmio: mmio_authority,
+            ports: IoAccess {
+                io: io_authority,
                 bus: Box::leak(Box::new(StubPortIo)) as &'static dyn PortIo,
             },
-            lifecycle: TaskLifecycle::production(port_authority, mmio_authority),
+            lifecycle: TaskLifecycle::production(io_authority),
             execution_state,
         }));
         kernel
@@ -837,18 +833,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn kill_surrenders_the_targets_port_grants() {
+    fn kill_surrenders_the_targets_io_grants() {
         install_kill_stage();
-        let authority = kernel().ports.authority;
+        let authority = kernel().ports.io;
         let (victim, completion) = spawn_paired("[T] kill-ports");
         authority
-            .acquire(victim, 0x620, 0x62F)
+            .acquire(victim, 0x620, 0x10)
             .expect("victim acquires the range");
 
         assert_eq!(kernel().kill_task(completion), Ok(()));
 
         let heir = add_created_task("[T] kill-port-heir");
-        assert_eq!(authority.acquire(heir, 0x620, 0x62F), Ok(()));
+        assert!(authority.acquire(heir, 0x620, 0x10).is_ok());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
@@ -1221,12 +1217,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn terminate_surrenders_the_dying_tasks_port_grants() {
+    fn terminate_surrenders_the_dying_tasks_io_grants() {
         install_kill_stage();
-        let authority = kernel().ports.authority;
+        let authority = kernel().ports.io;
         let (victim, _completion) = spawn_paired("[T] exit-ports");
         authority
-            .acquire(victim, 0x630, 0x63F)
+            .acquire(victim, 0x630, 0x10)
             .expect("victim acquires the range");
         kernel().execution_state.current_task = Some(victim);
 
@@ -1236,7 +1232,7 @@ pub(crate) mod tests {
         assert!(outcome.is_err());
 
         let heir = add_created_task("[T] exit-port-heir");
-        assert_eq!(authority.acquire(heir, 0x630, 0x63F), Ok(()));
+        assert!(authority.acquire(heir, 0x630, 0x10).is_ok());
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 

@@ -6,8 +6,7 @@ use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
 use crate::ports::driven::{
     ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
-    ForReleasingGroupServices, ForRetiringTasks, ForRevokingMmioGrants, ForRevokingPortGrants,
-    ForSettlingCompletions,
+    ForReleasingGroupServices, ForRetiringTasks, ForRevokingIoGrants, ForSettlingCompletions,
 };
 use crate::scheduler::{Scheduler, TimerManager};
 use crate::task::{GroupId, TaskHandle, TaskState};
@@ -109,7 +108,7 @@ impl ForReleasingGroupServices for GroupServiceReleaser {
 }
 
 impl TaskLifecycle {
-    pub(crate) fn production(ports: &'static dyn ForRevokingPortGrants, mmio: &'static dyn ForRevokingMmioGrants) -> Self {
+    pub(crate) fn production(io: &'static dyn ForRevokingIoGrants) -> Self {
         let s = services();
         TaskLifecycle::new(LifecyclePorts {
             records: Box::leak(Box::new(TaskRecords {
@@ -123,8 +122,7 @@ impl TaskLifecycle {
                 ipc_manager: s.ipc_manager,
                 timer_manager: s.timer_manager,
             })) as &'static dyn ForDiscardingTaskResources,
-            ports,
-            mmio,
+            io,
             groups: Box::leak(Box::new(GroupReleaser {
                 future_registry: s.future_registry,
                 services: Box::leak(Box::new(GroupServiceReleaser {
@@ -143,10 +141,9 @@ impl TaskLifecycle {
 mod tests {
     use super::*;
     use crate::future::{FutureOwner, TimeFuture};
+    use crate::io_authority::IoAuthority;
     use crate::ipc::errors::IpcBindingError;
     use crate::kernel::tests::{add_created_task, completion_status, install_kill_stage, spawn_paired, uninstall_stub_kernel};
-    use crate::mmio_authority::MmioAuthority;
-    use crate::port_authority::PortAuthority;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -391,8 +388,7 @@ mod tests {
                 ipc_manager: s.ipc_manager,
                 timer_manager: s.timer_manager,
             })) as &'static dyn ForDiscardingTaskResources,
-            ports: Box::leak(Box::new(PortAuthority::new(&[]))) as &'static dyn ForRevokingPortGrants,
-            mmio: Box::leak(Box::new(MmioAuthority::new(&[]))) as &'static dyn ForRevokingMmioGrants,
+            io: Box::leak(Box::new(IoAuthority::new(&[]))) as &'static dyn ForRevokingIoGrants,
             groups: spy,
             scheduler: Box::leak(Box::new(SchedulerRetirer { scheduler: s.scheduler })) as &'static dyn ForRetiringTasks,
         });
@@ -438,10 +434,7 @@ mod tests {
             .bind_service("thread/early", Some(group))
             .expect("bind under the group");
 
-        let lifecycle = TaskLifecycle::production(
-            Box::leak(Box::new(PortAuthority::new(&[]))),
-            Box::leak(Box::new(MmioAuthority::new(&[]))),
-        );
+        let lifecycle = TaskLifecycle::production(Box::leak(Box::new(IoAuthority::new(&[]))));
         lifecycle.terminate(thread, system::exit::clean_status(0).unwrap());
 
         assert_eq!(

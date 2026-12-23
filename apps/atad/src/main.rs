@@ -9,7 +9,8 @@ use alloc::vec::Vec;
 use ata_protocol::wire::{self, AtaError, Reply, Request, LBA28_MAX, SECTOR_BYTES};
 use atad::taskfile::{AtaDrive, Bus, DriveFault, Identity};
 use block_protocol::wire as block_wire;
-use usrlib::error::PortError;
+use usrlib::error::IoError;
+use usrlib::io::IoWindow;
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
 use usrlib::help;
 use usrlib::help::Spec;
@@ -19,8 +20,9 @@ use usrlib::syscall::Syscall;
 
 const PRIMARY_CHANNEL: &str = "ata0";
 const PRIMARY_TASKFILE_BASE: u16 = 0x1F0;
-const PRIMARY_TASKFILE_END: u16 = 0x1F7;
+const PRIMARY_TASKFILE_LEN: usize = 0x8;
 const ALTERNATE_STATUS_PORT: u16 = 0x3F6;
+const ALTERNATE_STATUS_LEN: usize = 0x1;
 const REBIND_DELAY_MS: u64 = 100;
 const INCOMING_READ_CHUNK_BYTES: usize = 4096;
 const EXIT_ACQUIRE_REFUSED: u32 = 1;
@@ -28,19 +30,19 @@ const EXIT_ACQUIRE_REFUSED: u32 = 1;
 struct SyscallBus;
 
 impl Bus for SyscallBus {
-    fn read_byte(&mut self, port: u16) -> Result<u8, PortError> {
+    fn read_byte(&mut self, port: u16) -> Result<u8, IoError> {
         Syscall::port_in(port, 1).map(|value| value as u8)
     }
 
-    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), PortError> {
+    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), IoError> {
         Syscall::port_out(port, value as usize, 1)
     }
 
-    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), PortError> {
+    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), IoError> {
         Syscall::port_in_words(port, destination)
     }
 
-    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), PortError> {
+    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), IoError> {
         Syscall::port_out_words(port, source)
     }
 
@@ -86,17 +88,22 @@ fn report_ready(slot: usize, identity: &Identity) {
     );
 }
 
-fn acquire_ports() -> bool {
-    if let Err(error) = Syscall::port_acquire(PRIMARY_TASKFILE_BASE, PRIMARY_TASKFILE_END) {
-        println!("[ATAD] primary taskfile ports refused: {error}");
-        return false;
-    }
-    if let Err(error) = Syscall::port_acquire(ALTERNATE_STATUS_PORT, ALTERNATE_STATUS_PORT) {
-        println!("[ATAD] alternate status port refused: {error}");
-        let _ = Syscall::port_release(PRIMARY_TASKFILE_BASE, PRIMARY_TASKFILE_END);
-        return false;
-    }
-    true
+fn acquire_ports() -> Option<(IoWindow, IoWindow)> {
+    let primary = match IoWindow::acquire_port(PRIMARY_TASKFILE_BASE as usize, PRIMARY_TASKFILE_LEN) {
+        Ok(window) => window,
+        Err(error) => {
+            println!("[ATAD] primary taskfile ports refused: {error}");
+            return None;
+        }
+    };
+    let alternate = match IoWindow::acquire_port(ALTERNATE_STATUS_PORT as usize, ALTERNATE_STATUS_LEN) {
+        Ok(window) => window,
+        Err(error) => {
+            println!("[ATAD] alternate status port refused: {error}");
+            return None;
+        }
+    };
+    Some((primary, alternate))
 }
 
 const SPEC: Spec = Spec {
@@ -114,9 +121,9 @@ fn main() {
         return;
     }
     println!("[ATAD] ATA disk driver");
-    if !acquire_ports() {
+    let Some((_primary, _alternate)) = acquire_ports() else {
         Syscall::exit(EXIT_ACQUIRE_REFUSED);
-    }
+    };
     let mut drives = probe_drives();
     let mut held: Vec<(u32, UserDataHandle)> = Vec::new();
     loop {

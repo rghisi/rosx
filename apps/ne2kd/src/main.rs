@@ -12,7 +12,8 @@ use ne2kd::dp8390::{
 };
 use net_protocol::wire::{self, NetError, Reply, Request, Stats};
 use pci_protocol::client::Pci;
-use usrlib::error::{IpcReceiveError, IpcSendError, PortError};
+use usrlib::error::{IpcReceiveError, IpcSendError, IoError};
+use usrlib::io::IoWindow;
 use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle};
 use usrlib::help;
 use usrlib::help::Spec;
@@ -23,7 +24,7 @@ use usrlib::syscall::Syscall;
 
 const RTL8029_VENDOR_ID: u16 = 0x10EC;
 const RTL8029_DEVICE_ID: u16 = 0x8029;
-const CARD_PORT_SPAN: u16 = 0x1F;
+const CARD_PORT_LEN: usize = 0x20;
 const ISA_BASES: [u16; 2] = [ISA_DEFAULT_BASE, 0x280];
 const RX_QUEUE_FRAMES: usize = 32;
 const PUSH_HELD_FRAMES: usize = RX_QUEUE_FRAMES;
@@ -37,19 +38,19 @@ const EXIT_NO_DEVICE: u32 = 1;
 struct SyscallNicBus;
 
 impl NicBus for SyscallNicBus {
-    fn read_byte(&mut self, port: u16) -> Result<u8, PortError> {
+    fn read_byte(&mut self, port: u16) -> Result<u8, IoError> {
         Syscall::port_in(port, 1).map(|value| value as u8)
     }
 
-    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), PortError> {
+    fn write_byte(&mut self, port: u16, value: u8) -> Result<(), IoError> {
         Syscall::port_out(port, value as usize, 1)
     }
 
-    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), PortError> {
+    fn read_words(&mut self, port: u16, destination: &mut [u16]) -> Result<(), IoError> {
         Syscall::port_in_words(port, destination)
     }
 
-    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), PortError> {
+    fn write_words(&mut self, port: u16, source: &[u16]) -> Result<(), IoError> {
         Syscall::port_out_words(port, source)
     }
 
@@ -62,6 +63,7 @@ struct AttachedNic {
     nic: Ne2k<SyscallNicBus>,
     irq: u32,
     kind: &'static str,
+    window: IoWindow,
 }
 
 fn attach_pci_rtl8029() -> Option<AttachedNic> {
@@ -73,17 +75,17 @@ fn attach_pci_rtl8029() -> Option<AttachedNic> {
     if base == 0 {
         return None;
     }
-    Syscall::port_acquire(base, base + CARD_PORT_SPAN).ok()?;
+    let window = IoWindow::acquire_port(base as usize, CARD_PORT_LEN).ok()?;
     let mut nic = Ne2k::new(base, SyscallNicBus);
     match nic.initialize() {
         Ok(_) => Some(AttachedNic {
             nic,
             irq: enabled.irq as u32,
             kind: "PCI",
+            window,
         }),
         Err(fault) => {
             println!("[NE2KD] PCI card at {base:#06x} refused init: {fault}");
-            let _ = Syscall::port_release(base, base + CARD_PORT_SPAN);
             None
         }
     }
@@ -91,18 +93,18 @@ fn attach_pci_rtl8029() -> Option<AttachedNic> {
 
 fn attach_isa_card() -> Option<AttachedNic> {
     for base in ISA_BASES {
-        if Syscall::port_acquire(base, base + CARD_PORT_SPAN).is_err() {
+        let Ok(window) = IoWindow::acquire_port(base as usize, CARD_PORT_LEN) else {
             continue;
-        }
+        };
         let mut nic = Ne2k::new(base, SyscallNicBus);
         if nic.initialize().is_ok() {
             return Some(AttachedNic {
                 nic,
                 irq: ISA_DEFAULT_IRQ,
                 kind: "ISA",
+                window,
             });
         }
-        let _ = Syscall::port_release(base, base + CARD_PORT_SPAN);
     }
     None
 }
@@ -461,7 +463,7 @@ fn main() {
         println!("[NE2KD] no NE2000-compatible NIC found");
         Syscall::exit(EXIT_NO_DEVICE);
     };
-    let AttachedNic { nic, irq, kind } = attached;
+    let AttachedNic { nic, irq, kind, window: _window } = attached;
     println!(
         "[NE2KD] {kind} NIC at {:#06x} irq {} mac {}",
         nic.base(),
