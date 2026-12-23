@@ -148,7 +148,7 @@ Gate:
 - Before the fix (x86_64): FAILED — `IPCPROBE B1 write failed: Protocol`, no `wrote` line (`m6-b1-before`).
 - After the fix (x86_64): `m6-b1-after2` and `m6-regress-x86_64` — `ipc_bugs` 6 passed; three more single-case runs of `b1_write_after_a_timed_out_read_returns`, all passed (5 consecutive). `m6-regress-x86_32` — `ipc_bugs` 6 passed, `tcp_slirp` 1 passed.
 - `cargo test -p tcp-protocol`: 18 passed, 0 failed — including one unit test per arm of the Design (`send_step`: `Sent` with and without an outstanding read, `Data`, `Eof`, `Closed`, `Err`, stray `Ack`/`Connected`).
-- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-gate cargo xtask check` — `PASS m6-gate exit=0 seconds=29 DIRTY-TREE`. The clean-head verdict follows the commit.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-gate cargo xtask check` — `PASS m6-gate exit=0 seconds=29 DIRTY-TREE`. Clean head after the M6 commit `a4f2a86`: `PASS m6-gate-clean exit=0 head=a4f2a8652b58 seconds=25` (the commit that cites this verdict is docs-only).
 
 ## V — merge evidence
 
@@ -161,3 +161,4 @@ M1 | commit rejected twice: three new files lacked the final newline; the gate c
 M3 | write tool dropped the final newline again; check-style caught it at the gate | ENV-TRAP | one failed gate run
 M4 | the plan's probe sequence (sleep 200 ms after request_status) did not reproduce A2; the park-first order does, 3/3 | PLAN-DEFECT | two probe builds and six QEMU runs
 M5 | tcpd reads the IP config only at its bind-time Status reply; the tcp_slirp bring-up order made the first probe run answer NotConfigured and burned 240 s of retry budget per case | ENV-TRAP | one 258 s suite run and a stash/rebuild cycle to re-confirm the pre-fix failure
+M6 | the plan's guessed B1 mechanism (write never returns) was wrong; the Data reply lands on the write's future and fails with Protocol, though the gate's observable held | PLAN-DEFECT | one 125 s pre-fix suite run and the trace through the mailbox waiter order
