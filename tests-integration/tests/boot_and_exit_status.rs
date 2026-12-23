@@ -10,7 +10,7 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(10);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
 const THREADS_TIMEOUT: Duration = Duration::from_secs(30);
-const PIPED_THREADS_MIN_PIPE_LINES: usize = 5;
+const PIPED_THREADS_MIN_PIPE_LINES: usize = 12;
 const REPORT_LINES: [&str; 6] = [
     "KSTATSD memory snapshot",
     "used:",

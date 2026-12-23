@@ -137,6 +137,14 @@ Findings and fixes, with the mutation evidence:
 PASS verify-r1 exit=0 head=1ab8ffe829cc seconds=660
 PASS test-riscv64 exit=0 head=1ab8ffe829cc seconds=33
 
+## Merging main (#246, #248) and re-pinning after the B3 fix
+
+`origin/main` merged at `2f125ef3` (#248 "Fix five IPC lifetime and routing bugs", carrying the B3 fix for exactly the vanishing piped stdio writes this log's review round discovered, and #246 "Separate memory requests") as `55f869e4`. No conflicts — the two overlapping files (`AGENTS.md`, `kernel/src/syscall/hosts.rs`) changed in different regions. Gate `check-merged`: **PASS**, exit 0, 60 s.
+
+**#248's B3 fix changes this pin's numbers, and the review-round floor silently broke.** Post-merge diagnostic of `threads | wc`: wc counts **30 lines / 821 bytes**, where the same command counted 6 / 184 before the merge — the `threads` workers' `S1 WORKER` and `S2 spin ticks` lines now cross the pipe, because #248's per-call stdio connections end the misrouting. The review-round mutation was then re-run: with `thread_start` ending in `Syscall::exit(0)`, wc counts **9 lines / 300 bytes** (S1 SPAWN plus the workers' 8 `S1 WORKER` lines, all crossing before the first worker's exit detaches stdio) — **above the old floor of 5, so the case passed and the pin was broken by the merge**. `PIPED_THREADS_MIN_PIPE_LINES` raised 5 → 12, bounded by the deterministic lines only: the mutation caps at 9 (1 + 8 worker lines; every later line — the spinner's, S2–S5's — bypasses the pipe after the detach), correct code floors at 14 (6 main lines + 8 worker lines, before any `S2 spin ticks` add). Re-verified both directions: the mutation **fails** ("wc counted 9 lines (64 words, 300 bytes), want at least 12"), the correct code **passes** (26.5 s, ~30 lines).
+
+**The no-detach decision is unchanged by #248.** Per-call connections do not alter `detach`'s closing of the pipe ends; a thread exiting through `Syscall::exit` still strands every later print outside the pipe — the mutation now counts 9 lines instead of 1, and the raised floor catches it again.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -148,3 +156,4 @@ M2 | cargo xtask check first run failed: new rationale file missing final newlin
 R1 | review round: the two witness claims (impl log, rationale) had no check behind them; fixed with the piped case, the S5 status pin and the mutation evidence | UNGUARDED | one review round (~50 min)
 R1 | temporary diagnostic swap of the piped case's assertion left PIPED_THREADS_MIN_PIPE_BYTES and wc_counts_line unused; -D unused failed the build twice until the panic message referenced them | ENV-TRAP | two compile failures (~1 min)
 R1 | while blocked on the background verify I spun no-op calls instead of ending the turn until the user forced recovery; recovered with one blocking wait on the suite PID (tail --pid) | ENV-TRAP | one user interruption
+merge | merging main (#248 B3) silently broke the review-round pin: the fix raised the correct-code pipe count 6 to 30 and the mutation count 1 to 9, so the floor of 5 passed under the mutation again; caught by re-running the mutation post-merge, floor raised to 12 | UNGUARDED | one extra mutation round (~5 min)
