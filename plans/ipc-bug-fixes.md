@@ -1,6 +1,6 @@
 # IPC bug fixes — reproduce, then fix, data object lifetime and message routing bugs
 
-> **Status:** planned (2026-12-22). Written against `main@ce77c9f`. Nothing in this plan is built yet.
+> **Status:** M0–M7 and V are built. M8, M9 and a new V run are planned (2026-12-23, amendment after PR #248 review round 3). M0–M7 were written against `main@ce77c9f`; M8 and M9 against the PR head `0b1f4e3`.
 > **Origin:** a code reading by the maintainer and the planning session. None of the bugs was reproduced at runtime.
 > **Evidence base:** `kernel/src/ipc/{data_manager,ipc_manager,mailbox_manager}.rs`, `usrlib/src/{ipc,input,handle}.rs`, `protocol/*/src/client.rs`, `apps/{ipd,tcpd,vfsd,inputd,threads,bulk}`, `apps/tcpd/src/server.rs`, `tests-integration/`, `docs/architecture/ipc-and-futures.md`. One command was run: `cargo test -p kernel release_by_non_writer -- --test-threads=1` (passes).
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first.
@@ -111,3 +111,188 @@ Gate: the case fails before (the worker prints `'\0'` with no key) and passes af
 - The `usrlib` IPC refactor. M3 and M7 touch `usrlib/src/ipc.rs` and `input.rs`; check for that work before you start and tell the maintainer about an overlap.
 - Kernel message routing, including the rejection of sends from a task that is not the client.
 - An `ip` client that disconnects before `ipd` reads its payload: `docs/todo/ip-send-lost-on-early-disconnect.md`.
+
+---
+
+# Amendment (2026-12-23): two tasks on one pipe (M8) and the piped-write benchmark (M9)
+
+Read this whole section first. It is complete: you need no other conversation. It replaces nothing above, except the items under **Changed by this amendment**.
+
+The maintainer asked for both fixes on 2026-12-23. That request approves one invariant change in `docs/architecture/pipes.md`: `kpiped` queues parked writes. The atomic write and the queue limit of 8 are choices of this plan.
+
+## Changed by this amendment
+
+- M8 completes `docs/todo/stdio-swallows-busy-when-two-tasks-share-a-pipe.md`. Delete that file in the M8 commit. The todo says that each fix changes a visible API. That is wrong for a queue inside `PipeTable`.
+- M9 voids the `b3-bench` numbers in the impl log and the PR body.
+- The verify verdicts in the impl log are older than M8. `plan-status.sh` sees an old `PASS` line and can print `NEXT: finish`. Run V again after M8 and M9.
+
+## Today (measured at `0b1f4e3`, QEMU, one host)
+
+**Two writers lose output.** A probe ran `ipcprobe b4 | ipcprobe b4-slow` on x86_64: two tasks print 500 lines each, and the reader waits 500 ms. In three of three runs one task delivered only 82 or 83 lines. `PipeTable::write` answers `Busy` while another write is parked, and `usrlib::stdio` discards that error.
+
+**Short writes split lines.** `write` pushes `min(len, room)`. The other task can write before the client sends the rest. A prototype with only a queue delivered all 25780 bytes, but split one line in some runs.
+
+**The benchmark has no reader.** `wc` has no `-l` option. `ipcprobe b3-bench | wc -l` prints `wc cannot read -l: Vfs(InvalidPath)`, and `wc` exits without a read. The test checks only for ` ms`, so it passes. With `| wc` the output ends with `500 2000 13390`.
+
+## Design (M8)
+
+All changes are in `kernel/src/kpiped.rs`. `system::pipe`, `usrlib::stdio` and the wire do not change. Add no comment and no `unsafe`. `VecDeque` comes from `alloc::collections`.
+
+- `Slot::parked_write` becomes `VecDeque<ParkedWrite>`.
+- Add `const MAX_PARKED_WRITES: usize = 8` in `kpiped.rs`.
+- Add one function that drains the queue. While the front entry fits whole in `room`: pop it, push all its bytes, emit `Wrote(len)` to its connection. Stop at the first entry that does not fit. No entry passes another.
+
+**`write(conn, id, bytes)`**, in this order:
+
+1. Unknown id: `NoSuchPipe`.
+2. Cut `bytes` to at most `RING_BYTES`, so that a parked write always fits an empty ring.
+3. Reader closed: set `writer_conn = conn`, answer `BrokenPipe`.
+4. `must_wait` = the queue is not empty, or `bytes.len() > room`.
+5. `must_wait` and the queue holds `MAX_PARKED_WRITES`: answer `Busy`. Do not change `writer_conn`.
+6. Set `writer_conn = conn`.
+7. `must_wait`: push to the back of the queue and reply nothing.
+8. Else push all bytes, answer `Wrote(len)`, and wake a parked read as today.
+
+A write is thus whole or parked. `Wrote` always carries the full length. The client loop over a partial `Wrote` stays, because the wire permits it.
+
+**`read`:** as today, but after `take` call the drain function. The data reply goes first, then the `Wrote` replies.
+
+This keeps one rule: *a queue that is not empty implies a ring that is not empty*. So a parked read and a parked write never exist together, and `Eof` never skips queued bytes.
+
+**`close`:** `END_READER` answers `BrokenPipe` to every queued writer and empties the queue. `END_WRITER` does not change: queued bytes stay and drain later.
+
+**`peer_died(conn)`:**
+
+- A slot is affected when `conn` is its `reader_conn`, its `writer_conn`, or the connection of a queued entry.
+- Dead reader: as `END_READER`.
+- Then remove each queued entry of `conn`. Its bytes are dropped.
+- If `writer_conn == conn` **and the queue is now empty**: close the writer end and wake a parked read, as today.
+- Else, if you removed an entry, call the drain function.
+
+The queue condition matters. Another writer that still waits is possibly alive. If it is dead too, its `Wrote` reply fails when the queue drains, and `peer_died` closes the end then.
+
+**Cost.** The worst case is 8 entries × 4 KiB × 16 pipes = 512 KiB of kernel heap, only while writers wait. The limit exists because a program can send `Write` requests and never wait for a reply. A ninth waiting writer still gets `Busy` and loses its output.
+
+**Throughput.** A large write now waits for room for all its bytes. A 4096-byte write waits for an empty ring. M8 measures the effect.
+
+## Milestones (amendment)
+
+For each milestone follow `.claude/skills/new-plan-step/SKILL.md`: gate, impl log entry, commit, push. Name the milestone in the commit subject. The integration cases use the harness that `xtask-verify` and `qemu-integration-debugging` describe. The kernel paths are `target/rosx/release/rosx` (x86_64) and `target/rosx-i486/release/rosx-x86_32` (x86_32, with `ROSX_ARCH=x86_32`). Run `cargo xtask build <arch>` first.
+
+### M8 — a second writer waits, and a write is whole
+
+**Step 1: the probe and the integration case, before the fix.** In `apps/ipcprobe/src/main.rs` add two `help::Command` rows (`b4`, usage `run as: ipcprobe b4 | ipcprobe b4-slow`; `b4-slow`, the reader of `b4`), two match arms and:
+
+```rust
+const B4_LINES: usize = 500;
+const B4_READER_DELAY_MS: u64 = 500;
+const B4_MAIN_PREFIX: &str = "IPCPROBE B4 main line ";
+const B4_WORKER_PREFIX: &str = "IPCPROBE B4 work line ";
+
+fn b4() {
+    let Some(worker) = Syscall::spawn(b4_worker as *const () as usize) else {
+        println!("IPCPROBE B4 spawn failed");
+        return;
+    };
+    for index in 0..B4_LINES {
+        println!("{B4_MAIN_PREFIX}{index}");
+    }
+    Syscall::wait_future(worker);
+}
+
+fn b4_worker() {
+    for index in 0..B4_LINES {
+        println!("{B4_WORKER_PREFIX}{index}");
+    }
+}
+
+fn b4_slow() {
+    if let Some(timer) = Syscall::timer_start(B4_READER_DELAY_MS) {
+        Syscall::wait_future(timer);
+    }
+    let mut chunk = [0u8; 4096];
+    let mut all = alloc::vec::Vec::new();
+    loop {
+        match usrlib::stdio::read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => all.extend_from_slice(&chunk[..count]),
+            Err(error) => {
+                println!("IPCPROBE B4 read failed: {:?}", error);
+                return;
+            }
+        }
+    }
+    let whole = |prefix: &str| {
+        all.split(|byte| *byte == b'\n')
+            .filter_map(|line| core::str::from_utf8(line).ok())
+            .filter_map(|line| line.strip_prefix(prefix))
+            .filter(|rest| rest.parse::<usize>().is_ok())
+            .count()
+    };
+    println!(
+        "IPCPROBE B4 main {} worker {} bytes {}",
+        whole(B4_MAIN_PREFIX),
+        whole(B4_WORKER_PREFIX),
+        all.len()
+    );
+}
+```
+
+In `tests-integration/tests/ipc_bugs.rs` add `b4_two_tasks_writing_one_pipe_lose_nothing`, shaped like `b3_a_spawned_task_prints_into_the_pipe`. Send `ipcprobe b4 | ipcprobe b4-slow` and assert that the report contains `IPCPROBE B4 main 500 worker 500 bytes 25780`. Run it on x86_64 and record the failing output. **If it passes before the fix, stop and ask the maintainer.**
+
+**Step 2: unit tests, before the fix**, in the test module of `kpiped.rs`. Give each parked write its own connection constant.
+
+| Test | Expected behaviour |
+|---|---|
+| `write_into_a_full_ring_parks_and_a_later_read_wakes_it` (change) | The second write parks too. `read` max 20 gives data, then `Wrote(1)` to each writer in order. |
+| `write_beyond_the_room_…` (rename to `a_write_that_does_not_fit_parks_until_it_fits_whole`) | Room 10, write 12: no reply. `read` max 1: data only. `read` max 1: data and `Wrote(12)`. |
+| `a_parked_write_wakes_with_what_fits_…` (rename to `a_parked_write_wakes_only_when_all_its_bytes_fit`) | Full ring, write 30: `read` max 10 gives data only. `read` max 20 gives data and `Wrote(30)`. |
+| `a_short_write_does_not_pass_a_queued_one` | Room 10, write 12 parks, then write 1 parks too. |
+| `the_queue_is_bounded_and_answers_busy_beyond_it` | 8 writes park, the ninth gets `Busy`. `peer_died` of the ninth connection does not close the writer end. |
+| `closing_the_reader_answers_broken_pipe_to_every_queued_writer` | Two queued writers, two `BrokenPipe` replies. |
+| `peer_died_drops_a_queued_write_and_keeps_the_end_open_for_the_others` | Queue A then B, `peer_died(A)`: the next read gives `Wrote` to B only, and the writer end stays open. |
+| `closing_the_writer_keeps_queued_bytes` | Full ring, queue 2 bytes, close the writer: the reads give the ring, then the 2 bytes, then `Eof`. |
+| `peer_died_closes_the_writer_end_when_the_parked_write_used_a_later_connection` (change) | The dead writer's bytes are dropped: the drain read gives no `Wrote`, and the next read gives `Eof`. |
+
+**Step 3: implement the design.** Then run step 1 and step 2 again. All must pass. Run the integration case three times on x86_64 and once on x86_32.
+
+**Step 4: documents, same commit.**
+
+- `docs/architecture/pipes.md`: rewrite the invariant "One parked read and one parked write per pipe…" (one parked read; a FIFO of at most 8 parked writes; `Busy` beyond it; a write is whole or parked, never short). In the `Close` invariant write "every queued write". Update the two design paragraphs that begin "Each pipe is one slot" and "Backpressure".
+- Add `docs/decisions/pipe-writes-queue-and-are-atomic.md` (`status: decided`): the question, this design, the alternative "retry on `Busy` in `usrlib`" (rejected: it polls), the alternative "report the error" (rejected: the output is still lost), the memory cost, and the ninth-writer limit. `revisit-when`: a program needs more than 8 writers on one pipe, or kernel heap pressure on 486-class hardware.
+- Delete the todo file.
+
+**Step 5: throughput.** Run `bench pipe_path` (see `bench help`) on the tree before M8 and after it, on x86_64 and x86_32, 5 runs each. Record medians, SHAs and the difference in the impl log and the PR body. If a shape is more than twice as slow, stop and ask the maintainer.
+
+Gate: the new case and the unit tests failed before and pass after; `cargo test -p kernel -- --test-threads=1`; `cargo test -p usrlib`; `cargo xtask check`; `ipc_bugs`, `pipes`, `shell_background` and `ctrl_c` pass on both x86 arches. A larger `ipcprobe` can move the riscv64 `rom_release` pin; if V fails there, follow `docs/decisions/ipcprobe-free-pin-repin.md`.
+
+### M9 — the piped-write benchmark has a reader
+
+**Step 1: make the test strict.** In `b3_bench_completes_its_piped_lines` also assert that the report contains `500 2000 13390`. Run it with the old command and record the failure.
+
+**Step 2: fix the command.** Replace `ipcprobe b3-bench | wc -l` with `ipcprobe b3-bench | wc` in the test and in the `b3-bench` usage string. Run the test again: it must pass.
+
+**Step 3: measure again**, after M8, so the numbers describe the merged code. The baseline is the tree before the stdio fix, `5bf6613`, with the probe of `a8ae33c`:
+
+```bash
+git worktree add --detach ../b3-base 5bf6613 && cd ../b3-base
+git checkout a8ae33c -- apps/ipcprobe tests-integration/tests/ipc_bugs.rs
+sed -i 's/b3-bench | wc -l/b3-bench | wc/' tests-integration/tests/ipc_bugs.rs
+cargo xtask build x86_64 && cargo xtask build x86_32
+ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=$PWD/target/rosx/release/rosx \
+  cargo test -p tests-integration --test ipc_bugs b3_bench -- --test-threads=1 --nocapture
+ROSX_ARCH=x86_32 ROSX_KERNEL_ELF=$PWD/target/rosx-i486/release/rosx-x86_32 \
+  cargo test -p tests-integration --test ipc_bugs b3_bench -- --test-threads=1 --nocapture
+```
+
+Do not set `CARGO_TARGET_DIR`. Run each test command 5 times. Do the same on your M8 head. Remove the worktree after.
+
+For comparison only, on the planning host: baseline 60, 60, 70, 60, 60 ms (x86_64) and 60, 60, 70, 70, 60 ms (x86_32); head `0b1f4e3` 80 to 90 ms (x86_64, 3 runs). Measure both trees on your own host.
+
+**Step 4: record.** In the impl log add the new table with values, SHAs and percent. Mark the old `b3-bench` table as void, with the reason. Replace the numbers in the PR body through the `pr-description` skill. If `b3` is more than twice as slow as the baseline, stop and ask the maintainer. If it is more than 5% slower, write the `WARNING: threshold exceeded:` line of `new-plan-step`.
+
+Gate: the strict test failed with `wc -l` and passes with `wc`; `cargo xtask check`.
+
+### V (again) — merge evidence
+
+Run `cargo xtask verify` through `xtask-verify` on the final head. Write the verdict lines in the V section of the impl log. Update the PR body: commits table, semantics (the queue and the whole write), verification, benchmarks. Answer the review threads on the todo file and on the benchmark with the commit SHAs. Do not resolve them.
