@@ -109,7 +109,7 @@ PASS test-riscv64 exit=0 head=c70e15ddaaf4 seconds=32
 Two required findings, two notes, one question — all about what the checks prove, no code defect found.
 
 1. **Required** (`plans/user-task-entry-impl.md` M2 deviation): the claim that the M0-pinned `threads` output is the witness for the no-detach choice is false — a bare `threads` gets no stdio marker (`marker_for` in the shell launcher), so `STDOUT_PIPE` stays `NO_PIPE` and `detach` is a no-op; no check pins the no-detach choice. Fix: add a case that pipes the program, show it fails when `thread_start` calls `Syscall::exit`, correct the claim in the impl log, the PR body and the rationale.
-2. **Required** (`docs/rationale/user-thread-entry.md` Evidence): no check reads a returning thread's exit status; the sentence overclaims. Fix: add a check that calls `wait_for_exit_status` on a spawned thread (chosen over rewording: it is the direct evidence for the plan's goal (B)).
+2. **Required** (`docs/rationale/user-thread-entry.md` Evidence): no check reads a returning thread's exit status; the sentence overclaims. Fix: add a check that calls `wait_for_exit_status` on a spawned thread (chosen over rewording).
 3. **Note** (`docs/architecture/exit-status-and-ownership.md` invariant): "the program with its return code" misleads — the generated `main` discards the app `main`'s value and returns 0, so a returning main always reports `Clean(0)`. State the fact in the invariant.
 4. **Question** (`plans/mmu-roadmap.md`): do other branches add `plans/memory-model-seam.md` and `plans/memory-request-purpose.md`? Answer: yes — `origin/claude/funny-babbage-0ufezs-memory-model` carries `plans/memory-model-seam.md` (+impl), `origin/claude/funny-babbage-0ufezs-memory-purpose` carries `plans/memory-request-purpose.md` (+impl).
 5. **Note** (`plans/user-task-entry.md` status line): still says `planned` / "Nothing in this plan is built yet". Update it.
@@ -117,7 +117,7 @@ Two required findings, two notes, one question — all about what the checks pro
 Findings and fixes, with the mutation evidence:
 
 1. **Fixed — the no-detach witness.** New case `piped_threads_do_not_close_the_pipe_for_the_rest_of_the_program` in `boot_and_exit_status`: it runs `threads | wc` and requires wc's `lines words bytes` answer to count at least 5 lines. On the correct code all six of main's prints cross the pipe (`S1 SPAWN`, `S1 FINAL`, `S2 SPAWN`, `S2 SPIN_TICKS`, `S3 SKIP`, `S5 WORKER_EXIT`); the workers' own prints never cross it (the pre-existing misrouting below), so they cannot be the signal — main's prints are. **Mutation evidence:** with `thread_start` changed to end in `Syscall::exit(0)` (the exact mutation the finding names), the case **fails**: wc counts `1 8 45` — only `S1 SPAWN two workers over one atomic counter` (45 bytes) crossed the pipe before the first worker's exit detached stdio, and every later main print bypassed wc to the raw console (still in the transcript, not counted). Reverted; the case passes again (26.4 s). The witness claim is corrected in the Decisions-taken bullet, in the M2 deviation record above, in the rationale and in the PR body.
-2. **Fixed — the returning-thread status pin.** The `threads` app gains scenario S5: spawn `status_worker` (a function that returns) and reap it with `Syscall::wait_for_exit_status`, printing `S5 WORKER_EXIT=Clean(0)`; `returning_threads_terminate_and_wake_their_parent` now expects that line. The reviewer offered rewording as the alternative; the check was chosen because it is the direct evidence for the plan's goal (B). The rationale's Evidence sentence now names exactly this check.
+2. **Fixed — the returning-thread status pin.** The `threads` app gains scenario S5: spawn `status_worker` (a function that returns) and reap it with `Syscall::wait_for_exit_status`, printing `S5 WORKER_EXIT=Clean(0)`; `returning_threads_terminate_and_wake_their_parent` now expects that line. The reviewer offered rewording as the alternative; the check was chosen to pin the status. The rationale's Evidence sentence now names exactly this check.
 3. **Fixed — the invariant wording.** `docs/architecture/exit-status-and-ownership.md`: the entry invariant now states that a program whose `main` returns always reports `Clean(0)`, because the generated `main` (the `start` lang item body) discards the app `main`'s value and returns 0.
 4. **Answered — the roadmap's missing files.** `plans/memory-model-seam.md` (+ `-impl.md`) exists on `origin/claude/funny-babbage-0ufezs-memory-model`; `plans/memory-request-purpose.md` (+ `-impl.md`) exists on `origin/claude/funny-babbage-0ufezs-memory-purpose`. Neither is on this branch. Answered in the PR review thread.
 5. **Fixed — the plan status line.** `plans/user-task-entry.md` now records the plan as built (M0/M1/M2/V executed in PR #245).
@@ -149,6 +149,13 @@ Full merge-evidence verify on the post-floor-fix head (`8e65d8a8`): gate, x86_64
 
 PASS verify-merged2 exit=0 head=8e65d8a81c9e seconds=765
 PASS test-riscv64-merged2 exit=0 head=8e65d8a81c9e seconds=38
+
+## Review round 2
+
+Two comments on the post-merge head. One required, one note, both about text this branch wrote:
+
+1. **Fixed — stale counts in the rationale** (`docs/rationale/user-thread-entry.md`, Invariants and Evidence): the file still carried the pre-merge mutation counts ("one line instead of six"), which `8e65d8a8` had superseded but not updated here. Both places now name the floor `PIPED_THREADS_MIN_PIPE_LINES` without counts, per the reviewer's offered alternative; the measured counts stay in this log, where the merge section records them.
+2. **Fixed — overclaim removed** (this file, review-round fix 2): calling the S5 check "the direct evidence for the plan's goal (B)" was false. A thread that *returns* into `user_thread_wrapper` also reports `Clean(0)` — `terminate_and_yield` sends that status — so S5 passes with and without the raw `Exit` syscall in `thread_start`. The evidence for goal (B) is `thread_start`'s `-> !` signature and the M2 disassembly; S5 pins only the returning-thread status, which is all the rationale claims.
 
 ## Friction log
 

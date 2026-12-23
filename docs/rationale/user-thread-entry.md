@@ -19,7 +19,8 @@ names it in every build.
   not call `Syscall::exit`: the stdio statics belong to the whole process
   and the first thread out must not close the process pipes for the rest
   (the piped `threads` case in `boot_and_exit_status` pins this: under a
-  detach its wc would count one line instead of six).
+  `Syscall::exit` mutation its wc count falls below the case's
+  `PIPED_THREADS_MIN_PIPE_LINES` floor).
 - The wrapper's `terminate_and_yield` after the call is the fallback for
   an entry that returns — an old app whose thread function is `fn()` and
   ignores its argument — until roadmap step R3 replaces the shims.
@@ -44,7 +45,9 @@ status: the `threads` app's S5 scenario reaps a worker that returns with
 `boot_and_exit_status` case `returning_threads_terminate_and_wake_their_parent`
 expects on every arch the suite runs. The no-detach choice:
 `piped_threads_do_not_close_the_pipe_for_the_rest_of_the_program` fails
-under a `Syscall::exit` mutation (wc counts 1 line instead of 6).
+under a `Syscall::exit` mutation — its wc count falls below the case's
+`PIPED_THREADS_MIN_PIPE_LINES` floor; the impl log records the measured
+counts.
 
 ## Status
 
