@@ -10,6 +10,7 @@ mod boot_test;
 mod check_arch;
 mod check_help;
 mod check_isa;
+mod check_modes;
 mod check_skills;
 mod check_style;
 mod json;
@@ -250,6 +251,23 @@ fn check_arch_command() {
     }
 }
 
+fn check_modes_command() {
+    match check_modes::run(&workspace_root()) {
+        Err(message) => {
+            eprintln!("error: {message}");
+            process::exit(1);
+        }
+        Ok(violations) if violations.is_empty() => println!("==> check-modes: kernel/ holds no cfg(feature"),
+        Ok(violations) => {
+            eprintln!("check-modes violations:");
+            for violation in &violations {
+                eprintln!("  {violation}");
+            }
+            process::exit(1);
+        }
+    }
+}
+
 fn check_style_command(extras: &[String]) {
     let mut update = false;
     let mut allow_increase: Option<String> = None;
@@ -312,6 +330,8 @@ fn gate_stages() {
     check_style_command(&[]);
     println!("==> check stage: check-arch");
     check_arch_command();
+    println!("==> check stage: check-modes");
+    check_modes_command();
     println!("==> check stage: check-skills");
     check_skills_command();
     println!("==> check stage: check-help");
@@ -459,7 +479,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32|riscv64] [--debug] | run [x86_64|x86_32|riscv64] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_32|riscv64] [--debug] | run [x86_64|x86_32|riscv64] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
@@ -576,6 +596,10 @@ fn main() {
         "check-arch" => {
             require_no_extras(extras);
             check_arch_command();
+        }
+        "check-modes" => {
+            require_no_extras(extras);
+            check_modes_command();
         }
         "check" => {
             require_no_extras(extras);
