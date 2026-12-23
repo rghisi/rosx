@@ -118,7 +118,7 @@ Gate: the case fails before (the worker prints `'\0'` with no key) and passes af
 
 Read this whole section first. It is complete: you need no other conversation. It replaces nothing above, except the items under **Changed by this amendment**.
 
-The maintainer asked for both fixes on 2026-12-23. That request approves one invariant change in `docs/architecture/pipes.md`: `kpiped` queues parked writes. The atomic write and the queue limit of 8 are choices of this plan.
+The maintainer asked for both fixes on 2026-12-23. That request approves one invariant change in `docs/architecture/pipes.md`: `kpiped` queues parked writes. He also requires that a writer with no room waits, and does not get `Busy`. The atomic write and the rule of one parked write per connection are choices of this plan.
 
 ## Changed by this amendment
 
@@ -139,7 +139,7 @@ The maintainer asked for both fixes on 2026-12-23. That request approves one inv
 All changes are in `kernel/src/kpiped.rs`. `system::pipe`, `usrlib::stdio` and the wire do not change. Add no comment and no `unsafe`. `VecDeque` comes from `alloc::collections`.
 
 - `Slot::parked_write` becomes `VecDeque<ParkedWrite>`.
-- Add `const MAX_PARKED_WRITES: usize = 8` in `kpiped.rs`.
+- The queue has no length limit of its own. One connection can have at most one parked write, across all pipes.
 - Add one function that drains the queue. While the front entry fits whole in `room`: pop it, push all its bytes, emit `Wrote(len)` to its connection. Stop at the first entry that does not fit. No entry passes another.
 
 **`write(conn, id, bytes)`**, in this order:
@@ -148,7 +148,7 @@ All changes are in `kernel/src/kpiped.rs`. `system::pipe`, `usrlib::stdio` and t
 2. Cut `bytes` to at most `RING_BYTES`, so that a parked write always fits an empty ring.
 3. Reader closed: set `writer_conn = conn`, answer `BrokenPipe`.
 4. `must_wait` = the queue is not empty, or `bytes.len() > room`.
-5. `must_wait` and the queue holds `MAX_PARKED_WRITES`: answer `Busy`. Do not change `writer_conn`.
+5. `must_wait` and `conn` already has a parked write in any slot: answer `Busy`. Do not change `writer_conn`.
 6. Set `writer_conn = conn`.
 7. `must_wait`: push to the back of the queue and reply nothing.
 8. Else push all bytes, answer `Wrote(len)`, and wake a parked read as today.
@@ -171,7 +171,11 @@ This keeps one rule: *a queue that is not empty implies a ring that is not empty
 
 The queue condition matters. Another writer that still waits is possibly alive. If it is dead too, its `Wrote` reply fails when the queue drains, and `peer_died` closes the end then.
 
-**Cost.** The worst case is 8 entries × 4 KiB × 16 pipes = 512 KiB of kernel heap, only while writers wait. The limit exists because a program can send `Write` requests and never wait for a reply. A ninth waiting writer still gets `Busy` and loses its output.
+**Back pressure.** A writer with no room waits for its reply, for any number of writers. A normal client sends one write and waits, so it never gets `Busy`. Only a client that sends a second write without a wait gets it.
+
+**Cost.** The kernel allows 1024 connections (`ARENA_MAX_SLOTS`), so the queues hold at most 1024 entries in total. The worst case is 1024 × 4 KiB = 4 MiB of kernel heap, and only a hostile program reaches it. A queue that holds the data token and copies the bytes later is smaller. It is not part of M8.
+
+**One limit remains.** The mailbox of the `kpiped` binding holds 32 messages (`MAILBOX_DEPTH`). A send to a full mailbox fails with `ConnectionCongested`, and `usrlib::stdio` discards the error. More than 32 writers that send before `kpiped` runs can thus lose output. **Unverified:** found by reading the code. M8 records it in a todo file and does not fix it.
 
 **Throughput.** A large write now waits for room for all its bytes. A 4096-byte write waits for an empty ring. M8 measures the effect.
 
@@ -248,7 +252,8 @@ In `tests-integration/tests/ipc_bugs.rs` add `b4_two_tasks_writing_one_pipe_lose
 | `write_beyond_the_room_…` (rename to `a_write_that_does_not_fit_parks_until_it_fits_whole`) | Room 10, write 12: no reply. `read` max 1: data only. `read` max 1: data and `Wrote(12)`. |
 | `a_parked_write_wakes_with_what_fits_…` (rename to `a_parked_write_wakes_only_when_all_its_bytes_fit`) | Full ring, write 30: `read` max 10 gives data only. `read` max 20 gives data and `Wrote(30)`. |
 | `a_short_write_does_not_pass_a_queued_one` | Room 10, write 12 parks, then write 1 parks too. |
-| `the_queue_is_bounded_and_answers_busy_beyond_it` | 8 writes park, the ninth gets `Busy`. `peer_died` of the ninth connection does not close the writer end. |
+| `many_writers_all_wait_and_none_gets_busy` | Full ring, 40 writes of 1 byte on 40 connections: no reply. One large `read` answers 40 `Wrote(1)` in arrival order. |
+| `a_second_parked_write_on_one_connection_answers_busy` | A parked write, then a second write on the same connection, to the same pipe and to another full pipe: each gets `Busy`, and `writer_conn` does not change. |
 | `closing_the_reader_answers_broken_pipe_to_every_queued_writer` | Two queued writers, two `BrokenPipe` replies. |
 | `peer_died_drops_a_queued_write_and_keeps_the_end_open_for_the_others` | Queue A then B, `peer_died(A)`: the next read gives `Wrote` to B only, and the writer end stays open. |
 | `closing_the_writer_keeps_queued_bytes` | Full ring, queue 2 bytes, close the writer: the reads give the ring, then the 2 bytes, then `Eof`. |
@@ -258,9 +263,10 @@ In `tests-integration/tests/ipc_bugs.rs` add `b4_two_tasks_writing_one_pipe_lose
 
 **Step 4: documents, same commit.**
 
-- `docs/architecture/pipes.md`: rewrite the invariant "One parked read and one parked write per pipe…" (one parked read; a FIFO of at most 8 parked writes; `Busy` beyond it; a write is whole or parked, never short). In the `Close` invariant write "every queued write". Update the two design paragraphs that begin "Each pipe is one slot" and "Backpressure".
-- Add `docs/decisions/pipe-writes-queue-and-are-atomic.md` (`status: decided`): the question, this design, the alternative "retry on `Busy` in `usrlib`" (rejected: it polls), the alternative "report the error" (rejected: the output is still lost), the memory cost, and the ninth-writer limit. `revisit-when`: a program needs more than 8 writers on one pipe, or kernel heap pressure on 486-class hardware.
+- `docs/architecture/pipes.md`: rewrite the invariant "One parked read and one parked write per pipe…" (one parked read; a FIFO of parked writes, at most one per connection; `Busy` only for a second one on the same connection; a write is whole or parked, never short). In the `Close` invariant write "every queued write". Update the two design paragraphs that begin "Each pipe is one slot" and "Backpressure".
+- Add `docs/decisions/pipe-writes-queue-and-are-atomic.md` (`status: decided`): the question, this design, the alternative "retry on `Busy` in `usrlib`" (rejected: it polls), the alternative "report the error" (rejected: the output is still lost), the alternative "a fixed queue length" (rejected: the writer beyond it loses output), and the memory cost. `revisit-when`: kernel heap pressure on 486-class hardware.
 - Delete the todo file.
+- Add `docs/todo/pipe-write-lost-when-kpiped-mailbox-is-full.md` with the mailbox limit from the design (`priority: low`, `date`, `trigger`).
 
 **Step 5: throughput.** Run `bench pipe_path` (see `bench help`) on the tree before M8 and after it, on x86_64 and x86_32, 5 runs each. Record medians, SHAs and the difference in the impl log and the PR body. If a shape is more than twice as slow, stop and ask the maintainer.
 
