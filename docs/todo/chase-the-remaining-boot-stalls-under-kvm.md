@@ -34,15 +34,22 @@ test — x86_32 `slices_are_first_class_devices_on_a_partitioned_disk`
 (`verify-merged`), then x86_64 `a_corrupt_partition_table_exposes_the_whole_drive_for_rescue`
 (`verify-merged2`) — same signature as the 2026-12-13 addendum: 60 s timeout
 after the mark, no output after the mark, guest halted in HLT, no panic.
-Isolated reruns passed. Same host, QEMU 10.2.1, stalls under kvm and tcg
-alike, so this is not kvm-only. Rates per test, small samples:
-x86_64 `expose_corrupt_hdd` — `61e4363` (pre-#243) 5/5 pass, `df3eca8`
-3/5 with two ~64 s stalls, the merged branch 6/6. x86_32
-`partitioned_hdd_flow` — the merged branch stalled 4 of 10 runs (three in
-one window), pure `df3eca8` 8/8, the pre-merge head's full verify clean.
-CI is green on x86_32 for both `df3eca8` and the merged head. The stall
-rate correlates with post-#243 kernel content on this host (the pre-#243
-kernel passed inside a window where main stalled) but the samples are too
-small to prove it, and the CI QEMU never reproduces it. Candidates: #243's
-fallible `UserMemory` copy path or #244's fourth-argument syscall edge
-changing the timing of the data-disk IPC flows.
+Same host, QEMU 10.2.1, stalls under kvm and tcg alike, so this is not
+kvm-only. Isolated reruns passed.
+
+CI is not immune either: run 51361608657 (head `261e918`) attempt 1 failed
+in `Integration Tests (riscv64)` — `shell_background` stalled, `ps` printed
+no table after the reset mark; the attempt-1 log is not retrievable through
+the API any more. The rerun of the failed job (attempt 2) passed. The
+maintainer's own local data (QEMU 8.2.2, no KVM, 15 runs per tree): the
+merged head passed 15/15 while main at `df3eca8` failed 1 of 15 — `ps`
+silent for 30 s. Main can show a similar stall; whether it is the same
+cause is unconfirmed.
+
+The per-tree rates once suggested a branch difference (`partitioned_hdd_flow`
+4 of 10 stalled on the branch, 0 of 8 on main), but a strict alternate-order
+experiment — 10 rounds, branch and main alternating, 20 runs — passed 20/20
+with no stall, and the difference did not reproduce. The stalls appear as
+time-clustered bursts on this host and the cause is unknown. Untested
+candidate directions: #243's fallible `UserMemory` copy path, #244's
+fourth-argument syscall edge, or host timing effects alone.
