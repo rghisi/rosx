@@ -233,6 +233,24 @@ Gate evidence (x86_64, head `6973975` + working tree):
 - Post-fix: `b1-2w-after2` PASS exit=0 seconds=8; `b1-family` PASS exit=0 seconds=26 (`ipc_bugs` b1, b1b, b1b-close, b1-2w: 4 passed).
 - `b1-gate` PASS exit=0 seconds=32, `cargo xtask check` all stages green.
 
+### Finding 2: the pipe ends follow the current request's connection
+
+`PipeTable` recorded `reader_conn`/`writer_conn` only at the first `Read`/`Write`, but per-call connections mean every parked request can sit on a later connection. `peer_died` matches victims by those two fields, so a dead peer's later connection found no pipe end: a killed writer left its reader without `Eof`, and a killed reader left a full ring's writer parked forever.
+
+Fix, the finding's first option: `write` and `read` now record the connection of the current request for their end on every request that is not answered `Busy` (a Busy answer keeps the recorded connection of the parked request it refused). The `Busy` guard moves ahead of the recording in both paths; in `write` the guard also moves ahead of the `reader_open` check, which is neutral because every path that clears `reader_open` (`close` on the reader end, `peer_died` on the reader) also takes the parked write. Recording on the `Eof` and `BrokenPipe` answers as well lets a dead task's last connection still free its slot through `peer_died`.
+
+Test-first, the finding's two cases, as unit tests on `PipeTable`:
+
+- `peer_died_closes_the_writer_end_when_the_parked_write_used_a_later_connection`: fill the ring, park the write on a later writer connection, `peer_died` that connection; after draining, the ring answers `Eof` (the writer end is closed) instead of parking. Pre-fix: FAILED (the end stayed open).
+- `peer_died_closes_the_reader_end_when_the_parked_read_used_a_later_connection`: serve a read on the first reader connection, park the next read on a later one, `peer_died` that connection; the next write answers `ERROR_BROKEN_PIPE`. Pre-fix: FAILED (the write woke the parked read instead).
+
+Gate evidence:
+
+- `cargo test -p kernel kpiped -- --test-threads=1`: pre-fix 2 failed / 30 passed; post-fix 32 passed.
+- `cargo test -p kernel -- --test-threads=1`: 830 passed, 0 failed.
+- `f2-pipes` PASS exit=0 seconds=64 (x86_64: `ipc_bugs` 11 passed including the new b1-2w, `pipes` 1 passed).
+- `f2-gate` PASS exit=0 seconds=31, `cargo xtask check` all stages green.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

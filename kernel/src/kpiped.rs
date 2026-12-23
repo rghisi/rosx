@@ -324,14 +324,12 @@ impl PipeTable {
             return vec![error_outgoing(conn, ERROR_NO_SUCH_PIPE)];
         };
         let slot = &mut self.slots[index];
-        if !slot.reader_open {
-            return vec![error_outgoing(conn, ERROR_BROKEN_PIPE)];
-        }
         if slot.parked_write.is_some() {
             return vec![error_outgoing(conn, ERROR_BUSY)];
         }
-        if slot.writer_conn.is_none() {
-            slot.writer_conn = Some(conn);
+        slot.writer_conn = Some(conn);
+        if !slot.reader_open {
+            return vec![error_outgoing(conn, ERROR_BROKEN_PIPE)];
         }
         if slot.room() == 0 {
             slot.parked_write = Some(ParkedWrite {
@@ -355,9 +353,10 @@ impl PipeTable {
             return vec![error_outgoing(conn, ERROR_NO_SUCH_PIPE)];
         };
         let slot = &mut self.slots[index];
-        if slot.reader_conn.is_none() {
-            slot.reader_conn = Some(conn);
+        if slot.fill() == 0 && slot.writer_open && slot.parked_read.is_some() {
+            return vec![error_outgoing(conn, ERROR_BUSY)];
         }
+        slot.reader_conn = Some(conn);
         if slot.fill() > 0 {
             let bytes = slot.take(max as usize);
             let mut outgoings = vec![data_outgoing(conn, bytes)];
@@ -370,9 +369,6 @@ impl PipeTable {
             return outgoings;
         }
         if slot.writer_open {
-            if slot.parked_read.is_some() {
-                return vec![error_outgoing(conn, ERROR_BUSY)];
-            }
             slot.parked_read = Some(ParkedRead { conn, max });
             return Vec::new();
         }
@@ -619,6 +615,8 @@ mod tests {
 
     const WRITER_HANDLE: IpcConnectionHandle = IpcConnectionHandle::new(4, 1);
     const READER_HANDLE: IpcConnectionHandle = IpcConnectionHandle::new(5, 1);
+    const WRITER_HANDLE_LATER: IpcConnectionHandle = IpcConnectionHandle::new(6, 1);
+    const READER_HANDLE_LATER: IpcConnectionHandle = IpcConnectionHandle::new(7, 1);
     const BINDING: IpcBindingHandle = IpcBindingHandle::new(1, 0);
 
     fn writer_conn() -> u32 {
@@ -627,6 +625,14 @@ mod tests {
 
     fn reader_conn() -> u32 {
         READER_HANDLE.pack() as u32
+    }
+
+    fn writer_conn_later() -> u32 {
+        WRITER_HANDLE_LATER.pack() as u32
+    }
+
+    fn reader_conn_later() -> u32 {
+        READER_HANDLE_LATER.pack() as u32
     }
 
     fn create(table: &mut PipeTable, conn: u32) -> PipeId {
@@ -1040,6 +1046,89 @@ mod tests {
         assert_eq!(outgoings.len(), 1);
         assert_eq!(outgoings[0].conn(), reader_conn());
         assert_eq!(reply_of(&outgoings), Some(PipeReply::Eof));
+    }
+
+    #[test]
+    fn peer_died_closes_the_writer_end_when_the_parked_write_used_a_later_connection() {
+        let mut table = PipeTable::new();
+        let id = create(&mut table, writer_conn());
+        let filler = vec![b'f'; RING_BYTES];
+        let _ = table.apply(writer_conn(), PipeRequest::WriteBulk { id, token: 0 }, &filler);
+        let outgoings = table.apply(
+            writer_conn_later(),
+            PipeRequest::Write {
+                id,
+                bytes: b"parked",
+            },
+            &[],
+        );
+        assert!(outgoings.is_empty());
+        let _ = table.peer_died(writer_conn_later());
+        let outgoings = table.apply(
+            reader_conn(),
+            PipeRequest::Read {
+                id,
+                max: RING_BYTES as u16,
+            },
+            &[],
+        );
+        match outgoings.as_slice() {
+            [
+                Outgoing::BulkReply {
+                    conn: first,
+                    bytes,
+                },
+                Outgoing::Reply {
+                    conn: second,
+                    payload: second_payload,
+                },
+            ] => {
+                assert_eq!(*first, reader_conn());
+                assert_eq!(bytes.len(), RING_BYTES);
+                assert_eq!(*second, writer_conn_later());
+                assert!(matches!(
+                    decode_reply(second_payload),
+                    Some(PipeReply::Wrote { count: 6 })
+                ));
+            }
+            other => panic!(
+                "expected the drained ring then the woke write, got {} outgoings",
+                other.len()
+            ),
+        }
+        let outgoings = table.apply(reader_conn(), PipeRequest::Read { id, max: 64 }, &[]);
+        assert_eq!(
+            reply_of(&outgoings),
+            Some(PipeReply::Data { bytes: b"parked" })
+        );
+        let outgoings = table.apply(reader_conn(), PipeRequest::Read { id, max: 64 }, &[]);
+        assert_eq!(reply_of(&outgoings), Some(PipeReply::Eof));
+    }
+
+    #[test]
+    fn peer_died_closes_the_reader_end_when_the_parked_read_used_a_later_connection() {
+        let mut table = PipeTable::new();
+        let id = create(&mut table, writer_conn());
+        let _ = table.apply(writer_conn(), PipeRequest::Write { id, bytes: b"hi" }, &[]);
+        let outgoings = table.apply(reader_conn(), PipeRequest::Read { id, max: 64 }, &[]);
+        assert_eq!(reply_of(&outgoings), Some(PipeReply::Data { bytes: b"hi" }));
+        let outgoings = table.apply(reader_conn_later(), PipeRequest::Read { id, max: 64 }, &[]);
+        assert!(outgoings.is_empty());
+        let _ = table.peer_died(reader_conn_later());
+        let outgoings = table.apply(
+            writer_conn(),
+            PipeRequest::Write {
+                id,
+                bytes: b"ho",
+            },
+            &[],
+        );
+        assert_eq!(
+            reply_of(&outgoings),
+            Some(PipeReply::Error {
+                code: ERROR_BROKEN_PIPE
+            })
+        );
     }
 
     struct FakeKpipedHost;
