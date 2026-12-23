@@ -206,7 +206,7 @@ Gate:
 - Before the fix: `b3-before` FAILED (worker line missing).
 - After: `b3-after` — `ipc_bugs` 9 passed, `pipes` 1, `shell_background` 1, `shell_single_shots` 1; `b3-regress-x86_64` and `b3-regress-x86_32` — `ipc_bugs` 10 passed, `ctrl_c` 1, `pipes` 1, `shell_background` 1, `ted_edit` 6 each.
 - `cargo test -p usrlib`: 93 + 3 passed, 0 failed.
-- `b3-gate` PASS, `cargo xtask check` exit=0. The clean-head verdict follows the commit.
+- `b3-gate` PASS, `cargo xtask check` exit=0. Clean head after the fix commit `a8ae33c`: `PASS b3-gate-clean exit=0 head=a8ae33c5dfb0 seconds=27` (the commit that cites this verdict is docs-only).
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
