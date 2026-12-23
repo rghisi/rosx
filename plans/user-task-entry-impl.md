@@ -30,6 +30,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - `cargo test -p kernel -- --test-threads=1`: **838 passed; 0 failed**.
 - `cargo xtask test` (suite `test`): first run **FAIL** (exit 101, head `d2cfff4`, 222 s) on `fat_partition_flow::fat_partition_mounts_by_autodetection_and_survives_reboot` — a slow first boot after the kernel rebuild, not related to this plan's change (no production code touched). Per the `xtask-verify` skill the single failed target was rerun: `rerun-failed.sh test --arch x86_64` → **PASS** (exit 0, 10 s), confirming the first-run failure was the known flake. `boot_and_exit_status` (the suite carrying the new case, one session with all cases) **passed** in the first run before the fat_partition failure stopped later targets (25.26 s). Full-suite rerun: **PASS**, exit 0, head `d2cfff4`, 302 s; `boot_and_exit_status` passed again with the new case in-session (24.83 s); no `test result: FAILED` line anywhere in the log. M0 is green on unchanged production code.
 
+**Recorded head.** M0 landed as `d5f11ae`; the verdicts above ran on its content (the pre-commit hook re-ran the full `cargo xtask check` gate green on the committed tree). Next step: M1 — programs enter at `_start`.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -37,3 +39,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | cargo xtask test first run failed on fat_partition_flow slow first boot after kernel rebuild; single-target rerun passed, full rerun passed | ENV-TRAP | one rerun of the failed target plus one full-suite rerun (~6 min)
