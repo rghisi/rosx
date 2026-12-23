@@ -55,6 +55,7 @@ fn run_safe_scenarios() {
     scenario_shared_counter_spawn_and_join();
     scenario_spin_wait_cost();
     scenario_shared_connection_ownership();
+    scenario_worker_exit_status();
 }
 
 fn scenario_shared_counter_spawn_and_join() {
@@ -157,6 +158,19 @@ fn worker_sends_on_shared_connection() {
         Err(e) => println!("S3 WORKER_SEND={}", e),
     }
 }
+
+fn scenario_worker_exit_status() {
+    let Some(worker) = Syscall::spawn(status_worker as *const () as usize) else {
+        println!("S5 SKIP cannot spawn");
+        return;
+    };
+    match Syscall::wait_for_exit_status(worker) {
+        Ok(status) => println!("S5 WORKER_EXIT={:?}", status),
+        Err(error) => println!("S5 WORKER_EXIT_ERROR={:?}", error),
+    }
+}
+
+fn status_worker() {}
 
 fn scenario_image_lifetime_hazard() {
     println!("S4 SPAWN worker that outlives main without join");

@@ -18,7 +18,8 @@ names it in every build.
 - The trampoline exits with the raw `Exit` syscall and deliberately does
   not call `Syscall::exit`: the stdio statics belong to the whole process
   and the first thread out must not close the process pipes for the rest
-  (the M0-pinned `threads` output depends on this).
+  (the piped `threads` case in `boot_and_exit_status` pins this: under a
+  detach its wc would count one line instead of six).
 - The wrapper's `terminate_and_yield` after the call is the fallback for
   an entry that returns — an old app whose thread function is `fn()` and
   ignores its argument — until roadmap step R3 replaces the shims.
@@ -37,9 +38,13 @@ names it in every build.
 ## Evidence
 
 `plans/user-task-entry.md` M2; the kernel unit tests pin the decode of
-both registers and the task's stored argument; the `threads` app and the
-`boot_and_exit_status` suite pin the returning-thread status on all three
-arches.
+both registers and the task's stored argument. The returning-thread
+status: the `threads` app's S5 scenario reaps a worker that returns with
+`wait_for_exit_status` and prints `S5 WORKER_EXIT=Clean(0)`, which the
+`boot_and_exit_status` case `returning_threads_terminate_and_wake_their_parent`
+expects on every arch the suite runs. The no-detach choice:
+`piped_threads_do_not_close_the_pipe_for_the_rest_of_the_program` fails
+under a `Syscall::exit` mutation (wc counts 1 line instead of 6).
 
 ## Status
 

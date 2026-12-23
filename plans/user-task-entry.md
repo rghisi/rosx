@@ -1,6 +1,6 @@
 # User task entry and exit — user code never returns into the kernel
 
-> **Status:** planned (2026-12-22). Written against `main@1f6812f`. Nothing in this plan is built yet. **Execute after PR #243 and PR #244 have merged.**
+> **Status:** built (2026-12-23). Written against `main@1f6812f`; M0, M1, M2 and V executed on `claude/funny-babbage-0ufezs` in PR #245, after #243 and #244 merged. Evidence log: `plans/user-task-entry-impl.md`.
 > **Origin:** MMU preparation step P2 (`plans/mmu-roadmap.md`). A task in user mode cannot return into a kernel function.
 > **Evidence base:** `kernel/src/task.rs`, `kernel/src/syscall/{process,hosts}.rs`, `usrlib/src/{runtime,syscall}.rs`, `usrlib/linker.ld`, `system/src/exit.rs`, `docs/architecture/exit-status-and-ownership.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/exit-status-and-ownership.md` first.
