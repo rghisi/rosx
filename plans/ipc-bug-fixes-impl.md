@@ -186,6 +186,28 @@ RISC-V `ipc_bugs`: verify's riscv64 phase ran all 8 cases — 8 passed, 0 failed
 
 Final verdict, from the `xtask-verify` verdict files: `PASS v-verify4 exit=0 head=aa245adffbe2 seconds=717` — `cargo xtask verify`, all seven stages (build + integration on x86_64, x86_32 and riscv64, boot-test), 387 test-binary results ok, 0 failed, the boot-test's four harness probes all answer as designed.
 
+## PR review: the stdio pipe connection (same shape as B2)
+
+The maintainer's review comment on PR #248 pointed at `usrlib/src/stdio.rs`: the `kpiped` connections sat in process-wide statics, so a spawned task printing into a pipe sends on another task's connection — and the kernel routes a send by `caller == client_task` (`ipc_manager.rs`), sending a non-client's message to the connection's **client** mailbox. The worker's own Write request lands in the main task's mailbox, the worker's `ipc_receive_message` pops it back as its own "reply" (`pop_front_async` pops a queued message at once), `decode_reply` fails, `print` swallows the `Protocol` error and the line vanishes.
+
+Reproduced test-first, exactly as predicted: `b3-before` — `ipcprobe b3 | cat` prints `IPCPROBE B3 main` and `IPCPROBE B3 done` but the worker's line never arrives.
+
+Fix: the connection cache is gone. `KernelTransport` holds its connection for the duration of one `write`/`read`/`print` call and disconnects after; `close_end` connects fresh for the `Close` request. Per-task connections — the comment's preferred shape — need a task identity the ABI does not expose (no task-id syscall exists), so they stay with the IPC API plan #249. kpiped accepts the per-call shape: pipe identity is the generation-carrying pipe id, not the connection, and a parked peer holds its connection while waiting, so `peer_died` never fires for a live task.
+
+Benchmark (500 piped line writes, `ipcprobe b3-bench | wc -l`, writer and reader both through stdio; baseline = `5bf6613`'s `stdio.rs` plus the bench harness):
+
+| arch | baseline (cached) | new (per-call) | difference |
+|---|---|---|---|
+| x86_64 | 60 ms (60,60,60) | 70 ms (70,70,70,80,80) | +17% |
+| x86_32 | 80 ms (80,80,80) | 100 ms (100,100,100,100,150) | +25% |
+
+Gate:
+
+- Before the fix: `b3-before` FAILED (worker line missing).
+- After: `b3-after` — `ipc_bugs` 9 passed, `pipes` 1, `shell_background` 1, `shell_single_shots` 1; `b3-regress-x86_64` and `b3-regress-x86_32` — `ipc_bugs` 10 passed, `ctrl_c` 1, `pipes` 1, `shell_background` 1, `ted_edit` 6 each.
+- `cargo test -p usrlib`: 93 + 3 passed, 0 failed.
+- `b3-gate` PASS, `cargo xtask check` exit=0. The clean-head verdict follows the commit.
+
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 ## Friction log

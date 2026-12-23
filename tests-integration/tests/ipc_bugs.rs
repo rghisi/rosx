@@ -13,6 +13,7 @@ const A2_TIMEOUT: Duration = Duration::from_secs(120);
 const B1_TIMEOUT: Duration = Duration::from_secs(60);
 const B1B_TIMEOUT: Duration = Duration::from_secs(120);
 const B2_TIMEOUT: Duration = Duration::from_secs(60);
+const B3_TIMEOUT: Duration = Duration::from_secs(60);
 const CONFIG_BUDGET: Duration = Duration::from_secs(120);
 
 fn early_server() -> u16 {
@@ -197,6 +198,44 @@ fn b2_bench_completes_a_thousand_nowait_reads() {
         "the bench never finished, got:\n{report}"
     );
     session.expect_output_since(mark, "rose>", SHELL_TIMEOUT);
+}
+
+#[test]
+fn b3_a_spawned_task_prints_into_the_pipe() {
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", READY_TIMEOUT);
+    let mark = session.mark();
+    session.send_line("ipcprobe b3 | cat");
+    session.expect_output_since(mark, "rose>", B3_TIMEOUT);
+    let report = session.content_since(mark);
+    eprintln!("B3 REPORT START\n{report}\nB3 REPORT END");
+    assert!(
+        report.contains("IPCPROBE B3 main"),
+        "the main task's line never reached the pipe, got:\n{report}"
+    );
+    assert!(
+        report.contains("IPCPROBE B3 worker"),
+        "the spawned task's line never reached the pipe, got:\n{report}"
+    );
+}
+
+#[test]
+fn b3_bench_completes_its_piped_lines() {
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", READY_TIMEOUT);
+    let mark = session.mark();
+    session.send_line("ipcprobe b3-bench | wc -l");
+    session.expect_output_since(mark, "rose>", B3_TIMEOUT);
+    let report = session.content_since(mark);
+    let bench = report
+        .lines()
+        .find(|line| line.contains("IPCPROBE B3-BENCH"))
+        .unwrap_or("no bench line");
+    eprintln!("B3-BENCH {bench}");
+    assert!(
+        bench.contains(" ms"),
+        "the bench never finished, got:\n{report}"
+    );
 }
 
 #[test]

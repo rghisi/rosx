@@ -83,7 +83,7 @@ own VMs: they are the measurements a reset would contaminate.
 | `ps_listing.rs` | one VM: the four `ps` table cases (4 cases) |
 | `shell_background.rs` | one VM: background launch, foreground-waits, panic report, built-in ignored, reap-exactly-once (5 cases) |
 | `shell_single_shots.rs` | one VM: cases that need a pristine prompt and nothing else — the `mem` snapshot, `pi` argv paths, `leaky` future forfeiture, `waitset` composition (5 cases) |
-| `ipc_bugs.rs` | one VM per `#[test]`: the `ipcprobe` cases that reproduce the IPC lifetime and routing bugs of `plans/ipc-bug-fixes.md` (8 cases; A2, B1 and the B1b pair need NE2K) |
+| `ipc_bugs.rs` | one VM per `#[test]`: the `ipcprobe` cases that reproduce the IPC lifetime and routing bugs of `plans/ipc-bug-fixes.md` and the PR-review stdio finding (10 cases; A2, B1 and the B1b pair need NE2K) |
 | `kstats_mem.rs` | two VMs: used-bytes erosion across repeated `mem` runs and load-run-kill cycles |
 | the remaining files | one VM per `#[test]`, as before |
 

@@ -58,6 +58,16 @@ const SPEC: Spec = Spec {
             usage: "",
             summary: "time 1000 nowait key reads, one connection transaction per call",
         },
+        help::Command {
+            name: "b3",
+            usage: "run as: ipcprobe b3 | cat",
+            summary: "a spawned task's print must reach the pipe the main task opened",
+        },
+        help::Command {
+            name: "b3-bench",
+            usage: "run as: ipcprobe b3-bench | wc -l",
+            summary: "time 500 piped line writes, one connection transaction per write",
+        },
     ],
     examples: &["ipcprobe a2", "ipcprobe a3", "ipcprobe b1b 10.0.2.2 8024"],
 };
@@ -85,6 +95,8 @@ fn main() {
         },
         Some(&"b2") => b2(),
         Some(&"b2-bench") => b2_bench(),
+        Some(&"b3") => b3(),
+        Some(&"b3-bench") => b3_bench(),
         _ => println!("{}", help::usage_error(&SPEC)),
     }
 }
@@ -320,4 +332,33 @@ fn b2_bench() {
     }
     let elapsed = Syscall::now().saturating_sub(start);
     println!("IPCPROBE B2-BENCH {} calls {} ms", B2_BENCH_CALLS, elapsed);
+}
+
+fn b3() {
+    println!("IPCPROBE B3 main");
+    match Syscall::spawn(b3_worker as *const () as usize) {
+        Some(handle) => {
+            Syscall::wait_future(handle);
+            println!("IPCPROBE B3 done");
+        }
+        None => println!("IPCPROBE B3 spawn failed"),
+    }
+}
+
+fn b3_worker() {
+    println!("IPCPROBE B3 worker");
+}
+
+const B3_BENCH_LINES: usize = 500;
+
+fn b3_bench() {
+    let start = Syscall::now();
+    for index in 0..B3_BENCH_LINES {
+        println!("IPCPROBE B3-BENCH line {index}");
+    }
+    let elapsed = Syscall::now().saturating_sub(start);
+    usrlib::eprintln!(
+        "IPCPROBE B3-BENCH {} lines {} ms",
+        B3_BENCH_LINES, elapsed
+    );
 }

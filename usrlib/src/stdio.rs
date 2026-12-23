@@ -3,7 +3,7 @@ use crate::handle::{UserConnectionHandle, UserDataHandle};
 use crate::syscall::Syscall;
 use alloc::fmt;
 use core::cmp::min;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use system::pipe::{
     END_READER, END_WRITER, ERROR_BROKEN_PIPE, ERROR_NO_SUCH_PIPE, KPIPED_SERVICE_NAME,
@@ -13,12 +13,9 @@ use system::pipe::{
 use system::syscall_numbers::SyscallNum;
 
 const NO_PIPE: u32 = u32::MAX;
-const NO_CONNECTION: usize = usize::MAX;
 
 static STDIN_PIPE: AtomicU32 = AtomicU32::new(NO_PIPE);
 static STDOUT_PIPE: AtomicU32 = AtomicU32::new(NO_PIPE);
-static STDIN_CONNECTION: AtomicUsize = AtomicUsize::new(NO_CONNECTION);
-static STDOUT_CONNECTION: AtomicUsize = AtomicUsize::new(NO_CONNECTION);
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum StdioError {
@@ -120,28 +117,31 @@ fn to_reply(reply: PipeReply<'_>) -> Option<Reply> {
     }
 }
 
-fn ensure_connection(cell: &AtomicUsize) -> Result<UserConnectionHandle, StdioError> {
-    let cached = cell.load(Ordering::Relaxed);
-    if cached != NO_CONNECTION {
-        return UserConnectionHandle::from_token(cached).ok_or(StdioError::Transport);
+struct KernelTransport {
+    connection: Option<UserConnectionHandle>,
+}
+
+impl KernelTransport {
+    fn close(&mut self) {
+        if let Some(connection) = self.connection.take() {
+            Syscall::ipc_disconnect(connection);
+        }
     }
-    let connection =
-        Syscall::ipc_connect(KPIPED_SERVICE_NAME).map_err(|_| StdioError::Transport)?;
-    cell.store(connection.value(), Ordering::Relaxed);
-    Ok(connection)
 }
 
-struct KernelTransport<'a> {
-    connection: &'a AtomicUsize,
-}
-
-impl Transport for KernelTransport<'_> {
+impl Transport for KernelTransport {
     fn connect(&mut self) -> Result<(), StdioError> {
-        ensure_connection(self.connection).map(|_| ())
+        if self.connection.is_none() {
+            self.connection = Some(
+                Syscall::ipc_connect(KPIPED_SERVICE_NAME).map_err(|_| StdioError::Transport)?,
+            );
+        }
+        Ok(())
     }
 
     fn transact(&mut self, request: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Result<Reply, StdioError> {
-        let connection = ensure_connection(self.connection)?;
+        self.connect()?;
+        let connection = self.connection.ok_or(StdioError::Transport)?;
         Syscall::ipc_send(connection, request).map_err(|_| StdioError::Transport)?;
         let future = Syscall::ipc_receive_message(connection).ok_or(StdioError::Transport)?;
         let received =
@@ -152,7 +152,8 @@ impl Transport for KernelTransport<'_> {
     }
 
     fn store_bulk(&mut self, bytes: &[u8]) -> Result<u32, StdioError> {
-        let connection = ensure_connection(self.connection)?;
+        self.connect()?;
+        let connection = self.connection.ok_or(StdioError::Transport)?;
         let handle =
             Syscall::ipc_data_write(connection, bytes).map_err(|_| StdioError::Transport)?;
         let token = handle.value() as u32;
@@ -187,10 +188,9 @@ pub fn print(args: fmt::Arguments) {
         return;
     }
     let text = alloc::fmt::format(args);
-    let mut transport = KernelTransport {
-        connection: &STDOUT_CONNECTION,
-    };
+    let mut transport = KernelTransport { connection: None };
     let _ = write_bytes(&mut transport, id, text.as_bytes());
+    transport.close();
 }
 
 pub fn write(bytes: &[u8]) {
@@ -206,10 +206,9 @@ pub fn write(bytes: &[u8]) {
         }
         return;
     }
-    let mut transport = KernelTransport {
-        connection: &STDOUT_CONNECTION,
-    };
+    let mut transport = KernelTransport { connection: None };
     let _ = write_bytes(&mut transport, id, bytes);
+    transport.close();
 }
 
 pub fn read(buf: &mut [u8]) -> Result<usize, StdioError> {
@@ -217,10 +216,10 @@ pub fn read(buf: &mut [u8]) -> Result<usize, StdioError> {
     if id == NO_PIPE {
         return Err(StdioError::ConsoleStdin);
     }
-    let mut transport = KernelTransport {
-        connection: &STDIN_CONNECTION,
-    };
-    read_bytes(&mut transport, id, buf)
+    let mut transport = KernelTransport { connection: None };
+    let result = read_bytes(&mut transport, id, buf);
+    transport.close();
+    result
 }
 
 pub fn stdin_is_console() -> bool {
@@ -228,22 +227,19 @@ pub fn stdin_is_console() -> bool {
 }
 
 pub fn detach() {
-    close_end(&STDIN_PIPE, &STDIN_CONNECTION, END_READER);
-    close_end(&STDOUT_PIPE, &STDOUT_CONNECTION, END_WRITER);
+    close_end(&STDIN_PIPE, END_READER);
+    close_end(&STDOUT_PIPE, END_WRITER);
 }
 
-fn close_end(pipe: &AtomicU32, connection: &AtomicUsize, end: u8) {
+fn close_end(pipe: &AtomicU32, end: u8) {
     let id = pipe.swap(NO_PIPE, Ordering::Relaxed);
     if id == NO_PIPE {
         return;
     }
-    let cached = connection.swap(NO_CONNECTION, Ordering::Relaxed);
-    if cached == NO_CONNECTION {
-        return;
-    }
-    if let Some(handle) = UserConnectionHandle::from_token(cached) {
+    if let Ok(connection) = Syscall::ipc_connect(KPIPED_SERVICE_NAME) {
         let request = encode_close_request(PipeId::from_raw(id), end);
-        let _ = Syscall::ipc_send(handle, &request);
+        let _ = Syscall::ipc_send(connection, &request);
+        Syscall::ipc_disconnect(connection);
     }
 }
 
