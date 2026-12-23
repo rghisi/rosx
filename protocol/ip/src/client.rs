@@ -58,17 +58,13 @@ pub enum IpEvent {
 
 pub struct Ip {
     connection: UserConnectionHandle,
-    outbound: Vec<UserDataHandle>,
 }
 
 impl Ip {
     pub fn connect() -> Result<Ip, ClientError> {
         for _ in 0..CONNECT_ATTEMPTS {
             if let Ok(connection) = ipc_connect_class(wire::SERVICE_NAME) {
-                return Ok(Ip {
-                    connection,
-                    outbound: Vec::new(),
-                });
+                return Ok(Ip { connection });
             }
             Syscall::sleep(CONNECT_RETRY_DELAY_MS);
         }
@@ -163,7 +159,7 @@ impl Ip {
         .encode()
         .map_err(ClientError::Ip)?;
         Syscall::ipc_send(self.connection, &frame).map_err(|_| ClientError::Transport)?;
-        self.outbound.push(object);
+        core::mem::forget(object);
         Ok(())
     }
 
@@ -176,7 +172,6 @@ impl Ip {
         if received.connection().is_none() {
             return Err(ClientError::NoConnection);
         }
-        self.release_outbound();
         dispatch_push(received.data())
     }
 
@@ -185,10 +180,7 @@ impl Ip {
         self.consume_receive(future)
     }
 
-    pub fn disconnect(mut self) {
-        for object in self.outbound.iter_mut() {
-            let _ = object.release();
-        }
+    pub fn disconnect(self) {
         Syscall::ipc_disconnect(self.connection);
     }
 
@@ -200,15 +192,7 @@ impl Ip {
         if received.connection().is_none() {
             return Err(ClientError::NoConnection);
         }
-        self.release_outbound();
         Ok(*received.data())
-    }
-
-    fn release_outbound(&mut self) {
-        for object in self.outbound.iter_mut() {
-            let _ = object.release();
-        }
-        self.outbound.clear();
     }
 }
 

@@ -188,6 +188,7 @@ fn drain_loop() {
                 let Ok(len) = Syscall::ipc_data_read(token as usize, &mut buffer) else {
                     return;
                 };
+                drop_bulk(token);
                 DRAINED_BYTES.fetch_add(len, Ordering::Relaxed);
             }
             Some(PipeReply::Eof) | Some(PipeReply::Error { .. }) | None => return,

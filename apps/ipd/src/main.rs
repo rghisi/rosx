@@ -153,7 +153,10 @@ impl Daemon {
                 token,
                 length,
             } => {
-                match drain_incoming(token).filter(|payload| payload.len() == length as usize) {
+                let drained = drain_incoming(token);
+                let payload = drained.filter(|payload| payload.len() == length as usize);
+                release_payload(token);
+                match payload {
                     Some(payload) => {
                         let now_ms = Syscall::now();
                         if let Err(error) =
@@ -347,6 +350,12 @@ fn drain_incoming(token: u32) -> Option<Vec<u8>> {
             return Some(payload);
         }
         payload.extend_from_slice(&chunk[..copied]);
+    }
+}
+
+fn release_payload(token: u32) {
+    if let Some(mut object) = UserDataHandle::from_token(token as usize) {
+        let _ = object.release();
     }
 }
 

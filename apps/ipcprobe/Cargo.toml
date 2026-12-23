@@ -1,0 +1,23 @@
+[package]
+authors = ["Ricardo Ghisi Tobaldini <rghisi@gmail.com>"]
+name = "ipcprobe"
+publish = false
+version = "0.1.0"
+edition.workspace = true
+
+[[bin]]
+name = "ipcprobe"
+bench = false
+test = false
+
+[dependencies]
+ip-protocol = { path = "../../protocol/ip" }
+tcp-protocol = { path = "../../protocol/tcp" }
+usrlib = { path = "../../usrlib" }
+vfs-protocol = { path = "../../protocol/vfs" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+usrlib = { path = "../../usrlib", features = ["runtime"] }
+
+[lints]
+workspace = true
