@@ -861,7 +861,7 @@ pub(crate) mod tests {
         let layout = core::alloc::Layout::from_size_align(2048, 8).unwrap();
         let owned = services()
             .memory_manager
-            .allocate(layout, crate::memory::free_list_allocator::BlockOwner::Group(group.value()));
+            .allocate_heap(layout, group);
         assert!(owned.is_some());
         assert!(services().memory_manager.group_bytes(group) > 0);
 

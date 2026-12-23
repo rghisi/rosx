@@ -165,7 +165,6 @@ impl Daemon {
             return;
         };
         let owner = conn_owner(connection);
-        self.release_held(owner);
         self.remember(owner, connection);
         let actions = match TcpRequest::decode(&frame) {
             Ok(request) => self.dispatch(owner, request),

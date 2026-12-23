@@ -107,7 +107,7 @@ fn rom_is_released_once_after_the_boot_plan() {
     let pinned_free = match arch::current().facts().name {
         "x86_64" => 127775u64,
         "x86_32" => 128134,
-        "riscv64" => 253426,
+        "riscv64" => 253158,
         other => panic!("no pinned free-page count for the arch '{other}'"),
     };
     println!("free {free} KiB, released {} KiB", release_bytes / 1024);

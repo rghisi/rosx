@@ -25,26 +25,26 @@ fi
 shas="$(git log --reverse --format=%h "${merge_base}..${head_rev}")"
 messages=""
 for sha in ${shas}; do
-  messages="${messages}${sha}"$'\t'"$(git show -s --format=%B "${sha}" | tr '\n' ' ')"$'\n'
+  messages="${messages}${sha}"$'\t'"$(git show -s --format=%s "${sha}")"$'\n'
 done
 
 echo "| Step | Commits | In the impl log | Status |"
 echo "|---|---|---|---|"
 matched=" "
 while IFS= read -r step; do
-  if [ "${step}" = "V" ]; then
-    hits="n/a"
-  else
-    hits=""
-    while IFS=$'\t' read -r sha message; do
-      [ -n "${sha}" ] || continue
-      if grep -qiE "(^|[^A-Za-z0-9])${step}([^A-Za-z0-9]|$)" <<<"${message}"; then
-        hits="${hits}${hits:+ }${sha}"
-        matched="${matched}${sha} "
-      fi
-    done <<<"${messages}"
-    [ -n "${hits}" ] || hits="none"
-  fi
+  hits=""
+  case "${step}" in
+    V) pattern="(^|[^A-Za-z0-9-])V([^A-Za-z0-9]|$)"; grep_flags="E" ;;
+    *) pattern="(^|[^A-Za-z0-9])${step}([^A-Za-z0-9]|$)"; grep_flags="iE" ;;
+  esac
+  while IFS=$'\t' read -r sha message; do
+    [ -n "${sha}" ] || continue
+    if grep -q"${grep_flags}" "${pattern}" <<<"${message}"; then
+      hits="${hits}${hits:+ }${sha}"
+      matched="${matched}${sha} "
+    fi
+  done <<<"${messages}"
+  [ -n "${hits}" ] || hits="none"
   if [ ! -f "${impl}" ]; then
     logged="no impl file"
   elif grep -Eq "^#{2,4} ${step}([^A-Za-z0-9]|$)" "${impl}"; then

@@ -24,6 +24,7 @@ inputd: input-protocol system usrlib
 ip: ip-protocol net-protocol usrlib
 ip-protocol: system usrlib
 ipc: system usrlib
+ipcprobe: ip-protocol tcp-protocol usrlib vfs-protocol
 ipd: ip-protocol net-protocol usrlib
 kernel: system
 leaky: system usrlib

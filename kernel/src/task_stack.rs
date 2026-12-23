@@ -1,7 +1,6 @@
 use core::alloc::Layout;
 use core::ptr::NonNull;
 
-use crate::memory::free_list_allocator::BlockOwner;
 use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
 
@@ -32,7 +31,7 @@ pub struct TaskStack {
 
 impl TaskStack {
     pub(crate) fn new(group: GroupId, blocks: &'static dyn ForGroupMemory) -> TaskStack {
-        let Some(pointer) = blocks.allocate(Self::layout(), BlockOwner::Stack(group.value())) else {
+        let Some(pointer) = blocks.allocate_stack(Self::layout(), group) else {
             panic!("cannot allocate a {} KiB task stack", Self::size_bytes_static() / 1024);
         };
         let stack = TaskStack {
@@ -94,7 +93,7 @@ impl Drop for TaskStack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::test_blocks::CountingBlocks;
+    use crate::memory::test_blocks::{CountingBlocks, Purpose};
 
     fn fake_blocks() -> &'static CountingBlocks {
         Box::leak(Box::new(CountingBlocks::new()))
@@ -161,6 +160,7 @@ mod tests {
         assert_eq!(blocks.group_bytes(group), 0);
         {
             let _stack = TaskStack::new(group, blocks);
+            assert_eq!(blocks.purposes(group), vec![Purpose::Stack]);
             assert!(
                 blocks.group_bytes(group) >= STACK_WORDS * core::mem::size_of::<usize>(),
                 "a live stack is accounted to its group"

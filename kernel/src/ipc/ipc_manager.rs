@@ -334,11 +334,7 @@ impl IpcManager {
         dst: &mut [u8],
     ) -> Result<usize, DataError> {
         let (connection, writer) = self.data_manager.locate(caller, token)?;
-        let conn = self
-            .connections
-            .borrow(connection.into())
-            .map_err(|_| DataError::NotReadable)?;
-        if caller != conn.client_task && writer != conn.client_task {
+        if !self.readable_by(caller, connection, writer) {
             return Err(DataError::NotReadable);
         }
         Ok(self.data_manager.copy_out(token, dst))
@@ -349,7 +345,25 @@ impl IpcManager {
         caller: TaskHandle,
         token: IpcDataHandle,
     ) -> Result<(), DataError> {
-        self.data_manager.release(caller, token)
+        let (connection, writer) = self.data_manager.object_endpoints(token)?;
+        if caller != writer && !self.readable_by(caller, connection, writer) {
+            return Err(DataError::NotFound);
+        }
+        self.data_manager.release(token)
+    }
+
+    fn readable_by(
+        &self,
+        caller: TaskHandle,
+        connection: IpcConnectionHandle,
+        writer: TaskHandle,
+    ) -> bool {
+        caller != writer
+            && self
+                .connections
+                .borrow(connection.into())
+                .map(|conn| caller == conn.client_task || writer == conn.client_task)
+                .unwrap_or(false)
     }
 }
 
@@ -1058,6 +1072,71 @@ mod tests {
     }
 
     #[test]
+    fn a_task_cannot_read_the_object_it_wrote() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/own");
+        let token = manager.write_data(CLIENT_TASK, connection, b"mine").unwrap();
+
+        let mut dst = [0u8; 16];
+        assert_eq!(manager.read_data(CLIENT_TASK, token, &mut dst), Err(DataError::NotReadable));
+    }
+
+    #[test]
+    fn release_by_the_writer_refunds_the_written_budget() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/refund");
+        let chunk = vec![3u8; 64 * 1024];
+        let mut tokens = Vec::new();
+        for _ in 0..4 {
+            tokens.push(manager.write_data(CLIENT_TASK, connection, &chunk).unwrap());
+        }
+        assert_eq!(
+            manager.write_data(CLIENT_TASK, connection, &chunk),
+            Err(DataError::BudgetExceeded)
+        );
+
+        assert_eq!(manager.release_data(CLIENT_TASK, tokens[0]), Ok(()));
+
+        assert!(manager.write_data(CLIENT_TASK, connection, &chunk).is_ok());
+    }
+
+    #[test]
+    fn a_client_releases_a_server_object_it_read() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/reader-release");
+        let token = manager.write_data(SERVER_TASK, connection, b"server reply").unwrap();
+
+        let mut dst = [0u8; 16];
+        assert_eq!(manager.read_data(CLIENT_TASK, token, &mut dst), Ok(12));
+        assert_eq!(manager.release_data(CLIENT_TASK, token), Ok(()));
+        assert_eq!(manager.read_data(CLIENT_TASK, token, &mut dst), Err(DataError::NotFound));
+    }
+
+    #[test]
+    fn a_server_releases_a_client_object_it_read() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/server-release");
+        let token = manager.write_data(CLIENT_TASK, connection, b"client request").unwrap();
+
+        let mut dst = [0u8; 16];
+        assert_eq!(manager.read_data(SERVER_TASK, token, &mut dst), Ok(14));
+        assert_eq!(manager.release_data(SERVER_TASK, token), Ok(()));
+        assert_eq!(manager.read_data(SERVER_TASK, token, &mut dst), Err(DataError::NotFound));
+    }
+
+    #[test]
+    fn a_third_task_cannot_release_a_server_object() {
+        let mut manager = manager();
+        let (_binding, connection) = bind_and_connect(&mut manager, "data/intruder-release");
+        let token = manager.write_data(SERVER_TASK, connection, b"server reply").unwrap();
+
+        assert_eq!(manager.release_data(INTRUDER, token), Err(DataError::NotFound));
+
+        let mut dst = [0u8; 16];
+        assert_eq!(manager.read_data(CLIENT_TASK, token, &mut dst), Ok(12));
+    }
+
+    #[test]
     fn client_written_object_readable_by_server_task() {
         let mut manager = manager();
         let (_binding, connection) = bind_and_connect(&mut manager, "data/pair");
@@ -1066,19 +1145,6 @@ mod tests {
         let mut dst = [0u8; 16];
         let copied = manager.read_data(SERVER_TASK, token, &mut dst).unwrap();
         assert_eq!(&dst[..copied], b"client written");
-    }
-
-    #[test]
-    fn release_of_a_client_written_object_is_writer_only() {
-        let mut manager = manager();
-        let (_binding, connection) = bind_and_connect(&mut manager, "data/release");
-        let token = manager.write_data(CLIENT_TASK, connection, b"client payload").unwrap();
-
-        let mut dst = [0u8; 16];
-        assert_eq!(manager.read_data(SERVER_TASK, token, &mut dst), Ok(14));
-        assert_eq!(manager.release_data(SERVER_TASK, token), Err(DataError::NotFound));
-        assert_eq!(manager.release_data(CLIENT_TASK, token), Ok(()));
-        assert_eq!(manager.read_data(SERVER_TASK, token, &mut dst), Err(DataError::NotFound));
     }
 
     #[test]

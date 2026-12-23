@@ -111,6 +111,7 @@ pub fn send_data(
 
 pub fn receive_data(message: &ReceivedMessage) -> Result<Vec<u8>, DataError> {
     let token = decode_data_token(message.data());
+    let _object = UserDataHandle::from_token(token as usize);
     let mut payload = Vec::new();
     loop {
         let mut chunk = [0u8; RECEIVE_CHUNK_BYTES];

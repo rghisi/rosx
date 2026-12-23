@@ -15,6 +15,7 @@ kernel/src/elf/*	memory.md	2,4
 kernel/src/syscall/*	syscall-edge.md	1,5
 kernel/src/future/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3
 kernel/src/ipc/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3,5
+kernel/src/kpiped.rs	pipes.md	2,3
 kernel/src/handle.rs	ipc-and-futures.md,exit-status-and-ownership.md	2,5
 kernel/src/io_authority.rs	disk-and-blockd.md,syscall-edge.md,exit-status-and-ownership.md	2,5
 kernel/src/platform/io.rs	disk-and-blockd.md,syscall-edge.md	2,5
@@ -30,6 +31,7 @@ system/src/kstats.rs	kstatsd-and-rom.md	5,6
 system/src/rom.rs	kstatsd-and-rom.md	5
 system/*	syscall-edge.md	5
 usrlib/src/allocator/*	memory.md	2,3,4
+usrlib/src/stdio.rs	pipes.md	2
 usrlib/*	exit-status-and-ownership.md,syscall-edge.md	2,5
 protocol/vfs/*	vfs.md,fs-engines.md	5
 protocol/block/*	disk-and-blockd.md	5
