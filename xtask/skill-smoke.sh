@@ -65,6 +65,8 @@ bash "${skills}/pr-review/scripts/plan-table.sh" plan.md main HEAD > "${work}/ta
 grep -q '^| M1 | [0-9a-f]* | no impl file' "${work}/table" || { echo "FAIL plan-table M1"; failures=$((failures + 1)); }
 grep -q '^| M2 | none |' "${work}/table" || { echo "FAIL plan-table M2"; failures=$((failures + 1)); }
 grep -q '^| V | none |' "${work}/table" || { echo "FAIL plan-table V"; failures=$((failures + 1)); }
+git commit -q --allow-empty -m "Fix the RISC-V console input"
+bash "${skills}/pr-review/scripts/plan-table.sh" plan.md main HEAD | grep -q '^| V | none |' || { echo "FAIL plan-table RISC-V"; failures=$((failures + 1)); }
 git commit -q --allow-empty -m "V record the verdict"
 bash "${skills}/pr-review/scripts/plan-table.sh" plan.md main HEAD | grep -q '^| V | [0-9a-f]* |' || { echo "FAIL plan-table V hit"; failures=$((failures + 1)); }
 

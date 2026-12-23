@@ -158,8 +158,9 @@ impl<A: KernelMemoryAllocator> ForGroupMemory for MemoryManager<A> {
         self.allocate_tagged(layout, BlockOwner::Group(group.value()))
     }
 
-    /// Safety: the block came from `allocate` with exactly this layout; the
-    /// Tier 0 ledger still rejects a pointer it does not own.
+    /// Safety: the block came from `allocate_image`, `allocate_stack` or
+    /// `allocate_heap` with exactly this layout; the Tier 0 ledger still
+    /// rejects a pointer it does not own.
     /// See docs/rationale/kernel-slab-heap.md.
     unsafe fn free_owned(&self, block: NonNull<u8>, layout: Layout) {
         self.with_tiers(|tier0, _| unsafe { tier0.deallocate(block.as_ptr(), layout.align()) });

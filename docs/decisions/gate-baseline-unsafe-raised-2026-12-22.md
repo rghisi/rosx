@@ -17,3 +17,5 @@ Fixing the cause so the baseline stays put.
 
 ## Consequences
 The `unsafe` ratchet now allows the counts above.
+
+M1 of the same plan deleted a test that carried one `unsafe` token, and the ratchet went back down with it: `xtask/style-baseline.txt` allows `unsafe kernel 380` at the head of plans/memory-request-purpose.md, so the raise above was transient and the crate ends at zero net new tokens against main.

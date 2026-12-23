@@ -33,9 +33,13 @@ echo "|---|---|---|---|"
 matched=" "
 while IFS= read -r step; do
   hits=""
+  case "${step}" in
+    V) pattern="(^|[^A-Za-z0-9-])V([^A-Za-z0-9]|$)"; grep_flags="E" ;;
+    *) pattern="(^|[^A-Za-z0-9])${step}([^A-Za-z0-9]|$)"; grep_flags="iE" ;;
+  esac
   while IFS=$'\t' read -r sha message; do
     [ -n "${sha}" ] || continue
-    if grep -qiE "(^|[^A-Za-z0-9])${step}([^A-Za-z0-9]|$)" <<<"${message}"; then
+    if grep -q"${grep_flags}" "${pattern}" <<<"${message}"; then
       hits="${hits}${hits:+ }${sha}"
       matched="${matched}${sha} "
     fi

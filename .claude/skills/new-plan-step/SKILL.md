@@ -34,7 +34,7 @@ A plan is `plans/<slug>.md`. Its evidence log is `plans/<slug>-impl.md`. Each st
 
 ## Commit and push
 
-1. Commit when `cargo xtask check` is green. Use no message prefix. Write a short imperative subject and a body that says why. End the message with the attribution lines your harness requires.
+1. Commit when `cargo xtask check` is green. Write a short imperative subject that names the plan's step — the step-name prefix (`M1: pin the behaviour`) is the permitted form of the no-message-prefix rule, and `plan-table.sh` matches step tokens in the subject only, so a step named only in the body counts for no step. Other message prefixes stay forbidden. The body says why. End the message with the attribution lines your harness requires.
 2. Push to the working branch. Never create a PR unless the user asks. PR descriptions follow `.github/pull_request_template.md`.
 3. Write the commit SHA of a milestone in the impl file in the next commit.
 
