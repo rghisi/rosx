@@ -7,7 +7,6 @@ use crate::kernel::CancelError;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::lifecycle::KillError;
-use crate::memory::free_list_allocator::BlockOwner;
 use crate::memory::free_list_allocator::report_null_free;
 use crate::platform::portio::PortWidth;
 use crate::ports::driven::ForGroupMemory;
@@ -102,7 +101,7 @@ impl MemoryHost for KernelMemoryHost {
         };
         services()
             .memory_manager
-            .allocate(layout, BlockOwner::Group(group.value()))
+            .allocate_heap(layout, group)
             .map_or(0, |block| block.as_ptr() as usize)
     }
 

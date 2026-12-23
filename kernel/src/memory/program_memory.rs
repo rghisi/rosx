@@ -1,7 +1,6 @@
 use core::alloc::Layout;
 use core::ptr::NonNull;
 
-use crate::memory::free_list_allocator::BlockOwner;
 use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
 
@@ -20,7 +19,7 @@ impl ProgramMemory {
         align: usize,
     ) -> Option<ProgramMemory> {
         let layout = Layout::from_size_align(len, align).ok()?;
-        let pointer = blocks.allocate(layout, BlockOwner::Group(group.value()))?;
+        let pointer = blocks.allocate_image(layout, group)?;
         unsafe { core::slice::from_raw_parts_mut(pointer.as_ptr(), len).fill(0) };
         Some(ProgramMemory { pointer, len })
     }
@@ -39,7 +38,7 @@ impl ProgramMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::test_blocks::CountingBlocks;
+    use crate::memory::test_blocks::{CountingBlocks, Purpose};
 
     fn fake_blocks() -> &'static CountingBlocks {
         Box::leak(Box::new(CountingBlocks::new()))
@@ -56,6 +55,7 @@ mod tests {
         assert_eq!(program.base() % 4096, 0);
         assert!(program.bytes_mut().iter().all(|byte| *byte == 0));
         assert!(blocks.group_bytes(group) >= 8192);
+        assert_eq!(blocks.purposes(group), vec![Purpose::Image]);
     }
 
     #[test]

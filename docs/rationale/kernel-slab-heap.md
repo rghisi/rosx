@@ -48,8 +48,8 @@ header — and reads no memory outside a matched live block.
   `KernelSlabAllocator` policy injected into `MemoryManager`; `alloc` and
   `dealloc` of the same layout always land on the same tier. Owner-tagged
   blocks (`Group`, `Stack`) are allocated and freed through the
-  `ForGroupMemory` port (`allocate`, `free_owned`; the bulk sweep reaches Tier 0
-  `deallocate_by_owner`) and never see Tier 1. The
+  `ForGroupMemory` port (`allocate_image`, `allocate_stack`, `allocate_heap`,
+  `free_owned`; the bulk sweep reaches Tier 0 `deallocate_by_owner`) and never see Tier 1. The
   `LoadElf`/`IpcConnect`/`IpcBind` handlers free their `kernel_box` argument
   cells through the port's `free_owned` for the same reason: user space allocated
   them with the `Alloc` syscall, so a `Box::from_raw` drop would free a

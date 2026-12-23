@@ -221,8 +221,8 @@ mod tests {
         let blocks = Box::leak(Box::new(crate::memory::test_blocks::CountingBlocks::new()));
         let group = GroupId::allocate();
         let layout = core::alloc::Layout::from_size_align(128, 8).unwrap();
-        let _program_like = blocks.allocate(layout, crate::memory::free_list_allocator::BlockOwner::Group(group.value()));
-        let _stack_like = blocks.allocate(layout, crate::memory::free_list_allocator::BlockOwner::Stack(group.value()));
+        let _program_like = blocks.allocate_image(layout, group);
+        let _stack_like = blocks.allocate_stack(layout, group);
         let releaser = GroupReleaser {
             future_registry: services().future_registry,
             services: group_services(),
