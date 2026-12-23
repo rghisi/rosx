@@ -37,6 +37,13 @@ after the mark, no output after the mark, guest halted in HLT, no panic.
 Same host, QEMU 10.2.1, stalls under kvm and tcg alike, so this is not
 kvm-only. Isolated reruns passed.
 
+2026-12-23 CI addendum (PR #245): run 51426296009 (head `92b07ede`)
+attempt 1, job 158907387457, `Integration Tests (x86_32)` —
+`slices_are_first_class_devices_on_a_partitioned_disk` timed out after
+60 s waiting for `rose>` after mark 3441: the same case as the local
+addendum above, the same signature, now in CI. No rerun existed when
+this was written.
+
 CI is not immune either: run 51361608657 (head `261e918`) attempt 1 failed
 in `Integration Tests (riscv64)`, job 158683066843 — test
 `shell_background_cases_share_one_session` panicked with RESET FAILURE in

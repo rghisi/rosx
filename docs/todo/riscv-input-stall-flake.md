@@ -95,6 +95,15 @@ the honest caveat that 0-in-40 bounds the current rate near zero but
 does not prove it zero, and the fifth sighting above shows the family
 is still alive. The stall stays open work below.
 
+A seventh sighting arrived in CI on 2026-12-23 — the first one there:
+run 51422071330 (head `b7e5ffe3` of PR #245), attempt 1, the
+`Integration Tests (riscv64)` job failed; the failing case sends `mem`
+as the first command after boot and then gets no output, and the rerun
+(attempt 2) passed. The signature — no output after the first command
+after boot — matches the file's first cluster of sightings. The
+attempt-1 job's log is no longer retrievable through the API, so the
+case name is only what the review recorded.
+
 Work: when it recurs, first read the `qemu registers:` block the harness
 appends to the panic-path timeouts — `QemuSession::expect_output` and
 `expect_output_since` panic with it, and a polling caller that wants the
@@ -122,5 +131,6 @@ the transcript for the `[UARTD]` anomaly
 lines `94f0867` added; then capture which side stalled — have the guest
 answer a second, independent channel (a kernel-side counter over the
 console or kstatsd), or run QEMU with `-d int`/chardev tracing — and
-attribute before fixing. It has never been seen in CI; the riscv
-integration job has run this suite many times without it.
+attribute before fixing. Until the seventh sighting above it had never been seen
+in CI; the riscv integration job had run this suite many times without
+one.
