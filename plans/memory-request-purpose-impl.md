@@ -40,7 +40,7 @@ Gate:
 Commit: `106dd8e`, pushed to the PR branch; the pre-commit hook re-ran the full gate green on the commit. Clean-head rerun after the commit: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-clean-check cargo xtask check` — PASS, exit 0, head `106dd8e`, 28 s, the log carries 2638 `ok` unit-test lines and `==> check: all stages green`. The DIRTY-TREE flag names only `plans/memory-request-purpose-impl.md` — the evidence log recording this verdict — so the gated code is exactly `106dd8e`.
 
 Friction: three events recorded below (the unsafe-ratchet first run, the overnight INCOMPLETE read, the plan-status token misattribution).
-Lesson: the plan-status token trap is at its fifth occurrence with no sink; the proposal (match step tokens in the commit subject only, `--format=%s` in `plan-table.sh`) is reported to the maintainer and lands only with approval, in its own commit.
+Lesson: the plan-status token trap reached its fifth occurrence with no sink; the proposal (match step tokens in the commit subject only, `--format=%s` in `plan-table.sh`) was reported to the maintainer, approved on 2026-12-23, and lands in its own commit together with the V-row attribution fix (the V row was hardcoded `n/a`, so V commits always read as unattributed) and the background-timeout note in the `AGENTS.md` Toolchain notes.
 
 ### M1 — three calls replace `allocate`
 
@@ -71,6 +71,11 @@ Final head `05e2d1a`, clean tree (verified with `git status --short` before and 
 - The first verify attempt died mid-run (exit 143, SIGTERM) because the background shell carried an explicit 600 s timeout; `verdict.sh verify` correctly refused it as INCOMPLETE (no end stamp), and the rerun without the timeout is the PASS above.
 - The plan's extra CI-literal riscv64 run: `cargo xtask build riscv64`, then `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet riscv-integration env ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs>/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1` — PASS, exit 0, head `05e2d1a`, 28 s, 172 passed / 0 failed, clean tree. Log: `target/suite-logs/riscv-integration.log`.
 - Verdict: merge evidence is complete for head `05e2d1a`. The PR carries the branch; merging stays a manual, user-requested act.
+
+Verdict lines in the house format `plan-status.sh` reads:
+
+PASS verify exit=0 head=05e2d1a seconds=697
+PASS riscv-integration exit=0 head=05e2d1a seconds=28
 
 Friction: one event recorded below (the explicit-timeout kill of the first verify run; the quiet-host gawk warning seen in the wrapper output is already cataloged in `docs/todo/quiet-host-load-check-dead-on-gawk.md` and `docs/todo/quiet-host-load-guard-is-dead-on-gawk.md` — no new todo).
 Lesson: none new — the INCOMPLETE verdict correctly refused the killed run instead of being read as a result, which is the ledger rule working as designed.
