@@ -128,7 +128,7 @@ Gate:
 - Before the fix (x86_64, with the final harness order): both cases FAILED with the `Transport` lines above.
 - After the fix: `m5-regress-x86_64` — `ipc_bugs` 5 passed, `tcp_slirp` 1 passed. `m5-regress-x86_32` — the same, 6 passed, 0 failed.
 - `cargo test -p tcpd`: 50 passed, 0 failed.
-- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-gate cargo xtask check` — `PASS m5-gate exit=0 seconds=26 DIRTY-TREE`. The clean-head verdict follows the commit.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-gate cargo xtask check` — `PASS m5-gate exit=0 seconds=26 DIRTY-TREE`. Clean head after the M5 commit `b5f0c85`: `PASS m5-gate-clean exit=0 head=b5f0c85a37b2 seconds=25` (the commit that cites this verdict is docs-only).
 
 ## V — merge evidence
 
@@ -140,3 +140,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M1 | commit rejected twice: three new files lacked the final newline; the gate caught it both times | TASK | two commit attempts
 M3 | write tool dropped the final newline again; check-style caught it at the gate | ENV-TRAP | one failed gate run
 M4 | the plan's probe sequence (sleep 200 ms after request_status) did not reproduce A2; the park-first order does, 3/3 | PLAN-DEFECT | two probe builds and six QEMU runs
+M5 | tcpd reads the IP config only at its bind-time Status reply; the tcp_slirp bring-up order made the first probe run answer NotConfigured and burned 240 s of retry budget per case | ENV-TRAP | one 258 s suite run and a stash/rebuild cycle to re-confirm the pre-fix failure
