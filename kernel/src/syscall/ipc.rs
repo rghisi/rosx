@@ -400,6 +400,28 @@ mod tests {
     }
 
     #[test]
+    fn the_exact_name_bytes_reach_connect_and_bind() {
+        let cell: &str = "sérvicé";
+        let fake = FakeUserMemory::new();
+        let name = fake.alloc(core::mem::size_of::<&str>());
+        fake.store(name, cell);
+        let host = FakeHost::new();
+        host.connections.borrow_mut().push(Ok(IpcConnectionHandle::new(9, 2)));
+        let value = handle(&host, &fake, Request::Connect { name_ptr: UserAddr(name) });
+        assert_eq!(value, IpcConnectionHandle::new(9, 2).pack());
+        assert_eq!(host.calls(), vec![format!("connect {cell}")], "every UTF-8 byte of the name reaches the host unchanged");
+
+        let fake = FakeUserMemory::new();
+        let name = fake.alloc(core::mem::size_of::<&str>());
+        fake.store(name, cell);
+        let host = FakeHost::new();
+        host.bindings.borrow_mut().push(Ok(IpcBindingHandle::new(6, 3)));
+        let value = handle(&host, &fake, Request::Bind { name_ptr: UserAddr(name) });
+        assert_eq!(value, IpcBindingHandle::new(6, 3).pack());
+        assert_eq!(host.calls(), vec![format!("bind {cell}")], "every UTF-8 byte of the name reaches the host unchanged");
+    }
+
+    #[test]
     fn a_zero_cell_is_reported_by_the_adapter_and_never_reaches_the_host() {
         let fake = FakeUserMemory::new();
         let host = FakeHost::new();

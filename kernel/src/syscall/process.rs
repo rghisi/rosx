@@ -189,6 +189,7 @@ mod tests {
         calls: RefCell<Vec<String>>,
         spawns: RefCell<Vec<Option<FutureHandle>>>,
         loads: RefCell<Vec<Result<FutureHandle, ElfError>>>,
+        elfs: RefCell<Vec<Vec<u8>>>,
         kills: RefCell<Vec<Result<(), KillError>>>,
         clock: u64,
     }
@@ -199,6 +200,7 @@ mod tests {
                 calls: RefCell::new(Vec::new()),
                 spawns: RefCell::new(Vec::new()),
                 loads: RefCell::new(Vec::new()),
+                elfs: RefCell::new(Vec::new()),
                 kills: RefCell::new(Vec::new()),
                 clock: 1234,
             }
@@ -239,6 +241,7 @@ mod tests {
 
         fn load_elf(&self, name: &str, elf: &[u8], arguments_blob: Vec<u8>) -> Result<FutureHandle, ElfError> {
             self.record(format!("load_elf {name} elf={} blob={}", elf.len(), arguments_blob.len()));
+            self.elfs.borrow_mut().push(elf.to_vec());
             self.loads.borrow_mut().remove(0)
         }
 
@@ -441,6 +444,77 @@ mod tests {
         let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
         assert_eq!(value, future.pack());
         assert_eq!(host.calls(), vec!["load_elf rxfs --doom elf=3 blob=12".to_string()]);
+    }
+
+    #[test]
+    fn load_elf_hands_the_host_the_exact_elf_bytes() {
+        let cell: &[u8] = b"\x7FELF the image bytes";
+        let blob = b"rxfs\0";
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
+        host.loads.borrow_mut().push(Ok(future));
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        assert_eq!(value, future.pack());
+        assert_eq!(host.elfs.borrow().as_slice(), &[cell.to_vec()], "the exact image bytes reach the host, byte for byte");
+    }
+
+    #[test]
+    fn load_elf_answers_the_length_limit_before_the_null_or_empty_check() {
+        let cell: &[u8] = b"ELF";
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(0), blob_len: system::args::MAX_ARGUMENT_BYTES + 1 });
+        assert_eq!(value, ErrorCode::ElfArgumentLimitExceeded.to_reg(), "a null pointer with an over-limit length answers the limit, so the limit check stays first");
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn load_elf_answers_malformed_for_an_empty_blob_at_a_valid_pointer() {
+        let cell: &[u8] = b"ELF";
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(0x900), blob_len: 0 });
+        assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg(), "a zero-length blob is malformed without ever consulting its pointer");
+        assert!(host.calls().is_empty());
+    }
+
+    #[test]
+    fn load_elf_runs_the_blob_validator_before_the_first_argument() {
+        let cell: &[u8] = b"ELF";
+        let blob = b"ab\0\0cd\0";
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
+        assert!(host.calls().is_empty(), "the double terminator fails the validator before first_argument could yield 'ab'");
+    }
+
+    #[test]
+    fn load_elf_answers_malformed_when_the_first_argument_is_not_utf8() {
+        let cell: &[u8] = b"ELF";
+        let blob = b"\xFF\0";
+        let fake = FakeUserMemory::new();
+        let elf_cell = fake.alloc(core::mem::size_of::<&[u8]>());
+        fake.store(elf_cell, cell);
+        let blob_at = fake.alloc(blob.len());
+        fake.put_bytes(blob_at, blob);
+        let host = FakeHost::new();
+        let value = handle(&host, &fake, Request::LoadElf { elf_cell: UserAddr(elf_cell), blob_ptr: UserAddr(blob_at), blob_len: blob.len() });
+        assert_eq!(value, ErrorCode::ElfArgumentBlobMalformed.to_reg());
+        assert!(host.calls().is_empty());
     }
 
     #[test]

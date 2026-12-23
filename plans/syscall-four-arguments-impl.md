@@ -6,13 +6,44 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- **Execution base.** The plan was written against `main@1f6812f`; execution starts at merge `b1d7a85` of `origin/main@1d95752` (#243 merged 2026-12-23). Both **Unverified:** items are settled below at this head.
+- **#243's names (settled from the merged `kernel/src/syscall/user_memory.rs`).** `UserMemory` carries `copy_in(&self, at, &mut [u8])`, `copy_out` and `validate_span`; the error type is `UserMemError` with the single variant `InvalidAddress`, whose `to_reg` answers `ErrorCode::UserPointerInvalid` (0x0A01). **`UserTextNotUtf8` does not exist** — #243 chose lossy replacement for `Print` instead of a UTF-8 error. The plan's design-table row "not UTF-8 → #243's `UserTextNotUtf8`" is superseded by the plan's own fallback clause: the edge answers the existing wire code `IpcInvalidName` (0x010D) for a name it cannot decode. No `system/` change, as the plan requires.
+- **Merge order (settled).** #238 (`ce77c9f`), #240 (`e37263c`) and #242 (`61e4363`) all merged before this execution. Consequences: `ipc_list_services` exists and takes a boxed class cell, so M2 converts it to `(class_ptr, class_len, buf_ptr, buf_len)`; `usrlib/src/stdio.rs` carries one `raw_syscall` site more than the plan counted (the plan's 41 in `usrlib/src/syscall.rs` still holds; total sites: 41 + `runtime.rs` 1 + `handle.rs` 1 + `stdio.rs` 1 + `apps/waitset` 3). Production `take_boxed` callers: `Connect`, `Bind`, `ListServices` (`kernel/src/syscall/ipc.rs`) and `LoadElf` (`kernel/src/syscall/process.rs`); `kernel_box` callers: four, all in `usrlib/src/syscall.rs`.
+- **Name rules follow #238 (the plan's fallback clause fires).** #238 already defines the service-name rules: `MAX_SERVICE_NAME_BYTES = 32` in `kernel/src/ipc/ipc_manager.rs`, `class/instance` syntax checked at `bind` answering `IpcInvalidName`, and `connect` of an invalid name answering `ServerNotFound` naturally. So M2 copies the name into a bounded 32-byte stack buffer — not the plan's new 64-byte constant — and answers `IpcInvalidName` for a name over the cap or not UTF-8, both before the manager; a bad pointer answers `UserPointerInvalid`. The empty name passes through to the manager: the plan's rationale for an edge rule ("`bind_service("")` would register the empty name as a real service") is false against merged #238, whose manager already refuses an empty name with `IpcInvalidName`; passing through keeps validation in one place and preserves #238's connect/bind asymmetry. M2 lifts the cap constant so the edge and the manager share one bound (make `ipc_manager`'s constant `pub(crate)`) — one piece of code decides the bound — and updates `docs/decisions/ipc-service-name-cap.md` as the plan says.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+Edits (test code only; production code unchanged):
+
+- `kernel/src/syscall/process.rs`: the test `FakeHost` gains an `elfs` recorder so `load_elf` records the exact image bytes; five new tests — `load_elf_hands_the_host_the_exact_elf_bytes` (byte-exact image reaches the host), `load_elf_answers_the_length_limit_before_the_null_or_empty_check` (null pointer with an over-limit length answers `ElfArgumentLimitExceeded`, pinning the limit check first), `load_elf_answers_malformed_for_an_empty_blob_at_a_valid_pointer` (the empty half of the null-or-empty check, without consulting the pointer), `load_elf_runs_the_blob_validator_before_the_first_argument` (a double terminator answers `ElfArgumentBlobMalformed` even though `first_argument` would yield `"ab"`), `load_elf_answers_malformed_when_the_first_argument_is_not_utf8` (the `first_argument` rejection path). Together with the existing tests, the full check order is pinned: take-the-box, length limit, null or empty, `validate_arguments_blob`, first argument.
+- `kernel/src/syscall/ipc.rs`: `the_exact_name_bytes_reach_connect_and_bind` — a multi-byte UTF-8 name reaches `connect`/`bind` byte for byte (the existing test pins `"vfs"`).
+
+Gate:
+
+- `cargo test -p kernel -- --test-threads=1` — 830 passed, 0 failed; the six new tests pass by name.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check cargo xtask check` — `PASS check exit=0 head=b1d7a8555d44 seconds=139 DIRTY-TREE`. DIRTY-TREE because the tests were uncommitted at run time; the gate result stands for the tree it ran on, and the same tree is what the commit carries.
+
+What it proves: every behaviour the plan's "Today" section names — the zero-cell answers, the LoadElf check order, the bytes that reach `connect`/`bind`/`load_elf` — is pinned by a test that fails on the wrong change, so M2 and M3 cannot alter the pinned behaviour silently.
+
+Design review (`docs-for.sh` on this tree): `docs/architecture/syscall-edge.md`, checklist §1 and §5; no stop-and-ask trigger fires.
+
+- §1 test scaffolding: every M0 addition lives in the existing `#[cfg(test)]` modules; no new production item, no new dependency, no new lower-layer type.
+- §5 wire: M0 changes no wire and no register contract; the contract changes land in M1/M3 under the plan's maintainer approval, and `system/` and `protocol/*` stay untouched for the whole plan.
+- `syscall-edge.md` invariant "`handle_syscall` only routes; `decode` is pure": M1 must keep it — the fourth argument enters through `decode`'s signature only, and M2/M3's copy-and-validate stays in `handle` behind the `UserMemory` trait.
+
+Review questions, M0 scope:
+
+1. Document claims vs code: M0 changes no production code; `syscall-edge.md` still describes the `take_boxed` behaviour truthfully — M3 updates it when that behaviour goes.
+2. Lower-layer types named: none new; the tests name only the kernel's own traits and fakes.
+3. Wrong-route release path: none added; M3 deletes the in-kernel free path (`take_boxed`) and hands ownership of the buffers back to user space.
+4. Create-one/release-one cost: unchanged — no production change.
+5. `system`/`protocol/*` additions: none.
+6. Old numbers: the plan's call-site counts re-checked at this head — 41 `raw_syscall(` in `usrlib/src/syscall.rs` holds; `stdio.rs` adds one site; recorded under Decisions taken.
+7. x86_32 cost: none in M0 (test-only); M1's cost is measured at V, as the plan says.
+
+Not run at M0: the QEMU integration suites — M0 changes no production code, and the plan scopes its integration runs to M1 onward.
 
 ## V — merge evidence
 
