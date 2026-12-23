@@ -9,6 +9,7 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(10);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
+const THREADS_TIMEOUT: Duration = Duration::from_secs(30);
 const REPORT_LINES: [&str; 6] = [
     "KSTATSD memory snapshot",
     "used:",
@@ -68,6 +69,7 @@ fn boot_shell_and_exit_status_share_one_session() {
     group.case("a_waiting_parent_always_receives_the_clean_seven", a_waiting_parent_always_receives_the_clean_seven);
     group.case("user_panic_reports_an_abnormal_exit_to_the_shell", user_panic_reports_an_abnormal_exit_to_the_shell);
     group.case("malformed_exit_request_reports_usage_and_the_shell_survives", malformed_exit_request_reports_usage_and_the_shell_survives);
+    group.case("returning_threads_terminate_and_wake_their_parent", returning_threads_terminate_and_wake_their_parent);
     group.case("every_app_answers_help_and_a_daemon_help_starts_no_second_daemon", every_app_answers_help);
     group.case("init_help_documents_the_plan_grammar", init_help_documents_the_plan_grammar);
 }
@@ -190,6 +192,18 @@ fn malformed_exit_request_reports_usage_and_the_shell_survives(session: &mut Qem
     session.expect_output_since(after_usage, "usage: exiter [code|panic]", EXIT_TIMEOUT);
     session.expect_output_since(after_usage, "exiter exited with code 2", EXIT_TIMEOUT);
     session.expect_output_since(after_usage, "rose>", EXIT_TIMEOUT);
+}
+
+fn returning_threads_terminate_and_wake_their_parent(session: &mut QemuSession) {
+    let after = session.mark();
+    session.send_line("threads");
+    session.expect_output_since(after, "S1 FINAL=2000", THREADS_TIMEOUT);
+    session.expect_output_since(after, "rose>", THREADS_TIMEOUT);
+    let report = session.content_since(after);
+    assert!(
+        !report.contains("exited") && !report.contains("panicked"),
+        "a clean threads run must not produce an exit report, got:\n{report}"
+    );
 }
 
 fn run_ps_snapshot(session: &mut QemuSession) -> String {
