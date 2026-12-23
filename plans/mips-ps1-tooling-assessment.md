@@ -4,11 +4,11 @@ Question: can RosX take a MIPS port toward the PS1, given Rust, LLVM and emulato
 
 ## Verdict
 
-Go, aimed at the PS1's MIPS I directly, with a PS1 emulator as the test machine. A MIPS32 port on QEMU `malta` is not a useful stepping stone. The compiler needs a mitigation and a permanent audit: stock `rustc` miscompiles for MIPS I today.
+Go, aimed at the PS1's MIPS I directly, with PCSX-Redux as the test machine. A MIPS32 port on QEMU `malta` is not a useful stepping stone. The compiler needs a mitigation and a permanent audit: stock `rustc` miscompiles for MIPS I today.
 
 ## Measured
 
-Toolchain `nightly-2026-10-03` (LLVM 23.1.1) unless stated. QEMU 8.2.2. Emulator: Ubuntu 24.04 `libretro-beetle-psx` (a 2015 Beetle PSX snapshot), driven headless, running a Rust image in place of the BIOS. No real hardware.
+Toolchain `nightly-2026-10-03` (LLVM 23.1.1) unless stated. QEMU 8.2.2. PS1 emulator in the table below: Ubuntu 24.04 `libretro-beetle-psx` (a 2015 Beetle PSX snapshot), driven headless, running a Rust image in place of the BIOS. No real hardware.
 
 | Item | Result |
 | --- | --- |
@@ -45,23 +45,51 @@ Upstream LLVM is still fixing MIPS I hazards: <https://github.com/llvm/llvm-proj
 ## What a port needs
 
 1. **Own target JSONs** (`os = "none"`, `cpu = mips1`), as the other ports have.
-2. **Atomics.** Either emulate `ll`/`sc` in the exception handler (no source change, a trap per atomic update), or set `atomic-cas: false` and replace CAS and `fetch_*` in `kernel` and `usrlib`. `portable-atomic` is out for `kernel`.
+2. **Atomics**, split by side (see Atomics): `lower-atomic` for the kernel, `ll`/`sc` emulation for user space.
 3. **Delay filler off** in every build, kernel, `core` and apps.
 4. **A MIPS I ISA and hazard audit** in the gate, like `check-isa x86_32`: forbidden mnemonics, load delay, HI/LO.
 5. **ELF loading.** Relocate the local GOT and set `$t9` at entry. This changes the `ElfArch` boundary.
-6. **A new runner and harness console.** The integration harness is QEMU-based.
+6. **A new runner** for PCSX-Redux. The integration harness is QEMU-based.
 7. **A memory budget.** The PS1 has 2 MiB. A RAM-resident ROM with today's app set does not fit, and 32-bit task stacks are 48 KiB each.
+
+## Atomics
+
+| Way | Effect |
+| --- | --- |
+| `-C passes=lower-atomic` | plain load/op/store, no `ll`/`sc`, no exception, no source change. Sound only where nothing can interrupt the sequence |
+| `ll`/`sc` emulated in the exception handler | no source change, sound under preemption, one trap per `ll` and per `sc` |
+| `atomic-cas: false` plus our own CAS and `fetch_*` | `kernel` fails to compile (9 errors) until call sites change; `portable-atomic` is out for `kernel` |
+| `__sync_*` libcalls we implement | not available: LLVM 23 emits `ll`/`sc` inline for `mips1` |
+
+Choice to get it working: `lower-atomic` for the kernel target, emulation for user space. The kernel runs with IF=0 on one core, so its sequences cannot be interrupted; a read-modify-write added where interrupts are on would be a silent race. With the flag, `kernel`, `core` and `alloc` hold no `ll`/`sc`. User tasks are preempted and share a heap lock, so `lower-atomic` is wrong there. The workspace configures no LTO; recheck the flag if that changes.
+
+## PCSX-Redux (measured 2026-12-23)
+
+Official Linux AppImage, build `b9df8e0d`, from `distrib.app`, run here without a display with its bundled OpenBIOS:
+
+```
+pcsx-redux -cli -testmode -interpreter -bios openbios.bin -loadexe <image>.ps-exe -run
+```
+
+- A byte written to `0x1f802080` appears on stdout; a halfword written to `0x1f802082` ends the run with that exit code.
+- A Rust PS-EXE boots, reports and exits in about 0.7 s, under `-interpreter` and `-dynarec` alike.
+- Both model the load delay: the miscompile reproduces (exit 3) and disappears with the delay filler off (exit 0).
+- `ll` traps with Cause 11, as on Beetle.
+- It has `-gdb` and `-gdb-port` (seen in the source, not exercised).
+- The emulator is GPL-2.0. OpenBIOS ships in the AppImage and its source is in `pcsx-redux/nugget`; that license was not read.
 
 ## Not verified
 
-- Real PS1 hardware.
-- DuckStation, PCSX-Redux (including OpenBIOS and its GDB server) and MAME. One of these, or a newer Beetle core, has to provide a console channel for the harness.
+- Real PS1 hardware, including its behaviour on `ll`.
 - The HI/LO effect on silicon or any emulator.
 - Hazards other than load delay and HI/LO, such as COP0 and GTE.
+- Emulation of `ll`/`sc`: the trap is measured, the handler is not written.
 - A linked MIPS I kernel with an arch crate, and a MIPS PIE app actually loaded and run.
+- Keyboard-style input into the guest for the harness.
 
 ## Next spikes
 
-1. Pick the harness emulator: it needs headless runs, a text output channel and a freely licensed BIOS or direct image load.
-2. Load and run one relocated PIE app on it.
-3. Report the miscompile upstream with the three-instruction case (needs the maintainer's say-so).
+1. Load and run one relocated PIE app under PCSX-Redux.
+2. Write the `ll`/`sc` handler and measure its cost.
+3. Find the input path for the harness.
+4. Report the miscompile upstream with the three-instruction case (needs the maintainer's say-so).
