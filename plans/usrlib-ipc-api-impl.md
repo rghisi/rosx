@@ -10,6 +10,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M0's pipe-bug check needs no fix and no report: PR #248's review round "the stdio pipe connection" already removed the static connection cache (`usrlib/src/stdio.rs` now builds a per-call `KernelTransport` and disconnects after each `write`/`read`/`print`), and pins it with `b3_a_spawned_task_prints_into_the_pipe` in `tests-integration/tests/ipc_bugs.rs`. The plan said to record the fix and its test if #248 fixed it; this is that record.
 - M0's unbind pin is a new permanent kernel unit test, not a throwaway: the behaviour the migration depends on (a parked client receive is not woken or abandoned by a server's death) is a kernel invariant worth pinning, matching how PR #248's M0 pinned the read and release rules.
 - The three **Unverified:** coverage gaps (`threads`, `echo`, `uartd` on riscv64) all turned out to have coverage, so no new characterisation case was added. The evidence per program is in the M0 mapping table below.
+- The plan's M1–M10 were bold paragraphs, which `plan-table.sh` (and so `plan-status.sh` and the PR commit table) cannot see: it only recognised M0 and V and printed a wrong `NEXT`. The milestone titles are now `###` headings like M0, V and `plans/ipc-bug-fixes.md` use; the text of every milestone is unchanged.
 
 ## Milestones
 

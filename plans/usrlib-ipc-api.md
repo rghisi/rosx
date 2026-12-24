@@ -130,42 +130,62 @@ Gate: `cargo xtask verify` green on the unchanged code.
 
 ### Phase 1 — basic clients
 
-**M1 — foundation and the plain request/reply clients.** `Transport`, `IpcError`, `Retry`, `Message`, `Connection::{connect*, call}`. Migrate `apps/mem`, `apps/ps` and the `random` command in `apps/shell/src/shell.rs`. Its stale-handle probe cannot be written with an owning type: it stays on `Syscall` until M10. Unit tests: retry counts, error mapping, drop disconnects, each against a fake `Transport`. Compile-fail check that `Connection` is not `Send` (see `docs/decisions/compile-fail-probes-inside-cargo-test.md`).
+### M1 — foundation and the plain request/reply clients
+
+`Transport`, `IpcError`, `Retry`, `Message`, `Connection::{connect*, call}`. Migrate `apps/mem`, `apps/ps` and the `random` command in `apps/shell/src/shell.rs`. Its stale-handle probe cannot be written with an owning type: it stays on `Syscall` until M10. Unit tests: retry counts, error mapping, drop disconnects, each against a fake `Transport`. Compile-fail check that `Connection` is not `Send` (see `docs/decisions/compile-fail-probes-inside-cargo-test.md`).
 Gate: `cargo test -p usrlib`; integration `ps_listing`, `kstats_mem`, `ipc_random`.
 
-**M2 — data and the request/reply protocol clients.** `attach`, `DataObject`, `read_data`. Migrate the `pci`, `ata`, `block`, `block::manager` and `vfs` clients, the `ping` rounds (not `burst`) and `apps/bulk`. `VfsFile` borrows its `Vfs`. Delete their `data_token` and drain loops. `init` holds one `Vfs` across plan steps only if the borrow change requires it; otherwise leave it.
+### M2 — data and the request/reply protocol clients
+
+`attach`, `DataObject`, `read_data`. Migrate the `pci`, `ata`, `block`, `block::manager` and `vfs` clients, the `ping` rounds (not `burst`) and `apps/bulk`. `VfsFile` borrows its `Vfs`. Delete their `data_token` and drain loops. `init` holds one `Vfs` across plan steps only if the borrow change requires it; otherwise leave it.
 Gate: protocol crate tests; integration `ipc_ping`, `ipc_bulk`, `ipc_vfs`, `vfs_hdd_flow`, `ata_read`, `ata_write`, `disk_boot`.
 
 ### Phase 2 — basic servers
 
-**M3 — `Service` and `Request`.** Migrate `randomd`, `echo`, `pong`. `serve` sleeps before retrying a failed receive; today's loops spin. `pong` then holds one reply per peer, not one in total.
+### M3 — `Service` and `Request`
+
+Migrate `randomd`, `echo`, `pong`. `serve` sleeps before retrying a failed receive; today's loops spin. `pong` then holds one reply per peer, not one in total.
 Gate: integration `ipc_ping`, `ipc_bulk`, `ipc_random`.
 
-**M4 — servers that hold reply data.** `reply_holding`, release-on-next-request. Migrate `pcid`, `blockd`, `atad`, `vfsd`. Delete their `held` vectors and token helpers. Unit tests: release happens on the same peer's next request and not on another's.
+### M4 — servers that hold reply data
+
+`reply_holding`, release-on-next-request. Migrate `pcid`, `blockd`, `atad`, `vfsd`. Delete their `held` vectors and token helpers. Unit tests: release happens on the same peer's next request and not on another's.
 Gate: integration `ipc_vfs`, `vfs_hdd_flow`, `partitioned_hdd_flow`, `fat_partition_flow`, `blockd_refresh_witness`.
 
-**M5 — deferred replies and events.** `Peer`, `EventSource`, `Connection::notify`. Migrate `inputd`, `ps2d` and `usrlib/src/input.rs`. `input.rs` keeps connecting per call, as the bug plan leaves it.
+### M5 — deferred replies and events
+
+`Peer`, `EventSource`, `Connection::notify`. Migrate `inputd`, `ps2d` and `usrlib/src/input.rs`. `input.rs` keeps connecting per call, as the bug plan leaves it.
 Gate: integration `ctrl_c`, `ted_edit`, `shell_single_shots`.
 
 ### Phase 3 — more than one source
 
-**M6 — `Channel` and `Selector`.** Migrate `TcpStream` (`read_timeout` becomes `receive_timeout`, replies are matched by type), the shell's `ControlWatcher`, `apps/init` service probing, `ping burst` (`send_holding`), the launcher's pipe creation, `apps/bench/src/pipe_path.rs` and `apps/threads`. `apps/threads` keeps its existing `unsafe` dereference to demonstrate cross-task misrouting.
+### M6 — `Channel` and `Selector`
+
+Migrate `TcpStream` (`read_timeout` becomes `receive_timeout`, replies are matched by type), the shell's `ControlWatcher`, `apps/init` service probing, `ping burst` (`send_holding`), the launcher's pipe creation, `apps/bench/src/pipe_path.rs` and `apps/threads`. `apps/threads` keeps its existing `unsafe` dereference to demonstrate cross-task misrouting.
 Gate: unit tests for timeout-keeps-the-receive and push-before-reply; integration `tcp_slirp`, `ctrl_c`, `shell_background`, `waitset_timer_order`, `ipc_wake_latency` and the shell pipeline cases.
 
-**M7 — drivers that multiplex.** Migrate `uartd` and `ne2kd` to `Service`, `EventSource`, `Selector` and `push_holding`.
+### M7 — drivers that multiplex
+
+Migrate `uartd` and `ne2kd` to `Service`, `EventSource`, `Selector` and `push_holding`.
 Gate: integration `ne2k_smoke`, `ne2k_watch`, `arp_watch`; riscv64 boots to the shell and accepts input.
 
 ### Phase 4 — proxies
 
-**M8 — `ipd`.** `Ne2k::watch(self) -> NicLink` with `transmit` and `next_event`; the `ip` client's subscribing side becomes a `Channel` wrapper; `ipd` uses `Service`, `NicLink` and `Selector`. `arp`, `ne2k` and `ip` CLI apps follow the changed client types.
+### M8 — `ipd`
+
+`Ne2k::watch(self) -> NicLink` with `transmit` and `next_event`; the `ip` client's subscribing side becomes a `Channel` wrapper; `ipd` uses `Service`, `NicLink` and `Selector`. `arp`, `ne2k` and `ip` CLI apps follow the changed client types.
 Gate: integration `ip_slirp`, `ip_inject`, `ip_arp_retry`, `arp_slirp`.
 
-**M9 — `tcpd`.** `Service` with `push_holding` for data, the `ip` wrapper as its second source, `Selector` for its timers.
+### M9 — `tcpd`
+
+`Service` with `push_holding` for data, the `ip` wrapper as its second source, `Selector` for its timers.
 Gate: integration `tcp_slirp`.
 
 ### Phase 5 — close the door
 
-**M10 — remove the old surface.** Make the IPC functions of `Syscall` and the binding, connection and data handle types crate-private; move `apps/ipcprobe` to the new API, or to `raw` where it provokes a misuse; delete `ipc_send_value`, `ipc_receive_value`, `send_data`, `receive_data` and `ipc_connect_class` if unused. `apps/waitset` sends invalid calls and the `random` command probes a stale handle, both on purpose: give them the smallest opt-in (`usrlib` feature `raw`). Update `docs/architecture/ipc-and-futures.md`.
+### M10 — remove the old surface
+
+Make the IPC functions of `Syscall` and the binding, connection and data handle types crate-private; move `apps/ipcprobe` to the new API, or to `raw` where it provokes a misuse; delete `ipc_send_value`, `ipc_receive_value`, `send_data`, `receive_data` and `ipc_connect_class` if unused. `apps/waitset` sends invalid calls and the `random` command probes a stale handle, both on purpose: give them the smallest opt-in (`usrlib` feature `raw`). Update `docs/architecture/ipc-and-futures.md`.
 Gate: `grep -rn 'Syscall::ipc_' apps protocol` matches only `apps/waitset` and the stale probe.
 
 ### V — merge evidence
