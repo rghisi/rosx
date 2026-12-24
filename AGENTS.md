@@ -52,7 +52,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - `kstatsd` is kernel-hosted; the ROM is never a VFS volume, and the ROM is not embedded in the kernel — it ships as `INITRD.BIN` on the boot volume and the kernel boots its `init` from it, and `init` releases the ROM's RAM after bootstrap. — `docs/architecture/kstatsd-and-rom.md`
 - Kernel pipes live in `kpiped` (kernel-hosted, `kstatsd`'s pattern); the wire contract lives only in `system::pipe`; parking and waking stay inside the pure `PipeTable`, a freed slot's generation bumps so a stale id fails closed, and a failed reply send is the only kernel-side peer-death notice; `usrlib::stdio::write` is the raw output entry that `cat` and `wc` ride — only the pipe path is byte-exact, the console `Print` replaces invalid UTF-8 with `U+FFFD`. — `docs/architecture/pipes.md`
 - Shell semantics. — `docs/architecture/shell.md`
-- Memory models (design target, not built): a port picks its model at compile time, and `kernel/` neither names one nor tests for an MMU. — `docs/architecture/memory-models.md`
+- Memory models: a port picks its model at compile time (`Platform::Memory`); `kernel/` defines the `MemoryModel` trait, names no implementation, and holds no `cfg(feature` — `check-modes` fails on any. — `docs/architecture/memory-models.md`
 - Every CLI app with more than one argument or option, and every daemon, answers `help`; the system must be usable without a manual. — `docs/architecture/cli-help.md`
 - `ted` is a disk app that saves by delete-then-recreate. — `docs/architecture/text-editor.md`
 - Before changing a subsystem, a trait boundary, a crate dependency or a wire format, read the design-review checklist. — `docs/architecture/design-review-checklist.md`
@@ -72,7 +72,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Prefer safe Rust; `unsafe` only when unavoidable (hardware access, inline assembly), in the smallest possible blocks behind safe wrappers.
 - Hardware abstraction: platform code goes in `arch/<family>/<platform>/`; family-shared code that is not bit-width-specific goes in the family's `<family>-generic` crate (`arch/x86/x86-generic/`); use traits (`Cpu` is the reference).
 - No test-only production surface: every production item has a non-test caller; test scaffolding lives in the `#[cfg(test)]` module of the unit under test; production API with no caller is deleted.
-- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory is not pluggable yet (low-priority goal).
+- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory models are selected per port at compile time (`Platform::Memory`), `kernel/` defines the trait and names no implementation.
 - Write unit tests for every kernel module (`kernel/src/scheduler/mlfq_strategy.rs` is the model); verify behaviour in QEMU where a unit test cannot.
 - Follow standard Rust conventions, small focused functions, type safety over raw integers and pointers, descriptive names.
 - Every CLI app with more than one argument or option, and every daemon, ships a `usrlib::help` spec and answers `help` (and `help <subcommand>` when it has subcommands); only `help`, spelled exactly so, is recognised. A required-argument app prints its help when called bare; an app with a meaningful default keeps it. The system must be usable without a manual.
@@ -86,6 +86,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - **Mask-call rule:** a `.disable_interrupts(`, `.enable_interrupts(` or `.are_interrupts_enabled(` call, or a `Cpu::`-prefixed call of the same names, in `kernel/src` outside `xtask/irq-mask-allowlist.txt` fails `check-style`. The rule scans test code too.
 - **Final newline:** every tracked non-empty file ends with a newline; a file with a NUL byte in its first 8000 bytes counts as binary (git's sniff) and is exempt, as is an empty file.
 - **Test code follows the production rules:** each rule in this list applies to `#[cfg(test)]` code. A test gets no exemption.
+- **No modes in `kernel/`:** a `cfg`, `cfg!` or `cfg_attr` predicate naming the `feature` key anywhere under `kernel/src` fails `check-modes`; comments and strings do not count, and a `cfg_attr`'s second argument may still carry `feature(...)` declarations.
 - Further rules fail with a message that names the rule: dependency arrows and the 486 feature floor (`xtask/arch-rules.txt`), 32-bit hazards, handle kind guards, warnings as errors and the 486 ISA audit.
 - `RUSTFLAGS` in the environment replaces the user-target rustflags that carry `linker.ld`; never export it when building user ELFs.
 

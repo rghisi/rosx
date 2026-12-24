@@ -1,11 +1,11 @@
 # Memory models
 
-> **Status:** design target (2026-12-22). Nothing here is built yet. `docs/architecture/memory.md` describes the code as it is. The order of work is `plans/mmu-roadmap.md`.
+> **Status:** R0 is built (2026-12-23): `kernel/` defines `MemoryModel`, `memory/flat` is the first model, and every port selects it at compile time (`check-modes` keeps `kernel/` free of `cfg(feature`). Everything else here is still a design target. `docs/architecture/memory.md` describes the code as it is. The order of work is `plans/mmu-roadmap.md`.
 
 ## Invariants (binding from roadmap step R0)
 
 - A port selects its memory model at compile time, as an associated type of `Platform`. There is no runtime switch.
-- `kernel/` defines the trait and names no implementation. It holds no `cfg(feature)` and no "has an MMU" test.
+- `kernel/` defines the trait and names no implementation. It holds no `cfg(feature)` — `check-modes` fails on any `cfg`, `cfg!` or `cfg_attr` predicate naming the `feature` key under `kernel/src` — and no "has an MMU" test.
 - An implementation lives in its own crate under `memory/`. A port depends on exactly one, so a flat kernel compiles no paging code.
 - `kernel/` states what it wants (memory for an image, a stack or a heap; release; destroy). It does not state how (pages, tables, permissions).
 - The model chooses where memory goes. `kernel/` assumes no page size.
@@ -16,11 +16,11 @@
 ## Shape
 
 ```
-kernel/              defines MemoryModel, knows no mode
-memory/flat/         allocate now; faults never happen
-memory/paged/        regions, frames, demand paging; generic over page tables
-arch/x86/x86_64/       Memory = flat
-arch/x86/x86_64-mmu/   Memory = paged over the x86_64 page tables
+kernel/              defines MemoryModel, knows no mode        (built)
+memory/flat/         allocate now; faults never happen         (built)
+memory/paged/        regions, frames, demand paging; generic over page tables (design)
+arch/x86/x86_64/       Memory = flat                           (built)
+arch/x86/x86_64-mmu/   Memory = paged over the x86_64 page tables (design)
 ```
 
 `Kernel` holds the model as `&'static dyn MemoryModel`, as it holds `ElfArch`. The choice is made at compile time and no generic parameter spreads through the kernel.
@@ -31,7 +31,7 @@ Each step adds only what it uses. An operation with no caller is not added.
 
 | Step | Operations added |
 |---|---|
-| R0 | allocate image, stack and heap; release one block; destroy a group; count a group's bytes |
+| R0 (built) | allocate image, stack and heap; release one block; destroy a group; count a group's bytes |
 | R3 | activate a group's space on a context switch; prepare the first entry to user mode |
 | R4 | permit or refuse a user access; grant a range to a group (`RomMap`, `IoAcquire`) |
 | R5 | copy in and copy out through a translation |

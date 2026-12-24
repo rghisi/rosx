@@ -45,6 +45,7 @@ impl Platform for X86_64Platform {
     type ElfArch = X86_64ElfArch;
     type PortIo = X86PortIo;
     type Algorithm = MlfqStrategy;
+    type Memory = memory_flat::FlatMemory;
     const IO_POOL: &'static [IoRange] = x86_generic::pool::X86_PORT_POOL;
 }
 

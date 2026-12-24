@@ -1,7 +1,7 @@
 use core::alloc::Layout;
 use core::ptr::NonNull;
 
-use crate::ports::driven::ForGroupMemory;
+use crate::platform::memory::MemoryModel;
 use crate::task::GroupId;
 
 #[cfg(target_pointer_width = "32")]
@@ -26,18 +26,18 @@ pub(crate) enum StackObservation {
 pub struct TaskStack {
     pointer: NonNull<usize>,
     deep_watermark: usize,
-    blocks: &'static dyn ForGroupMemory,
+    memory: &'static dyn MemoryModel,
 }
 
 impl TaskStack {
-    pub(crate) fn new(group: GroupId, blocks: &'static dyn ForGroupMemory) -> TaskStack {
-        let Some(pointer) = blocks.allocate_stack(Self::layout(), group) else {
+    pub(crate) fn new(group: GroupId, memory: &'static dyn MemoryModel) -> TaskStack {
+        let Some(pointer) = memory.allocate_stack(Self::layout(), group) else {
             panic!("cannot allocate a {} KiB task stack", Self::size_bytes_static() / 1024);
         };
         let stack = TaskStack {
             pointer: pointer.cast(),
             deep_watermark: 0,
-            blocks,
+            memory,
         };
         unsafe {
             core::slice::from_raw_parts_mut(stack.pointer.as_ptr(), STACK_WORDS).fill(STACK_WATERMARK);
@@ -86,69 +86,74 @@ impl TaskStack {
 
 impl Drop for TaskStack {
     fn drop(&mut self) {
-        unsafe { self.blocks.free_owned(self.pointer.cast(), Self::layout()) };
+        unsafe { self.memory.release(self.pointer.cast(), Self::layout()) };
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::test_blocks::{CountingBlocks, Purpose};
+    use crate::memory::test_blocks::{CountingBlocks, TestMemoryModel};
+    use crate::platform::memory::{BlockStore, BlockTag};
 
     fn fake_blocks() -> &'static CountingBlocks {
         Box::leak(Box::new(CountingBlocks::new()))
     }
 
+    fn model(blocks: &'static CountingBlocks) -> &'static dyn MemoryModel {
+        Box::leak(Box::new(TestMemoryModel::new(blocks)))
+    }
+
     #[test]
     fn top_is_one_past_the_top() {
-        let stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         assert_eq!(stack.top(), stack.base() + stack.size_bytes());
     }
 
     #[test]
     fn buffer_is_watermark_filled() {
-        let stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         assert!(stack.words().iter().all(|w| *w == STACK_WATERMARK));
     }
 
     #[test]
     fn addresses_are_nonzero() {
-        let stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         assert_ne!(stack.base(), 0);
         assert_ne!(stack.top(), 0);
     }
 
     #[test]
     fn fresh_stack_observes_zero_depth() {
-        let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let mut stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         assert_eq!(stack.observe_depth(stack.top()), 0);
         assert!(!stack.is_exhausted());
     }
 
     #[test]
     fn depth_counts_from_the_suspended_pointer() {
-        let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let mut stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         let two_words = 2 * core::mem::size_of::<usize>();
         assert_eq!(stack.observe_depth(stack.top() - two_words), 2);
     }
 
     #[test]
     fn depth_never_shrinks_once_observed() {
-        let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let mut stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         assert_eq!(stack.observe_depth(stack.top() - core::mem::size_of::<usize>()), 1);
         assert_eq!(stack.observe_depth(stack.top()), 1);
     }
 
     #[test]
     fn depth_counts_past_unwritten_words() {
-        let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let mut stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         let deep = 4096 / core::mem::size_of::<usize>();
         assert_eq!(stack.observe_depth(stack.top() - 4096), deep);
     }
 
     #[test]
     fn suspended_at_the_base_is_exhausted() {
-        let mut stack = TaskStack::new(GroupId::allocate(), fake_blocks());
+        let mut stack = TaskStack::new(GroupId::allocate(), model(fake_blocks()));
         assert_eq!(stack.observe_depth(stack.base()), STACK_WORDS);
         assert!(stack.is_exhausted());
     }
@@ -159,8 +164,8 @@ mod tests {
         let group = GroupId::allocate();
         assert_eq!(blocks.group_bytes(group), 0);
         {
-            let _stack = TaskStack::new(group, blocks);
-            assert_eq!(blocks.purposes(group), vec![Purpose::Stack]);
+            let _stack = TaskStack::new(group, model(blocks));
+            assert_eq!(blocks.tags(group), vec![BlockTag::Stack(group)]);
             assert!(
                 blocks.group_bytes(group) >= STACK_WORDS * core::mem::size_of::<usize>(),
                 "a live stack is accounted to its group"

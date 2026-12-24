@@ -4,8 +4,9 @@ use crate::handle::FutureHandle;
 use crate::ipc::ipc_manager::IpcManager;
 use crate::kernel_cell::KernelCell;
 use crate::kernel_services::services;
+use crate::platform::memory::MemoryModel;
 use crate::ports::driven::{
-    ForDiscardingTaskResources, ForGroupMemory, ForReadingTaskRecords, ForReleasingGroupResources,
+    ForDiscardingTaskResources, ForReadingTaskRecords, ForReleasingGroupResources,
     ForReleasingGroupServices, ForRetiringTasks, ForRevokingIoGrants, ForSettlingCompletions,
 };
 use crate::scheduler::{Scheduler, TimerManager};
@@ -72,7 +73,7 @@ impl ForDiscardingTaskResources for TaskResourceDiscarder {
 struct GroupReleaser {
     future_registry: &'static KernelCell<FutureRegistry>,
     services: &'static dyn ForReleasingGroupServices,
-    blocks: &'static dyn ForGroupMemory,
+    memory: &'static dyn MemoryModel,
 }
 
 /// Last-member group sweep: the dying group forfeits its unreaped futures,
@@ -83,7 +84,7 @@ impl ForReleasingGroupResources for GroupReleaser {
     fn release(&self, group: GroupId) {
         self.services.release_services(group);
         self.future_registry.borrow_mut().reclaim_group(group);
-        unsafe { self.blocks.sweep_group(group) };
+        unsafe { self.memory.destroy(group) };
     }
 }
 
@@ -108,7 +109,7 @@ impl ForReleasingGroupServices for GroupServiceReleaser {
 }
 
 impl TaskLifecycle {
-    pub(crate) fn production(io: &'static dyn ForRevokingIoGrants) -> Self {
+    pub(crate) fn production(io: &'static dyn ForRevokingIoGrants, memory: &'static dyn MemoryModel) -> Self {
         let s = services();
         TaskLifecycle::new(LifecyclePorts {
             records: Box::leak(Box::new(TaskRecords {
@@ -128,7 +129,7 @@ impl TaskLifecycle {
                 services: Box::leak(Box::new(GroupServiceReleaser {
                     ipc_manager: s.ipc_manager,
                 })) as &'static dyn ForReleasingGroupServices,
-                blocks: s.memory_manager,
+                memory,
             })) as &'static dyn ForReleasingGroupResources,
             scheduler: Box::leak(Box::new(SchedulerRetirer {
                 scheduler: s.scheduler,
@@ -141,6 +142,7 @@ impl TaskLifecycle {
 mod tests {
     use super::*;
     use crate::future::{FutureOwner, TimeFuture};
+    use crate::platform::memory::BlockStore;
     use crate::io_authority::IoAuthority;
     use crate::ipc::errors::IpcBindingError;
     use crate::kernel::tests::{add_created_task, completion_status, install_kill_stage, spawn_paired, uninstall_stub_kernel};
@@ -219,14 +221,17 @@ mod tests {
     fn the_group_release_sweeps_the_groups_blocks_through_the_port() {
         crate::kernel_services::init();
         let blocks = Box::leak(Box::new(crate::memory::test_blocks::CountingBlocks::new()));
+        let memory: &'static dyn MemoryModel = Box::leak(Box::new(
+            crate::memory::test_blocks::TestMemoryModel::new(blocks),
+        ));
         let group = GroupId::allocate();
         let layout = core::alloc::Layout::from_size_align(128, 8).unwrap();
-        let _program_like = blocks.allocate_image(layout, group);
-        let _stack_like = blocks.allocate_stack(layout, group);
+        let _program_like = blocks.allocate(layout, crate::platform::memory::BlockTag::Group(group));
+        let _stack_like = blocks.allocate(layout, crate::platform::memory::BlockTag::Stack(group));
         let releaser = GroupReleaser {
             future_registry: services().future_registry,
             services: group_services(),
-            blocks,
+            memory,
         };
 
         releaser.release(group);
@@ -377,7 +382,7 @@ mod tests {
             inner: GroupReleaser {
                 future_registry: s.future_registry,
                 services: group_services(),
-                blocks: s.memory_manager,
+                memory: crate::kernel::tests::test_memory(),
             },
         }));
         let lifecycle = TaskLifecycle::new(LifecyclePorts {
@@ -434,7 +439,10 @@ mod tests {
             .bind_service("thread/early", Some(group))
             .expect("bind under the group");
 
-        let lifecycle = TaskLifecycle::production(Box::leak(Box::new(IoAuthority::new(&[]))));
+        let lifecycle = TaskLifecycle::production(
+            Box::leak(Box::new(IoAuthority::new(&[]))),
+            crate::kernel::tests::test_memory(),
+        );
         lifecycle.terminate(thread, system::exit::clean_status(0).unwrap());
 
         assert_eq!(

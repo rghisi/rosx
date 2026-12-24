@@ -9,7 +9,6 @@ use crate::kernel_services::services;
 use crate::lifecycle::KillError;
 use crate::memory::free_list_allocator::report_null_free;
 use crate::platform::portio::PortWidth;
-use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -99,8 +98,9 @@ impl MemoryHost for KernelMemoryHost {
         let Some(group) = services().task_manager.borrow().get_group(caller) else {
             return 0;
         };
-        services()
-            .memory_manager
+        crate::kernel::kernel()
+            .task_factory
+            .memory()
             .allocate_heap(layout, group)
             .map_or(0, |block| block.as_ptr() as usize)
     }
@@ -113,7 +113,7 @@ impl MemoryHost for KernelMemoryHost {
             report_null_free(layout.size());
             return;
         };
-        unsafe { services().memory_manager.free_owned(block, layout) };
+        unsafe { crate::kernel::kernel().task_factory.memory().release(block, layout) };
     }
 }
 
