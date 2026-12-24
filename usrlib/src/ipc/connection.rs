@@ -60,6 +60,12 @@ impl<T: Transport> Connection<T> {
         Ok(DataObject::new(object))
     }
 
+    pub fn subscribe(self, request: &Frame) -> Result<(Channel<T>, Message), IpcError> {
+        self.transport.borrow_mut().send(request)?;
+        let message = self.transport.borrow_mut().receive()?;
+        Ok((Channel::new(self), message))
+    }
+
     pub fn into_channel(self) -> Channel<T> {
         Channel::new(self)
     }
@@ -449,6 +455,61 @@ mod tests {
                     vec![
                         Event::Connect(String::from("svc/one")),
                         Event::Send(request),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn subscribe_sends_the_request_collects_the_answer_and_hands_over_the_channel() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                replies: VecDeque::from([Ok([7u8; MESSAGE_PAYLOAD_BYTES])]),
+                ..Script::default()
+            },
+            |script| {
+                let connection = Connection::<Fake>::connect_path("svc/one").unwrap();
+                let request = [3u8; MESSAGE_PAYLOAD_BYTES];
+                let (channel, message) = connection.subscribe(&request).unwrap();
+                assert_eq!(message.data(), &[7u8; MESSAGE_PAYLOAD_BYTES]);
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Connect(String::from("svc/one")),
+                        Event::Send(request),
+                        Event::Receive,
+                    ]
+                );
+                drop(channel);
+                assert_eq!(events(script).pop(), Some(Event::Disconnect));
+            },
+        );
+    }
+
+    #[test]
+    fn a_subscribe_that_gets_no_answer_disconnects_and_answers_the_error() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                replies: VecDeque::from([Err(IpcError::Disconnected)]),
+                ..Script::default()
+            },
+            |script| {
+                let connection = Connection::<Fake>::connect_path("svc/one").unwrap();
+                let request = [3u8; MESSAGE_PAYLOAD_BYTES];
+                assert!(matches!(
+                    connection.subscribe(&request),
+                    Err(IpcError::Disconnected)
+                ));
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Connect(String::from("svc/one")),
+                        Event::Send(request),
+                        Event::Receive,
+                        Event::Disconnect,
                     ]
                 );
             },

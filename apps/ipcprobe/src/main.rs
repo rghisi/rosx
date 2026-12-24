@@ -133,19 +133,23 @@ fn target(arguments: &[&str]) -> Option<([u8; 4], u16)> {
 }
 
 fn a2() {
-    let mut ip = match Ip::connect() {
+    let ip = match Ip::connect() {
         Ok(ip) => ip,
         Err(error) => {
             println!("IPCPROBE A2 connect failed: {:?}", error);
             return;
         }
     };
-    if let Err(error) = ip.request_status() {
+    let Ok(stream) = ip.subscribe(ip_protocol::wire::KIND_ALL) else {
+        println!("IPCPROBE A2 subscribe failed");
+        return;
+    };
+    if let Err(error) = stream.request_status() {
         println!("IPCPROBE A2 status request failed: {:?}", error);
         return;
     }
-    let sent = ip.send_ip(A2_DESTINATION, 6, b"ipcprobe a2");
-    let received = ip.receive();
+    let sent = stream.send_ip(A2_DESTINATION, 6, b"ipcprobe a2");
+    let received = stream.receive();
     match sent {
         Ok(()) => println!("IPCPROBE A2 sent"),
         Err(error) => println!("IPCPROBE A2 send failed: {:?}", error),
@@ -156,12 +160,11 @@ fn a2() {
         Err(error) => println!("IPCPROBE A2 receive failed: {:?}", error),
     }
     Syscall::sleep(200);
-    match ip.status() {
+    match stream.request_status().and_then(|()| stream.receive()) {
         Ok(_) => println!("IPCPROBE A2 status ok"),
         Err(error) => println!("IPCPROBE A2 status failed: {:?}", error),
     }
     println!("IPCPROBE A2 done");
-    ip.disconnect();
 }
 
 fn a3() {

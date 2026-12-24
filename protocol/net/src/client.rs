@@ -1,16 +1,11 @@
 use crate::wire::{
     self, MAC_BYTES, MAX_ETHERNET_BYTES, MIN_ETHERNET_BYTES, NetError, Reply, Request, Stats,
 };
-use alloc::format;
 use alloc::vec::Vec;
 use usrlib::error::DataError;
-use usrlib::handle::{UserConnectionHandle, UserDataHandle};
-use usrlib::ipc::ipc_connect_class;
-use usrlib::syscall::Syscall;
+use usrlib::ipc::{Channel, Connection, IpcError, KernelTransport, Retry, read_data};
 
-const CONNECT_ATTEMPTS: usize = 50;
-const CONNECT_RETRY_DELAY_MS: u64 = 100;
-const DATA_READ_CHUNK_BYTES: usize = 4096;
+const CONNECT_ATTEMPTS: u32 = 50;
 
 #[derive(Debug)]
 pub enum ClientError {
@@ -21,58 +16,31 @@ pub enum ClientError {
     Protocol,
 }
 
-fn data_token(handle: &UserDataHandle) -> u32 {
-    u32::from_str_radix(&format!("{}", handle), 16).expect("canonical data token")
-}
-
-fn drain_data_object(token: u32) -> Result<Vec<u8>, ClientError> {
-    let mut payload = Vec::new();
-    loop {
-        let mut chunk = [0u8; DATA_READ_CHUNK_BYTES];
-        let copied = Syscall::ipc_data_read(token as usize, &mut chunk).map_err(ClientError::Data)?;
-        if copied == 0 {
-            break;
+impl From<IpcError> for ClientError {
+    fn from(error: IpcError) -> Self {
+        match error {
+            IpcError::Disconnected => Self::NoConnection,
+            IpcError::Data(error) => Self::Data(error),
+            _ => Self::Transport,
         }
-        payload.extend_from_slice(&chunk[..copied]);
     }
-    if let Some(mut object) = UserDataHandle::from_token(token as usize) {
-        let _ = object.release();
-    }
-    Ok(payload)
-}
-
-fn transact_frame(connection: UserConnectionHandle, request: Request) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
-    let frame = request.encode().map_err(ClientError::Net)?;
-    Syscall::ipc_send(connection, &frame).map_err(|_| ClientError::Transport)?;
-    let future = Syscall::ipc_receive_message(connection).ok_or(ClientError::Transport)?;
-    let received = Syscall::wait_for_message(future).map_err(|_| ClientError::Transport)?;
-    if received.connection().is_none() {
-        return Err(ClientError::NoConnection);
-    }
-    Ok(*received.data())
 }
 
 pub struct Ne2k {
-    connection: UserConnectionHandle,
+    connection: Connection<KernelTransport>,
 }
 
 impl Ne2k {
     pub fn connect() -> Result<Ne2k, ClientError> {
-        for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = ipc_connect_class(wire::SERVICE_NAME) {
-                return Ok(Ne2k { connection });
-            }
-            Syscall::sleep(CONNECT_RETRY_DELAY_MS);
-        }
-        Err(ClientError::NoConnection)
-    }
-
-    pub fn connection(&self) -> UserConnectionHandle {
-        self.connection
+        let connection = Connection::<KernelTransport>::connect_with(
+            wire::SERVICE_NAME,
+            Retry::Attempts(CONNECT_ATTEMPTS),
+        )?;
+        Ok(Ne2k { connection })
     }
 
     pub fn mac(&self) -> Result<[u8; MAC_BYTES], ClientError> {
-        let frame = transact_frame(self.connection, Request::Mac)?;
+        let frame = self.transact(Request::Mac)?;
         match Reply::decode(&frame).map_err(ClientError::Net)? {
             Reply::Mac(address) => Ok(address),
             Reply::Err { error } => Err(ClientError::Net(error)),
@@ -87,17 +55,13 @@ impl Ne2k {
         if frame.len() < MIN_ETHERNET_BYTES {
             return Err(ClientError::Net(NetError::Undersize));
         }
-        let mut object =
-            Syscall::ipc_data_write(self.connection, frame).map_err(ClientError::Data)?;
-        let reply = transact_frame(
-            self.connection,
-            Request::Send {
-                token: data_token(&object),
-                length: frame.len() as u16,
-            },
-        );
-        let _ = object.release();
-        match Reply::decode(&reply?).map_err(ClientError::Net)? {
+        let object = self.connection.attach(frame)?;
+        let reply = self.transact(Request::Send {
+            token: object.token(),
+            length: frame.len() as u16,
+        })?;
+        drop(object);
+        match Reply::decode(&reply).map_err(ClientError::Net)? {
             Reply::Ack => Ok(()),
             Reply::Err { error } => Err(ClientError::Net(error)),
             _ => Err(ClientError::Protocol),
@@ -105,10 +69,10 @@ impl Ne2k {
     }
 
     pub fn poll(&self) -> Result<Option<Vec<u8>>, ClientError> {
-        let frame = transact_frame(self.connection, Request::Poll)?;
+        let frame = self.transact(Request::Poll)?;
         match Reply::decode(&frame).map_err(ClientError::Net)? {
             Reply::Data { token, length } => {
-                let payload = drain_data_object(token)?;
+                let payload = read_data(token)?;
                 if payload.len() != length as usize {
                     return Err(ClientError::Protocol);
                 }
@@ -121,7 +85,7 @@ impl Ne2k {
     }
 
     pub fn stats(&self) -> Result<Stats, ClientError> {
-        let frame = transact_frame(self.connection, Request::Stats)?;
+        let frame = self.transact(Request::Stats)?;
         match Reply::decode(&frame).map_err(ClientError::Net)? {
             Reply::Stats(stats) => Ok(stats),
             Reply::Err { error } => Err(ClientError::Net(error)),
@@ -129,35 +93,62 @@ impl Ne2k {
         }
     }
 
-    pub fn watch(&self) -> Result<(), ClientError> {
-        let frame = transact_frame(self.connection, Request::Watch)?;
-        match Reply::decode(&frame).map_err(ClientError::Net)? {
-            Reply::Ack => Ok(()),
+    pub fn watch(self) -> Result<NicLink, ClientError> {
+        let frame = Request::Watch.encode().map_err(ClientError::Net)?;
+        let (channel, message) = self.connection.subscribe(&frame)?;
+        match Reply::decode(message.data()).map_err(ClientError::Net)? {
+            Reply::Ack => Ok(NicLink { channel }),
             Reply::Err { error } => Err(ClientError::Net(error)),
             _ => Err(ClientError::Protocol),
         }
     }
 
-    pub fn receive_frame(&self) -> Result<Vec<u8>, ClientError> {
-        let future = Syscall::ipc_receive_message(self.connection).ok_or(ClientError::Transport)?;
-        let received = Syscall::wait_for_message(future).map_err(|_| ClientError::Transport)?;
-        if received.connection().is_none() {
-            return Err(ClientError::NoConnection);
+    fn transact(&self, request: Request) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
+        let frame = request.encode().map_err(ClientError::Net)?;
+        let message = self.connection.call(&frame)?;
+        Ok(*message.data())
+    }
+}
+
+#[derive(Debug)]
+pub enum NicEvent {
+    Frame(Vec<u8>),
+    Reply,
+}
+
+pub struct NicLink {
+    channel: Channel<KernelTransport>,
+}
+
+impl NicLink {
+    pub fn channel(&self) -> &Channel<KernelTransport> {
+        &self.channel
+    }
+
+    pub fn transmit(&self, frame: &[u8]) -> Result<(), ClientError> {
+        let object = self.channel.attach(frame)?;
+        let notice = Request::Send {
+            token: object.token(),
+            length: frame.len() as u16,
         }
-        match Reply::decode(received.data()).map_err(ClientError::Net)? {
+        .encode()
+        .map_err(ClientError::Net)?;
+        self.channel.send_holding(&notice, object)?;
+        Ok(())
+    }
+
+    pub fn next_event(&self) -> Result<NicEvent, ClientError> {
+        let message = self.channel.receive()?;
+        match Reply::decode(message.data()).map_err(ClientError::Net)? {
             Reply::PushFrame { token, length } => {
-                let payload = drain_data_object(token)?;
+                let payload = read_data(token)?;
                 if payload.len() != length as usize {
                     return Err(ClientError::Protocol);
                 }
-                Ok(payload)
+                Ok(NicEvent::Frame(payload))
             }
-            Reply::Err { error } => Err(ClientError::Net(error)),
+            Reply::Ack | Reply::Err { .. } => Ok(NicEvent::Reply),
             _ => Err(ClientError::Protocol),
         }
-    }
-
-    pub fn disconnect(self) {
-        Syscall::ipc_disconnect(self.connection);
     }
 }

@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
-use ip_protocol::client::Ip;
+use ip_protocol::client::{Ip, IpStream};
 use ip_protocol::wire::format_address;
 use net_protocol::ipv4::PROTO_TCP;
 use tcp_protocol::wire::{
@@ -17,9 +17,10 @@ use usrlib::handle::{
 };
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::bind_instance;
+use usrlib::ipc::{Selector, bind_instance};
 use usrlib::println;
 use usrlib::syscall::Syscall;
+use core::time::Duration;
 
 const SERVICE_REQUEST_TAG: u32 = 1;
 const IP_MESSAGE_TAG: u32 = 2;
@@ -33,7 +34,7 @@ const EXIT_CLAIMED: u32 = 2;
 
 struct Daemon {
     server: Server,
-    ip: Ip,
+    ip: IpStream,
     binding: Option<UserBindingHandle>,
     clients: Vec<(u32, UserConnectionHandle)>,
     held: Vec<(u32, UserDataHandle)>,
@@ -55,46 +56,39 @@ impl Daemon {
     fn run_loop(&mut self) {
         let binding = self.binding.expect("bound before the loop");
         let mut request_future: Option<UserFutureHandle> = None;
-        let mut message_future: Option<UserFutureHandle> = None;
-        let mut armed: Vec<(UserFutureHandle, u64)> = Vec::new();
         loop {
             if request_future.is_none() {
                 request_future = Syscall::ipc_accept_message(binding);
             }
-            if message_future.is_none() {
-                message_future = self.ip.receive_future().ok();
+            let Ok(mut selector) = Selector::new() else {
+                Syscall::sleep(IDLE_DELAY_MS);
+                continue;
+            };
+            let mut attached = false;
+            if let Some(request) = request_future {
+                if selector.add_future(request, SERVICE_REQUEST_TAG).is_ok() {
+                    attached = true;
+                } else {
+                    let _ = Syscall::future_cancel(request);
+                    request_future = None;
+                }
             }
-            let (Some(request), Some(message)) = (request_future, message_future) else {
+            attached |= selector
+                .add_receive(self.ip.channel(), IP_MESSAGE_TAG)
+                .is_ok();
+            if let Some(deadline) = self.server.next_deadline() {
+                let wait = deadline.saturating_sub(Syscall::now());
+                attached |= selector
+                    .add_timer(Duration::from_millis(wait), TIMER_TAG)
+                    .is_ok();
+            }
+            if !attached {
                 Syscall::sleep(RETRY_DELAY_MS);
                 continue;
-            };
-            let Ok(set) = Syscall::waitset_create() else {
-                Syscall::sleep(IDLE_DELAY_MS);
-                continue;
-            };
-            if Syscall::waitset_attach(set, request, SERVICE_REQUEST_TAG).is_err() {
-                Syscall::waitset_drop(set);
-                let _ = Syscall::future_cancel(request);
-                request_future = None;
-                Syscall::sleep(IDLE_DELAY_MS);
-                continue;
             }
-            if Syscall::waitset_attach(set, message, IP_MESSAGE_TAG).is_err() {
-                let _ = Syscall::future_cancel(message);
-                message_future = None;
-            }
-            armed.retain(|(handle, _)| {
-                if Syscall::waitset_attach(set, *handle, TIMER_TAG).is_ok() {
-                    true
-                } else {
-                    let _ = Syscall::future_cancel(*handle);
-                    false
-                }
-            });
-            match Syscall::waitset_wait(set) {
-                Ok((child, IP_MESSAGE_TAG)) => {
-                    message_future = None;
-                    match self.ip.consume_receive(child) {
+            match selector.wait() {
+                Ok(IP_MESSAGE_TAG) => {
+                    match self.ip.receive() {
                         Ok(event) => {
                             let actions = self.server.on_ip_event(event, Syscall::now());
                             self.run(actions);
@@ -105,13 +99,12 @@ impl Daemon {
                         }
                     }
                 }
-                Ok((child, SERVICE_REQUEST_TAG)) => {
-                    request_future = None;
-                    self.serve_accepted(child);
+                Ok(SERVICE_REQUEST_TAG) => {
+                    if let Some(child) = request_future.take() {
+                        self.serve_accepted(child);
+                    }
                 }
-                Ok((child, TIMER_TAG)) => {
-                    Syscall::wait_future(child);
-                    armed.retain(|(handle, _)| *handle != child);
+                Ok(TIMER_TAG) => {
                     let actions = self.server.on_timer(Syscall::now());
                     self.run(actions);
                     let _ = self.ip.request_status();
@@ -121,16 +114,7 @@ impl Daemon {
                     Syscall::sleep(IDLE_DELAY_MS);
                 }
             }
-            Syscall::waitset_drop(set);
             self.pump_output();
-            if let Some(deadline) = self.server.next_deadline() {
-                if !armed.iter().any(|(_, armed_deadline)| *armed_deadline <= deadline) {
-                    let wait = deadline.saturating_sub(Syscall::now());
-                    if let Some(handle) = Syscall::timer_start(wait) {
-                        armed.push((handle, deadline));
-                    }
-                }
-            }
         }
     }
 
@@ -329,17 +313,20 @@ fn main() {
             Syscall::exit(EXIT_NO_IPD);
         }
     };
+    let stream = match ip.claim(PROTO_TCP) {
+        Ok(stream) => stream,
+        Err(error) => {
+            println!("[TCPD] claim not sent: {error:?}");
+            Syscall::exit(EXIT_NO_IPD);
+        }
+    };
     let mut daemon = Daemon {
         server: Server::new(Syscall::now(), [0u8; 6]),
-        ip,
+        ip: stream,
         binding: None,
         clients: Vec::new(),
         held: Vec::new(),
     };
-    if let Err(error) = daemon.ip.request_claim(PROTO_TCP) {
-        println!("[TCPD] claim not sent: {:?}", error);
-        Syscall::exit(EXIT_NO_IPD);
-    }
     daemon.await_claim();
     daemon.run_loop();
 }
