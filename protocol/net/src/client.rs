@@ -20,6 +20,7 @@ impl From<IpcError> for ClientError {
     fn from(error: IpcError) -> Self {
         match error {
             IpcError::Disconnected => Self::NoConnection,
+            IpcError::ServiceNotFound => Self::NoConnection,
             IpcError::Data(error) => Self::Data(error),
             _ => Self::Transport,
         }
