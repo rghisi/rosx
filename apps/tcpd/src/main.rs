@@ -2,7 +2,6 @@
 
 extern crate alloc;
 
-use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 use ip_protocol::client::{Ip, IpStream};
@@ -12,12 +11,9 @@ use tcp_protocol::wire::{
     ErrCode, Reply as TcpReply, Request as TcpRequest, SERVICE_NAME, FRAME_BYTES,
 };
 use tcpd::server::{Action, Server};
-use usrlib::handle::{
-    UserBindingHandle, UserConnectionHandle, UserDataHandle, UserFutureHandle,
-};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::{Selector, bind_instance};
+use usrlib::ipc::{KernelTransport, Peer, Retry, Selector, Service, read_data};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 use core::time::Duration;
@@ -27,22 +23,19 @@ const IP_MESSAGE_TAG: u32 = 2;
 const TIMER_TAG: u32 = 3;
 const IDLE_DELAY_MS: u64 = 20;
 const RETRY_DELAY_MS: u64 = 200;
-const DATA_HELD_FRAMES: usize = 32;
-const INCOMING_READ_CHUNK_BYTES: usize = 4096;
 const EXIT_NO_IPD: u32 = 1;
 const EXIT_CLAIMED: u32 = 2;
 
 struct Daemon {
     server: Server,
     ip: IpStream,
-    binding: Option<UserBindingHandle>,
-    clients: Vec<(u32, UserConnectionHandle)>,
-    held: Vec<(u32, UserDataHandle)>,
+    service: Option<Service<KernelTransport>>,
+    clients: Vec<(u32, Peer<KernelTransport>)>,
 }
 
 impl Daemon {
     fn await_claim(&mut self) {
-        while self.binding.is_none() {
+        while self.service.is_none() {
             match self.ip.receive() {
                 Ok(event) => {
                     let actions = self.server.on_ip_event(event, Syscall::now());
@@ -54,24 +47,14 @@ impl Daemon {
     }
 
     fn run_loop(&mut self) {
-        let binding = self.binding.expect("bound before the loop");
-        let mut request_future: Option<UserFutureHandle> = None;
         loop {
-            if request_future.is_none() {
-                request_future = Syscall::ipc_accept_message(binding);
-            }
             let Ok(mut selector) = Selector::new() else {
                 Syscall::sleep(IDLE_DELAY_MS);
                 continue;
             };
             let mut attached = false;
-            if let Some(request) = request_future {
-                if selector.add_future(request, SERVICE_REQUEST_TAG).is_ok() {
-                    attached = true;
-                } else {
-                    let _ = Syscall::future_cancel(request);
-                    request_future = None;
-                }
+            if let Some(service) = self.service.as_ref() {
+                attached |= selector.add_receive(service, SERVICE_REQUEST_TAG).is_ok();
             }
             attached |= selector
                 .add_receive(self.ip.channel(), IP_MESSAGE_TAG)
@@ -100,8 +83,13 @@ impl Daemon {
                     }
                 }
                 Ok(SERVICE_REQUEST_TAG) => {
-                    if let Some(child) = request_future.take() {
-                        self.serve_accepted(child);
+                    let incoming = self
+                        .service
+                        .as_ref()
+                        .and_then(|service| service.receive().ok())
+                        .map(|request| (request.peer(), *request.data()));
+                    if let Some((peer, frame)) = incoming {
+                        self.serve_peer(peer, frame);
                     }
                 }
                 Ok(TIMER_TAG) => {
@@ -123,7 +111,13 @@ impl Daemon {
         for action in actions {
             match action {
                 Action::Bind => {
-                    self.binding = Some(bind_with_retry());
+                    if let Ok(service) = Service::<KernelTransport>::bind_with(
+                        SERVICE_NAME,
+                        "tcp",
+                        Retry::Forever,
+                    ) {
+                        self.service = Some(service);
+                    }
                     println!("[TCPD] bound TCP");
                     let _ = self.ip.request_status();
                 }
@@ -144,12 +138,9 @@ impl Daemon {
         }
     }
 
-    fn serve_accepted(&mut self, child: UserFutureHandle) {
-        let Some((connection, frame)) = accepted_request(child) else {
-            return;
-        };
-        let owner = conn_owner(connection);
-        self.remember(owner, connection);
+    fn serve_peer(&mut self, peer: Peer<KernelTransport>, frame: [u8; FRAME_BYTES]) {
+        let owner = peer.id();
+        self.remember(owner, peer);
         let actions = match TcpRequest::decode(&frame) {
             Ok(request) => self.dispatch(owner, request),
             Err(_) => vec![Action::Reply {
@@ -171,7 +162,10 @@ impl Daemon {
                 self.server.on_connect(owner, address, port, now_ms)
             }
             TcpRequest::Send { conn, token, length } => {
-                match drain_incoming(token).filter(|payload| payload.len() == length as usize) {
+                match read_data(token)
+                    .ok()
+                    .filter(|payload| payload.len() == length as usize)
+                {
                     Some(payload) => self.server.on_send(owner, conn, payload, now_ms),
                     None => vec![Action::Reply {
                         owner,
@@ -189,41 +183,44 @@ impl Daemon {
     }
 
     fn send_reply(&mut self, owner: u32, reply: TcpReply) {
-        let Some(connection) = self.client_connection(owner) else {
+        let Some(peer) = self.client_peer(owner) else {
             return;
         };
         let Ok(frame) = reply.encode() else {
             return;
         };
-        if Syscall::ipc_send(connection, &frame).is_err() {
+        if peer.send(&frame).is_err() {
             self.forget_owner(owner);
         }
     }
 
     fn send_data(&mut self, owner: u32, conn: u32, payload: Vec<u8>) {
-        let Some(connection) = self.client_connection(owner) else {
+        let Some(peer) = self.client_peer(owner) else {
             return;
         };
-        let Ok(mut object) = Syscall::ipc_data_write(connection, &payload) else {
-            return;
-        };
-        let token = data_token(&object);
-        let reply = TcpReply::Data {
-            conn,
-            token,
-            length: payload.len() as u16,
-        };
-        match reply.encode() {
-            Err(_) => {
-                let _ = object.release();
-            }
-            Ok(frame) => match Syscall::ipc_send(connection, &frame) {
-                Ok(()) => self.hold(owner, object),
-                Err(_) => {
-                    let _ = object.release();
-                    self.forget_owner(owner);
+        let pushed = match self.service.as_ref() {
+            Some(service) => match service.attach(peer, &payload) {
+                Ok(object) => {
+                    let token = object.token();
+                    let reply = TcpReply::Data {
+                        conn,
+                        token,
+                        length: payload.len() as u16,
+                    };
+                    match reply.encode() {
+                        Err(_) => {
+                            drop(object);
+                            return;
+                        }
+                        Ok(frame) => service.push_holding(peer, &frame, object),
+                    }
                 }
+                Err(_) => return,
             },
+            None => return,
+        };
+        if pushed.is_err() {
+            self.forget_owner(owner);
         }
     }
 
@@ -239,55 +236,23 @@ impl Daemon {
         }
     }
 
-    fn client_connection(&self, owner: u32) -> Option<UserConnectionHandle> {
+    fn client_peer(&self, owner: u32) -> Option<Peer<KernelTransport>> {
         self.clients
             .iter()
             .find(|(client, _)| *client == owner)
-            .map(|(_, connection)| *connection)
+            .map(|(_, peer)| *peer)
     }
 
-    fn remember(&mut self, owner: u32, connection: UserConnectionHandle) {
+    fn remember(&mut self, owner: u32, peer: Peer<KernelTransport>) {
         match self.clients.iter().position(|(client, _)| *client == owner) {
-            Some(index) => self.clients[index].1 = connection,
-            None => self.clients.push((owner, connection)),
+            Some(index) => self.clients[index].1 = peer,
+            None => self.clients.push((owner, peer)),
         }
     }
 
     fn forget_owner(&mut self, owner: u32) {
         self.server.fail_owner(owner);
         self.clients.retain(|(client, _)| *client != owner);
-        self.release_held(owner);
-    }
-
-    fn hold(&mut self, owner: u32, object: UserDataHandle) {
-        if self
-            .held
-            .iter()
-            .filter(|(held_owner, _)| *held_owner == owner)
-            .count()
-            == DATA_HELD_FRAMES
-        {
-            if let Some(index) = self
-                .held
-                .iter()
-                .position(|(held_owner, _)| *held_owner == owner)
-            {
-                let (_, mut stale) = self.held.remove(index);
-                let _ = stale.release();
-            }
-        }
-        self.held.push((owner, object));
-    }
-
-    fn release_held(&mut self, owner: u32) {
-        self.held.retain_mut(|(held_owner, object)| {
-            if *held_owner == owner {
-                let _ = object.release();
-                false
-            } else {
-                true
-            }
-        });
     }
 }
 
@@ -323,47 +288,9 @@ fn main() {
     let mut daemon = Daemon {
         server: Server::new(Syscall::now(), [0u8; 6]),
         ip: stream,
-        binding: None,
+        service: None,
         clients: Vec::new(),
-        held: Vec::new(),
     };
     daemon.await_claim();
     daemon.run_loop();
-}
-
-fn conn_owner(connection: UserConnectionHandle) -> u32 {
-    connection.value() as u32
-}
-
-fn data_token(handle: &UserDataHandle) -> u32 {
-    u32::from_str_radix(&format!("{}", handle), 16).expect("canonical data token")
-}
-
-fn drain_incoming(token: u32) -> Option<Vec<u8>> {
-    let mut payload = Vec::new();
-    loop {
-        let mut chunk = [0u8; INCOMING_READ_CHUNK_BYTES];
-        let copied = Syscall::ipc_data_read(token as usize, &mut chunk).ok()?;
-        if copied == 0 {
-            return Some(payload);
-        }
-        payload.extend_from_slice(&chunk[..copied]);
-    }
-}
-
-fn bind_with_retry() -> UserBindingHandle {
-    loop {
-        if let Ok(binding) = bind_instance(SERVICE_NAME, "tcp", Syscall::ipc_bind) {
-            return binding;
-        }
-        Syscall::sleep(RETRY_DELAY_MS);
-    }
-}
-
-fn accepted_request(
-    child: UserFutureHandle,
-) -> Option<(UserConnectionHandle, [u8; FRAME_BYTES])> {
-    let received = Syscall::wait_for_message(child).ok()?;
-    let connection = received.connection()?;
-    Some((connection, *received.data()))
 }

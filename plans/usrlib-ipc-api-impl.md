@@ -417,6 +417,33 @@ Sizes after M8 for the migrated apps (ELF bytes; M0 stays the comparison point):
 
 ipd grows the most against M0 (+7680/+6720): the `Service`/`Peer`/`push_holding`/`NicLink`/`Selector` machinery replaces the hand-rolled waitset, but ipd also gained the generic `Subscribers<Peer>` instantiation. tcpd (+3968/+3852) pays for the `Selector`/`IpStream` paths while keeping its hand-rolled accept side until M9. arp is the only app that shrinks against M0 (−920/−1204): the disconnect call and the poll-loop scaffolding go. ip (+3576/+4032) and ne2k (+3136/+2088) take the `Connection`/`Channel` machinery in exchange for the deleted hex-token and raw-handle code.
 
+### M9 — `tcpd`
+
+What landed:
+
+- tcpd's serving side moves onto `Service<KernelTransport>`: `bind_instance` + the raw accept-future retention (`ipc_accept_message`, `wait_for_message`, the cancel-on-orphan branch) are gone; `Action::Bind` binds through `Service::bind_with(SERVICE_NAME, "tcp", Retry::Forever)` (the same `tcp/tcp0` instance scan as `bind_instance`), and the loop adds the service's parked receive to the per-turn `Selector` beside the `ip` channel and the `add_timer` deadline. `Service::receive` hands over a `Request`; the peer is a `Peer<KernelTransport>` and the owner id is `peer.id()` — the same `u32` the old `connection.value()` produced, so `Server`/`Core` are untouched.
+- The hand-rolled client table and hold table are gone: `clients: Vec<(u32, UserConnectionHandle)>` becomes `Vec<(u32, Peer)>`, and `send_data`'s `ipc_data_write` + per-owner `hold`/`release_held`/`DATA_HELD_FRAMES` eviction becomes `Service::attach` + `Service::push_holding` — the same cap (32) and oldest-eviction, with the wholesale release on `Disconnected` now owned by the Service. The old `forget_owner` released held objects by hand; the new path needs no release call there: a `Disconnected` push releases that peer's entries, and the kernel's `gc_connection` reclaims every data object of a dead connection (`kernel/src/ipc/data_manager.rs`), so a forgotten owner's objects cannot leak.
+- `drain_incoming`'s chunked `ipc_data_read` loop is replaced by `read_data`, and the `data_token` hex-formatting helper (a `format!`-to-hex round-trip) is gone — `DataObject::token()` replaces it. The `Send` request's payload read now filters on length exactly as before.
+- Teardown semantics preserved: a failed `peer.send` reply or a refused data push forgets the owner (`server.fail_owner` + table removal), the only teardown signal there is. The old code forgot the owner on *any* `ipc_send` error; the new code does the same via `pushed.is_err()`.
+- `docs/todo/serve-loops-can-cancel-instead-of-retaining-accepts.md` is deleted in this commit: its trigger was "the next change to the serve loop of `ne2kd`, `ps2d`, `inputd`, `blockd`, `atad` or `pcid`", and its advice ("rewrite a loop when it is open for another reason") is spent — tcpd was the last hand-rolled accept side and M9 rewrote it; the only remaining `ipc_accept_message` caller is `apps/waitset`, the raw-probe app M10 keeps raw by design. The plan files that name the todo are historical records and stay.
+
+Doc updates in this commit (claims the change falsifies): `docs/architecture/network-and-ip.md` — the serve-loop invariant (no daemon hand-rolls any more; the retain-or-cancel convention is historical) and the tcpd paragraph (the park-per-owner sentence becomes the `push_holding` FIFO, and the loop sentence drops "hand-rolled accept future"). No `system` or `protocol/*` path changed; no wire.rs touched; no stop-and-ask trigger.
+
+Gate:
+
+- `cargo test -p tcpd` — 50 passed, 0 failed (the `Server`/`Core` host tests are unchanged; the migration is in the bin's wiring only).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m9-integration cargo test -p tests-integration --test tcp_slirp --test ipc_bugs --test ctrl_c --test shell_single_shots -- --test-threads=1` — `PASS m9-integration exit=0 head=f166efe225cc seconds=97 DIRTY-TREE`; the log shows all four targets ran: ctrl_c 1, ipc_bugs 12, shell_single_shots 1, tcp_slirp 1 — 15 passed, 0 failed. The plan's gate is `tcp_slirp`; ipc_bugs is the stay-green rule, and ctrl_c/shell_single_shots ride because init boots tcpd and the shell drives the session.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m9-gate cargo xtask check` — all stages green (verdict recorded below at commit time).
+- All user arches built: `cargo xtask apps x86_64`, `cargo xtask apps x86_32`, `cargo xtask build x86_64`; tcpd also builds clean on the riscv64 user target.
+
+Size after M9 for tcpd (ELF bytes; M0 stays the comparison point):
+
+| app | x86_64 | x86_32 |
+|---|---|---|
+| tcpd | 110448 | 102608 |
+
+tcpd is size-neutral against its M8 state (x86_64 109960→110448, +488; x86_32 103004→102608, −396): the `Service`/`Peer`/`push_holding` paths replace the hand-rolled accept/hold/eviction code at roughly parity — the same direction M7's uartd and M8's ipd took, an order of magnitude smaller because tcpd's core (the state machine) is untouched. Against M0 it is +4456/+3456.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
