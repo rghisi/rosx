@@ -1,13 +1,17 @@
 use alloc::vec;
 use core::cmp::min;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use system::ipc::decode_data_token;
 use system::pipe::{
     END_WRITER, KPIPED_SERVICE_NAME, MAX_WRITE_INLINE, PipeId, PipeReply, RING_BYTES,
     decode_reply, encode_close_request, encode_create_request, encode_read_request,
     encode_write_bulk_request, encode_write_request,
 };
-use usrlib::handle::{UserConnectionHandle, UserDataHandle};
-use usrlib::ipc::{ipc_send_value, receive_data};
+use usrlib::ipc::Connection;
+use usrlib::ipc::KernelTransport;
+use usrlib::ipc::Retry;
+use usrlib::ipc::Service;
+use usrlib::ipc::read_data;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -46,9 +50,9 @@ fn pipe_phase(shape: &'static str, chunk: usize) {
     while written < TOTAL_BYTES {
         let take = min(chunk, TOTAL_BYTES - written);
         let result = if bulk {
-            write_bulk_chunk(connection, id, &buffer[..take])
+            write_bulk_chunk(&connection, id, &buffer[..take])
         } else {
-            write_inline_chunk(connection, id, &buffer[..take])
+            write_inline_chunk(&connection, id, &buffer[..take])
         };
         if result.is_err() {
             println!("bench.pipe shape={shape} result=write-failed written_bytes={written}");
@@ -56,7 +60,7 @@ fn pipe_phase(shape: &'static str, chunk: usize) {
         }
         written += take;
     }
-    let _ = Syscall::ipc_send(connection, &encode_close_request(id, END_WRITER));
+    let _ = connection.notify(&encode_close_request(id, END_WRITER));
     Syscall::wait_future(drain);
     let elapsed_ms = Syscall::now().saturating_sub(started).max(1);
     let drained = DRAINED_BYTES.load(Ordering::Relaxed);
@@ -86,23 +90,15 @@ fn echo_phase() {
     let started = Syscall::now();
     let mut moved = 0usize;
     for _ in 0..ECHO_ROUNDS {
-        let Ok(mut handle) = usrlib::ipc::send_data(connection, &buffer) else {
+        let Ok(object) = connection.attach(&buffer) else {
             break;
         };
-        match Syscall::ipc_receive_message(connection) {
-            Some(future) => match Syscall::wait_for_message(future) {
-                Ok(_) => {}
-                Err(_) => {
-                    let _ = handle.release();
-                    break;
-                }
-            },
-            None => {
-                let _ = handle.release();
-                break;
-            }
+        let mut frame = [0u8; system::ipc::MESSAGE_PAYLOAD_BYTES];
+        frame[..4].copy_from_slice(&object.token().to_ne_bytes());
+        if connection.call(&frame).is_err() {
+            break;
         }
-        let _ = handle.release();
+        drop(object);
         moved += CHUNK_BYTES;
     }
     let elapsed_ms = Syscall::now().saturating_sub(started).max(1);
@@ -121,43 +117,31 @@ fn echo_phase() {
     );
 }
 
-fn connect_echo() -> Option<UserConnectionHandle> {
-    for _ in 0..100 {
-        if let Ok(connection) = Syscall::ipc_connect("BULKECHO") {
-            return Some(connection);
-        }
-        Syscall::sleep(10);
-    }
-    None
+fn connect_echo() -> Option<Connection> {
+    Connection::<KernelTransport>::connect_with("bulkecho", Retry::Attempts(100)).ok()
 }
 
 fn echo_loop() {
-    let Ok(binding) = Syscall::ipc_bind("BULKECHO") else {
+    let Ok(service) = Service::<KernelTransport>::bind("bulkecho", "echo") else {
         return;
     };
     while ECHO_SERVED.load(Ordering::Relaxed) < ECHO_ROUNDS {
-        let Some(future) = Syscall::ipc_accept_message(binding) else {
-            return;
-        };
-        let Ok(received) = Syscall::wait_for_message(future) else {
+        let Ok(request) = service.receive() else {
             continue;
         };
-        if let Ok(payload) = receive_data(&received) {
-            ECHO_SERVED.fetch_add(1, Ordering::Relaxed);
-            if let Some(connection) = received.connection() {
-                let _ = ipc_send_value(connection, payload.len());
-            }
-        }
+        let Ok(payload) = read_data(decode_data_token(request.data())) else {
+            continue;
+        };
+        ECHO_SERVED.fetch_add(1, Ordering::Relaxed);
+        let mut frame = [0u8; system::ipc::MESSAGE_PAYLOAD_BYTES];
+        frame[..core::mem::size_of::<usize>()].copy_from_slice(&payload.len().to_ne_bytes());
+        let _ = request.reply(&frame);
     }
 }
 
-fn create_pipe() -> Option<(PipeId, UserConnectionHandle)> {
-    let connection = Syscall::ipc_connect(KPIPED_SERVICE_NAME).ok()?;
-    if Syscall::ipc_send(connection, &encode_create_request()).is_err() {
-        return None;
-    }
-    let future = Syscall::ipc_receive_message(connection)?;
-    let received = Syscall::wait_for_message(future).ok()?;
+fn create_pipe() -> Option<(PipeId, Connection)> {
+    let connection = Connection::<KernelTransport>::connect_path(KPIPED_SERVICE_NAME).ok()?;
+    let received = connection.call(&encode_create_request()).ok()?;
     match decode_reply(received.data()) {
         Some(PipeReply::Created { id }) => Some((id, connection)),
         _ => None,
@@ -166,18 +150,12 @@ fn create_pipe() -> Option<(PipeId, UserConnectionHandle)> {
 
 fn drain_loop() {
     let id = PipeId::from_raw(DRAIN_PIPE.load(Ordering::Relaxed));
-    let Ok(connection) = Syscall::ipc_connect(KPIPED_SERVICE_NAME) else {
+    let Ok(connection) = Connection::<KernelTransport>::connect_path(KPIPED_SERVICE_NAME) else {
         return;
     };
-    let mut buffer = vec![0u8; CHUNK_BYTES];
     loop {
-        if Syscall::ipc_send(connection, &encode_read_request(id, buffer.len() as u16)).is_err() {
-            return;
-        }
-        let Some(future) = Syscall::ipc_receive_message(connection) else {
-            return;
-        };
-        let Ok(received) = Syscall::wait_for_message(future) else {
+        let request = encode_read_request(id, CHUNK_BYTES as u16);
+        let Ok(received) = connection.call(&request) else {
             return;
         };
         match decode_reply(received.data()) {
@@ -185,11 +163,10 @@ fn drain_loop() {
                 DRAINED_BYTES.fetch_add(bytes.len(), Ordering::Relaxed);
             }
             Some(PipeReply::DataBulk { token }) => {
-                let Ok(len) = Syscall::ipc_data_read(token as usize, &mut buffer) else {
+                let Ok(payload) = read_data(token) else {
                     return;
                 };
-                drop_bulk(token);
-                DRAINED_BYTES.fetch_add(len, Ordering::Relaxed);
+                DRAINED_BYTES.fetch_add(payload.len(), Ordering::Relaxed);
             }
             Some(PipeReply::Eof) | Some(PipeReply::Error { .. }) | None => return,
             Some(_) => return,
@@ -198,7 +175,7 @@ fn drain_loop() {
 }
 
 fn write_inline_chunk(
-    connection: UserConnectionHandle,
+    connection: &Connection,
     id: PipeId,
     chunk: &[u8],
 ) -> Result<(), ()> {
@@ -215,20 +192,16 @@ fn write_inline_chunk(
 }
 
 fn write_bulk_chunk(
-    connection: UserConnectionHandle,
+    connection: &Connection,
     id: PipeId,
     chunk: &[u8],
 ) -> Result<(), ()> {
     let mut offset = 0;
     while offset < chunk.len() {
-        let token = store_bulk(connection, &chunk[offset..])?;
-        let request = encode_write_bulk_request(id, token);
-        let result = match Syscall::ipc_send(connection, &request) {
-            Ok(()) => wait_wrote(connection),
-            Err(_) => Err(()),
-        };
-        drop_bulk(token);
-        let count = result?;
+        let object = connection.attach(&chunk[offset..]).map_err(|_| ())?;
+        let request = encode_write_bulk_request(id, object.token());
+        let count = transact(connection, &request)?;
+        drop(object);
         if count == 0 {
             return Err(());
         }
@@ -238,35 +211,12 @@ fn write_bulk_chunk(
 }
 
 fn transact(
-    connection: UserConnectionHandle,
+    connection: &Connection,
     request: &[u8; system::ipc::MESSAGE_PAYLOAD_BYTES],
 ) -> Result<u16, ()> {
-    if Syscall::ipc_send(connection, request).is_err() {
-        return Err(());
-    }
-    wait_wrote(connection)
-}
-
-fn wait_wrote(connection: UserConnectionHandle) -> Result<u16, ()> {
-    let future = Syscall::ipc_receive_message(connection).ok_or(())?;
-    let received = Syscall::wait_for_message(future).map_err(|_| ())?;
+    let received = connection.call(request).map_err(|_| ())?;
     match decode_reply(received.data()) {
         Some(PipeReply::Wrote { count }) => Ok(count),
         _ => Err(()),
     }
 }
-
-fn store_bulk(connection: UserConnectionHandle, bytes: &[u8]) -> Result<u32, ()> {
-    let handle = Syscall::ipc_data_write(connection, bytes).map_err(|_| ())?;
-    let token = handle.value() as u32;
-    core::mem::forget(handle);
-    Ok(token)
-}
-
-fn drop_bulk(token: u32) {
-    if let Some(mut handle) = UserDataHandle::from_token(token as usize) {
-        let _ = handle.release();
-    }
-}
-
-

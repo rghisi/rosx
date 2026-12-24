@@ -1,3 +1,4 @@
+use crate::ipc::Channel;
 use crate::ipc::{DataObject, Frame, IpcError, Message};
 use crate::ipc::transport::{KernelTransport, Transport};
 use core::cell::RefCell;
@@ -57,6 +58,14 @@ impl<T: Transport> Connection<T> {
     pub fn attach(&self, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
         let object = self.transport.borrow_mut().attach(payload)?;
         Ok(DataObject::new(object))
+    }
+
+    pub fn into_channel(self) -> Channel<T> {
+        Channel::new(self)
+    }
+
+    pub(crate) fn transport(&self) -> &RefCell<T> {
+        &self.transport
     }
 }
 
@@ -190,6 +199,25 @@ mod tests {
                 .transpose()?
                 .unwrap_or([0u8; MESSAGE_PAYLOAD_BYTES]);
             Ok(Message::new(system::ipc::Message::new(0, &frame)))
+        }
+
+        fn receive_future(&mut self) -> Result<crate::handle::UserFutureHandle, IpcError> {
+            unimplemented!("the client-side script never parks a receive")
+        }
+
+        fn wait_receive(
+            &mut self,
+            _future: crate::handle::UserFutureHandle,
+            _limit: core::time::Duration,
+        ) -> Result<crate::ipc::transport::WaitOutcome, IpcError> {
+            unimplemented!("the client-side script never races a receive against a timer")
+        }
+
+        fn cancel(
+            &mut self,
+            _future: crate::handle::UserFutureHandle,
+        ) -> Result<(), crate::error::CancelError> {
+            unimplemented!("the client-side script never cancels a future")
         }
 
         fn attach(&mut self, _payload: &[u8]) -> Result<crate::handle::UserDataHandle, IpcError> {

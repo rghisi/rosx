@@ -5,10 +5,13 @@ extern crate alloc;
 use alloc::format;
 use alloc::vec::Vec;
 use system::ipc::{MESSAGE_PAYLOAD_BYTES, decode_data_token};
-use usrlib::handle::{UserConnectionHandle, UserDataHandle};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::{Connection, KernelTransport, Retry, ipc_connect_class, read_data};
+use usrlib::ipc::Channel;
+use usrlib::ipc::Connection;
+use usrlib::ipc::KernelTransport;
+use usrlib::ipc::Retry;
+use usrlib::ipc::read_data;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -36,30 +39,23 @@ fn ping_byte(index: usize) -> u8 {
     (index as u32).wrapping_mul(31).wrapping_add(17) as u8
 }
 
-fn data_token(handle: &UserDataHandle) -> u32 {
-    u32::from_str_radix(&format!("{}", handle), 16).expect("canonical data token")
-}
-
 fn verdict_word(ok: bool) -> &'static str {
     if ok { "ok" } else { "fail" }
 }
 
-fn connect_to_pong() -> UserConnectionHandle {
-    loop {
-        if let Ok(connection) = ipc_connect_class("ping") {
-            return connection;
-        }
-        Syscall::sleep(100);
-    }
+fn connect_to_pong() -> Channel {
+    let Ok(connection) = Connection::<KernelTransport>::connect_with("ping", Retry::Forever) else {
+        unreachable!("retry forever never gives up");
+    };
+    connection.into_channel()
 }
 
-fn connect_to_random() -> UserConnectionHandle {
-    loop {
-        if let Ok(connection) = ipc_connect_class("random") {
-            return connection;
-        }
-        Syscall::sleep(100);
-    }
+fn connect_to_random() -> Channel {
+    let Ok(connection) = Connection::<KernelTransport>::connect_with("random", Retry::Forever)
+    else {
+        unreachable!("retry forever never gives up");
+    };
+    connection.into_channel()
 }
 
 fn parse_pong(data: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Option<(&str, usize, u32)> {
@@ -116,31 +112,32 @@ fn ping_round(connection: &Connection, size: usize) {
     );
 }
 
-fn burst_dispatch(connection: UserConnectionHandle) -> Option<UserDataHandle> {
+fn burst_dispatch(channel: &Channel) -> Option<()> {
     let payload: Vec<u8> = (0..BURST_SIZE).map(ping_byte).collect();
-    let Ok(ping_handle) = Syscall::ipc_data_write(connection, &payload) else {
+    let Ok(object) = channel.attach(&payload) else {
         println!("burst fail write");
         return None;
     };
     let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
-    data[..4].copy_from_slice(&data_token(&ping_handle).to_ne_bytes());
+    data[..4].copy_from_slice(&object.token().to_ne_bytes());
     let text = format!("PING:{BURST_SIZE}:{:08x}", checksum(&payload));
     data[4..4 + text.len()].copy_from_slice(text.as_bytes());
-    if Syscall::ipc_send(connection, &data).is_err() {
+    if channel.send_holding(&data, object).is_err() {
         println!("burst fail send");
         return None;
     }
-    Some(ping_handle)
+    Some(())
 }
 
-fn ping_burst(ping_connection: UserConnectionHandle, random_connection: UserConnectionHandle) {
-    let mut held: Vec<UserDataHandle> = Vec::new();
+fn ping_burst(ping_channel: Channel, random_channel: Channel) {
     println!("WAKE BURST BEGIN");
     for _ in 0..BURST_ROUNDS {
-        let Some(pong_data) = burst_dispatch(ping_connection) else { return };
-        held.push(pong_data);
-        let Some(random_data) = burst_dispatch(random_connection) else { return };
-        held.push(random_data);
+        if burst_dispatch(&ping_channel).is_none() {
+            return;
+        }
+        if burst_dispatch(&random_channel).is_none() {
+            return;
+        }
     }
     println!("WAKE BURST SENT");
     Syscall::sleep(BURST_DRAIN_MS);
@@ -153,11 +150,9 @@ fn main() {
         return;
     }
     if arguments.iter().skip(1).any(|argument| *argument == "burst") {
-        let connection = connect_to_pong();
-        let random_connection = connect_to_random();
-        ping_burst(connection, random_connection);
-        Syscall::ipc_disconnect(random_connection);
-        Syscall::ipc_disconnect(connection);
+        let ping_channel = connect_to_pong();
+        let random_channel = connect_to_random();
+        ping_burst(ping_channel, random_channel);
     } else {
         let Ok(connection) =
             Connection::<KernelTransport>::connect_with("ping", Retry::Forever)

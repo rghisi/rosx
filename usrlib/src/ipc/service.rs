@@ -284,6 +284,25 @@ mod tests {
             unimplemented!("the server-side script never receives on a client connection")
         }
 
+        fn receive_future(&mut self) -> Result<crate::handle::UserFutureHandle, IpcError> {
+            unimplemented!("the server-side script never parks a receive")
+        }
+
+        fn wait_receive(
+            &mut self,
+            _future: crate::handle::UserFutureHandle,
+            _limit: core::time::Duration,
+        ) -> Result<crate::ipc::transport::WaitOutcome, IpcError> {
+            unimplemented!("the server-side script never races a receive against a timer")
+        }
+
+        fn cancel(
+            &mut self,
+            _future: crate::handle::UserFutureHandle,
+        ) -> Result<(), crate::error::CancelError> {
+            unimplemented!("the server-side script never cancels a future")
+        }
+
         fn attach(&mut self, _payload: &[u8]) -> Result<UserDataHandle, IpcError> {
             unimplemented!("the server-side script never attaches on a client connection")
         }

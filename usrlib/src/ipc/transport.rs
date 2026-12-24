@@ -1,3 +1,4 @@
+use crate::error::CancelError;
 use crate::error::DataError;
 use crate::handle::UserBindingHandle;
 use crate::handle::UserConnectionHandle;
@@ -7,6 +8,16 @@ use crate::ipc::{Frame, IpcError, Message, list_services};
 use crate::syscall::Syscall;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::time::Duration;
+
+const RECEIVE_TAG: u32 = 1;
+const TIMER_TAG: u32 = 2;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum WaitOutcome {
+    Message,
+    Timeout,
+}
 
 pub trait Transport {
     fn new() -> Self;
@@ -14,6 +25,13 @@ pub trait Transport {
     fn list_services(&mut self, class: &str) -> Result<Vec<String>, IpcError>;
     fn send(&mut self, frame: &Frame) -> Result<(), IpcError>;
     fn receive(&mut self) -> Result<Message, IpcError>;
+    fn receive_future(&mut self) -> Result<UserFutureHandle, IpcError>;
+    fn wait_receive(
+        &mut self,
+        future: UserFutureHandle,
+        limit: Duration,
+    ) -> Result<WaitOutcome, IpcError>;
+    fn cancel(&mut self, future: UserFutureHandle) -> Result<(), CancelError>;
     fn attach(&mut self, payload: &[u8]) -> Result<UserDataHandle, IpcError>;
     fn disconnect(&mut self);
     fn sleep(&mut self, ms: u64);
@@ -31,6 +49,12 @@ pub trait Transport {
         payload: &[u8],
     ) -> Result<UserDataHandle, IpcError>;
     fn release(&mut self, token: u32) -> Result<(), IpcError>;
+}
+
+fn reap_timer(timer: UserFutureHandle) {
+    if let Err(CancelError::AlreadyCompleted) = Syscall::future_cancel(timer) {
+        Syscall::wait_future(timer);
+    }
 }
 
 pub struct KernelTransport {
@@ -68,6 +92,41 @@ impl Transport for KernelTransport {
         let future = Syscall::ipc_receive_message(connection).ok_or(IpcError::Disconnected)?;
         let received = Syscall::wait_for_message(future)?;
         Ok(Message::new(received.into_envelope()))
+    }
+
+    fn receive_future(&mut self) -> Result<UserFutureHandle, IpcError> {
+        let connection = self.connection.ok_or(IpcError::Disconnected)?;
+        Syscall::ipc_receive_message(connection).ok_or(IpcError::Disconnected)
+    }
+
+    fn wait_receive(
+        &mut self,
+        future: UserFutureHandle,
+        limit: Duration,
+    ) -> Result<WaitOutcome, IpcError> {
+        let set = Syscall::waitset_create().map_err(|_| IpcError::Congested)?;
+        let Some(timer) = Syscall::timer_start(limit.as_millis() as u64) else {
+            Syscall::waitset_drop(set);
+            return Err(IpcError::Congested);
+        };
+        let outcome = if Syscall::waitset_attach(set, future, RECEIVE_TAG).is_err()
+            || Syscall::waitset_attach(set, timer, TIMER_TAG).is_err()
+        {
+            Err(IpcError::Congested)
+        } else {
+            match Syscall::waitset_wait(set) {
+                Ok((_, RECEIVE_TAG)) => Ok(WaitOutcome::Message),
+                Ok((_, TIMER_TAG)) => Ok(WaitOutcome::Timeout),
+                Ok(_) | Err(_) => Err(IpcError::Congested),
+            }
+        };
+        Syscall::waitset_drop(set);
+        reap_timer(timer);
+        outcome
+    }
+
+    fn cancel(&mut self, future: UserFutureHandle) -> Result<(), CancelError> {
+        Syscall::future_cancel(future)
     }
 
     fn attach(&mut self, payload: &[u8]) -> Result<UserDataHandle, IpcError> {

@@ -285,6 +285,64 @@ Sizes after M5 for the two migrated daemons (ELF bytes; M0 stays the comparison 
 
 Both grow slightly against M0 (inputd +1896/+1488, ps2d +1424/+1092) — the `Service`/`EventSource`/`Connection` machinery replaces hand-rolled accept/wait loops, the same direction as M3's randomd/echo. The shell, which links the migrated `input.rs`, is size-neutral: +224/−1032 against M2.
 
+### M6 — Channel and Selector, and the first client migrations
+
+What landed:
+
+- The `Transport` seam grows the receive trio: `receive_future()`, `wait_receive(future, limit: Duration) -> Result<WaitOutcome, IpcError>` with `pub enum WaitOutcome { Message, Timeout }`, and `cancel(future) -> Result<(), CancelError>`. `KernelTransport::wait_receive` builds a waitset with the receive future tagged `RECEIVE_TAG` (1) and a timer future tagged `TIMER_TAG` (2), waits once, and reaps the timer on every path through `reap_timer` (cancel; an `AlreadyCompleted` answer means the timer fired in between, so wait its outcome instead). The test Fakes in connection.rs and service.rs stub the trio with `unimplemented!()`; the real behavior is pinned by the seven channel.rs unit tests.
+- `Channel<T>` (channel.rs) — the plan's receive-owning type — wraps a `Connection<T>`: `parked: Cell<Option<UserFutureHandle>>` holds at most one outstanding receive, `held: RefCell<Vec<u32>>` is the `send_holding` token table, capped at `HELD_OBJECT_LIMIT = 32` with oldest-eviction and a full release on `Disconnected`. Surface: `send`, `send_holding` (the M3/M4 `mem::forget` + token-table pattern), `receive`, `try_receive` (raw `is_future_completed`), `receive_timeout`, `attach`; `Connection::into_channel` is the constructor. Drop: cancel the parked future; an `AlreadyCompleted` answer is drained with `wait` so a message that raced the drop is not lost; then the `Connection` drop disconnects. `Channel` implements the sealed `Waitable` through `Sealed::parked_receive` — the pattern checked against `private_interfaces = "deny"`.
+- `Selector` (select.rs): `pub trait Waitable: sealed::Sealed`, and `Selector` with `new`, `add_receive`, `add_future`, `wait() -> Result<u32, IpcError>` over the raw waitset syscalls — `wait` answers the fired tag only; Drop drops the waitset. Every setup and wait error collapses to `IpcError::Congested`: the M6 Selector answers a tag, and per-call error granularity is not part of the treaty. `add_timer` waits for M7.
+- `Connection::into_channel` plus a `transport()` accessor; `mod.rs` exports `Channel`, `Selector`, `Waitable`. `send_data`, `receive_data` and `SendDataError` are deleted — their last callers (the bench pipe path, the tcp client) moved in this step. `ipc_send_value` and `ipc_connect_class` stay (shell.rs's stale probe and M8).
+- TcpStream (protocol/tcp/src/client.rs): `connect_service` becomes `Connection::<KernelTransport>::connect_with(SERVICE_NAME, Retry::Attempts(50))` + `into_channel`. `ReadState::Waiting` (which carried a future handle) becomes `ReadState::Armed` (no handle — the Channel owns the park) plus `Arrived(Reply)` for the Deferred case's first Data reply. `send_chunk`'s retry loop reuses `channel.receive()` as the ack waiter; `finish()` sends the request, drains `Arrived`, then loops `channel.receive()` until `Ack`/`BadConnection` — the parked future rides along, so no `FutureCancel` anywhere; `read_timeout` keeps its `ms: u64` signature and degrades a transport error to a blocking `receive`, the same degradation the old timeout error path made. The hex-string `data_token` hack and `drain_data_object` are gone; `From<IpcError> for TcpClientError` is added.
+- Shell launcher (apps/shell/src/launcher.rs): `KernelPipeline` carries `fired: Vec<bool>`, an `Option<Connection>` kpiped, an `Option<ControlWatcher>`, `control_closed` and `waitset_failed`. `ControlWatcher { channel: Channel }` — `open()` connects to inputd and sends the watch; its Drop sends the unwatch (the channel drop does the cancel-dance, then disconnects). `await_completion` rebuilds the `Selector` per turn, attaching the control channel first (`CONTROL_EVENT_TAG = u32::MAX`) and the children after (`CHILD_EVENT_TAG = 0`, tagged by stage index); `fired[]` stops a completed child from being re-attached and double-reported. A control fire is consumed with `channel.receive()`: an interrupt sets `control_closed` and drops the watcher (never re-opened — reports stay once, as today); a non-interrupt continues the loop. Wait errors go to `wait_broke`: `waitset_failed`, drop the selector, close the watch, `await_by_status` — kpiped stays alive, matching the old `finish_watch` teardown scope so the controller's later `close_link` calls can still close the pipe ends. `ensure_kpiped` is `connect_path_with(KPIPED_SERVICE_NAME, Retry::Attempts(10))` — the retry interval goes 50→100 ms (recorded). `wait_for_foreground` migrates to the watcher plus a single Selector, looping until the child fires.
+- init (apps/init/src/main.rs): `probe_ready` uses `Connection::<KernelTransport>::connect_path`/`connect` (Drop disconnects); `watch_exit`, `exited`, `close_watch` and `EXITED_TAG` are deleted; the completion check is a direct `Syscall::is_future_completed(completion)` — equivalent, since an absent handle reads as completed.
+- ping burst (apps/ping/src/main.rs): `connect_to_pong`/`connect_to_random` become `connect_with(class, Retry::Forever)` with an `unreachable!()` else-branch; `burst_dispatch(channel: &Channel)` is attach + token frame + `send_holding`. The held Vec, the `data_token` hex hack and the explicit disconnects are deleted; the drop order random→ping matches the old disconnect order.
+- bench pipe_path (apps/bench/src/pipe_path.rs): the pipe phases go through `Connection` (create_pipe = connect_path + call; transact = call + decode `Wrote`; bulk = attach + call + drop the object after the ack; close = notify). `drain_loop` reads with `read_data(token)`, which releases — one extra Vec alloc per chunk (recorded). The echo worker becomes `Service::<KernelTransport>::bind("bulkecho", "echo")` — registering `bulkecho/echo0` — receive, `read_data(decode_data_token(request.data()))`, reply with a length frame. The client connects with `connect_with("bulkecho", Retry::Attempts(100))` — a 10 s worst case against today's 1 s (recorded).
+- threads S3 (apps/threads/src/main.rs): `static SHARED_CHANNEL: AtomicPtr<Channel>` (`AtomicPtr` is unconditionally Sync) with a stack-pointer handoff (`&channel as *const Channel as *mut Channel`, no `Box::leak`); the worker keeps the one `unsafe` block (`unsafe { &*shared }` → `channel.send(&tag_frame(...))`). Main's `try_receive()`: `Ok(Some)` parses into the three MAILBOX prints; `Ok(None)`/`Err` print `S3 CLIENT_MAILBOX_EMPTY`. "S3 CONNECTED" loses its handle value — not test-pinned (recorded).
+
+Decisions taken in this step:
+
+- The Channel owns the park, so timeout-keeps-the-receive is a property of the type instead of of each caller: `receive_timeout` leaves the parked future in place on Timeout and the next `receive` reuses it. The kernel side makes this sound: `pop_front_async` (kernel/src/ipc/mailbox_manager.rs) registers a future parked later with the message already queued at the front (peek → register-with-message → pop), so push-before-reply delivers to the first park — pinned by `a_queued_message_is_delivered_to_the_first_park` and the tcp deferred tests.
+- TcpStream's `Armed` state carries no handle: tcpd's `on_recv` Busy guard fires on a second Recv per owner, and the client sends Recv only from Idle, so an armed receive can never be answered twice; an attach of an already-completed child records its event immediately, so re-arming after a Deferred drain is race-free.
+- `wait_receive` reaps the timer on every path, including the Timeout path where the timer already fired and the cancel answers `AlreadyCompleted` → wait its outcome: a leaked timer future would occupy a mailbox slot until task death.
+- The launcher attaches control first with `CONTROL_EVENT_TAG = u32::MAX`: on a tie — control and a child fire in the same turn — the selector reports control first, so ^C wins; `wait_for_foreground` may print ^C where today's could lose it. An improvement, recorded.
+- The held table evicts oldest at 32 and releases everything on `Disconnected` — fail-closed, mirroring the M3/M4 hold tables.
+- kpiped's retry interval goes 50→100 ms: `Attempts(10)` keeps the worst-case wait at 1 s, the same as today's loop.
+- bench's client retry grows to `Attempts(100)` (10 s worst case): the bulkecho worker now registers through `Service::bind`, and a client racing the worker's bind would otherwise fail in ~1 s. `bench_baseline.rs` pins only `suite=alloc`, so the pipe_path shape is free (recorded).
+
+Gate-test mapping (the plan's M6 gate):
+
+- timeout-keeps-the-receive: `a_timeout_keeps_the_parked_receive_for_the_next_wait` and `a_failed_timed_receive_keeps_the_park_for_a_later_retry` (channel.rs).
+- push-before-reply: `a_queued_message_is_delivered_to_the_first_park` (channel.rs), the tcp deferred-arrival tests and `tcp_slirp`.
+- integration: `tcp_slirp`, `ctrl_c`, `shell_background`, `waitset_timer_order`, `ipc_wake_latency` plus the shell pipeline cases in `pipes`.
+
+Doc updates (design-review `docs-for.sh` against the working tree):
+
+- `docs/architecture/shell.md`: the waitset-mirrors sentence now describes the per-turn rebuild with the control channel attached first.
+- `docs/architecture/network-and-ip.md`: the close/abort sentence no longer claims `FutureCancel` plus a fresh future — the parked receive rides along as the waiting future; the tcp_slirp proof clause names the same-channel Ack collection.
+- `docs/architecture/boot-plan.md`: init's class-discovery retry names `Connection::connect`, not `ipc_connect_class` (which stays for shell).
+- No `system` or `protocol/*` path changed and no wire.rs file was touched — no stop-and-ask trigger.
+
+Gate:
+
+- `cargo test -p usrlib` — 127 lib + 3 + 7 guards, 0 failed (7 new Channel tests; the thread guards grow to 7 with the Channel !Send/!Sync probes). `cargo test -p tcp-protocol` — 18. `cargo test -p shell` — 34.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-integration cargo test -p tests-integration --test tcp_slirp --test ctrl_c --test shell_background --test waitset_timer_order --test ipc_wake_latency --test pipes --test boot_and_exit_status --test shell_single_shots --test ipc_bugs --test ted_edit -- --test-threads=1` — `PASS m6-integration exit=0 head=86d8bf15e389 seconds=171 DIRTY-TREE`; the log shows all ten targets ran: 26 passed, 0 failed. The plan's gate is the first six targets; the extra four are the neighbors this step's apps touch (init's boot path, shell one-shots, the bug plan, ted).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m6-gate cargo xtask check` — `PASS m6-gate exit=0 head=86d8bf15e389 seconds=29 DIRTY-TREE`, all stages green; the first gate run failed on a missing final newline (friction log).
+- Both app arches built (`cargo xtask apps x86_32`, `cargo xtask build x86_64`) and the boot disk rebuilt before the integration runs; the migrated apps also compile for the riscv64 user target.
+
+Sizes after M6 for the six migrated apps (ELF bytes; M0 stays the comparison point):
+
+| app | x86_64 | x86_32 |
+|---|---|---|
+| shell | 120688 | 112240 |
+| init | 93240 | 85412 |
+| ping | 66768 | 62196 |
+| bench | 81568 | 75624 |
+| threads | 68056 | 62232 |
+| tcp | 69224 | 63492 |
+
+tcp is the only app that shrinks against M0 (−392/−944): the hex-token hack and the chunked drain loops cost more than the Channel paths. ping drops −6176/−4912 against M2 — the burst migration deletes the held Vec and the explicit disconnects — and init is −736/−1200 against M2. shell (+10128/+8052 against M0, +2720/+1472 against M2) and threads (+4384/+3972 against M0) grow: the launcher's watcher/Selector machinery and S3's Channel are new code, not replacements of equally sized hand-rolled loops. bench grows the most (+13944/+13308 against M0, +13672/+13172 against M2): pipe_path gains a server side — the `Service`/`Peer` machinery for the bulkecho worker — into an app that was client-only.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -298,3 +356,6 @@ M1 | the plan's `Connection<T: Transport = KernelTransport>` default does not ap
 M2 | the plan's VfsFile-borrows-Vfs change breaks ipcprobe a3's Vec of Vfs-and-VfsFile pairs, forcing an ipcprobe restructure in M2 even though the plan schedules ipcprobe moves for M10; settled with a two-phase hold and an NLL drop | PLAN-DEFECT | one borrowck analysis round
 M3 | the plan places reply_holding in M4's text but M3's text requires pong's per-peer hold, and the first-caller rule ties the mechanism to pong; resolved by landing reply_holding, Service::attach and the hold table in M3 with pong as first caller, M4 then points the four daemons at the existing surface | PLAN-DEFECT | one cross-read of M3/M4 text plus the line-36 rule
 M5 | the Connection default-type-parameter trap from M1 recurred at two new connect sites (input.rs, ps2d); both fixed with the M1 turbofish pattern | PLAN-DEFECT | one build round
+M6 | the write tool dropped the final newline on three files; check-style caught pipe_path.rs on the first m6-gate run (FAIL, 0 s) and a manual tail-byte sweep caught channel.rs and select.rs | ENV-TRAP | one gate round
+M6 | the E0283 default-type-parameter trap recurred a third time, at `Service::bind` in bench — the default `T = KernelTransport` does not apply at inference positions | PLAN-DEFECT | one build round
+M6 | self-review against the old code caught a launcher teardown deviation: `wait_broke` dropped kpiped where the old `finish_watch` kept it alive for the controller's `close_link` calls; fixed before the final verdict, costing one integration + gate rerun cycle | UNGUARDED | one suite cycle

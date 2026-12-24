@@ -5,7 +5,7 @@ use crate::error::IpcConnectionError;
 use crate::error::IpcReceiveError;
 use crate::error::IpcRegistryError;
 use crate::error::IpcSendError;
-use crate::handle::{UserBindingHandle, UserConnectionHandle, UserDataHandle};
+use crate::handle::{UserBindingHandle, UserConnectionHandle};
 use crate::syscall::Syscall;
 use alloc::string::String;
 use alloc::vec;
@@ -14,13 +14,17 @@ use core::fmt::{Display, Formatter, Write};
 use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message as Envelope};
 use system::ipc_registry::{decode_class, decode_list_header, decode_service_entry};
 
+mod channel;
 mod connection;
 mod data;
+mod select;
 mod service;
 mod transport;
 
+pub use channel::Channel;
 pub use connection::{Connection, Retry};
 pub use data::{DataObject, read_data};
+pub use select::{Selector, Waitable};
 pub use service::{EventSource, Peer, Request, Service};
 pub use transport::KernelTransport;
 
@@ -142,61 +146,6 @@ pub fn ipc_send_value(connection: UserConnectionHandle, value: usize) -> Result<
     let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
     data[..core::mem::size_of::<usize>()].copy_from_slice(&value.to_ne_bytes());
     Syscall::ipc_send(connection, &data)
-}
-
-const RECEIVE_CHUNK_BYTES: usize = 4096;
-
-pub(crate) use system::ipc::{decode_data_token, encode_data_token};
-
-pub enum SendDataError {
-    Data(DataError),
-    Send(IpcSendError),
-}
-
-impl Display for SendDataError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
-        match self {
-            SendDataError::Data(e) => write!(f, "Data write failed: {}", e),
-            SendDataError::Send(e) => write!(f, "Data signal send failed: {}", e),
-        }
-    }
-}
-
-impl From<DataError> for SendDataError {
-    fn from(e: DataError) -> Self {
-        Self::Data(e)
-    }
-}
-
-impl From<IpcSendError> for SendDataError {
-    fn from(e: IpcSendError) -> Self {
-        Self::Send(e)
-    }
-}
-
-pub fn send_data(
-    connection: UserConnectionHandle,
-    payload: &[u8],
-) -> Result<UserDataHandle, SendDataError> {
-    let handle = Syscall::ipc_data_write(connection, payload)?;
-    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
-    encode_data_token(&mut data, handle.value() as u32);
-    Syscall::ipc_send(connection, &data).map_err(SendDataError::Send)?;
-    Ok(handle)
-}
-
-pub fn receive_data(message: &ReceivedMessage) -> Result<Vec<u8>, DataError> {
-    let token = decode_data_token(message.data());
-    let _object = UserDataHandle::from_token(token as usize);
-    let mut payload = Vec::new();
-    loop {
-        let mut chunk = [0u8; RECEIVE_CHUNK_BYTES];
-        let copied = Syscall::ipc_data_read(token as usize, &mut chunk)?;
-        if copied == 0 {
-            return Ok(payload);
-        }
-        payload.extend_from_slice(&chunk[..copied]);
-    }
 }
 
 pub const INSTANCE_NUMBER_CAP: usize = 16;
@@ -324,6 +273,7 @@ mod tests {
     use super::*;
     use core::cell::RefCell;
     use system::ipc::DATA_TOKEN_BYTES;
+    use system::ipc::{decode_data_token, encode_data_token};
     use system::ipc_registry::{
         IPC_LIST_HEADER_BYTES, IPC_SERVICE_STATE_BOUND, IpcServiceRecord, class_list_bytes_for,
         encode_class_list, encode_service_list, service_list_bytes_for,

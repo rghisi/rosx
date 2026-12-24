@@ -11,9 +11,13 @@ use system::pipe::{
     KPIPED_SERVICE_NAME, PipeId, PipeReply, decode_reply, encode_close_request,
     encode_create_request, encode_marker,
 };
-use usrlib::error::CancelError;
 use usrlib::exit::ExitStatus;
-use usrlib::handle::{UserConnectionHandle, UserFutureHandle};
+use usrlib::handle::UserFutureHandle;
+use usrlib::ipc::Channel;
+use usrlib::ipc::Connection;
+use usrlib::ipc::KernelTransport;
+use usrlib::ipc::Retry;
+use usrlib::ipc::Selector;
 use usrlib::println;
 use usrlib::syscall::Syscall;
 use vfs_protocol::client::{ClientError, EntityKind, Vfs, VfsFile};
@@ -21,10 +25,9 @@ use vfs_protocol::wire::VfsError;
 
 const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
 const READ_CHUNK_BYTES: usize = 4096;
-const CHILD_EVENT_TAG: u32 = 1;
-const CONTROL_EVENT_TAG: u32 = 2;
-const KPIPED_CONNECT_ATTEMPTS: usize = 10;
-const KPIPED_CONNECT_DELAY_MS: u64 = 50;
+const CHILD_EVENT_TAG: u32 = 0;
+const CONTROL_EVENT_TAG: u32 = u32::MAX;
+const KPIPED_CONNECT_ATTEMPTS: u32 = 10;
 
 pub fn run(cmd: &Command) -> Option<UserFutureHandle> {
     let prepared = prepare_all(core::slice::from_ref(cmd))?;
@@ -224,11 +227,10 @@ pub struct KernelPipeline {
     prepared: Vec<Prepared>,
     handles: Vec<Option<UserFutureHandle>>,
     statuses: Vec<Option<Option<ExitStatus>>>,
-    kpiped: Option<UserConnectionHandle>,
+    fired: Vec<bool>,
+    kpiped: Option<Connection>,
     watcher: Option<ControlWatcher>,
-    control: Option<UserFutureHandle>,
-    set: Option<UserFutureHandle>,
-    receive_still_pending: bool,
+    control_closed: bool,
     waitset_failed: bool,
 }
 
@@ -239,89 +241,34 @@ impl KernelPipeline {
             prepared,
             handles: vec![None; count],
             statuses: vec![None; count],
+            fired: vec![false; count],
             kpiped: None,
             watcher: None,
-            control: None,
-            set: None,
-            receive_still_pending: false,
+            control_closed: false,
             waitset_failed: false,
         }
     }
 
     pub fn finish(&mut self) {
-        self.finish_watch();
-        if let Some(connection) = self.kpiped.take() {
-            Syscall::ipc_disconnect(connection);
-        }
+        self.close_watch();
+        drop(self.kpiped.take());
     }
 
-    fn finish_watch(&mut self) {
-        if let Some(set) = self.set.take() {
-            Syscall::waitset_drop(set);
-        }
-        if let Some(watcher) = self.watcher.take() {
-            if self.receive_still_pending {
-                if let Some(control) = self.control {
-                    if let Err(CancelError::AlreadyCompleted) = Syscall::future_cancel(control) {
-                        let _ = Syscall::wait_for_message(control);
-                    }
-                }
-            }
-            watcher.close();
-        }
-        self.control = None;
-        self.receive_still_pending = false;
+    fn close_watch(&mut self) {
+        self.watcher = None;
     }
 
-    fn ensure_kpiped(&mut self) -> Option<UserConnectionHandle> {
-        if let Some(connection) = self.kpiped {
-            return Some(connection);
+    fn ensure_kpiped(&mut self) -> Option<&Connection> {
+        if self.kpiped.is_none() {
+            self.kpiped = Some(
+                Connection::<KernelTransport>::connect_path_with(
+                    KPIPED_SERVICE_NAME,
+                    Retry::Attempts(KPIPED_CONNECT_ATTEMPTS),
+                )
+                .ok()?,
+            );
         }
-        for _ in 0..KPIPED_CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(KPIPED_SERVICE_NAME) {
-                self.kpiped = Some(connection);
-                return Some(connection);
-            }
-            Syscall::sleep(KPIPED_CONNECT_DELAY_MS);
-        }
-        None
-    }
-
-    fn setup_wait(&mut self) {
-        let Some(watcher) = ControlWatcher::open() else {
-            self.waitset_failed = true;
-            return;
-        };
-        let Some(control) = Syscall::ipc_receive_message(watcher.connection) else {
-            watcher.close();
-            self.waitset_failed = true;
-            return;
-        };
-        let Ok(set) = Syscall::waitset_create() else {
-            watcher.close();
-            self.waitset_failed = true;
-            return;
-        };
-        let mut attached = true;
-        for handle in self.handles.iter().copied().flatten() {
-            if Syscall::waitset_attach(set, handle, CHILD_EVENT_TAG).is_err() {
-                attached = false;
-                break;
-            }
-        }
-        if attached && Syscall::waitset_attach(set, control, CONTROL_EVENT_TAG).is_err() {
-            attached = false;
-        }
-        if !attached {
-            Syscall::waitset_drop(set);
-            watcher.close();
-            self.waitset_failed = true;
-            return;
-        }
-        self.watcher = Some(watcher);
-        self.control = Some(control);
-        self.set = Some(set);
-        self.receive_still_pending = true;
+        self.kpiped.as_ref()
     }
 
     fn await_by_status(&mut self) -> Completion {
@@ -334,10 +281,11 @@ impl KernelPipeline {
         Completion::StageDone(self.handles.len().saturating_sub(1))
     }
 
-    fn index_of(&self, completed: UserFutureHandle) -> Option<usize> {
-        self.handles
-            .iter()
-            .position(|handle| *handle == Some(completed))
+    fn wait_broke(&mut self, selector: Selector) -> Completion {
+        self.waitset_failed = true;
+        drop(selector);
+        self.close_watch();
+        self.await_by_status()
     }
 }
 
@@ -350,9 +298,7 @@ impl Drop for KernelPipeline {
 impl StageLauncher for KernelPipeline {
     fn create_link(&mut self) -> Option<u32> {
         let connection = self.ensure_kpiped()?;
-        Syscall::ipc_send(connection, &encode_create_request()).ok()?;
-        let future = Syscall::ipc_receive_message(connection)?;
-        let reply = Syscall::wait_for_message(future).ok()?;
+        let reply = connection.call(&encode_create_request()).ok()?;
         match decode_reply(reply.data()) {
             Some(PipeReply::Created { id }) => Some(id.raw()),
             _ => None,
@@ -372,40 +318,78 @@ impl StageLauncher for KernelPipeline {
     }
 
     fn close_link(&mut self, link: u32, end: u8) {
-        if let Some(connection) = self.kpiped {
+        if let Some(connection) = &self.kpiped {
             let request = encode_close_request(PipeId::from_raw(link), end);
-            let _ = Syscall::ipc_send(connection, &request);
+            let _ = connection.notify(&request);
         }
     }
 
     fn await_completion(&mut self) -> Completion {
-        if self.set.is_none() && !self.waitset_failed {
-            self.setup_wait();
+        if self.waitset_failed {
+            return self.await_by_status();
         }
-        let Some(set) = self.set else {
+        if self.watcher.is_none() && !self.control_closed {
+            match ControlWatcher::open() {
+                Some(watcher) => self.watcher = Some(watcher),
+                None => {
+                    self.waitset_failed = true;
+                    return self.await_by_status();
+                }
+            }
+        }
+        let Ok(mut selector) = Selector::new() else {
+            self.waitset_failed = true;
+            self.close_watch();
             return self.await_by_status();
         };
-        loop {
-            let Ok((completed, tag)) = Syscall::waitset_wait(set) else {
-                self.waitset_failed = true;
-                self.finish_watch();
-                return self.await_by_status();
-            };
-            if tag == CHILD_EVENT_TAG {
-                if let Some(index) = self.index_of(completed) {
-                    let _ = Syscall::waitset_detach(set, completed);
-                    return Completion::StageDone(index);
-                }
+        let control_attached = match self.watcher.as_ref() {
+            Some(watcher) => selector
+                .add_receive(&watcher.channel, CONTROL_EVENT_TAG)
+                .is_ok(),
+            None => true,
+        };
+        if !control_attached {
+            return self.wait_broke(selector);
+        }
+        let mut children_attached = true;
+        for index in 0..self.handles.len() {
+            if self.fired[index] {
                 continue;
             }
-            if tag == CONTROL_EVENT_TAG {
-                let is_interrupt = Syscall::wait_for_message(completed)
-                    .map(|message| wire::frame_tag(message.data()) == wire::TAG_CONTROL)
-                    .unwrap_or(false);
-                self.receive_still_pending = false;
-                if is_interrupt {
-                    return Completion::Interrupted;
+            if let Some(handle) = self.handles[index] {
+                if selector.add_future(handle, index as u32).is_err() {
+                    children_attached = false;
+                    break;
                 }
+            }
+        }
+        if !children_attached {
+            return self.wait_broke(selector);
+        }
+        loop {
+            match selector.wait() {
+                Ok(CONTROL_EVENT_TAG) => {
+                    let is_interrupt = self
+                        .watcher
+                        .as_ref()
+                        .and_then(|watcher| watcher.channel.receive().ok())
+                        .is_some_and(|message| {
+                            wire::frame_tag(message.data()) == wire::TAG_CONTROL
+                        });
+                    if is_interrupt {
+                        self.control_closed = true;
+                        self.watcher = None;
+                        return Completion::Interrupted;
+                    }
+                }
+                Ok(tag) => {
+                    let index = tag as usize;
+                    if index < self.fired.len() {
+                        self.fired[index] = true;
+                    }
+                    return Completion::StageDone(index);
+                }
+                Err(_) => return self.wait_broke(selector),
             }
         }
     }
@@ -429,28 +413,29 @@ impl StageLauncher for KernelPipeline {
     }
 
     fn stage_completed(&mut self, index: usize) -> bool {
-        self.handles[index]
-            .is_some_and(|handle| Syscall::is_future_completed(handle))
+        self.handles[index].is_some_and(|handle| Syscall::is_future_completed(handle))
     }
 }
 
 struct ControlWatcher {
-    connection: UserConnectionHandle,
+    channel: Channel,
 }
 
 impl ControlWatcher {
     fn open() -> Option<ControlWatcher> {
-        let connection = Syscall::ipc_connect(wire::SERVICE_NAME_INPUTD).ok()?;
-        if Syscall::ipc_send(connection, &wire::encode_watch()).is_err() {
-            Syscall::ipc_disconnect(connection);
+        let channel = Connection::<KernelTransport>::connect_path(wire::SERVICE_NAME_INPUTD)
+            .ok()?
+            .into_channel();
+        if channel.send(&wire::encode_watch()).is_err() {
             return None;
         }
-        Some(ControlWatcher { connection })
+        Some(ControlWatcher { channel })
     }
+}
 
-    fn close(&self) {
-        let _ = Syscall::ipc_send(self.connection, &wire::encode_unwatch());
-        Syscall::ipc_disconnect(self.connection);
+impl Drop for ControlWatcher {
+    fn drop(&mut self) {
+        let _ = self.channel.send(&wire::encode_unwatch());
     }
 }
 
@@ -459,49 +444,40 @@ fn wait_for_foreground(child: UserFutureHandle, name: &str) {
         report_wait(child, name);
         return;
     };
-    let Some(control) = Syscall::ipc_receive_message(watcher.connection) else {
-        watcher.close();
+    let Ok(mut selector) = Selector::new() else {
+        drop(watcher);
         report_wait(child, name);
         return;
     };
-    let Ok(set) = Syscall::waitset_create() else {
-        watcher.close();
-        report_wait(child, name);
-        return;
-    };
-    if Syscall::waitset_attach(set, child, CHILD_EVENT_TAG).is_err()
-        || Syscall::waitset_attach(set, control, CONTROL_EVENT_TAG).is_err()
+    if selector
+        .add_receive(&watcher.channel, CONTROL_EVENT_TAG)
+        .is_err()
+        || selector.add_future(child, CHILD_EVENT_TAG).is_err()
     {
-        Syscall::waitset_drop(set);
-        watcher.close();
+        drop(selector);
+        drop(watcher);
         report_wait(child, name);
         return;
     }
-    let mut receive_still_pending = true;
     loop {
-        let Ok((completed, tag)) = Syscall::waitset_wait(set) else { break };
-        if tag == CHILD_EVENT_TAG {
-            break;
-        }
-        if tag == CONTROL_EVENT_TAG && completed == control {
-            let is_interrupt = Syscall::wait_for_message(control)
-                .map(|message| wire::frame_tag(message.data()) == wire::TAG_CONTROL)
-                .unwrap_or(false);
-            receive_still_pending = false;
-            if is_interrupt {
-                println!("^C");
-                let _ = Syscall::kill(child);
+        match selector.wait() {
+            Ok(tag) if tag == CHILD_EVENT_TAG => break,
+            Ok(_) => {
+                let is_interrupt = watcher
+                    .channel
+                    .receive()
+                    .map(|message| wire::frame_tag(message.data()) == wire::TAG_CONTROL)
+                    .unwrap_or(false);
+                if is_interrupt {
+                    println!("^C");
+                    let _ = Syscall::kill(child);
+                }
             }
+            Err(_) => break,
         }
     }
-    Syscall::waitset_drop(set);
-    let _ = Syscall::ipc_send(watcher.connection, &wire::encode_unwatch());
-    if receive_still_pending {
-        if let Err(CancelError::AlreadyCompleted) = Syscall::future_cancel(control) {
-            let _ = Syscall::wait_for_message(control);
-        }
-    }
-    Syscall::ipc_disconnect(watcher.connection);
+    drop(selector);
+    drop(watcher);
     report_wait(child, name);
 }
 
