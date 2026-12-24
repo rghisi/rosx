@@ -37,19 +37,30 @@ impl<T: Transport> Channel<T> {
     pub fn send_holding(&self, frame: &Frame, object: DataObject<'_>) -> Result<(), IpcError> {
         let token = object.token();
         core::mem::forget(object);
-        let mut held = self.held.borrow_mut();
-        held.push(token);
-        if held.len() > HELD_OBJECT_LIMIT {
-            let evicted = held.remove(0);
-            let _ = self.connection.transport().borrow_mut().release(evicted);
-        }
         let result = self.connection.transport().borrow_mut().send(frame);
-        if matches!(result, Err(IpcError::Disconnected)) {
-            for token in held.drain(..) {
+        match result {
+            Ok(()) => {
+                let mut held = self.held.borrow_mut();
+                held.push(token);
+                if held.len() > HELD_OBJECT_LIMIT {
+                    let evicted = held.remove(0);
+                    let _ = self.connection.transport().borrow_mut().release(evicted);
+                }
+                Ok(())
+            }
+            Err(IpcError::Disconnected) => {
                 let _ = self.connection.transport().borrow_mut().release(token);
+                let mut held = self.held.borrow_mut();
+                for stale in held.drain(..) {
+                    let _ = self.connection.transport().borrow_mut().release(stale);
+                }
+                Err(IpcError::Disconnected)
+            }
+            Err(error) => {
+                let _ = self.connection.transport().borrow_mut().release(token);
+                Err(error)
             }
         }
-        result
     }
 
     pub fn receive(&self) -> Result<Message, IpcError> {
@@ -579,9 +590,50 @@ mod tests {
                         Event::Send(frame),
                         Event::Send(frame),
                         Event::Send(frame),
+                        Event::Release(0x3002),
                         Event::Release(0x3000),
                         Event::Release(0x3001),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn a_congested_send_keeps_the_queued_push_and_releases_only_the_new_one() {
+        let sends: VecDeque<Result<(), IpcError>> = VecDeque::from([
+            Ok(()),
+            Err(IpcError::Congested),
+            Err(IpcError::Disconnected),
+        ]);
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                send_results: sends,
+                ..Script::default()
+            },
+            |script| {
+                let channel = connected_channel();
+                let frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+                channel.send_holding(&frame, held_object(0x3000)).unwrap();
+                assert!(matches!(
+                    channel.send_holding(&frame, held_object(0x3001)),
+                    Err(IpcError::Congested)
+                ));
+                assert!(matches!(
+                    channel.send_holding(&frame, held_object(0x3002)),
+                    Err(IpcError::Disconnected)
+                ));
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Connect(String::from("svc/one")),
+                        Event::Send(frame),
+                        Event::Send(frame),
+                        Event::Release(0x3001),
+                        Event::Send(frame),
                         Event::Release(0x3002),
+                        Event::Release(0x3000),
                     ]
                 );
             },
