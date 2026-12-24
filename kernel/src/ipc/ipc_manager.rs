@@ -716,6 +716,45 @@ mod tests {
     }
 
     #[test]
+    fn a_parked_client_receive_stays_parked_when_its_server_group_dies() {
+        let mut manager = manager();
+        let group = GroupId::allocate();
+        manager.bind_service("unbind/parked", Some(group)).unwrap();
+        let connection = manager.connect("unbind/parked", CLIENT_TASK).unwrap();
+
+        let parked_receive = manager
+            .receive_message_async(connection, FutureOwner::Kernel, CLIENT_TASK)
+            .unwrap();
+        assert!(FAKE_LIVE.borrow().contains(&parked_receive));
+
+        manager.unbind_group(group);
+
+        assert!(
+            take_abandoned().is_empty(),
+            "the client's receive sits on the client's own mailbox, which the unbind does not touch"
+        );
+        assert!(
+            FAKE_LIVE.borrow().contains(&parked_receive),
+            "the parked receive survives the server's death"
+        );
+        let registered = take_registered();
+        let future = registered_future(&registered, parked_receive)
+            .expect("the parked receive stays registered");
+        assert!(
+            !future.is_completed(),
+            "it stays parked: no reply can arrive once the server's mailbox is gone"
+        );
+        assert_eq!(
+            manager.send_message(
+                CLIENT_TASK,
+                &Message::new(connection.pack() as u32, &[0u8; MESSAGE_PAYLOAD_BYTES])
+            ),
+            Err(IpcSendError::ConnectionNotFound),
+            "the connection's sends fail against the removed server mailbox"
+        );
+    }
+
+    #[test]
     fn unbind_group_scans_a_thousand_entry_registry() {
         let mut manager = manager();
         let doomed = GroupId::allocate();
