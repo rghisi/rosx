@@ -10,6 +10,14 @@ const CHANNEL_NOT_SEND: &str =
     "pub fn moves_channel_between_tasks(c: usrlib::ipc::Channel) { std::thread::spawn(move || drop(c)); }";
 const CHANNEL_NOT_SYNC: &str =
     "pub fn shares_channel_between_tasks(c: &usrlib::ipc::Channel) { std::thread::spawn(move || drop(c)); }";
+const SERVICE_NOT_SEND: &str =
+    "pub fn moves_service_between_tasks(s: usrlib::ipc::Service) { std::thread::spawn(move || drop(s)); }";
+const SERVICE_NOT_SYNC: &str =
+    "pub fn shares_service_between_tasks(s: &usrlib::ipc::Service) { std::thread::spawn(move || drop(s)); }";
+const EVENT_SOURCE_NOT_SEND: &str =
+    "pub fn moves_event_source_between_tasks(s: usrlib::ipc::EventSource) { std::thread::spawn(move || drop(s)); }";
+const EVENT_SOURCE_NOT_SYNC: &str =
+    "pub fn shares_event_source_between_tasks(s: &usrlib::ipc::EventSource) { std::thread::spawn(move || drop(s)); }";
 const POSITIVE_CONTROL: &str = "pub fn control(c: usrlib::ipc::Connection) { drop(c); }";
 const PEER_MOVES: &str =
     "pub fn peer_moves_between_tasks(p: usrlib::ipc::Peer) { std::thread::spawn(move || drop(p)); }";
@@ -80,6 +88,26 @@ fn a_channel_cannot_move_between_tasks() {
 #[test]
 fn a_channel_cannot_be_shared_between_tasks() {
     assert_rejected_as_not_thread_movable("channel_not_sync", CHANNEL_NOT_SYNC);
+}
+
+#[test]
+fn a_service_cannot_move_between_tasks() {
+    assert_rejected_as_not_thread_movable("service_not_send", SERVICE_NOT_SEND);
+}
+
+#[test]
+fn a_service_cannot_be_shared_between_tasks() {
+    assert_rejected_as_not_thread_movable("service_not_sync", SERVICE_NOT_SYNC);
+}
+
+#[test]
+fn an_event_source_cannot_move_between_tasks() {
+    assert_rejected_as_not_thread_movable("event_source_not_send", EVENT_SOURCE_NOT_SEND);
+}
+
+#[test]
+fn an_event_source_cannot_be_shared_between_tasks() {
+    assert_rejected_as_not_thread_movable("event_source_not_sync", EVENT_SOURCE_NOT_SYNC);
 }
 
 #[test]

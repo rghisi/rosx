@@ -86,7 +86,7 @@ fn connect_class<T: Transport>(transport: &mut T, class: &str) -> Result<(), Ipc
     Err(IpcError::ServiceNotFound)
 }
 
-fn attempt<T: Transport>(
+pub(crate) fn attempt<T: Transport>(
     transport: &RefCell<T>,
     retry: Retry,
     mut step: impl FnMut(&mut T) -> Result<(), IpcError>,

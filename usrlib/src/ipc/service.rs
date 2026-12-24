@@ -1,10 +1,15 @@
 use crate::handle::UserBindingHandle;
 use crate::handle::UserConnectionHandle;
+use crate::handle::UserFutureHandle;
 use crate::ipc::connection::RETRY_DELAY_MS;
+use crate::ipc::connection::attempt;
+use crate::ipc::select::Waitable;
+use crate::ipc::select::sealed::Sealed;
 use crate::ipc::transport::{KernelTransport, Transport};
-use crate::ipc::{DataObject, Frame, IpcError, Message, INSTANCE_NUMBER_CAP};
+use crate::ipc::{DataObject, Frame, IpcError, Message, Retry, INSTANCE_NUMBER_CAP};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::cell::RefCell;
 use core::fmt::{self, Write};
 use core::marker::PhantomData;
@@ -53,28 +58,43 @@ pub struct Service<T: Transport = KernelTransport> {
     transport: RefCell<T>,
     binding: UserBindingHandle,
     held: RefCell<Vec<(u32, u32)>>,
+    push_held: RefCell<Vec<(u32, u32)>>,
+    parked: Cell<Option<UserFutureHandle>>,
     _not_send_sync: PhantomData<*const ()>,
 }
 
+const PUSH_HELD_LIMIT: usize = 32;
+
 impl<T: Transport> Service<T> {
     pub fn bind(class: &str, stem: &str) -> Result<Self, IpcError> {
+        Self::bind_with(class, stem, Retry::Attempts(1))
+    }
+
+    pub fn bind_with(class: &str, stem: &str, retry: Retry) -> Result<Self, IpcError> {
         let transport = RefCell::new(T::new());
-        let binding = bind_scan(&transport, class, stem)?;
+        let mut binding = None;
+        attempt(&transport, retry, |transport| match bind_scan(transport, class, stem) {
+            Ok(handle) => {
+                binding = Some(handle);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        })?;
         Ok(Self {
             transport,
-            binding,
+            binding: binding.ok_or(IpcError::Refused)?,
             held: RefCell::new(Vec::new()),
+            push_held: RefCell::new(Vec::new()),
+            parked: Cell::new(None),
             _not_send_sync: PhantomData,
         })
     }
 
     pub fn receive(&self) -> Result<Request<'_, T>, IpcError> {
-        let future = self
-            .transport
-            .borrow_mut()
-            .accept(self.binding)
-            .ok_or(IpcError::Refused)?;
-        let message = self.transport.borrow_mut().wait(future)?;
+        let future = self.parked_or_new()?;
+        let message = self.transport.borrow_mut().wait(future);
+        self.parked.set(None);
+        let message = message?;
         let peer = Peer {
             connection: message.connection().ok_or(IpcError::Disconnected)?,
             _transport: PhantomData,
@@ -104,6 +124,57 @@ impl<T: Transport> Service<T> {
         Ok(DataObject::new(object))
     }
 
+    pub fn push_holding(
+        &self,
+        peer: Peer<T>,
+        frame: &Frame,
+        object: DataObject<'_>,
+    ) -> Result<(), IpcError> {
+        let token = object.token();
+        core::mem::forget(object);
+        let result = peer.send(frame);
+        match result {
+            Ok(()) => {
+                let mut push_held = self.push_held.borrow_mut();
+                let owned = push_held
+                    .iter()
+                    .filter(|(held_peer, _)| *held_peer == peer.id())
+                    .count();
+                if owned >= PUSH_HELD_LIMIT {
+                    if let Some(position) = push_held
+                        .iter()
+                        .position(|(held_peer, _)| *held_peer == peer.id())
+                    {
+                        let (_, stale) = push_held.remove(position);
+                        let _ = self.transport.borrow_mut().release(stale);
+                    }
+                }
+                push_held.push((peer.id(), token));
+            }
+            Err(IpcError::Disconnected) => {
+                let _ = self.transport.borrow_mut().release(token);
+                self.release_push_held_for(peer.id());
+            }
+            Err(_) => {
+                let _ = self.transport.borrow_mut().release(token);
+            }
+        }
+        result
+    }
+
+    fn parked_or_new(&self) -> Result<UserFutureHandle, IpcError> {
+        if let Some(future) = self.parked.get() {
+            return Ok(future);
+        }
+        let future = self
+            .transport
+            .borrow_mut()
+            .accept(self.binding)
+            .ok_or(IpcError::Refused)?;
+        self.parked.set(Some(future));
+        Ok(future)
+    }
+
     fn release_held_for(&self, peer_id: u32) {
         let mut transport = self.transport.borrow_mut();
         let mut held = self.held.borrow_mut();
@@ -117,12 +188,37 @@ impl<T: Transport> Service<T> {
             }
         }
     }
+
+    fn release_push_held_for(&self, peer_id: u32) {
+        let mut transport = self.transport.borrow_mut();
+        let mut push_held = self.push_held.borrow_mut();
+        let mut index = 0;
+        while index < push_held.len() {
+            if push_held[index].0 == peer_id {
+                let (_, token) = push_held.remove(index);
+                let _ = transport.release(token);
+            } else {
+                index += 1;
+            }
+        }
+    }
 }
+
+impl<T: Transport> Sealed for Service<T> {
+    fn parked_receive(&self) -> Result<UserFutureHandle, IpcError> {
+        self.parked_or_new()
+    }
+}
+
+impl<T: Transport> Waitable for Service<T> {}
 
 impl<T: Transport> Drop for Service<T> {
     fn drop(&mut self) {
         let transport = self.transport.get_mut();
         for (_, token) in self.held.get_mut().drain(..) {
+            let _ = transport.release(token);
+        }
+        for (_, token) in self.push_held.get_mut().drain(..) {
             let _ = transport.release(token);
         }
     }
@@ -169,6 +265,7 @@ impl<T: Transport> Request<'_, T> {
 pub struct EventSource<T: Transport = KernelTransport> {
     transport: RefCell<T>,
     binding: UserBindingHandle,
+    parked: Cell<Option<UserFutureHandle>>,
     _not_send_sync: PhantomData<*const ()>,
 }
 
@@ -179,28 +276,48 @@ impl<T: Transport> EventSource<T> {
         Ok(Self {
             transport,
             binding,
+            parked: Cell::new(None),
             _not_send_sync: PhantomData,
         })
     }
 
     pub fn receive(&self) -> Result<Frame, IpcError> {
         loop {
-            let future = self
-                .transport
-                .borrow_mut()
-                .accept(self.binding)
-                .ok_or(IpcError::Refused)?;
-            let message = self.transport.borrow_mut().wait(future)?;
+            let future = self.parked_or_new()?;
+            let message = self.transport.borrow_mut().wait(future);
+            self.parked.set(None);
+            let message = message?;
             if message.connection().is_some() {
                 continue;
             }
             return Ok(*message.data());
         }
     }
+
+    fn parked_or_new(&self) -> Result<UserFutureHandle, IpcError> {
+        if let Some(future) = self.parked.get() {
+            return Ok(future);
+        }
+        let future = self
+            .transport
+            .borrow_mut()
+            .accept(self.binding)
+            .ok_or(IpcError::Refused)?;
+        self.parked.set(Some(future));
+        Ok(future)
+    }
 }
 
+impl<T: Transport> Sealed for EventSource<T> {
+    fn parked_receive(&self) -> Result<UserFutureHandle, IpcError> {
+        self.parked_or_new()
+    }
+}
+
+impl<T: Transport> Waitable for EventSource<T> {}
+
 fn bind_scan<T: Transport>(
-    transport: &RefCell<T>,
+    transport: &mut T,
     class: &str,
     stem: &str,
 ) -> Result<UserBindingHandle, IpcError> {
@@ -211,7 +328,7 @@ fn bind_scan<T: Transport>(
     for index in 0..INSTANCE_NUMBER_CAP {
         let base = name.len();
         let _ = write!(name, "{index}");
-        match transport.borrow_mut().bind(&name) {
+        match transport.bind(&name) {
             Ok(binding) => return Ok(binding),
             Err(IpcError::AlreadyBound) => name.truncate(base),
             Err(error) => return Err(error),
@@ -247,6 +364,7 @@ mod tests {
         bind_results: VecDeque<Result<UserBindingHandle, IpcError>>,
         accept_results: VecDeque<Option<UserFutureHandle>>,
         wait_results: VecDeque<Result<(u32, [u8; MESSAGE_PAYLOAD_BYTES]), IpcError>>,
+        send_to_results: VecDeque<Result<(), IpcError>>,
     }
 
     thread_local! {
@@ -362,7 +480,11 @@ mod tests {
                 connection.value() as u32,
                 *frame,
             ));
-            Ok(())
+            self.script
+                .borrow_mut()
+                .send_to_results
+                .pop_front()
+                .unwrap_or(Ok(()))
         }
 
         fn attach_to(
@@ -672,5 +794,219 @@ mod tests {
                 vec![Event::Bind(String::from("input/taken0"))]
             );
         });
+    }
+
+    fn peer() -> Peer<Fake> {
+        Peer {
+            connection: UserConnectionHandle::from_token(0x1001)
+                .expect("a valid connection token"),
+            _transport: PhantomData,
+        }
+    }
+
+    fn count_events(script: &Rc<RefCell<Script>>, wanted: Event) -> usize {
+        events(script)
+            .iter()
+            .filter(|event| **event == wanted)
+            .count()
+    }
+
+    #[test]
+    fn a_service_parks_its_receive_and_reuses_the_park() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    0x1001,
+                    [7u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                Sealed::parked_receive(&service).unwrap();
+                Sealed::parked_receive(&service).unwrap();
+                let request = service.receive().unwrap();
+                assert_eq!(request.data(), &[7u8; MESSAGE_PAYLOAD_BYTES]);
+                assert_eq!(count_events(script, Event::Accept), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_failed_service_wait_clears_the_park_so_the_next_receive_re_accepts() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future()), Some(future())]),
+                wait_results: VecDeque::from([
+                    Err(IpcError::Disconnected),
+                    Ok((0x1001, [8u8; MESSAGE_PAYLOAD_BYTES])),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                assert!(matches!(service.receive(), Err(IpcError::Disconnected)));
+                let request = service.receive().unwrap();
+                assert_eq!(request.data(), &[8u8; MESSAGE_PAYLOAD_BYTES]);
+                assert_eq!(count_events(script, Event::Accept), 2);
+            },
+        );
+    }
+
+    #[test]
+    fn an_event_source_parks_its_receive_and_reuses_the_park() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    KERNEL_EVENT_CONN,
+                    [9u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let source = EventSource::<Fake>::bind("input/ps2keyboard0").unwrap();
+                Sealed::parked_receive(&source).unwrap();
+                assert_eq!(source.receive().unwrap(), [9u8; MESSAGE_PAYLOAD_BYTES]);
+                assert_eq!(count_events(script, Event::Accept), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_push_holding_sends_and_holds_until_the_service_drops() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let object = service.attach(peer(), &[1, 2, 3]).unwrap();
+                service
+                    .push_holding(peer(), &[4u8; MESSAGE_PAYLOAD_BYTES], object)
+                    .unwrap();
+                assert!(events(script).contains(&Event::AttachTo(0x1001, vec![1, 2, 3])));
+                assert!(events(script).contains(&Event::SendTo(
+                    0x1001,
+                    [4u8; MESSAGE_PAYLOAD_BYTES]
+                )));
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 0);
+                drop(service);
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_push_holding_cap_evicts_the_oldest_for_that_peer() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                for _ in 0..33 {
+                    let object = service.attach(peer(), &[1]).unwrap();
+                    service
+                        .push_holding(peer(), &[5u8; MESSAGE_PAYLOAD_BYTES], object)
+                        .unwrap();
+                }
+                assert_eq!(
+                    count_events(
+                        script,
+                        Event::SendTo(0x1001, [5u8; MESSAGE_PAYLOAD_BYTES])
+                    ),
+                    33
+                );
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_disconnected_push_releases_the_peers_held_objects() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                send_to_results: VecDeque::from([
+                    Ok(()),
+                    Ok(()),
+                    Err(IpcError::Disconnected),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                for _ in 0..2 {
+                    let object = service.attach(peer(), &[1]).unwrap();
+                    service
+                        .push_holding(peer(), &[6u8; MESSAGE_PAYLOAD_BYTES], object)
+                        .unwrap();
+                }
+                let object = service.attach(peer(), &[1]).unwrap();
+                assert!(matches!(
+                    service.push_holding(peer(), &[6u8; MESSAGE_PAYLOAD_BYTES], object),
+                    Err(IpcError::Disconnected)
+                ));
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 3);
+            },
+        );
+    }
+
+    #[test]
+    fn a_congested_push_releases_just_the_pushed_object() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                send_to_results: VecDeque::from([Ok(()), Err(IpcError::Congested)]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let object = service.attach(peer(), &[1]).unwrap();
+                service
+                    .push_holding(peer(), &[7u8; MESSAGE_PAYLOAD_BYTES], object)
+                    .unwrap();
+                let object = service.attach(peer(), &[1]).unwrap();
+                assert!(matches!(
+                    service.push_holding(peer(), &[7u8; MESSAGE_PAYLOAD_BYTES], object),
+                    Err(IpcError::Congested)
+                ));
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 1);
+                drop(service);
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 2);
+            },
+        );
+    }
+
+    #[test]
+    fn a_bind_with_retries_until_the_scan_answers() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([
+                    Err(IpcError::ServiceNotFound),
+                    Ok(binding()),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let _service =
+                    Service::<Fake>::bind_with("class", "stem", Retry::Attempts(5)).unwrap();
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Bind(String::from("class/stem0")),
+                        Event::Sleep(RETRY_DELAY_MS),
+                        Event::Bind(String::from("class/stem0")),
+                    ]
+                );
+            },
+        );
     }
 }
