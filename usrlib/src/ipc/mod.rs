@@ -11,16 +11,107 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::{Display, Formatter, Write};
-use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message};
+use system::ipc::{MESSAGE_PAYLOAD_BYTES, Message as Envelope};
 use system::ipc_registry::{decode_class, decode_list_header, decode_service_entry};
 
+mod connection;
+mod data;
+mod transport;
+
+pub use connection::{Connection, Retry};
+pub use data::read_data;
+pub use transport::KernelTransport;
+
+pub type Frame = [u8; MESSAGE_PAYLOAD_BYTES];
+
+pub struct Message {
+    envelope: Envelope,
+}
+
+impl Message {
+    pub(crate) fn new(envelope: Envelope) -> Self {
+        Self { envelope }
+    }
+
+    pub fn data(&self) -> &Frame {
+        self.envelope.data()
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum IpcError {
+    ServiceNotFound,
+    Refused,
+    AlreadyBound,
+    InvalidName,
+    Disconnected,
+    Congested,
+    Data(DataError),
+}
+
+impl Display for IpcError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            IpcError::ServiceNotFound => write!(f, "Service not found"),
+            IpcError::Refused => write!(f, "Operation refused"),
+            IpcError::AlreadyBound => write!(f, "Service already bound"),
+            IpcError::InvalidName => write!(f, "Invalid service name"),
+            IpcError::Disconnected => write!(f, "Connection lost"),
+            IpcError::Congested => write!(f, "Connection congested"),
+            IpcError::Data(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl core::error::Error for IpcError {}
+
+impl From<IpcConnectionError> for IpcError {
+    fn from(error: IpcConnectionError) -> Self {
+        match error {
+            IpcConnectionError::ServerNotFound => Self::ServiceNotFound,
+            IpcConnectionError::ConnectionCannotBeEstablished => Self::Congested,
+        }
+    }
+}
+
+impl From<IpcSendError> for IpcError {
+    fn from(error: IpcSendError) -> Self {
+        match error {
+            IpcSendError::ConnectionNotFound => Self::Disconnected,
+            IpcSendError::ConnectionCongested => Self::Congested,
+        }
+    }
+}
+
+impl From<IpcReceiveError> for IpcError {
+    fn from(_error: IpcReceiveError) -> Self {
+        Self::Disconnected
+    }
+}
+
+impl From<IpcRegistryError> for IpcError {
+    fn from(_error: IpcRegistryError) -> Self {
+        Self::Refused
+    }
+}
+
+impl From<DataError> for IpcError {
+    fn from(error: DataError) -> Self {
+        Self::Data(error)
+    }
+}
+
 pub struct ReceivedMessage {
-    message: Message,
+    message: Envelope,
 }
 
 impl ReceivedMessage {
-    pub(crate) fn new(message: Message) -> Self {
+    pub(crate) fn new(message: Envelope) -> Self {
         Self { message }
+    }
+
+    pub(crate) fn into_envelope(self) -> Envelope {
+        self.message
     }
 
     pub fn connection(&self) -> Option<UserConnectionHandle> {
@@ -480,6 +571,51 @@ mod tests {
             Err(ConnectClassError::Connect(
                 IpcConnectionError::ConnectionCannotBeEstablished
             ))
+        );
+    }
+
+    #[test]
+    fn each_existing_error_maps_into_the_new_api_error() {
+        assert_eq!(
+            IpcError::from(IpcConnectionError::ServerNotFound),
+            IpcError::ServiceNotFound
+        );
+        assert_eq!(
+            IpcError::from(IpcConnectionError::ConnectionCannotBeEstablished),
+            IpcError::Congested
+        );
+        assert_eq!(
+            IpcError::from(IpcSendError::ConnectionNotFound),
+            IpcError::Disconnected
+        );
+        assert_eq!(
+            IpcError::from(IpcSendError::ConnectionCongested),
+            IpcError::Congested
+        );
+        assert_eq!(
+            IpcError::from(IpcReceiveError::ConnectionNotFound),
+            IpcError::Disconnected
+        );
+        assert_eq!(
+            IpcError::from(IpcReceiveError::NoMessagesAvailable),
+            IpcError::Disconnected
+        );
+        assert_eq!(
+            IpcError::from(IpcReceiveError::MailboxNotAvailable),
+            IpcError::Disconnected
+        );
+        assert_eq!(
+            IpcError::from(IpcReceiveError::Cancelled),
+            IpcError::Disconnected
+        );
+        assert_eq!(IpcError::from(IpcRegistryError::Refused), IpcError::Refused);
+        assert_eq!(
+            IpcError::from(IpcRegistryError::Malformed),
+            IpcError::Refused
+        );
+        assert_eq!(
+            IpcError::from(DataError::NotFound),
+            IpcError::Data(DataError::NotFound)
         );
     }
 

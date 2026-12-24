@@ -1,0 +1,75 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const NOT_SEND: &str =
+    "pub fn moves_between_tasks(c: usrlib::ipc::Connection) { std::thread::spawn(move || drop(c)); }";
+const NOT_SYNC: &str =
+    "pub fn shared_between_tasks(c: &usrlib::ipc::Connection) { std::thread::spawn(move || drop(c)); }";
+const POSITIVE_CONTROL: &str = "pub fn control(c: usrlib::ipc::Connection) { drop(c); }";
+
+fn usrlib_directory() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn scratch_root() -> PathBuf {
+    usrlib_directory()
+        .parent()
+        .unwrap()
+        .join("target")
+        .join("thread-guards")
+}
+
+fn check_snippet(name: &str, snippet: &str) -> Output {
+    let crate_directory = scratch_root().join(name);
+    fs::create_dir_all(crate_directory.join("src")).unwrap();
+    fs::write(
+        crate_directory.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nusrlib = {{ path = {:?} }}\n\n[workspace]\n",
+            usrlib_directory()
+        ),
+    )
+    .unwrap();
+    fs::write(crate_directory.join("src").join("lib.rs"), format!("{snippet}\n")).unwrap();
+    Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .arg("check")
+        .arg("--offline")
+        .current_dir(&crate_directory)
+        .env("CARGO_TARGET_DIR", scratch_root().join("target"))
+        .output()
+        .expect("failed to spawn cargo check")
+}
+
+fn assert_rejected_as_not_thread_movable(name: &str, snippet: &str) {
+    let output = check_snippet(name, snippet);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "{name} compiled but must be rejected:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("between threads safely"),
+        "{name} failed, but not for the thread-boundary reason:\n{stderr}"
+    );
+}
+
+#[test]
+fn a_connection_cannot_move_between_tasks() {
+    assert_rejected_as_not_thread_movable("not_send", NOT_SEND);
+}
+
+#[test]
+fn a_connection_cannot_be_shared_between_tasks() {
+    assert_rejected_as_not_thread_movable("not_sync", NOT_SYNC);
+}
+
+#[test]
+fn the_positive_control_compiles() {
+    let output = check_snippet("positive_control", POSITIVE_CONTROL);
+    assert!(
+        output.status.success(),
+        "positive control must compile, so the negative probes are meaningful:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

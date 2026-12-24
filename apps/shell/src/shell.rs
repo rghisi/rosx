@@ -1,8 +1,9 @@
 use usrlib::{print, println};
 use usrlib::exit::ExitStatus;
-use usrlib::handle::{UserConnectionHandle, UserFutureHandle};
-use usrlib::ipc::{ipc_connect_class, ipc_receive_value, ipc_send_value};
+use usrlib::handle::UserFutureHandle;
+use usrlib::ipc::{Connection, Frame, KernelTransport, Message, ipc_connect_class, ipc_send_value};
 use usrlib::syscall::Syscall;
+use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -252,51 +253,49 @@ fn sleep(_cmd: &Command) {
 }
 
 fn random(_cmd: &Command) {
-    let mut first: Option<UserConnectionHandle> = None;
+    let stale_probe = ipc_connect_class("random").ok();
+    if let Some(connection) = stale_probe {
+        Syscall::ipc_disconnect(connection);
+    }
     for _ in 1..260 {
-        let ipc_connection_result = ipc_connect_class("random");
-        if let Ok(ipc_connection) = ipc_connection_result {
-            if first.is_none() {
-                first = Some(ipc_connection);
-            }
-            println!("RANDOM Server: {}", ipc_connection);
-            for _ in 1..2 {
-                match ipc_send_value(ipc_connection, 123456) {
-                    Ok(_result) => {
-                        println!("RANDOM Value requested");
-                        match ipc_receive_value(ipc_connection) {
-                            Ok(value) => println!("RANDOM Value: {}", value),
-                            Err(e) => println!("RANDOM Value not received: {}", e),
-                        }
-                    },
-                    Err(result) => {
-                        println!("RANDOM Failed to send: {}", result);
-                    }
-                }
-            }
-            Syscall::ipc_disconnect(ipc_connection);
-        } else {
+        let Ok(connection) = Connection::<KernelTransport>::connect("random") else {
             println!("Connection failed");
+            continue;
+        };
+        match connection.call(&value_frame(123456)) {
+            Ok(reply) => {
+                println!("RANDOM Value requested");
+                println!("RANDOM Value: {}", value_of(&reply));
+            }
+            Err(error) => println!("RANDOM Value not received: {error}"),
         }
     }
-    if let Some(stale) = first {
-        match ipc_send_value(stale, 0) {
-            Err(_) => println!("RANDOM Stale rejected"),
-            Ok(()) => println!("RANDOM Stale accepted"),
-        }
-        if let Ok(fresh) = ipc_connect_class("random") {
-            match ipc_send_value(fresh, 123456) {
-                Ok(_) => match ipc_receive_value(fresh) {
-                    Ok(value) => println!("RANDOM Fresh value: {}", value),
-                    Err(e) => println!("RANDOM Value not received: {}", e),
-                },
-                Err(result) => {
-                    println!("RANDOM Failed to send: {}", result);
-                }
+    if stale_probe.is_some() {
+        if let Some(stale) = stale_probe {
+            match ipc_send_value(stale, 0) {
+                Err(_) => println!("RANDOM Stale rejected"),
+                Ok(()) => println!("RANDOM Stale accepted"),
             }
-            Syscall::ipc_disconnect(fresh);
-        } else {
+        }
+        let Ok(fresh) = Connection::<KernelTransport>::connect("random") else {
             println!("Connection failed");
+            return;
+        };
+        match fresh.call(&value_frame(123456)) {
+            Ok(reply) => println!("RANDOM Fresh value: {}", value_of(&reply)),
+            Err(error) => println!("RANDOM Value not received: {error}"),
         }
     }
+}
+
+fn value_frame(value: usize) -> Frame {
+    let mut frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+    frame[..core::mem::size_of::<usize>()].copy_from_slice(&value.to_ne_bytes());
+    frame
+}
+
+fn value_of(reply: &Message) -> usize {
+    let mut bytes = [0u8; core::mem::size_of::<usize>()];
+    bytes.copy_from_slice(&reply.data()[..core::mem::size_of::<usize>()]);
+    usize::from_ne_bytes(bytes)
 }

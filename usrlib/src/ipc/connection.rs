@@ -1,0 +1,353 @@
+use crate::ipc::{Frame, IpcError, Message};
+use crate::ipc::transport::{KernelTransport, Transport};
+use core::cell::RefCell;
+use core::marker::PhantomData;
+
+pub enum Retry {
+    Attempts(u32),
+    Forever,
+}
+
+const RETRY_DELAY_MS: u64 = 100;
+
+pub struct Connection<T: Transport = KernelTransport> {
+    transport: RefCell<T>,
+    _not_send_sync: PhantomData<*const ()>,
+}
+
+impl<T: Transport> Connection<T> {
+    pub fn connect(class: &str) -> Result<Self, IpcError> {
+        Self::connect_with(class, Retry::Attempts(1))
+    }
+
+    pub fn connect_with(class: &str, retry: Retry) -> Result<Self, IpcError> {
+        let transport = RefCell::new(T::new());
+        attempt(&transport, retry, |transport| {
+            connect_class(transport, class)
+        })?;
+        Ok(Self {
+            transport,
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    pub fn connect_path(path: &str) -> Result<Self, IpcError> {
+        Self::connect_path_with(path, Retry::Attempts(1))
+    }
+
+    pub fn connect_path_with(path: &str, retry: Retry) -> Result<Self, IpcError> {
+        let transport = RefCell::new(T::new());
+        attempt(&transport, retry, |transport| transport.connect(path))?;
+        Ok(Self {
+            transport,
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    pub fn call(&self, request: &Frame) -> Result<Message, IpcError> {
+        let mut transport = self.transport.borrow_mut();
+        transport.send(request)?;
+        transport.receive()
+    }
+}
+
+impl<T: Transport> Drop for Connection<T> {
+    fn drop(&mut self) {
+        self.transport.get_mut().disconnect();
+    }
+}
+
+fn connect_class<T: Transport>(transport: &mut T, class: &str) -> Result<(), IpcError> {
+    for path in transport.list_services(class)? {
+        match transport.connect(&path) {
+            Ok(()) => return Ok(()),
+            Err(IpcError::ServiceNotFound) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(IpcError::ServiceNotFound)
+}
+
+fn attempt<T: Transport>(
+    transport: &RefCell<T>,
+    retry: Retry,
+    mut step: impl FnMut(&mut T) -> Result<(), IpcError>,
+) -> Result<(), IpcError> {
+    match retry {
+        Retry::Attempts(count) => {
+            let mut last_error = IpcError::ServiceNotFound;
+            for index in 0..count {
+                let result = step(&mut transport.borrow_mut());
+                match result {
+                    Ok(()) => return Ok(()),
+                    Err(error) => {
+                        last_error = error;
+                        if index + 1 < count {
+                            transport.borrow_mut().sleep(RETRY_DELAY_MS);
+                        }
+                    }
+                }
+            }
+            Err(last_error)
+        }
+        Retry::Forever => loop {
+            match step(&mut transport.borrow_mut()) {
+                Ok(()) => return Ok(()),
+                Err(_) => transport.borrow_mut().sleep(RETRY_DELAY_MS),
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::collections::VecDeque;
+    use alloc::rc::Rc;
+    use alloc::string::String;
+    use std::thread_local;
+    use system::ipc::MESSAGE_PAYLOAD_BYTES;
+
+    #[derive(Debug, PartialEq, Clone)]
+    enum Event {
+        Connect(String),
+        List(String),
+        Send([u8; MESSAGE_PAYLOAD_BYTES]),
+        Receive,
+        Disconnect,
+        Sleep(u64),
+    }
+
+    #[derive(Default)]
+    struct Script {
+        events: Vec<Event>,
+        connect_results: VecDeque<Result<(), IpcError>>,
+        list_results: VecDeque<Result<Vec<String>, IpcError>>,
+        replies: VecDeque<Result<[u8; MESSAGE_PAYLOAD_BYTES], IpcError>>,
+    }
+
+    thread_local! {
+        static SCRIPT: RefCell<Option<Rc<RefCell<Script>>>> = RefCell::new(None);
+    }
+
+    struct Fake {
+        script: Rc<RefCell<Script>>,
+    }
+
+    impl Transport for Fake {
+        fn new() -> Self {
+            Fake {
+                script: SCRIPT
+                    .with(|slot| slot.borrow().clone())
+                    .expect("the test installed the script"),
+            }
+        }
+
+        fn connect(&mut self, path: &str) -> Result<(), IpcError> {
+            let mut script = self.script.borrow_mut();
+            script
+                .events
+                .push(Event::Connect(String::from(path)));
+            script
+                .connect_results
+                .pop_front()
+                .unwrap_or(Err(IpcError::ServiceNotFound))
+        }
+
+        fn list_services(&mut self, class: &str) -> Result<Vec<String>, IpcError> {
+            self.script
+                .borrow_mut()
+                .events
+                .push(Event::List(String::from(class)));
+            let mut script = self.script.borrow_mut();
+            script
+                .list_results
+                .pop_front()
+                .unwrap_or(Ok(Vec::new()))
+        }
+
+        fn send(&mut self, frame: &Frame) -> Result<(), IpcError> {
+            self.script.borrow_mut().events.push(Event::Send(*frame));
+            Ok(())
+        }
+
+        fn receive(&mut self) -> Result<Message, IpcError> {
+            self.script.borrow_mut().events.push(Event::Receive);
+            let frame = self
+                .script
+                .borrow_mut()
+                .replies
+                .pop_front()
+                .transpose()?
+                .unwrap_or([0u8; MESSAGE_PAYLOAD_BYTES]);
+            Ok(Message::new(system::ipc::Message::new(0, &frame)))
+        }
+
+        fn disconnect(&mut self) {
+            self.script.borrow_mut().events.push(Event::Disconnect);
+        }
+
+        fn sleep(&mut self, ms: u64) {
+            self.script.borrow_mut().events.push(Event::Sleep(ms));
+        }
+    }
+
+    fn with_script<R>(script: Script, run: impl FnOnce(&Rc<RefCell<Script>>) -> R) -> R {
+        SCRIPT.with(|slot| {
+            let shared = Rc::new(RefCell::new(script));
+            *slot.borrow_mut() = Some(Rc::clone(&shared));
+            let result = run(&shared);
+            *slot.borrow_mut() = None;
+            result
+        })
+    }
+
+    fn events(script: &Rc<RefCell<Script>>) -> Vec<Event> {
+        script.borrow().events.clone()
+    }
+
+    fn expect_error(result: Result<Connection<Fake>, IpcError>) -> IpcError {
+        match result {
+            Ok(_) => panic!("the connect must fail"),
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn a_single_attempt_that_fails_does_not_wait() {
+        with_script(
+            Script::default(),
+            |script| {
+                assert_eq!(
+                    expect_error(Connection::<Fake>::connect_path("svc/one")),
+                    IpcError::ServiceNotFound
+                );
+                assert_eq!(events(script), vec![Event::Connect(String::from("svc/one"))]);
+            },
+        );
+    }
+
+    #[test]
+    fn a_connect_that_fails_twice_then_succeeds_makes_three_attempts() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([
+                    Err(IpcError::ServiceNotFound),
+                    Err(IpcError::ServiceNotFound),
+                    Ok(()),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let connection =
+                    Connection::<Fake>::connect_path_with("svc/one", Retry::Attempts(3)).unwrap();
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Connect(String::from("svc/one")),
+                        Event::Sleep(100),
+                        Event::Connect(String::from("svc/one")),
+                        Event::Sleep(100),
+                        Event::Connect(String::from("svc/one")),
+                    ]
+                );
+                drop(connection);
+                assert_eq!(events(script).pop(), Some(Event::Disconnect));
+            },
+        );
+    }
+
+    #[test]
+    fn the_last_error_answers_when_every_attempt_fails() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([
+                    Err(IpcError::Congested),
+                    Err(IpcError::Refused),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                assert_eq!(
+                    expect_error(Connection::<Fake>::connect_path_with("svc/one", Retry::Attempts(2))),
+                    IpcError::Refused
+                );
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Connect(String::from("svc/one")),
+                        Event::Sleep(100),
+                        Event::Connect(String::from("svc/one")),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn class_connect_walks_the_listed_candidates_until_one_answers() {
+        with_script(
+            Script {
+                list_results: VecDeque::from([Ok(vec![
+                    String::from("random/stale0"),
+                    String::from("random/one0"),
+                ])]),
+                connect_results: VecDeque::from([
+                    Err(IpcError::ServiceNotFound),
+                    Ok(()),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let _connection = Connection::<Fake>::connect("random").unwrap();
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::List(String::from("random")),
+                        Event::Connect(String::from("random/stale0")),
+                        Event::Connect(String::from("random/one0")),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn a_class_with_no_candidate_answers_service_not_found() {
+        with_script(Script::default(), |script| {
+            assert_eq!(
+                expect_error(Connection::<Fake>::connect("empty")),
+                IpcError::ServiceNotFound
+            );
+            assert_eq!(
+                events(script),
+                vec![Event::List(String::from("empty"))]
+            );
+        });
+    }
+
+    #[test]
+    fn call_sends_the_request_and_returns_the_reply() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                replies: VecDeque::from([Ok([7u8; MESSAGE_PAYLOAD_BYTES])]),
+                ..Script::default()
+            },
+            |script| {
+                let connection = Connection::<Fake>::connect_path("svc/one").unwrap();
+                let request = [3u8; MESSAGE_PAYLOAD_BYTES];
+                let reply = connection.call(&request).unwrap();
+                assert_eq!(reply.data(), &[7u8; MESSAGE_PAYLOAD_BYTES]);
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Connect(String::from("svc/one")),
+                        Event::Send(request),
+                        Event::Receive,
+                    ]
+                );
+            },
+        );
+    }
+}

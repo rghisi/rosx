@@ -91,6 +91,48 @@ Gate:
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-gate cargo xtask check` — `PASS m0-gate exit=0 head=9a1f95e6c1e0 seconds=134 DIRTY-TREE`. The dirty tree is the M0 test edit itself.
 - The plan's gate `cargo xtask verify` on the committed M0 head `713bc83e`: `bash .claude/skills/xtask-verify/scripts/suite.sh m0-verify cargo xtask verify` — `PASS m0-verify exit=0 head=713bc83e8c82 seconds=810`; the log ends `verify: gate, build, integration on every arch, and boot-test all green`, 387 test-binary results ok, 0 failed. The merged tree is sound before any migration edit, which is what M0's gate proves. The commit that records this verdict is docs-only.
 
+### M1 — foundation and the plain request/reply clients
+
+What landed, all under `usrlib/src/ipc/` (the single `ipc.rs` split into a module directory by `git mv`):
+
+- `mod.rs`: `Frame`, `Message`, `IpcError` with `Display`, `core::error::Error` and `From` mappings from every existing mirror (`IpcConnectionError`, `IpcSendError`, `IpcReceiveError`, `IpcRegistryError`, `DataError`), `ReceivedMessage`, and the re-exports. The old helpers (`connect_class`, `list_services`, `receive_data`, `bind_instance`, the value/token codecs) stay until their last caller migrates, per the plan's coexistence rule.
+- `transport.rs`: the `Transport` trait — connect, list_services, send, receive, disconnect, sleep; only the calls these types make — and `KernelTransport`, the one implementation over `Syscall`. Both are `pub` inside the private `transport` module: `KernelTransport` is re-exported from `ipc` so callers can name the default; `Transport` is not re-exported, so the seam stays one-implementation and sealed outside the crate.
+- `connection.rs`: `Retry::{Attempts(u32), Forever}`, 100 ms apart. `Connection<T: Transport = KernelTransport>` — `&self` methods over `RefCell`, `PhantomData<*const ()>` so it is neither `Send` nor `Sync` without `unsafe`, and `Drop` disconnects. `connect`/`connect_with` take a class (list the candidates, connect the first that answers, stale candidates answer `ServiceNotFound` and the walk continues); `connect_path`/`connect_path_with` take a path; `call` sends the request and parks for the reply. A failed connect constructs no `Connection`, so `Drop` never fires on a transport that never connected — the unit tests caught exactly that bug on the first run.
+- `data.rs`: `read_data(token)` — validates the token through `UserDataHandle::from_token`, drains `ipc_data_read` until 0, returns the `Vec<u8>`. Same shape as the old `receive_data` drain loop; `receive_data` keeps its four callers (pong, ping, echo, bench) until M2 deletes the drain loops.
+
+Deviations and decisions:
+
+- `read_data` is pulled forward from M2 into M1: `ps` is its first production caller, and the plan's landing rule puts each item in the milestone that gives it its first caller. M2 still lands `attach`/`DataObject` and deletes the clients' drain loops.
+- The seam rule's default type parameter does not drive type inference: bare `Connection::connect("random")` is E0283 (confirmed with a minimal probe crate; `HashMap::new()` behaves the same). The methods stay on the generic impl — the fake-`Transport` unit tests need `Connection<Fake>` to carry the real API — so call sites name the default: `Connection::<KernelTransport>::connect(...)`. Recorded as a PLAN-DEFECT friction line.
+- The `random` command's `RANDOM Server: <hex token>` line cannot survive an owning `Connection`: the handle lives inside the transport and the plan's rule (A) keeps handles away from clients. The loop now connects per iteration and prints no Server line. `tests-integration/tests/ipc_random.rs` is updated in the same commit: the Server-token count is dropped; the 259 roundtrips, distinct consecutive values, `RANDOM Stale rejected`, exactly one `RANDOM Fresh value:` and the forbidden failure strings are kept.
+- The stale-handle probe stays on the raw path as the plan requires (`ipc_connect_class` + `ipc_send_value` + `Syscall::ipc_disconnect`); the probe handle is disconnected before the sweep and the send on the dead handle still answers `Err`, printing `RANDOM Stale rejected`. An owning `Connection` cannot express it until M10.
+
+Migrations:
+
+- `apps/mem`: `connect_to_kstatsd` + `fetch_snapshot` become `Connection::<KernelTransport>::connect_path_with(KSTATSD_SERVICE_NAME, Retry::Attempts(20))` + `call`; the printed strings are unchanged and the disconnect rides `Drop`.
+- `apps/ps`: the same connect shape; `fetch_process_table`'s drain loop becomes `read_data(decode_data_token(reply.data()))`; output unchanged.
+- `apps/shell` `random`: as described above.
+
+New tests, all in-crate or in `usrlib/tests/`:
+
+- `ipc::connection::tests` (6, against a scripted fake `Transport`): a single failed attempt does not sleep; two failures then success make three attempts with 100 ms sleeps between; the last error answers when every attempt fails; class connect walks the listed candidates past a stale one; an empty class answers `ServiceNotFound`; `call` sends the request and returns the reply. Drop-disconnects is asserted inside the three-attempts test (the `Disconnect` event is the last one).
+- `ipc::tests::each_existing_error_maps_into_the_new_api_error`: the mapping from every mirror is total.
+- `usrlib/tests/thread_guards.rs` (3): `Connection` cannot move between tasks, cannot be shared between tasks, and the positive control compiles — the compile-fail probe pattern of `docs/decisions/compile-fail-probes-inside-cargo-test.md`, harness shape of `usrlib/tests/handle_kind_guards.rs`.
+
+Gate (suites recorded head `d6578573` plus the dirty M1 tree, the same pattern as M0's gate):
+
+- `cargo test -p usrlib` — 107 lib + 3 `handle_kind_guards` + 3 `thread_guards`, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-gate cargo xtask check` — `PASS m1-gate exit=0 head=d6578573a399 seconds=32 DIRTY-TREE`.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-integration cargo test -p tests-integration --test ps_listing --test kstats_mem --test ipc_random -- --test-threads=1` — `PASS m1-integration exit=0 head=d6578573a399 seconds=14 DIRTY-TREE`; the log shows all four cases ok: `shell_random_capability_ipc_roundtrip` (3.64s), `load_run_kill_cycles_do_not_erode_used_memory` and `repeated_mem_runs_report_stable_used_bytes` (7.34s), `ps_listing_cases_share_one_session` (2.80s). The boot disk carried the rebuilt apps (`cargo xtask build x86_64` ran before the suite).
+
+Sizes after M1 (ELF bytes; the M0 table above stays V's comparison point):
+
+| app | x86_64 | x86_32 |
+|---|---|---|
+| mem | 49784 | 45872 |
+| ps | 52496 | 47892 |
+| shell | 119504 | 111256 |
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -99,3 +141,5 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | the commit was rejected once: the impl log written with the write tool lacked the final newline; check-style caught it at the pre-commit hook | ENV-TRAP | one failed commit attempt
+M0 | plan-status.sh printed a wrong NEXT because the plan's M1-M10 were bold paragraphs, invisible to plan-table.sh; fixed by promoting the milestone titles to ### headings | PLAN-DEFECT | one debugging round and a docs-only commit
+M1 | the plan's `Connection<T: Transport = KernelTransport>` default does not apply at inference positions, so bare `Connection::connect` is E0283; call sites turbofish `Connection::<KernelTransport>` and `KernelTransport` is re-exported from `ipc` | PLAN-DEFECT | two probe crates and one E0283 trace
