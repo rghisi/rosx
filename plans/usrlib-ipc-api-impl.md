@@ -88,7 +88,7 @@ Gate:
 
 - `cargo test -p kernel ipc -- --test-threads=1` — 113 passed, 0 failed; the new test alone: 1 passed.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-gate cargo xtask check` — `PASS m0-gate exit=0 head=9a1f95e6c1e0 seconds=134 DIRTY-TREE`. The dirty tree is the M0 test edit itself.
-- The plan's gate `cargo xtask verify` runs on the committed M0 head; its verdict goes under V below when it lands.
+- The plan's gate `cargo xtask verify` on the committed M0 head `713bc83e`: `bash .claude/skills/xtask-verify/scripts/suite.sh m0-verify cargo xtask verify` — `PASS m0-verify exit=0 head=713bc83e8c82 seconds=810`; the log ends `verify: gate, build, integration on every arch, and boot-test all green`, 387 test-binary results ok, 0 failed. The merged tree is sound before any migration edit, which is what M0's gate proves. The commit that records this verdict is docs-only.
 
 ## V — merge evidence
 
@@ -97,3 +97,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | the commit was rejected once: the impl log written with the write tool lacked the final newline; check-style caught it at the pre-commit hook | ENV-TRAP | one failed commit attempt
