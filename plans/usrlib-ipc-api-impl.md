@@ -532,6 +532,16 @@ The PR review (rghisi on `ea3af1d7`) landed two required findings and three note
 
 Evidence: `cargo test -p usrlib` 131 + 3 + 11 (non-raw) and 135 + 3 + 11 (raw); kernel mailbox tests 14 passed; all three user arches rebuilt. `PASS r2-gate exit=0 head=ea3af1d71de1 seconds=33 DIRTY-TREE` (the dirty tree is the fixes) — the gate log shows all three new tests ran and the widened raw scan passes. `PASS r2-integration exit=0 head=ea3af1d71de1 seconds=52 DIRTY-TREE` — all five targets ran and passed: tcp_slirp (tcpd's `forget_owner` path), ipc_ping and ipc_bulk and ne2k_watch (the `send_holding` callers), ipc_wake_latency (the mailbox wake path) — 5 passed, 0 failed.
 
+### Review round 2 (at `54fac71d`)
+
+One required finding and two notes; all three fixes are in:
+
+- **Required — the verify claim outran the head.** The PR body claimed `cargo xtask verify` green on the final head, but the last full verify ran at `9ea4ef91` and the review-round commits changed `channel.rs`, `service.rs`, `tcpd` and `xtask` (the `r2` runs were a dirty tree on `ea3af1d7`; CI has no boot-test). The full verify re-ran on the review head: `FAIL v3-verify exit=101 head=cc96fd85ef8f seconds=761` — `shell_single_shots_share_one_session` trapped once in the riscv64 phase (x86_64 and x86_32 passed); the single-target rerun passed in 1.29 s, so per the flakiness rule the first failure was transient. `PASS v4-verify exit=0 head=cc96fd85ef8f seconds=753` — all stages ran (build + integration on x86_64, x86_32 and riscv64, boot-test), 390 test results ok, 0 failed, boot-test 26 checkpoints 0 failures, the log ends `verify: gate, build, integration on every arch, and boot-test all green`. The docs-only commit after this entry records the verdict (the M0 pattern).
+- **Note — `net` and `ip` lost their observable connect variant** (`0f6ad606`): the migration's `From<IpcError>` collapsed `ServiceNotFound` into `Transport`; `main` answered `NoConnection` when no service answered, and `vfs`, `block`, `pci` and `ata` keep the variant. `ServiceNotFound` maps to `NoConnection` in both clients; the CLI apps print no variant, so no output changes. `cargo test -p net-protocol -p ip-protocol` — 71 and 20 passed.
+- **Note — the typed-wrappers todo overstated the gap** (`cc96fd85`): most non-IPC entries already have typed results and handles (`irq_subscribe`, `waitset_create`, `kill`, `spawn`); the file now states what is missing — the owning types that release the resource on drop, the plan's tasks, processes, time and devices wrappers.
+
+Gate on the fix tree: `PASS r3-gate exit=0 head=54fac71d3baf seconds=31 DIRTY-TREE` (the dirty tree is the two fixes).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
