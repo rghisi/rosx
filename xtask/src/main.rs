@@ -336,6 +336,14 @@ fn check_raw_surface_command() {
         "apps/waitset/src/main.rs",
         "apps/shell/src/shell.rs",
     ];
+    const FORBIDDEN: [&str; 6] = [
+        "Syscall::ipc_",
+        "ipc_connect_class",
+        "ipc_send_value",
+        "UserConnectionHandle",
+        "UserBindingHandle",
+        "UserDataHandle",
+    ];
     let root = workspace_root();
     let mut violations: Vec<String> = Vec::new();
     let mut stack = vec![root.join("apps"), root.join("protocol")];
@@ -356,20 +364,22 @@ fn check_raw_surface_command() {
                 let Ok(text) = std::fs::read_to_string(&path) else {
                     continue;
                 };
-                if text.contains("Syscall::ipc_") && !ALLOWED.contains(&relative.as_str()) {
+                if FORBIDDEN.iter().any(|token| text.contains(token))
+                    && !ALLOWED.contains(&relative.as_str())
+                {
                     violations.push(relative);
                 }
             }
         }
     }
     if !violations.is_empty() {
-        eprintln!("check-raw-surface violations (the raw IPC surface is crate-private; only apps/waitset and the shell stale probe may call Syscall::ipc_):");
+        eprintln!("check-raw-surface violations (the raw IPC surface is crate-private; only apps/waitset and the shell stale probe may name the raw IPC entries, helpers or handle types):");
         for violation in &violations {
             eprintln!("  {violation}");
         }
         process::exit(1);
     }
-    println!("    only apps/waitset and the shell stale probe call Syscall::ipc_");
+    println!("    no app or protocol crate outside the two opt-ins names a raw IPC entry, helper or handle type");
 }
 
 fn run_skill_smoke() {
