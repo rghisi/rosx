@@ -520,6 +520,18 @@ Sizes at V (ELF file bytes, `target/rosx-user/release` and `target/rosx-i486-use
 
 The whole roster grows +77560/+64884 bytes against M0 (~+3% per app on average): the typed API's machinery replaces hand-rolled handle handling everywhere, and the growth concentrates where the plan added the most surface — bench (+17320, the pipe_path server side), shell (+11464, launcher watcher + pipelines), ipd (+8600), tcpd (+5184), ne2kd (+4952), threads (+4408). Five apps shrink (pcid −4112, atad −3384, pong −2432, tcp −464, vfsd −592 on x86_64): their hand-rolled loops cost more than the typed paths they gave up, the direction M6's tcp already showed. No app regresses in a way the milestone tables did not already record and explain.
 
+## Review round (after V)
+
+The PR review (rghisi on `ea3af1d7`) landed two required findings and three notes; all five fixes are in, one commit each:
+
+- **Required — `Channel::send_holding` released before sending.** The old order pushed the token, evicted the oldest on cap, then sent: a `Congested` send released a queued token whose frame the server never read. Now the send goes first; on `Ok` the token joins the queue and the cap evicts; on any error the new token is released (`Disconnected` also drains the queue, new token first — the order `Service::push_holding` already used). New test `a_congested_send_keeps_the_queued_push_and_releases_only_the_new_one` scripts Ok → Congested → Disconnected and pins that the queued token survives the `Congested` and is only released by the later teardown.
+- **Required — the plan's four out-of-scope items had no `docs/todo/` files.** Added: `wake-parked-receive-when-its-server-dies.md` (first met in M0 — its kernel test pins the stay-parked behaviour), `selector-persistence-and-fairness.md`, `call-with-a-time-limit.md`, `typed-wrappers-for-non-ipc-syscalls.md`.
+- **Note — `forget_owner` no longer released the held objects.** `Service` gains `release_held(peer)`, releasing every object of one peer from both the reply-held and the push-held queues (test `release_held_frees_every_object_of_one_peer`); tcpd's `forget_owner` calls it, closing both the up-to-32-objects-per-live-connection retention and the `push_held` entries a failed `peer.send` left behind for an owner tcpd never pushes to again.
+- **Note — the push-before-reply order had no kernel pin.** `two_queued_messages_reach_two_parked_receives_in_order` in the kernel mailbox tests: two parked receives, two back-to-back pushes (a push then a reply), first park gets the push, second the reply.
+- **Note — `check-raw-surface` only scanned `Syscall::ipc_`.** With feature unification any app can name the raw helpers or handle types; the scan now also fails on `ipc_connect_class`, `ipc_send_value`, `UserConnectionHandle`, `UserBindingHandle` and `UserDataHandle` outside the two opt-ins.
+
+Evidence: `cargo test -p usrlib` 131 + 3 + 11 (non-raw) and 135 + 3 + 11 (raw); kernel mailbox tests 14 passed; all three user arches rebuilt. `PASS r2-gate exit=0 head=ea3af1d71de1 seconds=33 DIRTY-TREE` (the dirty tree is the fixes) — the gate log shows all three new tests ran and the widened raw scan passes. `PASS r2-integration exit=0 head=ea3af1d71de1 seconds=52 DIRTY-TREE` — all five targets ran and passed: tcp_slirp (tcpd's `forget_owner` path), ipc_ping and ipc_bulk and ne2k_watch (the `send_holding` callers), ipc_wake_latency (the mailbox wake path) — 5 passed, 0 failed.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
