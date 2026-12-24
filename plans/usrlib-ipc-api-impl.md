@@ -480,6 +480,9 @@ Sizes: no app's own API usage moved in M10 (uartd's probe is riscv-only and shel
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet v-verify cargo xtask verify` — `FAIL v-verify exit=101 head=bf29d8cbc625 seconds=726`. The x86_64 and x86_32 phases (gate, builds, full integration, `rom_release` with the x86 pins) are green; the riscv64 phase fails `rom_release` on the free-memory floor: free 253017 KiB against the pin 253158 (slack 24). Every assertion before the floor holds — one release per boot, the released size is the ROM page-rounded (3813 KiB), no `BAD-FREE`, no `[IRQGUARD]`, release between the last `[INIT]` and the prompt.
+- The re-pin (`docs/decisions/usrlib-ipc-api-free-pin-repin.md`, commit after this entry's facts): attributed by measurement, the `ipcprobe-free-pin-repin.md` pattern — the base tree (`055c5d03`) measures free 253172 KiB and passes; the plan head measures 253017 KiB stable across three runs; the growth is the plan's own footprint (riscv64 user ELFs net +190 KiB — bench +28088, shell +16336, ipd +13480, blockd +11000, ne2kd +9664, tcpd +8472; the ROM grows 3693 → 3813 KiB and riscv64 rides its app set in the ramfs root). riscv64 re-pinned 253158 → 253017; the x86 pins untouched (both x86 phases pass with them). Gate after the re-pin: `PASS v-repin-gate exit=0 head=bf29d8cbc625 seconds=26 DIRTY-TREE` (the dirty tree is the re-pin itself); riscv64 `rom_release` passes with the new pin.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
