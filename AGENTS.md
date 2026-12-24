@@ -72,7 +72,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Prefer safe Rust; `unsafe` only when unavoidable (hardware access, inline assembly), in the smallest possible blocks behind safe wrappers.
 - Hardware abstraction: platform code goes in `arch/<family>/<platform>/`; family-shared code that is not bit-width-specific goes in the family's `<family>-generic` crate (`arch/x86/x86-generic/`); use traits (`Cpu` is the reference).
 - No test-only production surface: every production item has a non-test caller; test scaffolding lives in the `#[cfg(test)]` module of the unit under test; production API with no caller is deleted.
-- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory is not pluggable yet (low-priority goal).
+- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory models are selected per port at compile time (`Platform::Memory`), `kernel/` defines the trait and names no implementation.
 - Write unit tests for every kernel module (`kernel/src/scheduler/mlfq_strategy.rs` is the model); verify behaviour in QEMU where a unit test cannot.
 - Follow standard Rust conventions, small focused functions, type safety over raw integers and pointers, descriptive names.
 - Every CLI app with more than one argument or option, and every daemon, ships a `usrlib::help` spec and answers `help` (and `help <subcommand>` when it has subcommands); only `help`, spelled exactly so, is recognised. A required-argument app prints its help when called bare; an app with a meaningful default keeps it. The system must be usable without a manual.

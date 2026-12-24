@@ -39,15 +39,15 @@ fn invocation_extent(code: &str, start: usize) -> Option<(usize, usize)> {
     while cursor < code.len() && (bytes[cursor] as char).is_whitespace() {
         cursor += 1;
     }
-    if bytes.get(cursor) != Some(&b'(') {
+    let open = cursor;
+    if !matches!(bytes.get(cursor), Some(b'(') | Some(b'[') | Some(b'{')) {
         return None;
     }
-    let open = cursor;
     let mut depth = 0usize;
     while cursor < code.len() {
         match bytes[cursor] {
-            b'(' => depth += 1,
-            b')' => {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
                 depth -= 1;
                 if depth == 0 {
                     return Some((open + 1, cursor));
@@ -161,6 +161,21 @@ mod tests {
     #[test]
     fn a_cfg_macro_gate_fails() {
         assert_eq!(violations("let x = cfg!(feature = \"paged\");\n").len(), 1);
+    }
+
+    #[test]
+    fn brace_and_bracket_delimited_gates_fail() {
+        assert_eq!(violations("let x = cfg![feature = \"paged\"];\n").len(), 1);
+        assert_eq!(violations("let x = cfg!{feature = \"paged\"};\n").len(), 1);
+        assert_eq!(violations("#[cfg{feature = \"paged\"}]\nfn a() {}\n").len(), 1);
+        assert_eq!(violations("#[cfg[feature = \"paged\"]]\nfn b() {}\n").len(), 1);
+        assert_eq!(violations("#[cfg_attr[feature = \"paged\", derive(Debug)]]\nstruct S;\n").len(), 1);
+        assert_eq!(violations("#[cfg_attr{feature = \"paged\", derive(Debug)}]\nstruct T;\n").len(), 1);
+    }
+
+    #[test]
+    fn a_brace_or_bracket_gate_without_the_feature_key_passes() {
+        assert!(violations("let x = cfg![not(test)];\n#[cfg{all(not(test), unix)}]\nfn a() {}\n").is_empty());
     }
 
     #[test]

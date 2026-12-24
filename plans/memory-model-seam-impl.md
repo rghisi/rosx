@@ -175,6 +175,15 @@ Attribution of every deviation, all size effects of the milestones' own code shr
 
 Every kernel is smaller than at M0: the seam removed more code than it added. The post-boot `mem` behaviour is unchanged (`used` identical on all three arches; the page-granular deltas are attributed in the M2 entry).
 
+## Review round 1 (2026-12-24, review of head `b0961d88`)
+
+Two required findings, one inline note, one inline question:
+
+1. **Required — `AGENTS.md:75` still said memory is not pluggable.** M3 updated the invariant line but missed the architecture-principles bullet. Fixed: the bullet now says memory models are selected per port at compile time (`Platform::Memory`), `kernel/` defines the trait and names no implementation.
+2. **Required — the PR body's `unsafe` list omits `kernel/src/memory/memory_manager.rs:461` and `:463`.** Both are renames of pre-existing test call sites in the M1 diff (`free_owned` → `free`, `sweep_group` → `sweep`, one-for-one; the M1 entry records the net-zero baseline swap rather than per-token bullets). Added to the PR body with their reasons; the impl log's per-milestone lists keep their own bases (M2's list is base `13c8755b` and never contained them).
+3. **Inline note — `invocation_extent` accepted only `(`.** Rust's macro and attribute syntax also allow `[` and `{` (`cfg![…]`, `cfg!{…}`, `#[cfg{…}]`, `#[cfg[…]]`, and the `cfg_attr` variants). Fixed: the extent scan accepts all three opening delimiters and counts balanced pairs of all three kinds; two unit tests added (`brace_and_bracket_delimited_gates_fail`, `a_brace_or_bracket_gate_without_the_feature_key_passes`), 131 xtask tests green.
+4. **Inline question — `GroupId::from_value` is now `pub`; does that mean any crate can construct a `GroupId` for an arbitrary value?** Answer: yes, and it is accepted. `GroupId` never crosses the syscall edge as user input — the kernel derives it from the calling task (`hosts.rs::alloc_for_caller_group` reads `task_manager.get_group(caller)`) — and `MemoryManager` stays the single authority: ownership is validated against its own ledger, so sweeping or releasing under an arbitrary id is a no-op or a refused free, never a corruption (the sweep-of-an-empty-group case is pinned by the test at `memory_manager.rs:461`). The crates that can construct one are in-tree trusted code; the widening exists so an external model crate can exercise the trait (the M2 friction entry records the need).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -189,3 +198,6 @@ M2 | the M2 gate's "mem shows the values of M0" cannot hold literally on x86_64/
 M3 | check_modes.rs's `///` helper docs (non-unsafe items, so not exempt) failed check-style only after `git add` — untracked files are invisible to the git ls-files scans, the M1 ENV-TRAP recurring | ENV-TRAP | 1 round
 M3 | the new cfg_attr second-argument test failed on first run: first_argument_end started the paren depth at 0 while scanning from inside the invocation, so the depth-1 comma separator never fired and the attribute argument was judged; the depth now starts at 1 | TASK | 1 round
 V | pushing the M3 commit and every gh API call failed: host-wide DNS resolution outage (the systemd-resolved stub resolves nothing while raw TCP works), outside the session's control; the push and the PR-body update wait for recovery, all local work proceeds | ENV-TRAP | blocked on network, no rework
+REVIEW-R1 | AGENTS.md's architecture-principles bullet still said memory is not pluggable; M3 updated the invariant line but missed this one, the review caught it | TASK | 1 round (sentence rewritten in the review-round commit)
+REVIEW-R1 | the PR body's unsafe list omitted memory_manager.rs:461 and :463 — the M1 entry records the token renames as a net-zero statement, and the body list was assembled from the milestone lists instead of re-running new-unsafe.sh against main | TASK | 1 round (both lines added to the body with reasons)
+REVIEW-R1 | invocation_extent accepted only ( as the opening delimiter; Rust's macro and attribute syntax also allow [ and { | TASK | 1 round (all three delimiters accepted, two tests added)
