@@ -8,7 +8,7 @@ pub enum Retry {
     Forever,
 }
 
-const RETRY_DELAY_MS: u64 = 100;
+pub(crate) const RETRY_DELAY_MS: u64 = 100;
 
 pub struct Connection<T: Transport = KernelTransport> {
     transport: RefCell<T>,
@@ -198,6 +198,47 @@ mod tests {
 
         fn sleep(&mut self, ms: u64) {
             self.script.borrow_mut().events.push(Event::Sleep(ms));
+        }
+
+        fn bind(
+            &mut self,
+            _name: &str,
+        ) -> Result<crate::handle::UserBindingHandle, IpcError> {
+            unimplemented!("the client-side script never binds a service")
+        }
+
+        fn accept(
+            &mut self,
+            _binding: crate::handle::UserBindingHandle,
+        ) -> Option<crate::handle::UserFutureHandle> {
+            unimplemented!("the client-side script never accepts a request")
+        }
+
+        fn wait(
+            &mut self,
+            _future: crate::handle::UserFutureHandle,
+        ) -> Result<Message, IpcError> {
+            unimplemented!("the client-side script never waits for a request")
+        }
+
+        fn send_to(
+            &mut self,
+            _connection: crate::handle::UserConnectionHandle,
+            _frame: &Frame,
+        ) -> Result<(), IpcError> {
+            unimplemented!("the client-side script never sends to a peer")
+        }
+
+        fn attach_to(
+            &mut self,
+            _connection: crate::handle::UserConnectionHandle,
+            _payload: &[u8],
+        ) -> Result<crate::handle::UserDataHandle, IpcError> {
+            unimplemented!("the client-side script never attaches to a peer")
+        }
+
+        fn release(&mut self, _token: u32) -> Result<(), IpcError> {
+            unimplemented!("the client-side script never releases a held object")
         }
     }
 

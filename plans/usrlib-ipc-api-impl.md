@@ -175,6 +175,40 @@ Sizes after M2 for the M0-table apps whose clients changed (ELF bytes; M0 stays 
 | ne2kd | 91528 | 84640 |
 | bench | 67896 | 62452 |
 
+### M3 — `Service` and `Request`
+
+What landed:
+
+- usrlib: new `ipc/service.rs` with `Service<T: Transport = KernelTransport>`, `Request<'a, T = KernelTransport>` and `Peer`. `Service::bind(class, stem)` walks the same 16 instance numbers as `bind_instance` through the new `Transport::bind` seam; `receive` accepts a future, waits for the message, takes the peer from the envelope's conn word, releases that peer's held objects, and answers a `Request`; `serve` loops receive-and-handle and sleeps `RETRY_DELAY_MS` (100 ms, shared with the connect retry) before retrying a failed receive — today's loops spin on the failure path. `Request::peer`/`data` expose the envelope; `reply` sends the frame to the peer's connection; `reply_holding` records the object under the peer and sends the frame. `Service::attach(peer, payload)` writes on the peer's connection and answers a `DataObject` borrowed from the service, so the object can outlive the request that feeds `reply_holding`. `Peer::id` is the connection token — the same key the daemons use for their `held` vectors.
+- `Transport` gained the server seams the new types make: `bind`, `accept`, `wait`, `send_to`, `attach_to` and `release`. `KernelTransport::attach` now delegates to `attach_to`. `release` exists as a seam so the hold table's releases are observable to the fake-transport unit tests; `read_data`'s release stays a direct syscall (a free function, not one of the seam types). `From<IpcBindingError> for IpcError` maps both variants (`AlreadyBound`, `InvalidName`) — total.
+- The hold table lives in `Service`: `held: RefCell<Vec<(peer id, data token)>>`. `reply_holding` takes the token, `core::mem::forget`s the `DataObject` so its `Drop` does not release, and records the pair; the peer's next `receive` releases the peer's entries; `Service::drop` releases everything left. The record happens whatever the send answered — today's pong holds `previous_pong` even when `ipc_send` failed, and the kernel reclaims on a dead connection either way.
+- Migrated servers: `randomd` (reply frame carries the LCG value in the first 8 bytes — byte-identical to `ipc_send_value`), `echo` (`read_data` + `decode_data_token` replace `receive_data`; the echoed length rides the same first-8-bytes frame) and `pong` (the global `previous_pong: Option<UserDataHandle>` becomes the service's per-peer hold table — the plan's "one reply per peer, not one in total"). All three bind through `Service::bind`, serve through `Service::serve`, and no longer touch `Syscall` at all.
+- Unit tests (7, fake `Transport` in `service.rs`): the bind instance walk and the all-taken `AlreadyBound`; `receive` answers the peer and frame; `reply` sends to the peer's connection; a holding reply is released by the same peer's next request and not another's (the test M4 names, landing with the mechanism); dropping the service releases its held objects; `serve` sleeps 100 ms before retrying a failed receive (the handler panics to escape the `-> !` loop, caught inside `with_script`).
+
+Decisions taken in this step:
+
+- `reply_holding`, `Service::attach` and the hold table land in M3, not M4. The plan's rule (each item lands in the milestone giving it its first production caller) puts them with `pong`: M3's own text requires the per-peer hold, and the only mechanism for it is the holding reply. M4 then points `pcid`, `blockd`, `atad` and `vfsd` at the existing surface and adds `push_holding` (M6) — M4's text reads as if the mechanism is new there; the daemons' migration is what is new.
+- `bind_with`, `Peer::send` and `Request::attach` are not added: no M3 caller exists for them (the rule again). `bind_with`'s retry has no production user — no server retries a bind today; `Peer::send` waits for the M5-M9 push callers; `Request::attach` cannot feed `reply_holding` (its `DataObject` borrows the request, which `reply_holding` consumes), so `Service::attach` is the holding path and `Request::attach` would need a non-holding writer to appear first.
+- `receive` maps a message without a conn word to `Err(Disconnected)` and `serve` skips the handler; today's servers consume such a message and do nothing with it (`randomd` still advances its state). The kernel always sets the conn word on a client message, so the path is unreachable in practice; the fail-closed choice keeps `Request::peer` total.
+- The pong reply keeps today's observable order: release the peer's held object (in `receive`, before the handler), read the ping payload, attach the pong object, print the `PONG` line, then send. On an attach failure pong stays silent and answers nothing, like today's `if let Ok(pong_handle)`.
+
+Gate:
+
+- `cargo test -p usrlib` — 114 + 3 + 3, 0 failed (7 new service tests among them).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-integration cargo test -p tests-integration --test ipc_ping --test ipc_bulk --test ipc_random --test ipc_wake_latency --test ipc_listing -- --test-threads=1` — `PASS m3-integration exit=0 head=9b1dc3732a1e seconds=19 DIRTY-TREE`; the log shows all five targets ok: ipc_bulk 1, ipc_listing 2, ipc_ping 1, ipc_random 1, ipc_wake_latency 1 (`parked_services_run_before_the_waking_burst_completes` exercises the migrated pong and randomd under the burst) — 6 passed, 0 failed. The plan's gate is the first three; the wake-latency and listing cases ride along because all three servers changed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-gate cargo xtask check` — `PASS m3-gate exit=0 head=9b1dc3732a1e seconds=30 DIRTY-TREE`.
+- Both app arches built (`cargo xtask apps x86_64`, `cargo xtask apps x86_32`) and the boot disk rebuilt before the integration run.
+
+Sizes after M3 for the three migrated servers (ELF bytes; M0 stays V's comparison point):
+
+| app | x86_64 | x86_32 |
+|---|---|---|
+| randomd | 52000 | 47800 |
+| echo | 53688 | 49112 |
+| pong | 56496 | 52024 |
+
+randomd and echo grow by roughly 2.3 KiB / 2.6 KiB — the `Service` machinery replaces a loop that was already tiny. pong shrinks by roughly 2.4 KiB / 1.8 KiB: the hand-written accept/wait loop, the `data_token` helper and the `previous_pong` bookkeeping cost more than the `Service` path they became.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.

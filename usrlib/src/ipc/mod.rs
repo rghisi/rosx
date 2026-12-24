@@ -16,10 +16,12 @@ use system::ipc_registry::{decode_class, decode_list_header, decode_service_entr
 
 mod connection;
 mod data;
+mod service;
 mod transport;
 
 pub use connection::{Connection, Retry};
 pub use data::{DataObject, read_data};
+pub use service::{Peer, Request, Service};
 pub use transport::KernelTransport;
 
 pub type Frame = [u8; MESSAGE_PAYLOAD_BYTES];
@@ -96,6 +98,15 @@ impl From<IpcReceiveError> for IpcError {
 impl From<IpcRegistryError> for IpcError {
     fn from(_error: IpcRegistryError) -> Self {
         Self::Refused
+    }
+}
+
+impl From<IpcBindingError> for IpcError {
+    fn from(error: IpcBindingError) -> Self {
+        match error {
+            IpcBindingError::AlreadyBound => Self::AlreadyBound,
+            IpcBindingError::InvalidName => Self::InvalidName,
+        }
     }
 }
 

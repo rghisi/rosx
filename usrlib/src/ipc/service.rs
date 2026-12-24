@@ -1,0 +1,510 @@
+use crate::handle::UserBindingHandle;
+use crate::handle::UserConnectionHandle;
+use crate::ipc::connection::RETRY_DELAY_MS;
+use crate::ipc::transport::{KernelTransport, Transport};
+use crate::ipc::{DataObject, Frame, IpcError, Message, INSTANCE_NUMBER_CAP};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+use core::fmt::Write;
+use core::marker::PhantomData;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct Peer {
+    connection: UserConnectionHandle,
+}
+
+impl Peer {
+    pub fn id(self) -> u32 {
+        self.connection.value() as u32
+    }
+}
+
+pub struct Service<T: Transport = KernelTransport> {
+    transport: RefCell<T>,
+    binding: UserBindingHandle,
+    held: RefCell<Vec<(u32, u32)>>,
+    _not_send_sync: PhantomData<*const ()>,
+}
+
+impl<T: Transport> Service<T> {
+    pub fn bind(class: &str, stem: &str) -> Result<Self, IpcError> {
+        let transport = RefCell::new(T::new());
+        let binding = bind_scan(&transport, class, stem)?;
+        Ok(Self {
+            transport,
+            binding,
+            held: RefCell::new(Vec::new()),
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    pub fn receive(&self) -> Result<Request<'_, T>, IpcError> {
+        let future = self
+            .transport
+            .borrow_mut()
+            .accept(self.binding)
+            .ok_or(IpcError::Refused)?;
+        let message = self.transport.borrow_mut().wait(future)?;
+        let peer = Peer {
+            connection: message.connection().ok_or(IpcError::Disconnected)?,
+        };
+        self.release_held_for(peer.id());
+        Ok(Request {
+            service: self,
+            peer,
+            message,
+        })
+    }
+
+    pub fn serve(&self, mut handler: impl FnMut(Request<'_, T>)) -> ! {
+        loop {
+            match self.receive() {
+                Ok(request) => handler(request),
+                Err(_) => self.transport.borrow_mut().sleep(RETRY_DELAY_MS),
+            }
+        }
+    }
+
+    pub fn attach(&self, peer: Peer, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
+        let object = self
+            .transport
+            .borrow_mut()
+            .attach_to(peer.connection, payload)?;
+        Ok(DataObject::new(object))
+    }
+
+    fn release_held_for(&self, peer_id: u32) {
+        let mut transport = self.transport.borrow_mut();
+        let mut held = self.held.borrow_mut();
+        let mut index = 0;
+        while index < held.len() {
+            if held[index].0 == peer_id {
+                let (_, token) = held.remove(index);
+                let _ = transport.release(token);
+            } else {
+                index += 1;
+            }
+        }
+    }
+}
+
+impl<T: Transport> Drop for Service<T> {
+    fn drop(&mut self) {
+        let transport = self.transport.get_mut();
+        for (_, token) in self.held.get_mut().drain(..) {
+            let _ = transport.release(token);
+        }
+    }
+}
+
+pub struct Request<'a, T: Transport = KernelTransport> {
+    service: &'a Service<T>,
+    peer: Peer,
+    message: Message,
+}
+
+impl<T: Transport> Request<'_, T> {
+    pub fn peer(&self) -> Peer {
+        self.peer
+    }
+
+    pub fn data(&self) -> &Frame {
+        self.message.data()
+    }
+
+    pub fn reply(self, frame: &Frame) -> Result<(), IpcError> {
+        self.service
+            .transport
+            .borrow_mut()
+            .send_to(self.peer.connection, frame)
+    }
+
+    pub fn reply_holding(self, frame: &Frame, object: DataObject<'_>) -> Result<(), IpcError> {
+        let token = object.token();
+        core::mem::forget(object);
+        let result = self
+            .service
+            .transport
+            .borrow_mut()
+            .send_to(self.peer.connection, frame);
+        self.service
+            .held
+            .borrow_mut()
+            .push((self.peer.id(), token));
+        result
+    }
+}
+
+fn bind_scan<T: Transport>(
+    transport: &RefCell<T>,
+    class: &str,
+    stem: &str,
+) -> Result<UserBindingHandle, IpcError> {
+    let mut name = String::with_capacity(class.len() + stem.len() + 3);
+    name.push_str(class);
+    name.push('/');
+    name.push_str(stem);
+    for index in 0..INSTANCE_NUMBER_CAP {
+        let base = name.len();
+        let _ = write!(name, "{index}");
+        match transport.borrow_mut().bind(&name) {
+            Ok(binding) => return Ok(binding),
+            Err(IpcError::AlreadyBound) => name.truncate(base),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(IpcError::AlreadyBound)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handle::UserDataHandle;
+    use crate::handle::UserFutureHandle;
+    use alloc::collections::VecDeque;
+    use alloc::rc::Rc;
+    use std::thread_local;
+    use system::ipc::MESSAGE_PAYLOAD_BYTES;
+
+    #[derive(Debug, PartialEq, Clone)]
+    enum Event {
+        Bind(String),
+        Accept,
+        Wait(u32),
+        SendTo(u32, [u8; MESSAGE_PAYLOAD_BYTES]),
+        AttachTo(u32, Vec<u8>),
+        Release(u32),
+        Sleep(u64),
+    }
+
+    #[derive(Default)]
+    struct Script {
+        events: Vec<Event>,
+        bind_results: VecDeque<Result<UserBindingHandle, IpcError>>,
+        accept_results: VecDeque<Option<UserFutureHandle>>,
+        wait_results: VecDeque<Result<(u32, [u8; MESSAGE_PAYLOAD_BYTES]), IpcError>>,
+    }
+
+    thread_local! {
+        static SCRIPT: RefCell<Option<Rc<RefCell<Script>>>> = RefCell::new(None);
+    }
+
+    const HELD_TOKEN: u32 = 0x3001;
+
+    struct Fake {
+        script: Rc<RefCell<Script>>,
+    }
+
+    impl Transport for Fake {
+        fn new() -> Self {
+            Fake {
+                script: SCRIPT
+                    .with(|slot| slot.borrow().clone())
+                    .expect("the test installed the script"),
+            }
+        }
+
+        fn connect(&mut self, _path: &str) -> Result<(), IpcError> {
+            unimplemented!("the server-side script never connects")
+        }
+
+        fn list_services(&mut self, _class: &str) -> Result<Vec<String>, IpcError> {
+            unimplemented!("the server-side script never lists services")
+        }
+
+        fn send(&mut self, _frame: &Frame) -> Result<(), IpcError> {
+            unimplemented!("the server-side script never sends on a client connection")
+        }
+
+        fn receive(&mut self) -> Result<Message, IpcError> {
+            unimplemented!("the server-side script never receives on a client connection")
+        }
+
+        fn attach(&mut self, _payload: &[u8]) -> Result<UserDataHandle, IpcError> {
+            unimplemented!("the server-side script never attaches on a client connection")
+        }
+
+        fn disconnect(&mut self) {
+            unimplemented!("the server-side script never disconnects a client connection")
+        }
+
+        fn sleep(&mut self, ms: u64) {
+            self.script.borrow_mut().events.push(Event::Sleep(ms));
+        }
+
+        fn bind(&mut self, name: &str) -> Result<UserBindingHandle, IpcError> {
+            self.script
+                .borrow_mut()
+                .events
+                .push(Event::Bind(String::from(name)));
+            self.script
+                .borrow_mut()
+                .bind_results
+                .pop_front()
+                .unwrap_or(Err(IpcError::AlreadyBound))
+        }
+
+        fn accept(&mut self, _binding: UserBindingHandle) -> Option<UserFutureHandle> {
+            self.script.borrow_mut().events.push(Event::Accept);
+            self.script
+                .borrow_mut()
+                .accept_results
+                .pop_front()
+                .flatten()
+        }
+
+        fn wait(&mut self, future: UserFutureHandle) -> Result<Message, IpcError> {
+            self.script
+                .borrow_mut()
+                .events
+                .push(Event::Wait(future.value() as u32));
+            let (connection, frame) = self
+                .script
+                .borrow_mut()
+                .wait_results
+                .pop_front()
+                .unwrap_or(Ok((0, [0u8; MESSAGE_PAYLOAD_BYTES])))?;
+            Ok(Message::new(system::ipc::Message::new(
+                connection,
+                &frame,
+            )))
+        }
+
+        fn send_to(
+            &mut self,
+            connection: UserConnectionHandle,
+            frame: &Frame,
+        ) -> Result<(), IpcError> {
+            self.script.borrow_mut().events.push(Event::SendTo(
+                connection.value() as u32,
+                *frame,
+            ));
+            Ok(())
+        }
+
+        fn attach_to(
+            &mut self,
+            connection: UserConnectionHandle,
+            payload: &[u8],
+        ) -> Result<UserDataHandle, IpcError> {
+            self.script.borrow_mut().events.push(Event::AttachTo(
+                connection.value() as u32,
+                payload.to_vec(),
+            ));
+            Ok(UserDataHandle::from_token(HELD_TOKEN as usize)
+                .expect("a valid data token"))
+        }
+
+        fn release(&mut self, token: u32) -> Result<(), IpcError> {
+            self.script.borrow_mut().events.push(Event::Release(token));
+            Ok(())
+        }
+    }
+
+    fn with_script<R>(script: Script, run: impl FnOnce(&Rc<RefCell<Script>>) -> R) -> R {
+        SCRIPT.with(|slot| {
+            let shared = Rc::new(RefCell::new(script));
+            *slot.borrow_mut() = Some(Rc::clone(&shared));
+            let result = run(&shared);
+            *slot.borrow_mut() = None;
+            result
+        })
+    }
+
+    fn events(script: &Rc<RefCell<Script>>) -> Vec<Event> {
+        script.borrow().events.clone()
+    }
+
+    fn binding() -> UserBindingHandle {
+        UserBindingHandle::from_token(0x1001).expect("a valid binding token")
+    }
+
+    fn future() -> UserFutureHandle {
+        UserFutureHandle::from_token(0x2001).expect("a valid future token")
+    }
+
+    #[test]
+    fn bind_walks_the_instance_numbers_until_one_answers() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([
+                    Err(IpcError::AlreadyBound),
+                    Ok(binding()),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let _service = Service::<Fake>::bind("class", "stem").unwrap();
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Bind(String::from("class/stem0")),
+                        Event::Bind(String::from("class/stem1")),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn bind_answers_already_bound_when_every_instance_is_taken() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Err(IpcError::AlreadyBound)]),
+                ..Script::default()
+            },
+            |script| {
+                assert!(matches!(
+                    Service::<Fake>::bind("class", "stem"),
+                    Err(IpcError::AlreadyBound)
+                ));
+                assert_eq!(events(script).len(), INSTANCE_NUMBER_CAP);
+            },
+        );
+    }
+
+    #[test]
+    fn receive_answers_a_request_with_its_peer_and_frame() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    0x1001,
+                    [9u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let request = service.receive().unwrap();
+                assert_eq!(request.peer().id(), 0x1001);
+                assert_eq!(request.data(), &[9u8; MESSAGE_PAYLOAD_BYTES]);
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Bind(String::from("class/stem0")),
+                        Event::Accept,
+                        Event::Wait(0x2001),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn reply_sends_the_frame_to_the_peers_connection() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    0x1001,
+                    [5u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let request = service.receive().unwrap();
+                request.reply(&[6u8; MESSAGE_PAYLOAD_BYTES]).unwrap();
+                assert!(events(script).contains(&Event::SendTo(
+                    0x1001,
+                    [6u8; MESSAGE_PAYLOAD_BYTES]
+                )));
+            },
+        );
+    }
+
+    #[test]
+    fn a_holding_reply_is_released_by_the_same_peers_next_request() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([
+                    Some(future()),
+                    Some(future()),
+                    Some(future()),
+                ]),
+                wait_results: VecDeque::from([
+                    Ok((0x1001, [1u8; MESSAGE_PAYLOAD_BYTES])),
+                    Ok((0x2002, [2u8; MESSAGE_PAYLOAD_BYTES])),
+                    Ok((0x1001, [3u8; MESSAGE_PAYLOAD_BYTES])),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let request = service.receive().unwrap();
+                let object = service.attach(request.peer(), b"held").unwrap();
+                request
+                    .reply_holding(&[4u8; MESSAGE_PAYLOAD_BYTES], object)
+                    .unwrap();
+                let request = service.receive().unwrap();
+                assert_eq!(request.peer().id(), 0x2002);
+                assert!(!events(script).contains(&Event::Release(HELD_TOKEN)));
+                let request = service.receive().unwrap();
+                assert_eq!(request.peer().id(), 0x1001);
+                assert!(events(script).contains(&Event::Release(HELD_TOKEN)));
+            },
+        );
+    }
+
+    #[test]
+    fn dropping_the_service_releases_its_held_objects() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    0x1001,
+                    [7u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let request = service.receive().unwrap();
+                let object = service.attach(request.peer(), b"held").unwrap();
+                request
+                    .reply_holding(&[8u8; MESSAGE_PAYLOAD_BYTES], object)
+                    .unwrap();
+                drop(service);
+                assert!(events(script).contains(&Event::Release(HELD_TOKEN)));
+            },
+        );
+    }
+
+    #[test]
+    fn serve_sleeps_before_retrying_a_failed_receive() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([None, Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    0x1001,
+                    [5u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    service.serve(|_request| panic!("the handler stops the loop"));
+                }));
+                assert!(outcome.is_err());
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Bind(String::from("class/stem0")),
+                        Event::Accept,
+                        Event::Sleep(100),
+                        Event::Accept,
+                        Event::Wait(0x2001),
+                    ]
+                );
+            },
+        );
+    }
+}
