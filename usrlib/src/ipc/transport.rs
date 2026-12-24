@@ -32,22 +32,22 @@ pub trait Transport {
         limit: Duration,
     ) -> Result<WaitOutcome, IpcError>;
     fn cancel(&mut self, future: UserFutureHandle) -> Result<(), CancelError>;
-    fn attach(&mut self, payload: &[u8]) -> Result<UserDataHandle, IpcError>;
+    fn attach(&mut self, payload: &[u8]) -> Result<u32, IpcError>;
     fn disconnect(&mut self);
     fn sleep(&mut self, ms: u64);
-    fn bind(&mut self, name: &str) -> Result<UserBindingHandle, IpcError>;
-    fn accept(&mut self, binding: UserBindingHandle) -> Option<UserFutureHandle>;
+    fn bind(&mut self, name: &str) -> Result<usize, IpcError>;
+    fn accept(&mut self, binding: usize) -> Option<UserFutureHandle>;
     fn wait(&mut self, future: UserFutureHandle) -> Result<Message, IpcError>;
     fn send_to(
         &mut self,
-        connection: UserConnectionHandle,
+        connection: usize,
         frame: &Frame,
     ) -> Result<(), IpcError>;
     fn attach_to(
         &mut self,
-        connection: UserConnectionHandle,
+        connection: usize,
         payload: &[u8],
-    ) -> Result<UserDataHandle, IpcError>;
+    ) -> Result<u32, IpcError>;
     fn release(&mut self, token: u32) -> Result<(), IpcError>;
 }
 
@@ -129,9 +129,9 @@ impl Transport for KernelTransport {
         Syscall::future_cancel(future)
     }
 
-    fn attach(&mut self, payload: &[u8]) -> Result<UserDataHandle, IpcError> {
+    fn attach(&mut self, payload: &[u8]) -> Result<u32, IpcError> {
         let connection = self.connection.ok_or(IpcError::Disconnected)?;
-        self.attach_to(connection, payload)
+        self.attach_to(connection.value(), payload)
     }
 
     fn disconnect(&mut self) {
@@ -144,11 +144,12 @@ impl Transport for KernelTransport {
         Syscall::sleep(ms);
     }
 
-    fn bind(&mut self, name: &str) -> Result<UserBindingHandle, IpcError> {
-        Ok(Syscall::ipc_bind(name)?)
+    fn bind(&mut self, name: &str) -> Result<usize, IpcError> {
+        Ok(Syscall::ipc_bind(name)?.value())
     }
 
-    fn accept(&mut self, binding: UserBindingHandle) -> Option<UserFutureHandle> {
+    fn accept(&mut self, binding: usize) -> Option<UserFutureHandle> {
+        let binding = UserBindingHandle::from_token(binding)?;
         Syscall::ipc_accept_message(binding)
     }
 
@@ -159,19 +160,24 @@ impl Transport for KernelTransport {
 
     fn send_to(
         &mut self,
-        connection: UserConnectionHandle,
+        connection: usize,
         frame: &Frame,
     ) -> Result<(), IpcError> {
+        let connection = UserConnectionHandle::from_token(connection).ok_or(IpcError::Disconnected)?;
         Syscall::ipc_send(connection, frame)?;
         Ok(())
     }
 
     fn attach_to(
         &mut self,
-        connection: UserConnectionHandle,
+        connection: usize,
         payload: &[u8],
-    ) -> Result<UserDataHandle, IpcError> {
-        Syscall::ipc_data_write(connection, payload).map_err(IpcError::Data)
+    ) -> Result<u32, IpcError> {
+        let connection = UserConnectionHandle::from_token(connection).ok_or(IpcError::Disconnected)?;
+        let object = Syscall::ipc_data_write(connection, payload).map_err(IpcError::Data)?;
+        let token = object.value() as u32;
+        core::mem::forget(object);
+        Ok(token)
     }
 
     fn release(&mut self, token: u32) -> Result<(), IpcError> {

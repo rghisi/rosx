@@ -69,7 +69,7 @@ impl Vfs {
     fn transact(&self, request: Request<'_>) -> Result<Reply, ClientError> {
         let frame = request.encode().map_err(ClientError::Vfs)?;
         let reply = self.connection.call(&frame).map_err(ClientError::from)?;
-        if reply.connection().is_none() {
+        if !reply.has_connection() {
             return Err(ClientError::NoConnection);
         }
         Reply::decode(reply.data()).map_err(|_| ClientError::Protocol)

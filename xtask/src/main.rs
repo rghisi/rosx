@@ -318,11 +318,58 @@ fn gate_stages() {
     check_help_command();
     println!("==> check stage: skill-smoke");
     run_skill_smoke();
+    println!("==> check stage: check-raw-surface");
+    check_raw_surface_command();
+    println!("==> check stage: usrlib default surface");
+    let mut cmd = cargo();
+    cmd.args(["check", "-p", "usrlib"]);
+    run(&mut cmd, "the IPC raw surface is crate-private without the raw feature");
     println!("==> check stage: check-isa");
     let spec = arch::find("x86_32").expect("x86_32 is a registered arch");
     build_apps(spec);
     build_kernel(false, spec);
     check_isa_command(spec);
+}
+
+fn check_raw_surface_command() {
+    const ALLOWED: [&str; 2] = [
+        "apps/waitset/src/main.rs",
+        "apps/shell/src/shell.rs",
+    ];
+    let root = workspace_root();
+    let mut violations: Vec<String> = Vec::new();
+    let mut stack = vec![root.join("apps"), root.join("protocol")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let relative = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                if text.contains("Syscall::ipc_") && !ALLOWED.contains(&relative.as_str()) {
+                    violations.push(relative);
+                }
+            }
+        }
+    }
+    if !violations.is_empty() {
+        eprintln!("check-raw-surface violations (the raw IPC surface is crate-private; only apps/waitset and the shell stale probe may call Syscall::ipc_):");
+        for violation in &violations {
+            eprintln!("  {violation}");
+        }
+        process::exit(1);
+    }
+    println!("    only apps/waitset and the shell stale probe call Syscall::ipc_");
 }
 
 fn run_skill_smoke() {

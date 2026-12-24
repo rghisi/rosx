@@ -7,20 +7,28 @@ use core::marker::PhantomData;
 const READ_CHUNK_BYTES: usize = 4096;
 
 pub struct DataObject<'a> {
-    object: UserDataHandle,
+    token: u32,
     _attached_to: PhantomData<&'a ()>,
 }
 
 impl<'a> DataObject<'a> {
-    pub(crate) fn new(object: UserDataHandle) -> Self {
+    pub(crate) fn new(token: u32) -> Self {
         Self {
-            object,
+            token,
             _attached_to: PhantomData,
         }
     }
 
     pub fn token(&self) -> u32 {
-        self.object.value() as u32
+        self.token
+    }
+}
+
+impl Drop for DataObject<'_> {
+    fn drop(&mut self) {
+        if let Some(mut object) = UserDataHandle::from_token(self.token as usize) {
+            let _ = object.release();
+        }
     }
 }
 

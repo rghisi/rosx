@@ -174,7 +174,7 @@ impl TcpStream {
             .map_err(|_| TcpClientError::Protocol)?;
         tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
         let message = tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
-        if message.connection().is_none() {
+        if !message.has_connection() {
             return Err(TcpClientError::Transport);
         }
         let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
@@ -271,7 +271,7 @@ impl TcpStream {
         let mut object = Some(object);
         loop {
             let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
-            if message.connection().is_none() {
+            if !message.has_connection() {
                 return Err(TcpClientError::Transport);
             }
             let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
@@ -315,7 +315,7 @@ impl TcpStream {
         message: Message,
         out: &mut [u8],
     ) -> Result<Option<usize>, TcpClientError> {
-        if message.connection().is_none() {
+        if !message.has_connection() {
             return Err(TcpClientError::Transport);
         }
         let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
@@ -354,7 +354,7 @@ impl TcpStream {
         }
         loop {
             let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
-            if message.connection().is_none() {
+            if !message.has_connection() {
                 return Err(TcpClientError::Transport);
             }
             let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;

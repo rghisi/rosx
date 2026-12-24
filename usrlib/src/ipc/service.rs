@@ -1,4 +1,3 @@
-use crate::handle::UserBindingHandle;
 use crate::handle::UserConnectionHandle;
 use crate::handle::UserFutureHandle;
 use crate::ipc::connection::RETRY_DELAY_MS;
@@ -50,13 +49,13 @@ impl<T: Transport> Peer<T> {
 
     pub fn send(self, frame: &Frame) -> Result<(), IpcError> {
         let mut transport = T::new();
-        transport.send_to(self.connection, frame)
+        transport.send_to(self.connection.value(), frame)
     }
 }
 
 pub struct Service<T: Transport = KernelTransport> {
     transport: RefCell<T>,
-    binding: UserBindingHandle,
+    binding: usize,
     held: RefCell<Vec<(u32, u32)>>,
     push_held: RefCell<Vec<(u32, u32)>>,
     parked: Cell<Option<UserFutureHandle>>,
@@ -117,11 +116,11 @@ impl<T: Transport> Service<T> {
     }
 
     pub fn attach(&self, peer: Peer<T>, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
-        let object = self
+        let token = self
             .transport
             .borrow_mut()
-            .attach_to(peer.connection, payload)?;
-        Ok(DataObject::new(object))
+            .attach_to(peer.connection.value(), payload)?;
+        Ok(DataObject::new(token))
     }
 
     pub fn push_holding(
@@ -243,7 +242,7 @@ impl<T: Transport> Request<'_, T> {
         self.service
             .transport
             .borrow_mut()
-            .send_to(self.peer.connection, frame)
+            .send_to(self.peer.connection.value(), frame)
     }
 
     pub fn reply_holding(self, frame: &Frame, object: DataObject<'_>) -> Result<(), IpcError> {
@@ -253,7 +252,7 @@ impl<T: Transport> Request<'_, T> {
             .service
             .transport
             .borrow_mut()
-            .send_to(self.peer.connection, frame);
+            .send_to(self.peer.connection.value(), frame);
         self.service
             .held
             .borrow_mut()
@@ -264,7 +263,7 @@ impl<T: Transport> Request<'_, T> {
 
 pub struct EventSource<T: Transport = KernelTransport> {
     transport: RefCell<T>,
-    binding: UserBindingHandle,
+    binding: usize,
     parked: Cell<Option<UserFutureHandle>>,
     _not_send_sync: PhantomData<*const ()>,
 }
@@ -320,7 +319,7 @@ fn bind_scan<T: Transport>(
     transport: &mut T,
     class: &str,
     stem: &str,
-) -> Result<UserBindingHandle, IpcError> {
+) -> Result<usize, IpcError> {
     let mut name = String::with_capacity(class.len() + stem.len() + 3);
     name.push_str(class);
     name.push('/');
@@ -340,7 +339,6 @@ fn bind_scan<T: Transport>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handle::UserDataHandle;
     use crate::handle::UserFutureHandle;
     use alloc::collections::VecDeque;
     use alloc::rc::Rc;
@@ -361,7 +359,7 @@ mod tests {
     #[derive(Default)]
     struct Script {
         events: Vec<Event>,
-        bind_results: VecDeque<Result<UserBindingHandle, IpcError>>,
+        bind_results: VecDeque<Result<usize, IpcError>>,
         accept_results: VecDeque<Option<UserFutureHandle>>,
         wait_results: VecDeque<Result<(u32, [u8; MESSAGE_PAYLOAD_BYTES]), IpcError>>,
         send_to_results: VecDeque<Result<(), IpcError>>,
@@ -421,7 +419,7 @@ mod tests {
             unimplemented!("the server-side script never cancels a future")
         }
 
-        fn attach(&mut self, _payload: &[u8]) -> Result<UserDataHandle, IpcError> {
+        fn attach(&mut self, _payload: &[u8]) -> Result<u32, IpcError> {
             unimplemented!("the server-side script never attaches on a client connection")
         }
 
@@ -433,7 +431,7 @@ mod tests {
             self.script.borrow_mut().events.push(Event::Sleep(ms));
         }
 
-        fn bind(&mut self, name: &str) -> Result<UserBindingHandle, IpcError> {
+        fn bind(&mut self, name: &str) -> Result<usize, IpcError> {
             self.script
                 .borrow_mut()
                 .events
@@ -445,7 +443,7 @@ mod tests {
                 .unwrap_or(Err(IpcError::AlreadyBound))
         }
 
-        fn accept(&mut self, _binding: UserBindingHandle) -> Option<UserFutureHandle> {
+        fn accept(&mut self, _binding: usize) -> Option<UserFutureHandle> {
             self.script.borrow_mut().events.push(Event::Accept);
             self.script
                 .borrow_mut()
@@ -473,11 +471,11 @@ mod tests {
 
         fn send_to(
             &mut self,
-            connection: UserConnectionHandle,
+            connection: usize,
             frame: &Frame,
         ) -> Result<(), IpcError> {
             self.script.borrow_mut().events.push(Event::SendTo(
-                connection.value() as u32,
+                connection as u32,
                 *frame,
             ));
             self.script
@@ -489,15 +487,14 @@ mod tests {
 
         fn attach_to(
             &mut self,
-            connection: UserConnectionHandle,
+            connection: usize,
             payload: &[u8],
-        ) -> Result<UserDataHandle, IpcError> {
+        ) -> Result<u32, IpcError> {
             self.script.borrow_mut().events.push(Event::AttachTo(
-                connection.value() as u32,
+                connection as u32,
                 payload.to_vec(),
             ));
-            Ok(UserDataHandle::from_token(HELD_TOKEN as usize)
-                .expect("a valid data token"))
+            Ok(HELD_TOKEN)
         }
 
         fn release(&mut self, token: u32) -> Result<(), IpcError> {
@@ -520,8 +517,8 @@ mod tests {
         script.borrow().events.clone()
     }
 
-    fn binding() -> UserBindingHandle {
-        UserBindingHandle::from_token(0x1001).expect("a valid binding token")
+    fn binding() -> usize {
+        0x1001
     }
 
     fn future() -> UserFutureHandle {
@@ -564,6 +561,26 @@ mod tests {
                     Err(IpcError::AlreadyBound)
                 ));
                 assert_eq!(events(script).len(), INSTANCE_NUMBER_CAP);
+            },
+        );
+    }
+
+    #[test]
+    fn a_bind_error_that_is_not_already_bound_stops_the_scan() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Err(IpcError::InvalidName)]),
+                ..Script::default()
+            },
+            |script| {
+                assert!(matches!(
+                    Service::<Fake>::bind("class", "stem"),
+                    Err(IpcError::InvalidName)
+                ));
+                assert_eq!(
+                    events(script),
+                    vec![Event::Bind(String::from("class/stem0"))]
+                );
             },
         );
     }

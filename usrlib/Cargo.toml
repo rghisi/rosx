@@ -11,6 +11,7 @@ input-protocol = { path = "../protocol/input" }
 
 [features]
 runtime = []
+raw = []
 
 [lints]
 workspace = true

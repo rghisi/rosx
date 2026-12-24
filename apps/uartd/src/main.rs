@@ -5,7 +5,7 @@ extern crate alloc;
 use input_protocol::wire;
 use riscv_generic::virt::{UART0, UART0_IRQ, UART0_LEN};
 use uartd::uart::{UartInput, IER, IER_RX_ENABLED, LSR, LSR_DATA_READY, RBR};
-use usrlib::handle::{UserBindingHandle, UserFutureHandle};
+use usrlib::handle::UserFutureHandle;
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::io::IoWindow;
@@ -51,10 +51,10 @@ fn main() {
     }
 }
 
-fn bind_probe() -> UserBindingHandle {
+fn bind_probe() -> EventSource {
     loop {
-        match Syscall::ipc_bind(wire::SOURCE_NAME_UART) {
-            Ok(binding) => return binding,
+        match EventSource::<KernelTransport>::bind(wire::SOURCE_NAME_UART) {
+            Ok(source) => return source,
             Err(_) => Syscall::sleep(CONNECT_RETRY_DELAY_MS),
         }
     }

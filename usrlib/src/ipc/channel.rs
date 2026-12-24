@@ -88,8 +88,8 @@ impl<T: Transport> Channel<T> {
     }
 
     pub fn attach(&self, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
-        let object = self.connection.transport().borrow_mut().attach(payload)?;
-        Ok(DataObject::new(object))
+        let token = self.connection.transport().borrow_mut().attach(payload)?;
+        Ok(DataObject::new(token))
     }
 
     fn parked_or_new(&self) -> Result<UserFutureHandle, IpcError> {
@@ -129,7 +129,6 @@ impl<T: Transport> Drop for Channel<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::handle::UserDataHandle;
     use crate::ipc::Retry;
     use alloc::collections::VecDeque;
     use alloc::rc::Rc;
@@ -245,7 +244,7 @@ mod tests {
                 .unwrap_or(Ok(()))
         }
 
-        fn attach(&mut self, _payload: &[u8]) -> Result<UserDataHandle, IpcError> {
+        fn attach(&mut self, _payload: &[u8]) -> Result<u32, IpcError> {
             unimplemented!("the channel script never attaches")
         }
 
@@ -260,13 +259,13 @@ mod tests {
         fn bind(
             &mut self,
             _name: &str,
-        ) -> Result<crate::handle::UserBindingHandle, IpcError> {
+        ) -> Result<usize, IpcError> {
             unimplemented!("the channel script never binds")
         }
 
         fn accept(
             &mut self,
-            _binding: crate::handle::UserBindingHandle,
+            _binding: usize,
         ) -> Option<UserFutureHandle> {
             unimplemented!("the channel script never accepts")
         }
@@ -288,7 +287,7 @@ mod tests {
 
         fn send_to(
             &mut self,
-            _connection: crate::handle::UserConnectionHandle,
+            _connection: usize,
             _frame: &Frame,
         ) -> Result<(), IpcError> {
             unimplemented!("the channel script never sends to a peer")
@@ -296,9 +295,9 @@ mod tests {
 
         fn attach_to(
             &mut self,
-            _connection: crate::handle::UserConnectionHandle,
+            _connection: usize,
             _payload: &[u8],
-        ) -> Result<UserDataHandle, IpcError> {
+        ) -> Result<u32, IpcError> {
             unimplemented!("the channel script never attaches to a peer")
         }
 
@@ -329,7 +328,7 @@ mod tests {
     }
 
     fn held_object(token: u32) -> DataObject<'static> {
-        DataObject::new(UserDataHandle::from_token(token as usize).expect("a test token"))
+        DataObject::new(token)
     }
 
     #[test]

@@ -58,7 +58,7 @@ impl Ata {
     fn transact(&self, request: Request) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
         let frame = request.encode().map_err(ClientError::Ata)?;
         let reply = self.connection.call(&frame).map_err(ClientError::from)?;
-        if reply.connection().is_none() {
+        if !reply.has_connection() {
             return Err(ClientError::NoConnection);
         }
         Ok(*reply.data())

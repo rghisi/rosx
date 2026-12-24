@@ -56,8 +56,8 @@ impl<T: Transport> Connection<T> {
     }
 
     pub fn attach(&self, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
-        let object = self.transport.borrow_mut().attach(payload)?;
-        Ok(DataObject::new(object))
+        let token = self.transport.borrow_mut().attach(payload)?;
+        Ok(DataObject::new(token))
     }
 
     pub fn subscribe(self, request: &Frame) -> Result<(Channel<T>, Message), IpcError> {
@@ -226,7 +226,7 @@ mod tests {
             unimplemented!("the client-side script never cancels a future")
         }
 
-        fn attach(&mut self, _payload: &[u8]) -> Result<crate::handle::UserDataHandle, IpcError> {
+        fn attach(&mut self, _payload: &[u8]) -> Result<u32, IpcError> {
             unimplemented!("no scripted test attaches a data object")
         }
 
@@ -241,13 +241,13 @@ mod tests {
         fn bind(
             &mut self,
             _name: &str,
-        ) -> Result<crate::handle::UserBindingHandle, IpcError> {
+        ) -> Result<usize, IpcError> {
             unimplemented!("the client-side script never binds a service")
         }
 
         fn accept(
             &mut self,
-            _binding: crate::handle::UserBindingHandle,
+            _binding: usize,
         ) -> Option<crate::handle::UserFutureHandle> {
             unimplemented!("the client-side script never accepts a request")
         }
@@ -261,7 +261,7 @@ mod tests {
 
         fn send_to(
             &mut self,
-            _connection: crate::handle::UserConnectionHandle,
+            _connection: usize,
             _frame: &Frame,
         ) -> Result<(), IpcError> {
             unimplemented!("the client-side script never sends to a peer")
@@ -269,9 +269,9 @@ mod tests {
 
         fn attach_to(
             &mut self,
-            _connection: crate::handle::UserConnectionHandle,
+            _connection: usize,
             _payload: &[u8],
-        ) -> Result<crate::handle::UserDataHandle, IpcError> {
+        ) -> Result<u32, IpcError> {
             unimplemented!("the client-side script never attaches to a peer")
         }
 
