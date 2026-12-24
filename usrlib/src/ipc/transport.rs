@@ -1,4 +1,5 @@
 use crate::handle::UserConnectionHandle;
+use crate::handle::UserDataHandle;
 use crate::ipc::{Frame, IpcError, Message, list_services};
 use crate::syscall::Syscall;
 use alloc::string::String;
@@ -10,6 +11,7 @@ pub trait Transport {
     fn list_services(&mut self, class: &str) -> Result<Vec<String>, IpcError>;
     fn send(&mut self, frame: &Frame) -> Result<(), IpcError>;
     fn receive(&mut self) -> Result<Message, IpcError>;
+    fn attach(&mut self, payload: &[u8]) -> Result<UserDataHandle, IpcError>;
     fn disconnect(&mut self);
     fn sleep(&mut self, ms: u64);
 }
@@ -49,6 +51,11 @@ impl Transport for KernelTransport {
         let future = Syscall::ipc_receive_message(connection).ok_or(IpcError::Disconnected)?;
         let received = Syscall::wait_for_message(future)?;
         Ok(Message::new(received.into_envelope()))
+    }
+
+    fn attach(&mut self, payload: &[u8]) -> Result<UserDataHandle, IpcError> {
+        let connection = self.connection.ok_or(IpcError::Disconnected)?;
+        Syscall::ipc_data_write(connection, payload).map_err(IpcError::Data)
     }
 
     fn disconnect(&mut self) {

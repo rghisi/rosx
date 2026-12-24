@@ -1,4 +1,4 @@
-use crate::ipc::{Frame, IpcError, Message};
+use crate::ipc::{DataObject, Frame, IpcError, Message};
 use crate::ipc::transport::{KernelTransport, Transport};
 use core::cell::RefCell;
 use core::marker::PhantomData;
@@ -48,6 +48,11 @@ impl<T: Transport> Connection<T> {
         let mut transport = self.transport.borrow_mut();
         transport.send(request)?;
         transport.receive()
+    }
+
+    pub fn attach(&self, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
+        let object = self.transport.borrow_mut().attach(payload)?;
+        Ok(DataObject::new(object))
     }
 }
 
@@ -181,6 +186,10 @@ mod tests {
                 .transpose()?
                 .unwrap_or([0u8; MESSAGE_PAYLOAD_BYTES]);
             Ok(Message::new(system::ipc::Message::new(0, &frame)))
+        }
+
+        fn attach(&mut self, _payload: &[u8]) -> Result<crate::handle::UserDataHandle, IpcError> {
+            unimplemented!("no scripted test attaches a data object")
         }
 
         fn disconnect(&mut self) {

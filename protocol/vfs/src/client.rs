@@ -1,17 +1,13 @@
 use crate::wire::{self, Reply, Request, VfsError};
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::min;
 use usrlib::error::DataError;
-use usrlib::handle::{UserConnectionHandle, UserDataHandle};
-use usrlib::ipc::ipc_connect_class;
-use usrlib::syscall::Syscall;
+use usrlib::ipc::{Connection, IpcError, KernelTransport, Retry, read_data};
 
 pub use crate::wire::{EntityKind, MODE_CREATE, MODE_WRITE};
 
-const CONNECT_ATTEMPTS: usize = 50;
-const CONNECT_RETRY_DELAY_MS: u64 = 100;
+const CONNECT_ATTEMPTS: u32 = 50;
 const DATA_READ_CHUNK_BYTES: usize = 4096;
 
 #[derive(Debug)]
@@ -24,20 +20,13 @@ pub enum ClientError {
     Truncated,
 }
 
-fn data_token(handle: &UserDataHandle) -> u32 {
-    u32::from_str_radix(&format!("{}", handle), 16).expect("canonical data token")
-}
-
-fn drain_data_object(token: u32) -> Result<Vec<u8>, ClientError> {
-    let _object = UserDataHandle::from_token(token as usize);
-    let mut payload = Vec::new();
-    loop {
-        let mut chunk = [0u8; DATA_READ_CHUNK_BYTES];
-        let copied = Syscall::ipc_data_read(token as usize, &mut chunk).map_err(ClientError::Data)?;
-        if copied == 0 {
-            return Ok(payload);
+impl From<IpcError> for ClientError {
+    fn from(error: IpcError) -> Self {
+        match error {
+            IpcError::ServiceNotFound => ClientError::NoConnection,
+            IpcError::Data(data) => ClientError::Data(data),
+            _ => ClientError::Transport,
         }
-        payload.extend_from_slice(&chunk[..copied]);
     }
 }
 
@@ -45,7 +34,7 @@ fn listed_names(reply: Reply) -> Result<Vec<String>, ClientError> {
     match reply {
         Reply::Eof => Ok(Vec::new()),
         Reply::Listed { token, total } => {
-            let payload = drain_data_object(token)?;
+            let payload = read_data(token).map_err(ClientError::from)?;
             if payload.len() as u32 != total {
                 return Err(ClientError::Protocol);
             }
@@ -57,20 +46,6 @@ fn listed_names(reply: Reply) -> Result<Vec<String>, ClientError> {
     }
 }
 
-fn transact(
-    connection: UserConnectionHandle,
-    request: Request<'_>,
-) -> Result<Reply, ClientError> {
-    let frame = request.encode().map_err(ClientError::Vfs)?;
-    Syscall::ipc_send(connection, &frame).map_err(|_| ClientError::Transport)?;
-    let future = Syscall::ipc_receive_message(connection).ok_or(ClientError::Transport)?;
-    let received = Syscall::wait_for_message(future).map_err(|_| ClientError::Transport)?;
-    if received.connection().is_none() {
-        return Err(ClientError::NoConnection);
-    }
-    Reply::decode(received.data()).map_err(|_| ClientError::Protocol)
-}
-
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Entity {
     pub kind: EntityKind,
@@ -78,25 +53,33 @@ pub struct Entity {
 }
 
 pub struct Vfs {
-    connection: UserConnectionHandle,
+    connection: Connection,
 }
 
 impl Vfs {
     pub fn connect() -> Result<Vfs, ClientError> {
-        for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = ipc_connect_class(wire::SERVICE_NAME) {
-                return Ok(Vfs { connection });
-            }
-            Syscall::sleep(CONNECT_RETRY_DELAY_MS);
-        }
-        Err(ClientError::NoConnection)
+        let connection = Connection::<KernelTransport>::connect_with(
+            wire::SERVICE_NAME,
+            Retry::Attempts(CONNECT_ATTEMPTS),
+        )
+        .map_err(|_| ClientError::NoConnection)?;
+        Ok(Vfs { connection })
     }
 
-    pub fn open(&self, name: &str, mode: u8) -> Result<VfsFile, ClientError> {
+    fn transact(&self, request: Request<'_>) -> Result<Reply, ClientError> {
+        let frame = request.encode().map_err(ClientError::Vfs)?;
+        let reply = self.connection.call(&frame).map_err(ClientError::from)?;
+        if reply.connection().is_none() {
+            return Err(ClientError::NoConnection);
+        }
+        Reply::decode(reply.data()).map_err(|_| ClientError::Protocol)
+    }
+
+    pub fn open(&self, name: &str, mode: u8) -> Result<VfsFile<'_>, ClientError> {
         let request = wire::Request::Open { mode, name };
-        match transact(self.connection, request)? {
+        match self.transact(request)? {
             Reply::Opened { handle } => Ok(VfsFile {
-                connection: self.connection,
+                vfs: self,
                 handle,
                 offset: 0,
             }),
@@ -107,7 +90,7 @@ impl Vfs {
 
     pub fn delete(&self, name: &str) -> Result<(), ClientError> {
         let request = wire::Request::Delete { name };
-        match transact(self.connection, request)? {
+        match self.transact(request)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Vfs(error)),
             _ => Err(ClientError::Protocol),
@@ -116,7 +99,7 @@ impl Vfs {
 
     pub fn stat(&self, name: &str) -> Result<Entity, ClientError> {
         let request = wire::Request::Stat { name };
-        match transact(self.connection, request)? {
+        match self.transact(request)? {
             Reply::Stat { kind, size } => Ok(Entity { kind, size }),
             Reply::Err(error) => Err(ClientError::Vfs(error)),
             _ => Err(ClientError::Protocol),
@@ -149,12 +132,12 @@ impl Vfs {
 
     pub fn list(&self, path: &str) -> Result<Vec<String>, ClientError> {
         let request = wire::Request::List { path };
-        listed_names(transact(self.connection, request)?)
+        listed_names(self.transact(request)?)
     }
 
     pub fn format(&self, device: &str) -> Result<(), ClientError> {
         let request = wire::Request::Format { device };
-        match transact(self.connection, request)? {
+        match self.transact(request)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Vfs(error)),
             _ => Err(ClientError::Protocol),
@@ -163,7 +146,7 @@ impl Vfs {
 
     pub fn mount(&self, device: &str, dir: &str) -> Result<(), ClientError> {
         let request = wire::Request::Mount { device, dir };
-        match transact(self.connection, request)? {
+        match self.transact(request)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Vfs(error)),
             _ => Err(ClientError::Protocol),
@@ -172,7 +155,7 @@ impl Vfs {
 
     pub fn mkdir(&self, path: &str) -> Result<(), ClientError> {
         let request = wire::Request::MkDir { path };
-        match transact(self.connection, request)? {
+        match self.transact(request)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Vfs(error)),
             _ => Err(ClientError::Protocol),
@@ -181,7 +164,7 @@ impl Vfs {
 
     pub fn rmdir(&self, path: &str) -> Result<(), ClientError> {
         let request = wire::Request::RmDir { path };
-        match transact(self.connection, request)? {
+        match self.transact(request)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Vfs(error)),
             _ => Err(ClientError::Protocol),
@@ -189,17 +172,17 @@ impl Vfs {
     }
 
     pub fn disconnect(self) {
-        Syscall::ipc_disconnect(self.connection);
+        drop(self.connection);
     }
 }
 
-pub struct VfsFile {
-    connection: UserConnectionHandle,
+pub struct VfsFile<'a> {
+    vfs: &'a Vfs,
     handle: u32,
     offset: u64,
 }
 
-impl VfsFile {
+impl<'a> VfsFile<'a> {
     pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, ClientError> {
         let mut total = 0usize;
         while total < buf.len() {
@@ -209,10 +192,10 @@ impl VfsFile {
                 offset: self.offset,
                 count: requested,
             };
-            match transact(self.connection, request)? {
+            match self.vfs.transact(request)? {
                 Reply::Eof => break,
                 Reply::ReadData { token, count } => {
-                    let chunk = drain_data_object(token)?;
+                    let chunk = read_data(token).map_err(ClientError::from)?;
                     if chunk.len() as u32 != count {
                         return Err(ClientError::Protocol);
                     }
@@ -232,14 +215,18 @@ impl VfsFile {
         loop {
             let end = min(written + wire::RPC_MAX_DATA_BYTES, data.len());
             let chunk = &data[written..end];
-            let mut object = Syscall::ipc_data_write(self.connection, chunk).map_err(ClientError::Data)?;
+            let object = self
+                .vfs
+                .connection
+                .attach(chunk)
+                .map_err(ClientError::from)?;
             let request = wire::Request::Write {
                 handle: self.handle,
                 offset: self.offset,
-                token: data_token(&object),
+                token: object.token(),
             };
-            let reply = transact(self.connection, request);
-            let _ = object.release();
+            let reply = self.vfs.transact(request);
+            drop(object);
             match reply? {
                 Reply::Written { bytes } => {
                     if bytes as usize != chunk.len() {
@@ -267,7 +254,7 @@ impl VfsFile {
 
     pub fn close(self) -> Result<(), ClientError> {
         let request = wire::Request::Close { handle: self.handle };
-        match transact(self.connection, request)? {
+        match self.vfs.transact(request)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Vfs(error)),
             _ => Err(ClientError::Protocol),

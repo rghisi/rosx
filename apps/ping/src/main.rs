@@ -4,12 +4,11 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::vec::Vec;
-use system::ipc::MESSAGE_PAYLOAD_BYTES;
+use system::ipc::{MESSAGE_PAYLOAD_BYTES, decode_data_token};
 use usrlib::handle::{UserConnectionHandle, UserDataHandle};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::ipc_connect_class;
-use usrlib::ipc::receive_data;
+use usrlib::ipc::{Connection, KernelTransport, Retry, ipc_connect_class, read_data};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -77,36 +76,34 @@ fn parse_pong(data: &[u8; MESSAGE_PAYLOAD_BYTES]) -> Option<(&str, usize, u32)> 
     Some((matched, size, announced_checksum))
 }
 
-fn ping_round(connection: UserConnectionHandle, size: usize) {
+fn ping_round(connection: &Connection, size: usize) {
     let payload: Vec<u8> = (0..size).map(ping_byte).collect();
-    let Ok(mut ping_handle) = Syscall::ipc_data_write(connection, &payload) else {
-        println!("ping sent: {size} fail received: 0 fail");
-        return;
+    let object = match connection.attach(&payload) {
+        Ok(object) => object,
+        Err(_) => {
+            println!("ping sent: {size} fail received: 0 fail");
+            return;
+        }
     };
-    let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
-    data[..4].copy_from_slice(&data_token(&ping_handle).to_ne_bytes());
+    let mut frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+    frame[..4].copy_from_slice(&object.token().to_ne_bytes());
     let text = format!("PING:{size}:{:08x}", checksum(&payload));
-    data[4..4 + text.len()].copy_from_slice(text.as_bytes());
-    if Syscall::ipc_send(connection, &data).is_err() {
-        println!("ping sent: {size} fail received: 0 fail");
-        return;
-    }
-    let Some(fh) = Syscall::ipc_receive_message(connection) else {
-        println!("ping sent: {size} fail received: 0 fail");
-        return;
+    frame[4..4 + text.len()].copy_from_slice(text.as_bytes());
+    let reply = match connection.call(&frame) {
+        Ok(reply) => reply,
+        Err(_) => {
+            println!("ping sent: {size} fail received: 0 fail");
+            return;
+        }
     };
-    let Ok(pong) = Syscall::wait_for_message(fh) else {
-        println!("ping sent: {size} fail received: 0 fail");
-        return;
-    };
-    let pong_bytes = match receive_data(&pong) {
+    let pong_bytes = match read_data(decode_data_token(reply.data())) {
         Ok(bytes) => bytes,
         Err(_) => {
             println!("ping sent: {size} fail received: 0 fail");
             return;
         }
     };
-    let parsed = parse_pong(pong.data());
+    let parsed = parse_pong(reply.data());
     let sent_ok = matches!(parsed, Some(("ok", _, _)));
     let received_ok =
         parsed.is_some_and(|(_word, _size, announced)| checksum(&pong_bytes) == announced);
@@ -117,7 +114,6 @@ fn ping_round(connection: UserConnectionHandle, size: usize) {
         pong_bytes.len(),
         verdict_word(received_ok)
     );
-    let _ = ping_handle.release();
 }
 
 fn burst_dispatch(connection: UserConnectionHandle) -> Option<UserDataHandle> {
@@ -156,15 +152,20 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    let connection = connect_to_pong();
     if arguments.iter().skip(1).any(|argument| *argument == "burst") {
+        let connection = connect_to_pong();
         let random_connection = connect_to_random();
         ping_burst(connection, random_connection);
         Syscall::ipc_disconnect(random_connection);
+        Syscall::ipc_disconnect(connection);
     } else {
+        let Ok(connection) =
+            Connection::<KernelTransport>::connect_with("ping", Retry::Forever)
+        else {
+            return;
+        };
         for size in PING_SIZES {
-            ping_round(connection, size);
+            ping_round(&connection, size);
         }
     }
-    Syscall::ipc_disconnect(connection);
 }

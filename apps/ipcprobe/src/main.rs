@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use ip_protocol::client::{Ip, IpEvent};
@@ -189,20 +190,24 @@ fn a3() {
         return;
     }
 
-    let mut opened: Vec<(Vfs, VfsFile)> = Vec::new();
-    let mut done = 0usize;
+    let mut connections: Vec<Option<Box<Vfs>>> = Vec::new();
     for index in 0..A3_CONNECTIONS {
-        let connection = match Vfs::connect() {
-            Ok(connection) => connection,
+        match Vfs::connect() {
+            Ok(connection) => connections.push(Some(Box::new(connection))),
             Err(error) => {
-                println!("IPCPROBE A3 connect {} failed: {:?}", index, error);
-                continue;
+                println!("IPCPROBE A3 connect {index} failed: {:?}", error);
+                connections.push(None);
             }
-        };
-        let mut file = match connection.open(A3_FILE, 0) {
+        }
+    }
+    let mut opened: Vec<VfsFile<'_>> = Vec::new();
+    let mut done = 0usize;
+    for (index, slot) in connections.iter().enumerate() {
+        let Some(boxed) = slot else { continue };
+        let mut file = match boxed.open(A3_FILE, 0) {
             Ok(file) => file,
             Err(error) => {
-                println!("IPCPROBE A3 open {} failed: {:?}", index, error);
+                println!("IPCPROBE A3 open {index} failed: {:?}", error);
                 continue;
             }
         };
@@ -210,18 +215,18 @@ fn a3() {
         match file.read(&mut buffer) {
             Ok(count) if count == A3_SIZE => {
                 done += 1;
-                println!("IPCPROBE A3 read {} ok {}", index, count);
+                println!("IPCPROBE A3 read {index} ok {count}");
             }
-            Ok(count) => println!("IPCPROBE A3 read {} short {}", index, count),
-            Err(error) => println!("IPCPROBE A3 read {} failed: {:?}", index, error),
+            Ok(count) => println!("IPCPROBE A3 read {index} short {count}"),
+            Err(error) => println!("IPCPROBE A3 read {index} failed: {:?}", error),
         }
-        opened.push((connection, file));
+        opened.push(file);
     }
     println!("IPCPROBE A3 done {}/{}", done, A3_CONNECTIONS);
-    for (connection, file) in opened {
+    for file in opened {
         let _ = file.close();
-        connection.disconnect();
     }
+    drop(connections);
     match vfs.delete(A3_FILE) {
         Ok(()) => println!("IPCPROBE A3 deleted"),
         Err(error) => println!("IPCPROBE A3 delete failed: {:?}", error),

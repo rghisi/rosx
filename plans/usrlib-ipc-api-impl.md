@@ -133,6 +133,48 @@ Sizes after M1 (ELF bytes; the M0 table above stays V's comparison point):
 | ps | 52496 | 47892 |
 | shell | 119504 | 111256 |
 
+### M2 — data and the request/reply protocol clients
+
+What landed:
+
+- usrlib: `DataObject<'a>` in `ipc/data.rs` — wraps `UserDataHandle`, `token()` returns the packed token, release rides the handle's `Drop`, and `PhantomData<&'a ()>` ties the object to the attach site. `Connection::attach(&self, payload)` is the new surface; `Transport` gained `attach` (the one-implementation seam covers it: `KernelTransport` over `Syscall::ipc_data_write`). `Message::connection()` mirrors `ReceivedMessage::connection()` so the clients keep their reply liveness check on top of `call`.
+- Deleted with its last caller: `ipc_receive_value` and `ReceiveValueError` (bulk was the only caller; bulk now decodes the echoed length from `call`'s reply). `send_data` and `receive_data` stay — bench's `pipe_path` (M6), pong and echo still call them; M10 deletes them if unused.
+- The five clients (pci, ata, block, block::manager, vfs): the struct holds a `Connection`; `connect` is `Connection::<KernelTransport>::connect_with(class, Retry::Attempts(50))` with any failure mapped to `NoConnection`, the variant callers observe after today's loop; `transact` rides `call` and keeps the `reply.connection().is_none()` → `NoConnection` check. The `data_token` helpers and drain loops are gone: replies drain through `read_data`, write paths attach the chunk, encode `object.token()` into the request, and release after the reply — the same order as today's explicit `release`. `disconnect(self)` stays for callers and drops the `Connection` (its `Drop` disconnects).
+- `From<IpcError>` added to all four `ClientError`s, per the plan's errors rule; connect failures bypass it with the explicit `NoConnection` map so the observable variant does not shift.
+- `VfsFile<'a>` borrows its `Vfs`; `Vfs::open` returns `VfsFile<'_>`. Callers: `apps/shell/launcher.rs`'s `read_whole_file` takes `&mut VfsFile<'_>`; `apps/ipcprobe` a3 restructured (see Decisions taken); `apps/init` and `apps/ted` use the file within the `Vfs`'s scope, so the plan's init condition does not trigger and init is untouched.
+- ping: the rounds ride `Connection` with `Retry::Forever` — the same infinite 100 ms loop as `connect_to_pong` — `attach` + `call` + `read_data`; the object's `Drop` releases at the end of the round like today's trailing `release`. The burst path is untouched (M6 migrates it with `send_holding`), so `connect_to_pong`, `connect_to_random` and ping's local `data_token` stay for burst.
+- bulk: `Connection` + `Retry::Forever`; the probes match `IpcError::Data(DataError::TooLarge)` and `IpcError::Data(DataError::BudgetExceeded)`; the verification round attaches each payload, sends the token frame through `call`, and decodes the echoed length from the reply. `drop(handles)` replaces the explicit release-first-then-drop: same release effect, no output change.
+
+Decisions taken in this step:
+
+- `Message::connection()` is not in the plan's sketch, but the clients' `NoConnection` variant is observable today and the errors rule says each client keeps it; the check has to ride somewhere, and the message is where the conn word lives.
+- ipcprobe a3 could not keep `Vec<(Vfs, VfsFile)>`: a `VfsFile` that borrows its `Vfs` cannot be stored next to a moved `Vfs`. The restructure holds `Vec<Option<Box<Vfs>>>` (heap-stable addresses; the `Option` keeps the per-index connect-failure line) plus `Vec<VfsFile<'_>>`, opens and reads in a second pass, then closes every file and drops the connections — NLL lets `drop(connections)` follow once every borrow-derived value is consumed. The success-path output is byte-identical, which is all `a3_five_idle_connections_keep_their_read_replies_freed` pins (`IPCPROBE A3 done 5/5`). Two error-path details differ with no output effect: an open failure now leaves the connection in the vec (disconnected at scope end) instead of leaking it, and the final disconnects batch after all closes instead of interleaving.
+- ping keeps its local `data_token` helper because burst — explicitly not migrated in M2 — still uses it; the plan's "delete their `data_token`" covers the five clients.
+
+Gate:
+
+- `cargo test -p usrlib -p pci-protocol -p ata-protocol -p block-protocol -p vfs-protocol` — 107 + 3 + 3 usrlib, 28 + 72 + 11 + 78 protocol-crate results, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-integration cargo test -p tests-integration --test ipc_ping --test ipc_bulk --test ipc_vfs --test vfs_hdd_flow --test ata_read --test ata_write --test disk_boot --test ipc_bugs -- --test-threads=1` — `PASS m2-integration exit=0 head=78bc0545c33a seconds=77 DIRTY-TREE`; the log shows all eight targets ok: ata_read 1, ata_write 1, disk_boot 9, ipc_bugs 12 (including `a3_five_idle_connections_keep_their_read_replies_freed`, the restructured probe), ipc_bulk 1, ipc_ping 1, ipc_vfs 1, vfs_hdd_flow 1 — 27 passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-gate cargo xtask check` — `PASS m2-gate exit=0 head=78bc0545c33a seconds=31 DIRTY-TREE`.
+- Both app arches built (`cargo xtask apps x86_64`, `cargo xtask apps x86_32`) and the boot disk rebuilt before the integration run.
+
+Sizes after M2 for the M0-table apps whose clients changed (ELF bytes; M0 stays V's comparison point):
+
+| app | x86_64 | x86_32 |
+|---|---|---|
+| shell | 117968 | 110768 |
+| pci | 65992 | 60276 |
+| ata | 77656 | 71352 |
+| vfs | 76720 | 71156 |
+| bulk | 60752 | 55552 |
+| ping | 72944 | 67108 |
+| init | 93976 | 86612 |
+| blockd | 100896 | 92268 |
+| atad | 73152 | 68824 |
+| vfsd | 258616 | 257872 |
+| ne2kd | 91528 | 84640 |
+| bench | 67896 | 62452 |
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -143,3 +185,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | the commit was rejected once: the impl log written with the write tool lacked the final newline; check-style caught it at the pre-commit hook | ENV-TRAP | one failed commit attempt
 M0 | plan-status.sh printed a wrong NEXT because the plan's M1-M10 were bold paragraphs, invisible to plan-table.sh; fixed by promoting the milestone titles to ### headings | PLAN-DEFECT | one debugging round and a docs-only commit
 M1 | the plan's `Connection<T: Transport = KernelTransport>` default does not apply at inference positions, so bare `Connection::connect` is E0283; call sites turbofish `Connection::<KernelTransport>` and `KernelTransport` is re-exported from `ipc` | PLAN-DEFECT | two probe crates and one E0283 trace
+M2 | the plan's VfsFile-borrows-Vfs change breaks ipcprobe a3's Vec of Vfs-and-VfsFile pairs, forcing an ipcprobe restructure in M2 even though the plan schedules ipcprobe moves for M10; settled with a two-phase hold and an NLL drop | PLAN-DEFECT | one borrowck analysis round

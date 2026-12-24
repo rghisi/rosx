@@ -1,16 +1,11 @@
 use crate::wire::{self, BlockError, Reply, Request, MAX_BLOCKS_PER_REQUEST};
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::min;
 use usrlib::error::DataError;
-use usrlib::handle::{UserConnectionHandle, UserDataHandle};
-use usrlib::ipc::ipc_connect_class;
-use usrlib::syscall::Syscall;
+use usrlib::ipc::{Connection, IpcError, KernelTransport, Retry, read_data};
 
-const CONNECT_ATTEMPTS: usize = 50;
-const CONNECT_RETRY_DELAY_MS: u64 = 100;
-const DATA_READ_CHUNK_BYTES: usize = 4096;
+const CONNECT_ATTEMPTS: u32 = 50;
 
 #[derive(Debug)]
 pub enum ClientError {
@@ -21,75 +16,48 @@ pub enum ClientError {
     Protocol,
 }
 
+impl From<IpcError> for ClientError {
+    fn from(error: IpcError) -> Self {
+        match error {
+            IpcError::ServiceNotFound => ClientError::NoConnection,
+            IpcError::Data(data) => ClientError::Data(data),
+            _ => ClientError::Transport,
+        }
+    }
+}
+
 pub struct Geometry {
     pub block_count: u64,
     pub block_size: u32,
     pub description: String,
 }
 
-pub(crate) fn data_token(handle: &UserDataHandle) -> u32 {
-    u32::from_str_radix(&format!("{}", handle), 16).expect("canonical data token")
-}
-
-fn drain_chunks(token: u32) -> Result<Vec<u8>, ClientError> {
-    let mut payload = Vec::new();
-    loop {
-        let mut chunk = [0u8; DATA_READ_CHUNK_BYTES];
-        let copied =
-            Syscall::ipc_data_read(token as usize, &mut chunk).map_err(ClientError::Data)?;
-        if copied == 0 {
-            return Ok(payload);
-        }
-        payload.extend_from_slice(&chunk[..copied]);
-    }
-}
-
-pub(crate) fn drain_data_object(token: u32) -> Result<Vec<u8>, ClientError> {
-    let drained = drain_chunks(token);
-    if let Some(mut object) = UserDataHandle::from_token(token as usize) {
-        let _ = object.release();
-    }
-    drained
-}
-
-pub(crate) fn transact_frame(
-    connection: UserConnectionHandle,
-    frame: [u8; wire::FRAME_BYTES],
-) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
-    Syscall::ipc_send(connection, &frame).map_err(|_| ClientError::Transport)?;
-    let future = Syscall::ipc_receive_message(connection).ok_or(ClientError::Transport)?;
-    let received = Syscall::wait_for_message(future).map_err(|_| ClientError::Transport)?;
-    if received.connection().is_none() {
-        return Err(ClientError::NoConnection);
-    }
-    Ok(*received.data())
-}
-
-fn transact(
-    connection: UserConnectionHandle,
-    request: Request,
-) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
-    let frame = request.encode().map_err(ClientError::Block)?;
-    transact_frame(connection, frame)
-}
-
 pub struct Block {
-    connection: UserConnectionHandle,
+    connection: Connection,
 }
 
 impl Block {
     pub fn connect(class: &str) -> Result<Block, ClientError> {
-        for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = ipc_connect_class(class) {
-                return Ok(Block { connection });
-            }
-            Syscall::sleep(CONNECT_RETRY_DELAY_MS);
+        let connection = Connection::<KernelTransport>::connect_with(class, Retry::Attempts(CONNECT_ATTEMPTS))
+            .map_err(|_| ClientError::NoConnection)?;
+        Ok(Block { connection })
+    }
+
+    fn transact(&self, request: Request) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
+        let frame = request.encode().map_err(ClientError::Block)?;
+        self.transact_frame(&frame)
+    }
+
+    fn transact_frame(&self, frame: &[u8; wire::FRAME_BYTES]) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
+        let reply = self.connection.call(frame).map_err(ClientError::from)?;
+        if reply.connection().is_none() {
+            return Err(ClientError::NoConnection);
         }
-        Err(ClientError::NoConnection)
+        Ok(*reply.data())
     }
 
     pub fn probe(&self, device: u32) -> Result<Geometry, ClientError> {
-        let frame = transact(self.connection, Request::Probe { device })?;
+        let frame = self.transact(Request::Probe { device })?;
         match Reply::decode(&frame).map_err(ClientError::Block)? {
             Reply::Probe {
                 block_count,
@@ -115,10 +83,10 @@ impl Block {
                 block: block + requested as u64,
                 count: chunk_blocks,
             };
-            let frame = transact(self.connection, request)?;
+            let frame = self.transact(request)?;
             match Reply::decode(&frame).map_err(ClientError::Block)? {
                 Reply::Data { token } => {
-                    let chunk = drain_data_object(token)?;
+                    let chunk = read_data(token).map_err(ClientError::from)?;
                     if chunk.is_empty() {
                         return Err(ClientError::Protocol);
                     }
@@ -149,17 +117,19 @@ impl Block {
             let chunk_blocks = min(blocks - written_blocks, MAX_BLOCKS_PER_REQUEST);
             let chunk_end = min(written_bytes + chunk_blocks * bytes_per_block, data.len());
             let chunk = &data[written_bytes..chunk_end];
-            let mut object =
-                Syscall::ipc_data_write(self.connection, chunk).map_err(ClientError::Data)?;
+            let object = self
+                .connection
+                .attach(chunk)
+                .map_err(ClientError::from)?;
             let request = Request::Write {
                 device,
                 block: block + written_blocks as u64,
                 count: chunk_blocks as u16,
-                token: data_token(&object),
+                token: object.token(),
             };
             let encoded = request.encode().map_err(ClientError::Block)?;
-            let reply = transact_frame(self.connection, encoded);
-            let _ = object.release();
+            let reply = self.transact_frame(&encoded);
+            drop(object);
             match Reply::decode(&reply?).map_err(ClientError::Block)? {
                 Reply::Ack => {
                     written_blocks += chunk_blocks;
@@ -173,7 +143,7 @@ impl Block {
     }
 
     pub fn flush(&self, device: u32) -> Result<(), ClientError> {
-        let frame = transact(self.connection, Request::Flush { device })?;
+        let frame = self.transact(Request::Flush { device })?;
         match Reply::decode(&frame).map_err(ClientError::Block)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Block(error)),
@@ -182,6 +152,6 @@ impl Block {
     }
 
     pub fn disconnect(self) {
-        Syscall::ipc_disconnect(self.connection);
+        drop(self.connection);
     }
 }

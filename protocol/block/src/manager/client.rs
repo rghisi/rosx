@@ -1,14 +1,11 @@
-use crate::client::{transact_frame, ClientError};
+use crate::client::ClientError;
 use crate::manager::wire::{self, DeviceInfo, DeviceKind, DeviceState, Reply, Request};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::min;
-use usrlib::handle::UserConnectionHandle;
-use usrlib::ipc::ipc_connect_class;
-use usrlib::syscall::Syscall;
+use usrlib::ipc::{Connection, KernelTransport, Retry, read_data};
 
-const CONNECT_ATTEMPTS: usize = 50;
-const CONNECT_RETRY_DELAY_MS: u64 = 100;
+const CONNECT_ATTEMPTS: u32 = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Geometry {
@@ -19,31 +16,38 @@ pub struct Geometry {
     pub description: String,
 }
 
-fn transact(
-    connection: UserConnectionHandle,
-    request: Request<'_>,
-) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
-    let frame = request.encode().map_err(ClientError::Block)?;
-    transact_frame(connection, frame)
-}
-
 pub struct Manager {
-    connection: UserConnectionHandle,
+    connection: Connection,
 }
 
 impl Manager {
     pub fn connect() -> Result<Manager, ClientError> {
-        for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = ipc_connect_class(wire::SERVICE_NAME) {
-                return Ok(Manager { connection });
-            }
-            Syscall::sleep(CONNECT_RETRY_DELAY_MS);
+        let connection = Connection::<KernelTransport>::connect_with(
+            wire::SERVICE_NAME,
+            Retry::Attempts(CONNECT_ATTEMPTS),
+        )
+        .map_err(|_| ClientError::NoConnection)?;
+        Ok(Manager { connection })
+    }
+
+    fn transact(&self, request: Request<'_>) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
+        let frame = request.encode().map_err(ClientError::Block)?;
+        self.transact_frame(&frame)
+    }
+
+    fn transact_frame(
+        &self,
+        frame: &[u8; wire::FRAME_BYTES],
+    ) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
+        let reply = self.connection.call(frame).map_err(ClientError::from)?;
+        if reply.connection().is_none() {
+            return Err(ClientError::NoConnection);
         }
-        Err(ClientError::NoConnection)
+        Ok(*reply.data())
     }
 
     pub fn register(&self, service: &str) -> Result<(), ClientError> {
-        let frame = transact(self.connection, Request::Register { service })?;
+        let frame = self.transact(Request::Register { service })?;
         match Reply::decode(&frame).map_err(ClientError::Block)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Block(error)),
@@ -52,10 +56,10 @@ impl Manager {
     }
 
     pub fn list(&self) -> Result<Vec<DeviceInfo>, ClientError> {
-        let frame = transact(self.connection, Request::List)?;
+        let frame = self.transact(Request::List)?;
         match Reply::decode(&frame).map_err(ClientError::Block)? {
             Reply::Data { token } => {
-                let blob = crate::client::drain_data_object(token)?;
+                let blob = read_data(token).map_err(ClientError::from)?;
                 wire::decode_device_list(&blob).map_err(ClientError::Block)
             }
             Reply::Err(error) => Err(ClientError::Block(error)),
@@ -64,7 +68,7 @@ impl Manager {
     }
 
     pub fn probe(&self, name: &str) -> Result<Geometry, ClientError> {
-        let frame = transact(self.connection, Request::Probe { name })?;
+        let frame = self.transact(Request::Probe { name })?;
         match Reply::decode(&frame).map_err(ClientError::Block)? {
             Reply::Probe {
                 block_count,
@@ -95,10 +99,10 @@ impl Manager {
                 block: block + requested as u64,
                 count: chunk_blocks,
             };
-            let frame = transact(self.connection, request)?;
+            let frame = self.transact(request)?;
             match Reply::decode(&frame).map_err(ClientError::Block)? {
                 Reply::Data { token } => {
-                    let chunk = crate::client::drain_data_object(token)?;
+                    let chunk = read_data(token).map_err(ClientError::from)?;
                     if chunk.is_empty() {
                         return Err(ClientError::Protocol);
                     }
@@ -129,17 +133,19 @@ impl Manager {
             let chunk_blocks = min(blocks - written_blocks, crate::wire::MAX_BLOCKS_PER_REQUEST);
             let chunk_end = min(written_bytes + chunk_blocks * bytes_per_block, data.len());
             let chunk = &data[written_bytes..chunk_end];
-            let mut object =
-                Syscall::ipc_data_write(self.connection, chunk).map_err(ClientError::Data)?;
+            let object = self
+                .connection
+                .attach(chunk)
+                .map_err(ClientError::from)?;
             let request = Request::Write {
                 name,
                 block: block + written_blocks as u64,
                 count: chunk_blocks as u16,
-                token: crate::client::data_token(&object),
+                token: object.token(),
             };
             let encoded = request.encode().map_err(ClientError::Block)?;
-            let reply = transact_frame(self.connection, encoded);
-            let _ = object.release();
+            let reply = self.transact_frame(&encoded);
+            drop(object);
             match Reply::decode(&reply?).map_err(ClientError::Block)? {
                 Reply::Ack => {
                     written_blocks += chunk_blocks;
@@ -153,7 +159,7 @@ impl Manager {
     }
 
     pub fn flush(&self, name: &str) -> Result<(), ClientError> {
-        let frame = transact(self.connection, Request::Flush { name })?;
+        let frame = self.transact(Request::Flush { name })?;
         match Reply::decode(&frame).map_err(ClientError::Block)? {
             Reply::Ack => Ok(()),
             Reply::Err(error) => Err(ClientError::Block(error)),
@@ -162,6 +168,6 @@ impl Manager {
     }
 
     pub fn disconnect(self) {
-        Syscall::ipc_disconnect(self.connection);
+        drop(self.connection);
     }
 }

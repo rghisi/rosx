@@ -200,7 +200,7 @@ fn resolve(vfs: &Vfs, name: &str) -> Result<Option<Located>, ClientError> {
     Ok(None)
 }
 
-fn read_whole_file(file: &mut VfsFile, name: &str, size: u64) -> Option<Vec<u8>> {
+fn read_whole_file(file: &mut VfsFile<'_>, name: &str, size: u64) -> Option<Vec<u8>> {
     let mut image: Vec<u8> = Vec::new();
     let mut staging = [0u8; READ_CHUNK_BYTES];
     while (image.len() as u64) < size {

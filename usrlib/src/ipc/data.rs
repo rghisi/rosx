@@ -2,8 +2,27 @@ use crate::handle::UserDataHandle;
 use crate::ipc::IpcError;
 use crate::syscall::Syscall;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 const READ_CHUNK_BYTES: usize = 4096;
+
+pub struct DataObject<'a> {
+    object: UserDataHandle,
+    _attached_to: PhantomData<&'a ()>,
+}
+
+impl<'a> DataObject<'a> {
+    pub(crate) fn new(object: UserDataHandle) -> Self {
+        Self {
+            object,
+            _attached_to: PhantomData,
+        }
+    }
+
+    pub fn token(&self) -> u32 {
+        self.object.value() as u32
+    }
+}
 
 pub fn read_data(token: u32) -> Result<Vec<u8>, IpcError> {
     let _object = UserDataHandle::from_token(token as usize);
