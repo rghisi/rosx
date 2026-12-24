@@ -209,6 +209,44 @@ Sizes after M3 for the three migrated servers (ELF bytes; M0 stays V's compariso
 
 randomd and echo grow by roughly 2.3 KiB / 2.6 KiB — the `Service` machinery replaces a loop that was already tiny. pong shrinks by roughly 2.4 KiB / 1.8 KiB: the hand-written accept/wait loop, the `data_token` helper and the `previous_pong` bookkeeping cost more than the `Service` path they became.
 
+### M4 — servers that hold reply data
+
+What landed:
+
+- The four reply-holding daemons — `pcid`, `blockd`, `atad`, `vfsd` — migrate from hand-rolled `bind_instance` + accept/wait loops and per-daemon hold vectors to `Service::bind` + `Service::serve` + `Request::reply` / `reply_holding`. The mechanism all landed in M3; M4 points production at it.
+- Deleted from all four: the `held: Vec<(u32, UserDataHandle)>` vectors, `release_held_for`, the `conn_token`/`data_token`/`handle_token` helpers (u32 tokens parsed from the handles' hex Display), and the manual accept/wait loops. blockd, atad and vfsd also lose their `drain_incoming` chunk loops — `read_data` (M1) reads the whole incoming object in one call.
+- `pcid`: the rebind loop (bind failure → sleep 100 ms → retry) stays app-level; `dispatch` now answers internally (both paths consume the request); the `List` reply attaches the slot table and holds it with `reply_holding`, keeping `PciError::Protocol` on attach failure as today.
+- `blockd`: `serve(table, held, binding)` becomes `serve(table, service)`; `payload_reply` attaches and holds, keeping `BlockError::Busy` on attach failure; `Write` reads the incoming payload with `read_data` instead of the chunk drain.
+- `atad`: the two wire families stay band-routed on `is_block_request(frame[0])`; each family keeps its own plain/payload responder; the ata and block `Write` paths use `read_data`; the ata `Reply::Data` keeps its sectors field.
+- `vfsd`: `owner` stays — the fs keys open handles by it — but now comes from `request.peer().id()`; `payload_reply` takes the `Service`, keeping today's `VfsError::ServerResource` on attach failure and `Reply::Eof` on an empty payload; the `Syscall` import goes away entirely (the daemon no longer touches `Syscall` at all).
+- Release order is unchanged: a peer's held objects release on that peer's next message (`Service::receive`), which is what the old `release_held_for` at the top of `serve_one` did; `Service::drop` releases the rest.
+- The unit test M4 names — release on the same peer's next request and not another's — landed with the mechanism in M3 (`a_holding_reply_is_released_by_the_same_peers_next_request` in `service.rs`); no new unit test is added. The daemon-level behaviour is what the integration gates pin.
+
+Decisions taken in this step:
+
+- Wire formats and observable prints are unchanged in all four: every reply frame keeps today's bytes, every `println!` keeps today's text and order, and the error variants callers observe today stay (blockd `Busy`, atad `Busy`, vfsd `ServerResource`, pcid `Protocol` on attach failure).
+- The rebind loops in `pcid`, `blockd` and `atad` stay app-level; `vfsd` keeps its bind-once shape (today's `run` binds once and serves forever — a bind failure returns and the task exits; the migration keeps that).
+- `bind_instance` stays for `ipd`, `tcpd`, `inputd`, `ne2kd` (their M5–M9 callers) and `Syscall::ipc_bind` stays for `ps2d` (M5); the M10 end-state grep still matches only those plus the waitset and the shell stale probe.
+- Every `serve_one` copies the 60-byte frame into a local (`let frame = *request.data()`) before decoding: the wire `decode` functions borrow the frame, and the usrlib `Request` must then move into `dispatch`, which owns the reply. The frame is `MESSAGE_PAYLOAD_BYTES` (60), so the copy is trivial.
+- design-review: `docs-for.sh` run against the working tree; no architecture doc describes the daemons' hold vectors, token helpers or drain loops, so no doc claim goes false with the migration; no `system` or `protocol/*` path changed — the wire files stay untouched per the plan, so no stop-and-ask trigger fires.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-integration cargo test -p tests-integration --test ipc_vfs --test vfs_hdd_flow --test partitioned_hdd_flow --test fat_partition_flow --test blockd_refresh_witness --test ata_read --test ata_write --test ipc_bugs --test disk_boot --test ne2k_smoke -- --test-threads=1` — `PASS m4-integration exit=0 head=12400a4933bf seconds=101 DIRTY-TREE`; the log shows all ten targets ok: ata_read 1, ata_write 1, blockd_refresh_witness 1, disk_boot 9, fat_partition_flow 1, ipc_bugs 12, ipc_vfs 1, ne2k_smoke 1, partitioned_hdd_flow 1, vfs_hdd_flow 1 — 29 passed, 0 failed. The plan's gate is the five flow cases; ata_read and ata_write ride along because atad changed, ipc_bugs must stay green, disk_boot because init runs all four daemons, and ne2k_smoke because ne2kd consumes pcid's slot table.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-gate cargo xtask check` — `PASS m4-gate exit=0 head=12400a4933bf seconds=27 DIRTY-TREE`.
+- Both app arches built (`cargo xtask apps x86_64`, `cargo xtask apps x86_32`) and the boot disk rebuilt before the integration run.
+
+Sizes after M4 for the four migrated daemons (ELF bytes; pcid's baseline is M0 — M1–M3 left it untouched — blockd/atad/vfsd's baseline is the M2 table):
+
+| app | x86_64 | x86_32 |
+|---|---|---|
+| pcid | 60168 | 55508 |
+| blockd | 96424 | 87772 |
+| atad | 69608 | 64852 |
+| vfsd | 251040 | 251208 |
+
+All four shrink: pcid −3976/−3584 against M0, blockd −4472/−4496 against M2, atad −3544/−3972 against M2, vfsd −7576/−6664 against M2. The held vectors, hex-parsing token helpers and chunked drain loops cost more than the `Service` paths they became — the opposite direction from M3's randomd/echo growth, because these daemons carried the hold machinery by hand.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -220,3 +258,4 @@ M0 | the commit was rejected once: the impl log written with the write tool lack
 M0 | plan-status.sh printed a wrong NEXT because the plan's M1-M10 were bold paragraphs, invisible to plan-table.sh; fixed by promoting the milestone titles to ### headings | PLAN-DEFECT | one debugging round and a docs-only commit
 M1 | the plan's `Connection<T: Transport = KernelTransport>` default does not apply at inference positions, so bare `Connection::connect` is E0283; call sites turbofish `Connection::<KernelTransport>` and `KernelTransport` is re-exported from `ipc` | PLAN-DEFECT | two probe crates and one E0283 trace
 M2 | the plan's VfsFile-borrows-Vfs change breaks ipcprobe a3's Vec of Vfs-and-VfsFile pairs, forcing an ipcprobe restructure in M2 even though the plan schedules ipcprobe moves for M10; settled with a two-phase hold and an NLL drop | PLAN-DEFECT | one borrowck analysis round
+M3 | the plan places reply_holding in M4's text but M3's text requires pong's per-peer hold, and the first-caller rule ties the mechanism to pong; resolved by landing reply_holding, Service::attach and the hold table in M3 with pong as first caller, M4 then points the four daemons at the existing surface | PLAN-DEFECT | one cross-read of M3/M4 text plus the line-36 rule
