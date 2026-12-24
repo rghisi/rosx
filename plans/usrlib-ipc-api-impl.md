@@ -481,7 +481,44 @@ Sizes: no app's own API usage moved in M10 (uartd's probe is riscv-only and shel
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet v-verify cargo xtask verify` — `FAIL v-verify exit=101 head=bf29d8cbc625 seconds=726`. The x86_64 and x86_32 phases (gate, builds, full integration, `rom_release` with the x86 pins) are green; the riscv64 phase fails `rom_release` on the free-memory floor: free 253017 KiB against the pin 253158 (slack 24). Every assertion before the floor holds — one release per boot, the released size is the ROM page-rounded (3813 KiB), no `BAD-FREE`, no `[IRQGUARD]`, release between the last `[INIT]` and the prompt.
-- The re-pin (`docs/decisions/usrlib-ipc-api-free-pin-repin.md`, commit after this entry's facts): attributed by measurement, the `ipcprobe-free-pin-repin.md` pattern — the base tree (`055c5d03`) measures free 253172 KiB and passes; the plan head measures 253017 KiB stable across three runs; the growth is the plan's own footprint (riscv64 user ELFs net +190 KiB — bench +28088, shell +16336, ipd +13480, blockd +11000, ne2kd +9664, tcpd +8472; the ROM grows 3693 → 3813 KiB and riscv64 rides its app set in the ramfs root). riscv64 re-pinned 253158 → 253017; the x86 pins untouched (both x86 phases pass with them). Gate after the re-pin: `PASS v-repin-gate exit=0 head=bf29d8cbc625 seconds=26 DIRTY-TREE` (the dirty tree is the re-pin itself); riscv64 `rom_release` passes with the new pin.
+- The re-pin (`docs/decisions/usrlib-ipc-api-free-pin-repin.md`, commit `9ea4ef91`): attributed by measurement, the `ipcprobe-free-pin-repin.md` pattern — the base tree (`055c5d03`) measures free 253172 KiB and passes; the plan head measures 253017 KiB stable across three runs; the growth is the plan's own footprint (riscv64 user ELFs net +190 KiB — bench +28088, shell +16336, ipd +13480, blockd +11000, ne2kd +9664, tcpd +8472; the ROM grows 3693 → 3813 KiB and riscv64 rides its app set in the ramfs root). riscv64 re-pinned 253158 → 253017; the x86 pins untouched (both x86 phases pass with them). Gate after the re-pin: `PASS v-repin-gate exit=0 head=bf29d8cbc625 seconds=26 DIRTY-TREE` (the dirty tree is the re-pin itself); riscv64 `rom_release` passes with the new pin.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh v2-verify cargo xtask verify` — `PASS v2-verify exit=0 head=9ea4ef911598 seconds=753`, the merge evidence on the re-pin head: all stages ran (build + integration on x86_64, x86_32 and riscv64, boot-test), 390 test-binary results ok and 0 failed, `rom_release` passes on all three arches, boot-test 26 checkpoints 0 failures, and the log ends `verify: gate, build, integration on every arch, and boot-test all green`.
+
+Sizes at V (ELF file bytes, `target/rosx-user/release` and `target/rosx-i486-user/release`, built by `v2-verify`; the delta column is against the M0 baseline table):
+
+| app | x86_64 | x86_32 | Δ x86_64 | Δ x86_32 |
+|---|---|---|---|---|
+| mem | 49776 | 45968 | +1144 | +964 |
+| ps | 52488 | 47988 | +1248 | +1052 |
+| shell | 122024 | 113220 | +11464 | +9032 |
+| pci | 65048 | 59384 | +3944 | +3568 |
+| ata | 76544 | 70428 | +744 | +348 |
+| vfs | 75648 | 70248 | −504 | −1288 |
+| bulk | 59536 | 54628 | +3960 | +3468 |
+| ping | 66632 | 62096 | +1400 | +1784 |
+| init | 93128 | 85340 | +3136 | +1964 |
+| randomd | 52032 | 47904 | +2304 | +2760 |
+| echo | 53712 | 49248 | +2296 | +2740 |
+| pong | 56480 | 52124 | −2432 | −1716 |
+| pcid | 60032 | 55544 | −4112 | −3548 |
+| blockd | 95480 | 86936 | +1680 | +544 |
+| atad | 69504 | 65440 | −3384 | −3248 |
+| vfsd | 252592 | 251352 | −592 | −1560 |
+| inputd | 54264 | 50256 | +1944 | +1668 |
+| ps2d | 52672 | 47844 | +1664 | +1348 |
+| bench | 84944 | 78924 | +17320 | +16608 |
+| threads | 68080 | 62188 | +4408 | +3928 |
+| tcp | 69152 | 63384 | −464 | −1052 |
+| uartd | 57024 | 51668 | +2800 | +2396 |
+| ne2kd | 90952 | 83980 | +4952 | +4400 |
+| ipd | 102216 | 96060 | +8600 | +7484 |
+| arp | 75256 | 68796 | −8 | −516 |
+| ne2k | 78464 | 70576 | +4168 | +2836 |
+| ip | 85744 | 79264 | +4696 | +4832 |
+| tcpd | 111176 | 103240 | +5184 | +4088 |
+| **total** | **2230600** | **2074028** | **+77560** | **+64884** |
+
+The whole roster grows +77560/+64884 bytes against M0 (~+3% per app on average): the typed API's machinery replaces hand-rolled handle handling everywhere, and the growth concentrates where the plan added the most surface — bench (+17320, the pipe_path server side), shell (+11464, launcher watcher + pipelines), ipd (+8600), tcpd (+5184), ne2kd (+4952), threads (+4408). Five apps shrink (pcid −4112, atad −3384, pong −2432, tcp −464, vfsd −592 on x86_64): their hand-rolled loops cost more than the typed paths they gave up, the direction M6's tcp already showed. No app regresses in a way the milestone tables did not already record and explain.
 
 ## Friction log
 
@@ -500,3 +537,4 @@ M8 | self-review against the old code caught the same timer-death shape in tcpd'
 M10 | a multi-file python rewrite script truncated channel.rs, connection.rs and service.rs to zero bytes — the line-append sat inside the in-impl branch, so every line outside an impl block was dropped; recovered with git checkout because those three files had no uncommitted edits before the script | ENV-TRAP | one recovery plus a clean re-apply of the transport edits
 M10 | the plan's "crate-private handle types" met two rustc walls — `private_interfaces` denies a `pub(crate)` trait as a bound on a pub generic, and trait methods cannot carry their own visibility (E0449) — so the sealed-trait and method-visibility escapes are both dead; resolved by tokenizing the `Transport` boundary (`usize`/`u32` tokens, `KernelTransport` converts at the syscall edge) | PLAN-DEFECT | one design detour (two probe compiles and an E0449 trace)
 M10 | the protocol crates (vfs, block×2, pci, ata, tcp×4 sites) called `Message::connection()`; the `.connection()` caller survey had covered only apps/ and usrlib/, and two build rounds surfaced the misses; the typed `has_connection()` now answers them | UNGUARDED | two build rounds
+V | the first full verify failed on the riscv64 `rom_release` free floor — the pin went stale under the plan's own +190 KiB app-set growth (both earlier pin records predicted this trigger); re-pinned by measurement per the `ipcprobe-free-pin-repin` pattern | UNGUARDED | one re-pin commit plus one full verify rerun (726 s + 753 s)
