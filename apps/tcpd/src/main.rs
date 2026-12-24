@@ -252,6 +252,9 @@ impl Daemon {
 
     fn forget_owner(&mut self, owner: u32) {
         self.server.fail_owner(owner);
+        if let (Some(service), Some(peer)) = (self.service.as_ref(), self.client_peer(owner)) {
+            service.release_held(peer);
+        }
         self.clients.retain(|(client, _)| *client != owner);
     }
 }

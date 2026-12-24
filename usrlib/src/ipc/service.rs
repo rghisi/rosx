@@ -161,6 +161,11 @@ impl<T: Transport> Service<T> {
         result
     }
 
+    pub fn release_held(&self, peer: Peer<T>) {
+        self.release_held_for(peer.id());
+        self.release_push_held_for(peer.id());
+    }
+
     fn parked_or_new(&self) -> Result<UserFutureHandle, IpcError> {
         if let Some(future) = self.parked.get() {
             return Ok(future);
@@ -996,6 +1001,30 @@ mod tests {
                     Err(IpcError::Congested)
                 ));
                 assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 1);
+                drop(service);
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 2);
+            },
+        );
+    }
+
+    #[test]
+    fn release_held_frees_every_object_of_one_peer() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                send_to_results: VecDeque::from([Ok(()), Ok(())]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                for _ in 0..2 {
+                    let object = service.attach(peer(), &[1]).unwrap();
+                    service
+                        .push_holding(peer(), &[6u8; MESSAGE_PAYLOAD_BYTES], object)
+                        .unwrap();
+                }
+                service.release_held(peer());
+                assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 2);
                 drop(service);
                 assert_eq!(count_events(script, Event::Release(HELD_TOKEN)), 2);
             },
