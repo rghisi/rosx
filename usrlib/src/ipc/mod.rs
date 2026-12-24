@@ -21,7 +21,7 @@ mod transport;
 
 pub use connection::{Connection, Retry};
 pub use data::{DataObject, read_data};
-pub use service::{Peer, Request, Service};
+pub use service::{EventSource, Peer, Request, Service};
 pub use transport::KernelTransport;
 
 pub type Frame = [u8; MESSAGE_PAYLOAD_BYTES];

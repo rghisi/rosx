@@ -6,17 +6,46 @@ use crate::ipc::{DataObject, Frame, IpcError, Message, INSTANCE_NUMBER_CAP};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use core::fmt::Write;
+use core::fmt::{self, Write};
 use core::marker::PhantomData;
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub struct Peer {
+pub struct Peer<T: Transport = KernelTransport> {
     connection: UserConnectionHandle,
+    _transport: PhantomData<fn() -> T>,
 }
 
-impl Peer {
+impl<T: Transport> fmt::Debug for Peer<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Peer")
+            .field("connection", &self.connection)
+            .finish()
+    }
+}
+
+impl<T: Transport> Clone for Peer<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: Transport> Copy for Peer<T> {}
+
+impl<T: Transport> PartialEq for Peer<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.connection == other.connection
+    }
+}
+
+impl<T: Transport> Eq for Peer<T> {}
+
+impl<T: Transport> Peer<T> {
     pub fn id(self) -> u32 {
         self.connection.value() as u32
+    }
+
+    pub fn send(self, frame: &Frame) -> Result<(), IpcError> {
+        let mut transport = T::new();
+        transport.send_to(self.connection, frame)
     }
 }
 
@@ -48,6 +77,7 @@ impl<T: Transport> Service<T> {
         let message = self.transport.borrow_mut().wait(future)?;
         let peer = Peer {
             connection: message.connection().ok_or(IpcError::Disconnected)?,
+            _transport: PhantomData,
         };
         self.release_held_for(peer.id());
         Ok(Request {
@@ -66,7 +96,7 @@ impl<T: Transport> Service<T> {
         }
     }
 
-    pub fn attach(&self, peer: Peer, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
+    pub fn attach(&self, peer: Peer<T>, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
         let object = self
             .transport
             .borrow_mut()
@@ -100,12 +130,12 @@ impl<T: Transport> Drop for Service<T> {
 
 pub struct Request<'a, T: Transport = KernelTransport> {
     service: &'a Service<T>,
-    peer: Peer,
+    peer: Peer<T>,
     message: Message,
 }
 
 impl<T: Transport> Request<'_, T> {
-    pub fn peer(&self) -> Peer {
+    pub fn peer(&self) -> Peer<T> {
         self.peer
     }
 
@@ -133,6 +163,39 @@ impl<T: Transport> Request<'_, T> {
             .borrow_mut()
             .push((self.peer.id(), token));
         result
+    }
+}
+
+pub struct EventSource<T: Transport = KernelTransport> {
+    transport: RefCell<T>,
+    binding: UserBindingHandle,
+    _not_send_sync: PhantomData<*const ()>,
+}
+
+impl<T: Transport> EventSource<T> {
+    pub fn bind(path: &str) -> Result<Self, IpcError> {
+        let transport = RefCell::new(T::new());
+        let binding = transport.borrow_mut().bind(path)?;
+        Ok(Self {
+            transport,
+            binding,
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    pub fn receive(&self) -> Result<Frame, IpcError> {
+        loop {
+            let future = self
+                .transport
+                .borrow_mut()
+                .accept(self.binding)
+                .ok_or(IpcError::Refused)?;
+            let message = self.transport.borrow_mut().wait(future)?;
+            if message.connection().is_some() {
+                continue;
+            }
+            return Ok(*message.data());
+        }
     }
 }
 
@@ -165,7 +228,7 @@ mod tests {
     use alloc::collections::VecDeque;
     use alloc::rc::Rc;
     use std::thread_local;
-    use system::ipc::MESSAGE_PAYLOAD_BYTES;
+    use system::ipc::{KERNEL_EVENT_CONN, MESSAGE_PAYLOAD_BYTES};
 
     #[derive(Debug, PartialEq, Clone)]
     enum Event {
@@ -506,5 +569,89 @@ mod tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn peer_send_routes_the_frame_to_its_connection() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    0x1001,
+                    [5u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let service = Service::<Fake>::bind("class", "stem").unwrap();
+                let request = service.receive().unwrap();
+                request.peer().send(&[6u8; MESSAGE_PAYLOAD_BYTES]).unwrap();
+                assert!(events(script).contains(&Event::SendTo(
+                    0x1001,
+                    [6u8; MESSAGE_PAYLOAD_BYTES]
+                )));
+            },
+        );
+    }
+
+    #[test]
+    fn an_event_source_answers_the_next_kernel_event_frame() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future())]),
+                wait_results: VecDeque::from([Ok((
+                    KERNEL_EVENT_CONN,
+                    [9u8; MESSAGE_PAYLOAD_BYTES],
+                ))]),
+                ..Script::default()
+            },
+            |script| {
+                let source = EventSource::<Fake>::bind("input/ps2keyboard0").unwrap();
+                assert_eq!(source.receive().unwrap(), [9u8; MESSAGE_PAYLOAD_BYTES]);
+                assert!(events(script).contains(&Event::Bind(String::from(
+                    "input/ps2keyboard0"
+                ))));
+            },
+        );
+    }
+
+    #[test]
+    fn an_event_source_skips_a_message_that_carries_a_connection() {
+        with_script(
+            Script {
+                bind_results: VecDeque::from([Ok(binding())]),
+                accept_results: VecDeque::from([Some(future()), Some(future())]),
+                wait_results: VecDeque::from([
+                    Ok((0x1001, [1u8; MESSAGE_PAYLOAD_BYTES])),
+                    Ok((KERNEL_EVENT_CONN, [2u8; MESSAGE_PAYLOAD_BYTES])),
+                ]),
+                ..Script::default()
+            },
+            |script| {
+                let source = EventSource::<Fake>::bind("input/ps2keyboard0").unwrap();
+                assert_eq!(source.receive().unwrap(), [2u8; MESSAGE_PAYLOAD_BYTES]);
+                let waits = events(script)
+                    .iter()
+                    .filter(|event| **event == Event::Wait(0x2001))
+                    .count();
+                assert_eq!(waits, 2);
+            },
+        );
+    }
+
+    #[test]
+    fn an_event_source_bind_propagates_the_refusal() {
+        with_script(Script::default(), |script| {
+            assert!(matches!(
+                EventSource::<Fake>::bind("input/taken0"),
+                Err(IpcError::AlreadyBound)
+            ));
+            assert_eq!(
+                events(script),
+                vec![Event::Bind(String::from("input/taken0"))]
+            );
+        });
     }
 }

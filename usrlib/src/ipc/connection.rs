@@ -50,6 +50,10 @@ impl<T: Transport> Connection<T> {
         transport.receive()
     }
 
+    pub fn notify(&self, frame: &Frame) -> Result<(), IpcError> {
+        self.transport.borrow_mut().send(frame)
+    }
+
     pub fn attach(&self, payload: &[u8]) -> Result<DataObject<'_>, IpcError> {
         let object = self.transport.borrow_mut().attach(payload)?;
         Ok(DataObject::new(object))
@@ -395,6 +399,28 @@ mod tests {
                         Event::Connect(String::from("svc/one")),
                         Event::Send(request),
                         Event::Receive,
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn notify_sends_the_frame_and_waits_for_no_reply() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                ..Script::default()
+            },
+            |script| {
+                let connection = Connection::<Fake>::connect_path("svc/one").unwrap();
+                let request = [3u8; MESSAGE_PAYLOAD_BYTES];
+                connection.notify(&request).unwrap();
+                assert_eq!(
+                    events(script),
+                    vec![
+                        Event::Connect(String::from("svc/one")),
+                        Event::Send(request),
                     ]
                 );
             },

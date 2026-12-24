@@ -7,6 +7,10 @@ const NOT_SEND: &str =
 const NOT_SYNC: &str =
     "pub fn shared_between_tasks(c: &usrlib::ipc::Connection) { std::thread::spawn(move || drop(c)); }";
 const POSITIVE_CONTROL: &str = "pub fn control(c: usrlib::ipc::Connection) { drop(c); }";
+const PEER_MOVES: &str =
+    "pub fn peer_moves_between_tasks(p: usrlib::ipc::Peer) { std::thread::spawn(move || drop(p)); }";
+const PEER_SHARED: &str =
+    "pub fn peer_shared_between_tasks(p: &'static usrlib::ipc::Peer) { std::thread::spawn(move || drop(p)); }";
 
 fn usrlib_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -70,6 +74,26 @@ fn the_positive_control_compiles() {
     assert!(
         output.status.success(),
         "positive control must compile, so the negative probes are meaningful:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_peer_can_move_between_tasks() {
+    let output = check_snippet("peer_moves", PEER_MOVES);
+    assert!(
+        output.status.success(),
+        "Peer must be Send so any non-client task can send towards the client:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_peer_can_be_shared_between_tasks() {
+    let output = check_snippet("peer_shared", PEER_SHARED);
+    assert!(
+        output.status.success(),
+        "Peer must be Sync so any non-client task can send towards the client:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
 }

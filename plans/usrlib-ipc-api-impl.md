@@ -247,6 +247,44 @@ Sizes after M4 for the four migrated daemons (ELF bytes; pcid's baseline is M0 �
 
 All four shrink: pcid −3976/−3584 against M0, blockd −4472/−4496 against M2, atad −3544/−3972 against M2, vfsd −7576/−6664 against M2. The held vectors, hex-parsing token helpers and chunked drain loops cost more than the `Service` paths they became — the opposite direction from M3's randomd/echo growth, because these daemons carried the hold machinery by hand.
 
+### M5 — deferred replies and events
+
+What landed:
+
+- `Peer::send`, `EventSource` and `Connection::notify` land in `usrlib::ipc`; `inputd`, `ps2d` and `usrlib/src/input.rs` migrate.
+- `Peer` becomes generic: `Peer<T: Transport = KernelTransport>` with `PhantomData<fn() -> T>`. The plan's Send+Sync claim holds unconditionally (fn pointers are Send+Sync for any T), and `Peer::send` rides the same `Transport::send_to` seam as every other type, so fake-transport tests observe it. `Clone`/`Copy`/`PartialEq`/`Eq`/`Debug` become manual impls: a derived impl would bound `T` (say `T: Copy`), which `KernelTransport` does not satisfy, so the default instantiation would stop being a copyable token. `PartialEq` compares the connection only — two peers are the same peer when their connections are.
+- `EventSource<T>` (service.rs, the server-side sibling of `Service`): `bind(path)` is one direct bind — source names are fixed, no instance walk — and `receive()` answers the next kernel-event `Frame`. A message that carries a connection word is not a kernel event: `receive` skips it, so a client message to a source binding never reaches a decoder. The skip is today's ps2d `connection().is_some()` check: `KERNEL_EVENT_CONN` (0x8000_0000, the error bit) decodes to `None`, a real client token decodes to `Some`.
+- `Connection::notify(frame)` sends without waiting for a reply — ps2d's push path to inputd.
+- `inputd`: `Service::bind(wire::SERVICE_NAME, "inputd")` + `serve`; the mux becomes `InputMux<Peer>` (the mux is generic over `Reader: Copy + PartialEq`; its 15 unit tests use `u32` and are untouched); the watcher/reader push becomes `Peer::send` with `mux.forget` on failure — `Peer::send`'s first production caller.
+- `ps2d`: `EventSource::bind(wire::SOURCE_NAME_PS2KEYBOARD)` inside the app-level retry loop (bind failure → sleep 100 ms → retry, today's shape); the cached `Option<UserConnectionHandle>` to inputd becomes `Option<Connection>` via `connect_path_with(SERVICE_NAME_INPUTD, Retry::Attempts(50))` — the bug plan's 50-attempt loop — and the push becomes `notify`. The serve loop keeps today's shape: a receive error continues without sleeping, exactly like today's accept/wait loop.
+- `usrlib/src/input.rs`: the per-call connection stays, as the bug plan leaves it — `transact` connects (`connect_path_with`, 50 attempts), `call`s, and the `Connection`'s `Drop` disconnects. `Syscall::read_char`/`try_read_char` are facades over these functions, so ipcprobe and the shell do not change.
+- Thread guards: two new probes pin the plan's Threads rule — `Peer` moves and is shared between tasks (Send+Sync), while `Connection` stays !Send/!Sync.
+
+Decisions taken in this step:
+
+- `Peer::send` builds a fresh `T::new()` per call: `Transport::send_to` takes the connection explicitly, so the transport instance is a syscall wrapper — for `KernelTransport` it is `{ connection: None }`, no state, no cost. The alternative (hardcoding `KernelTransport` inside `Peer`) would take `Peer::send` outside the seam the plan says Transport covers.
+- `EventSource::receive` skips connection-word messages internally instead of answering them: the plan's type answers only a `Frame`, and answering would make every caller re-derive the skip. The skip loop consumes one event per `wait`, so it adds no busy spin — it is today's `continue`.
+- `EventSource` has no `bind_with` and no `Drop`: ps2d's bind retry is app-level (the plan's Retry rule is for connect sites; no caller retries an EventSource bind inside the type), and "there is no unbind syscall" applies as it does to `Service`.
+- ps2d's `Connection` drop now disconnects where today's dropped `UserConnectionHandle` did not — kernel-side cleanup only; inputd never stores ps2d (a pusher is neither reader nor watcher), so the mux does not see it.
+- `bind_instance` stays for `ipd`, `tcpd`, `ne2kd` (M6/M9); `ReceivedMessage` stays for `ne2kd` and the `Syscall` facades; uartd's own `connect_to_inputd` and ipd's `drain_incoming` belong to M9 and M6.
+- design-review: `docs-for.sh` run against the working tree; `docs/architecture/input.md` describes the daemons' roles and the wire semantics, not the syscall shapes, so no doc claim goes false — the dead-watcher eviction it pins (`forget` when the reply send fails) is exactly what `reader.send(...).is_err() → mux.forget(reader)` keeps. No `system` or `protocol/*` path changed; no stop-and-ask trigger fires.
+
+Gate:
+
+- `cargo test -p usrlib` — 119 + 3 + 5, 0 failed (5 new: notify, peer_send, three EventSource tests; the thread guards grow to 5 probes).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-integration cargo test -p tests-integration --test ctrl_c --test ted_edit --test shell_single_shots --test ipc_bugs --test ipc_listing -- --test-threads=1` — `PASS m5-integration exit=0 head=423d2ab885d2 seconds=79 DIRTY-TREE`; the log shows all five targets ok: ctrl_c 1, ipc_bugs 12, ipc_listing 2, shell_single_shots 1, ted_edit 6 — 22 passed, 0 failed. The plan's gate is the first three; ipc_bugs pins the bug plan's per-call input path (b1/b2 read_char) and ipc_listing pins the `input/inputd0` and `input/ps2keyboard0` binding names.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-gate cargo xtask check` — `PASS m5-gate exit=0 head=423d2ab885d2 seconds=31 DIRTY-TREE`.
+- Both app arches built (`cargo xtask apps x86_64`, `cargo xtask apps x86_32`) and the boot disk rebuilt before the integration run.
+
+Sizes after M5 for the two migrated daemons (ELF bytes; M0 stays the comparison point):
+
+| app | x86_64 | x86_32 |
+|---|---|---|
+| inputd | 54216 | 50076 |
+| ps2d | 52432 | 47588 |
+
+Both grow slightly against M0 (inputd +1896/+1488, ps2d +1424/+1092) — the `Service`/`EventSource`/`Connection` machinery replaces hand-rolled accept/wait loops, the same direction as M3's randomd/echo. The shell, which links the migrated `input.rs`, is size-neutral: +224/−1032 against M2.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
