@@ -2,7 +2,9 @@
 
 # Parameters from 'syscall' instruction:
 # RAX = Syscall Number
-# RDI, RSI, RDX = Arguments
+# RDI, RSI, RDX = Arguments 1 to 3
+# R10 = Argument 4 (the Linux syscall ABI uses R10 where Sys V uses RCX,
+#       which the CPU overwrites with the return RIP)
 # RCX = Return RIP (saved by CPU)
 # R11 = Saved RFLAGS (saved by CPU)
 
@@ -25,13 +27,15 @@ syscall_handler_entry:
     push rdx
     push rcx # Saved RIP
 
-    # Prepare arguments for Rust syscall_handler(num, arg1, arg2, arg3)
+    # Prepare arguments for Rust syscall_handler(num, arg1, arg2, arg3, arg4)
     # RDI = num (RAX)
     # RSI = arg1 (RDI)
     # RDX = arg2 (RSI)
     # RCX = arg3 (RDX)
+    # R8 = arg4 (R10)
     
     # We must move carefully to avoid overwriting values we need
+    mov r8, r10
     mov rcx, rdx
     mov rdx, rsi
     mov rsi, rdi

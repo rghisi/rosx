@@ -7,7 +7,6 @@ use crate::kernel::CancelError;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::lifecycle::KillError;
-use crate::memory::free_list_allocator::BlockOwner;
 use crate::memory::free_list_allocator::report_null_free;
 use crate::platform::portio::PortWidth;
 use crate::ports::driven::ForGroupMemory;
@@ -102,7 +101,7 @@ impl MemoryHost for KernelMemoryHost {
         };
         services()
             .memory_manager
-            .allocate(layout, BlockOwner::Group(group.value()))
+            .allocate_heap(layout, group)
             .map_or(0, |block| block.as_ptr() as usize)
     }
 
@@ -315,11 +314,11 @@ impl ProcessHost for KernelProcessHost {
         kernel().get_system_time()
     }
 
-    fn spawn(&self, entry: usize) -> Option<FutureHandle> {
+    fn spawn(&self, entry: usize, argument: usize) -> Option<FutureHandle> {
         let caller = kernel().execution_state.current_task();
         let caller_group = services().task_manager.borrow().get_group(caller);
         caller_group.and_then(|group| {
-            let task = kernel().task_factory.entrypoint(entry, group);
+            let task = kernel().task_factory.entrypoint(entry, argument, group);
             kernel().schedule(task, FutureOwner::Group(group)).ok()
         })
     }

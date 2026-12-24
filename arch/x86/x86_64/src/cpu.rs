@@ -155,8 +155,8 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize) -> usize {
-    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3);
+unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize, arg4: usize) -> usize {
+    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3, arg4);
     kernel().maybe_resched();
     result
 }

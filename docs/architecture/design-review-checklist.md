@@ -41,7 +41,7 @@ This file follows ASD-STE100 (Simplified Technical English):
 - **Add a guard for a convention that types cannot enforce.** The guard has three parts: a `debug_assert!` on the failure path, a report in the release build, and a unit test that breaks the convention on purpose. If you do not add a typed handle, write a decision record with the reason.
   - Example: the group sweep frees blocks that no handle can describe. The decision record names this reason.
 - **When you add a path that creates a resource, list each path that releases it.** Then check each path in the code.
-  - Example: PR #198 missed `Syscall::Dealloc`, `TaskStack::drop` and the `kernel_box` cells. The boot log showed `BAD-FREE` twice for each step.
+  - Example: PR #198 missed `Syscall::Dealloc`, `TaskStack::drop` and the boxed syscall cells. The boot log showed `BAD-FREE` twice for each step.
 - **A failed validation logs and keeps the resource.** It must not release the resource on a guess. It must not panic in the release build.
 
 ## 3. Cost claims

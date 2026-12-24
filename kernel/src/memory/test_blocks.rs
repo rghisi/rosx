@@ -6,10 +6,18 @@ use crate::ports::driven::ForGroupMemory;
 use crate::task::GroupId;
 use core::ptr::NonNull;
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Purpose {
+    Image,
+    Stack,
+    Heap,
+}
+
 struct LiveBlock {
     pointer: usize,
     layout: Layout,
     owner: BlockOwner,
+    purpose: Purpose,
 }
 
 pub(crate) struct CountingBlocks {
@@ -37,6 +45,30 @@ impl CountingBlocks {
             .sum()
     }
 
+    pub(crate) fn purposes(&self, group: GroupId) -> Vec<Purpose> {
+        self.live
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|block| match block.owner {
+                BlockOwner::Group(id) | BlockOwner::Stack(id) => id == group.value(),
+                BlockOwner::Kernel => false,
+            })
+            .map(|block| block.purpose)
+            .collect()
+    }
+
+    fn allocate_with(&self, layout: Layout, owner: BlockOwner, purpose: Purpose) -> Option<NonNull<u8>> {
+        let pointer = NonNull::new(unsafe { alloc(layout) })?;
+        self.live.lock().unwrap().push(LiveBlock {
+            pointer: pointer.as_ptr() as usize,
+            layout,
+            owner,
+            purpose,
+        });
+        Some(pointer)
+    }
+
     fn take_live(&self, pointer: usize) -> LiveBlock {
         let mut live = self.live.lock().unwrap();
         let index = live
@@ -48,17 +80,20 @@ impl CountingBlocks {
 }
 
 impl ForGroupMemory for CountingBlocks {
-    fn allocate(&self, layout: Layout, owner: BlockOwner) -> Option<NonNull<u8>> {
-        let pointer = NonNull::new(unsafe { alloc(layout) })?;
-        self.live.lock().unwrap().push(LiveBlock {
-            pointer: pointer.as_ptr() as usize,
-            layout,
-            owner,
-        });
-        Some(pointer)
+    fn allocate_image(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.allocate_with(layout, BlockOwner::Group(group.value()), Purpose::Image)
     }
 
-    /// Safety: the block came from `allocate` with exactly this layout and is live.
+    fn allocate_stack(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.allocate_with(layout, BlockOwner::Stack(group.value()), Purpose::Stack)
+    }
+
+    fn allocate_heap(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.allocate_with(layout, BlockOwner::Group(group.value()), Purpose::Heap)
+    }
+
+    /// Safety: the block came from `allocate_image`, `allocate_stack` or
+    /// `allocate_heap` with exactly this layout and is live.
     /// See docs/rationale/kernel-slab-heap.md.
     unsafe fn free_owned(&self, block: NonNull<u8>, layout: Layout) {
         let held = self.take_live(block.as_ptr() as usize);
@@ -118,23 +153,35 @@ mod tests {
         let group = GroupId::allocate();
         assert_eq!(blocks.live_blocks(), 0);
         let block = blocks
-            .allocate(layout(256), BlockOwner::Group(group.value()))
+            .allocate_heap(layout(256), group)
             .expect("the host allocator serves the fake");
         assert_eq!(blocks.live_blocks(), 1);
         assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 256);
+        assert_eq!(blocks.purposes(group), vec![Purpose::Heap]);
         unsafe { blocks.free_owned(block, layout(256)) };
         assert_eq!(blocks.live_blocks(), 0);
         assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 0);
     }
 
     #[test]
-    fn sweep_frees_only_the_groups_heap_blocks() {
+    fn the_two_group_purposes_share_the_stamp_but_not_the_record() {
+        let blocks = CountingBlocks::new();
+        let group = GroupId::allocate();
+        let _image = blocks.allocate_image(layout(512), group);
+        let _heap = blocks.allocate_heap(layout(256), group);
+        assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 512 + 256);
+        assert_eq!(blocks.purposes(group), vec![Purpose::Image, Purpose::Heap]);
+    }
+
+    #[test]
+    fn sweep_frees_the_groups_image_and_heap_blocks_and_spares_its_stack() {
         let blocks = CountingBlocks::new();
         let group = GroupId::allocate();
         let other = GroupId::allocate();
-        let _heap = blocks.allocate(layout(512), BlockOwner::Group(group.value()));
-        let _stack = blocks.allocate(layout(1024), BlockOwner::Stack(group.value()));
-        let _foreign = blocks.allocate(layout(64), BlockOwner::Group(other.value()));
+        let _image = blocks.allocate_image(layout(512), group);
+        let _heap = blocks.allocate_heap(layout(256), group);
+        let _stack = blocks.allocate_stack(layout(1024), group);
+        let _foreign = blocks.allocate_image(layout(64), other);
 
         unsafe { blocks.sweep_group(group) };
 
@@ -142,14 +189,15 @@ mod tests {
         assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 0);
         assert_eq!(blocks.bytes_for(BlockOwner::Stack(group.value())), 1024);
         assert_eq!(blocks.bytes_for(BlockOwner::Group(other.value())), 64);
+        assert_eq!(blocks.purposes(group), vec![Purpose::Stack]);
     }
 
     #[test]
-    fn group_bytes_sums_the_groups_heap_and_stack_blocks() {
+    fn group_bytes_sums_the_groups_image_and_stack_blocks() {
         let blocks = CountingBlocks::new();
         let group = GroupId::allocate();
-        let _heap = blocks.allocate(layout(512), BlockOwner::Group(group.value()));
-        let _stack = blocks.allocate(layout(1024), BlockOwner::Stack(group.value()));
+        let _image = blocks.allocate_image(layout(512), group);
+        let _stack = blocks.allocate_stack(layout(1024), group);
         assert_eq!(blocks.group_bytes(group), 512 + 1024);
 
         unsafe { blocks.sweep_group(group) };
@@ -158,15 +206,5 @@ mod tests {
             1024,
             "the stack stays accounted after the sweep, exactly as in Tier 0"
         );
-    }
-
-    #[test]
-    fn kernel_blocks_are_invisible_to_the_group_ledger() {
-        let blocks = CountingBlocks::new();
-        let group = GroupId::allocate();
-        let _kernel = blocks.allocate(layout(128), BlockOwner::Kernel);
-        assert_eq!(blocks.group_bytes(group), 0);
-        unsafe { blocks.sweep_group(group) };
-        assert_eq!(blocks.live_blocks(), 1);
     }
 }
