@@ -342,6 +342,11 @@ The clean-head verdict is the milestone's gate evidence. Milestone SHA: `01da3a9
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `suite.sh v-verify cargo xtask verify` → **PASS**, exit 0, head `7cbb3af7` (the final head, tree clean), 804 s (log `target/suite-logs/v-verify.log`, verdict re-read with `verdict.sh v-verify`).
+- The run covers every stage the merge needs: the full gate (check-style, check-arch, check-modes, check-skills, check-help, skill-smoke, check-raw-surface, usrlib default surface, check-isa with the 486 audit clean on the kernel and 51 user ELFs), build + integration on **all four registered arches** (x86_64, x86_32, riscv64, riscv32 — the riscv32 leg is this port's first full-suite integration inside `verify`), and the boot-test checkpoint suite (15/15 PASS, including the deliberate-failure rows that must report failure). Zero failed test results in the log.
+
+The plan is complete on merge: the riscv32 port boots to the shell, passes the shared integration suite and ships with CI build, integration and release-package jobs. The verify run above is the evidence for head `7cbb3af7`; this verdict commit only records it.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
