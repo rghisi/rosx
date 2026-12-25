@@ -869,6 +869,81 @@ pub(crate) mod tests {
         assert_eq!(addend, 0x5000);
     }
 
+    fn build_elf32_with_rela_only(r_offset: u32, r_info: u32, r_addend: i32) -> Vec<u8> {
+        let header_size = mem::size_of::<Elf32Header>();
+        let phdr_size = mem::size_of::<Elf32Phdr>();
+        let dyn_size = mem::size_of::<Elf32Dyn>();
+        let rela_entry_size = 12;
+
+        let load_phdr_at = header_size;
+        let dyn_phdr_at = load_phdr_at + phdr_size;
+        let dyn_data_at = dyn_phdr_at + phdr_size;
+        let rela_data_at = dyn_data_at + 3 * dyn_size;
+        let total = rela_data_at + rela_entry_size;
+
+        let mut buf = vec![0u8; total];
+
+        let header = Elf32Header {
+            e_ident: { let mut id = [0u8; 16]; id[..4].copy_from_slice(&ELF_MAGIC); id[4] = 1; id },
+            e_type: 2,
+            e_machine: 3,
+            e_version: 1,
+            e_entry: 0,
+            e_phoff: load_phdr_at as u32,
+            e_shoff: 0,
+            e_flags: 0,
+            e_ehsize: header_size as u16,
+            e_phentsize: phdr_size as u16,
+            e_phnum: 2,
+            e_shentsize: 0,
+            e_shnum: 0,
+            e_shstrndx: 0,
+        };
+        let load_phdr = Elf32Phdr {
+            p_type: PT_LOAD,
+            p_offset: 0,
+            p_vaddr: 0,
+            p_paddr: 0,
+            p_filesz: total as u32,
+            p_memsz: total as u32,
+            p_flags: 5,
+            p_align: 1,
+        };
+        let dyn_phdr = Elf32Phdr {
+            p_type: PT_DYNAMIC,
+            p_offset: dyn_data_at as u32,
+            p_vaddr: dyn_data_at as u32,
+            p_paddr: dyn_data_at as u32,
+            p_filesz: (3 * dyn_size + rela_entry_size) as u32,
+            p_memsz: (3 * dyn_size + rela_entry_size) as u32,
+            p_flags: 6,
+            p_align: 1,
+        };
+
+        unsafe {
+            write_at(&mut buf, 0, header);
+            write_at(&mut buf, load_phdr_at, load_phdr);
+            write_at(&mut buf, dyn_phdr_at, dyn_phdr);
+            write_at(&mut buf, dyn_data_at, Elf32Dyn { d_tag: DT_RELA as i32, d_val: rela_data_at as u32 });
+            write_at(&mut buf, dyn_data_at + dyn_size, Elf32Dyn { d_tag: DT_RELASZ as i32, d_val: rela_entry_size as u32 });
+            write_at(&mut buf, dyn_data_at + 2 * dyn_size, Elf32Dyn { d_tag: 0, d_val: 0 });
+            write_at(&mut buf, rela_data_at, r_offset);
+            write_at(&mut buf, rela_data_at + 4, r_info);
+            write_at(&mut buf, rela_data_at + 8, r_addend);
+        }
+        buf
+    }
+
+    #[test]
+    fn elf32_a_rela_only_table_is_left_unrelocated_today() {
+        let mock = MockElfArch::new();
+        let elf = build_elf32_with_rela_only(0x30, 3, 0x1234);
+        let layout = inspect(&elf).unwrap();
+        let mut dst = vec![0u8; layout.span];
+        load_into(&elf, &mut dst, &layout, &mock).unwrap();
+        assert!(mock.calls().is_empty());
+    }
+
     fn build_elf_with_rela_pointing(dyn_data_at: usize, rela_val: u64, relasz_val: u64) -> Vec<u8> {
         let mut elf = build_elf_with_rela(0x10, 0xAB_0000_0008, 100);
         let dyn_size = mem::size_of::<Elf64Dyn>();
