@@ -126,10 +126,11 @@ fn memory_blocks(tree: &fdt::DeviceTree<'_>) -> MemoryBlocks {
     let memory = tree
         .memory()
         .unwrap_or_else(|| panic!("the FDT carries no memory region"));
-    let top = memory
-        .start
-        .saturating_add(memory.size)
-        .min(usize::MAX as u64) as usize;
+    let top = riscv_generic::memmap::ram_top(
+        memory.start,
+        memory.size,
+        usize::MAX as u64,
+    ) as usize;
     let image_end = core::ptr::addr_of!(kernel_phys_end) as usize;
     let cursor = image_end.max(memory.start as usize);
     let mut blocks = empty_blocks();
