@@ -11,7 +11,7 @@ const RANGE_HELD_REFUSAL: &str = "mmio probe: acquire refused: I/O range already
 #[test]
 fn io_acquire_answers_with_the_platforms_true_refusal() {
     let refused = match arch::current().facts().name {
-        "riscv64" => RANGE_HELD_REFUSAL,
+        "riscv64" | "riscv32" => RANGE_HELD_REFUSAL,
         _ => POOL_EMPTY_REFUSAL,
     };
     let mut session = QemuSession::spawn();
@@ -24,7 +24,7 @@ fn io_acquire_answers_with_the_platforms_true_refusal() {
 #[test]
 fn the_pooled_range_held_by_a_driver_answers_busy_on_x86() {
     let expected = match arch::current().facts().name {
-        "riscv64" => POOL_EMPTY_REFUSAL,
+        "riscv64" | "riscv32" => POOL_EMPTY_REFUSAL,
         _ => RANGE_HELD_REFUSAL,
     };
     let mut session = QemuSession::spawn();
@@ -37,7 +37,7 @@ fn the_pooled_range_held_by_a_driver_answers_busy_on_x86() {
 #[test]
 fn an_unheld_pooled_range_acquires_on_x86() {
     let expected = match arch::current().facts().name {
-        "riscv64" => POOL_EMPTY_REFUSAL,
+        "riscv64" | "riscv32" => POOL_EMPTY_REFUSAL,
         _ => "mmio probe: window at 0x280 len 0x8",
     };
     let mut session = QemuSession::spawn();

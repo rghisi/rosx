@@ -146,6 +146,41 @@ jobs:
           path: target/riscv64-release
           if-no-files-found: error
 
+  build-riscv32:
+    name: Build Kernel (riscv32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/
+          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-
+
+      - name: Build
+        run: cargo xtask build riscv32
+
+      - name: Stage the riscv32 release package
+        if: github.event_name == 'push'
+        run: .github/package-riscv32.sh target/rosx-riscv32/release/riscv32 target/rosx-riscv32-user/rom.img target/riscv32-release
+
+      - name: Upload the riscv32 release package
+        # The kernel and the ROM are the whole boot medium on this port:
+        # there is no boot disk, and QEMU's virt machine loads OpenSBI itself.
+        # run.sh carries the pinned virt command copied from riscv-runner.
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosx-riscv32
+          path: target/riscv32-release
+          if-no-files-found: error
+
   test-x86_64-integration:
     name: Integration Tests (x86_64)
     runs-on: ubuntu-latest
@@ -227,6 +262,34 @@ jobs:
       - name: Integration suite on riscv64
         run: ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=$GITHUB_WORKSPACE/target/rosx-riscv64/release/riscv64 cargo test --no-fail-fast -p tests-integration -- --test-threads=1
 
+  test-riscv32-integration:
+    name: Integration Tests (riscv32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/
+          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-
+
+      - name: Install QEMU riscv targets
+        # The riscv32 kernel runs on the same qemu-system-riscv package as
+        # riscv64 (one package carries both emulators).
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-riscv
+
+      - name: Build apps, ROM and kernel for riscv32
+        run: cargo xtask build riscv32
+
+      - name: Integration suite on riscv32
+        run: ROSX_ARCH=riscv32 ROSX_KERNEL_ELF=$GITHUB_WORKSPACE/target/rosx-riscv32/release/riscv32 cargo test --no-fail-fast -p tests-integration -- --test-threads=1
+
   bootloader:
     name: Custom BIOS Bootloader
     runs-on: ubuntu-latest
@@ -262,7 +325,7 @@ jobs:
 
   release:
     name: Create Release
-    needs: [test, build, build-x86_32, build-riscv64]
+    needs: [test, build, build-x86_32, build-riscv64, build-riscv32]
     runs-on: ubuntu-latest
     if: github.event_name == 'push'
     permissions:
@@ -290,6 +353,12 @@ jobs:
           name: rosx-riscv64
           path: riscv64-pkg
 
+      - name: Download riscv32 release package
+        uses: actions/download-artifact@v4
+        with:
+          name: rosx-riscv32
+          path: riscv32-pkg
+
       - name: Compress the boot disks
         # The x86_64 asset is renamed from rosx-boot-disk.img.gz; anyone
         # fetching the old name by fixed URL breaks (accepted, plans/
@@ -307,6 +376,13 @@ jobs:
           pkg=$(dirname "$(find riscv64-pkg -name run.sh -type f -print -quit)")
           tar -czf rosx-riscv64.tar.gz -C "$pkg" riscv64 rom.img run.sh
 
+      - name: Package the riscv32 tarball
+        # Same shape as the riscv64 tarball: the staged directory found by
+        # its run.sh, the three payload files at the tarball root.
+        run: |
+          pkg=$(dirname "$(find riscv32-pkg -name run.sh -type f -print -quit)")
+          tar -czf rosx-riscv32.tar.gz -C "$pkg" riscv32 rom.img run.sh
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -316,3 +392,4 @@ jobs:
             rosx-x86_64-boot-disk.img.gz
             rosx-x86_32-boot-disk.img.gz
             rosx-riscv64.tar.gz
+            rosx-riscv32.tar.gz

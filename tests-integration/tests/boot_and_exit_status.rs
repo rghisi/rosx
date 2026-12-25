@@ -25,17 +25,17 @@ fn requires_ne2k_service_line(case: &str) -> bool {
         return true;
     }
     eprintln!(
-        "skip {case}: the riscv64 boot plan has no NE2K service step"
+        "skip {case}: the riscv boot plan has no NE2K service step"
     );
     false
 }
 
 fn requires_full_app_set(case: &str) -> bool {
-    if shared::disk_root() || tests_integration::arch::current().facts().name == "riscv64" {
+    if shared::disk_root() || matches!(tests_integration::arch::current().facts().name, "riscv64" | "riscv32") {
         return true;
     }
     eprintln!(
-        "skip {case}: it sweeps the platform's app roster (the directory table on a disk root, RISCV64_APPS on riscv64), and this platform has neither root shape"
+        "skip {case}: it sweeps the platform's app roster (the directory table on a disk root, RISCV64_APPS on the riscv ports), and this platform has neither root shape"
     );
     false
 }

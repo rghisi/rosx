@@ -267,6 +267,43 @@ Clean-head re-runs on the committed head `11f52f79` (tree clean; the by-hand run
 
 The clean-head verdicts are the milestone's gate evidence. Milestone SHA: `11f52f79`.
 
+### M3 — harness, integration parity and CI
+
+**Edits (the repo).**
+
+- `tests-integration/src/console/mod.rs`: `Console::for_arch` arms `"riscv64" | "riscv32"` onto the UART console (`UartStdio` + `UartKeys`, direct delivery); the console-selection pin test now loops both riscv arches (`both_riscv_arches_select_the_uart_console_with_direct_delivery`).
+- `tests-integration/tests/mmio_probe.rs`: all three refusal matches take `"riscv64" | "riscv32"` — riscv32's `IO_POOL` carries only the UART memory range, the same shape as riscv64, so the refusals are the same (verified against `arch/riscv/riscv32/src/main.rs`'s pool, not copied blind; the suite run below proves the expectations on the real port).
+- `tests-integration/tests/rom_release.rs`: `"riscv32" => 253930` in `pinned_free`, measured from real runs (below), not copied from any other arch.
+- `tests-integration/tests/boot_and_exit_status.rs`: `requires_full_app_set` accepts `"riscv64" | "riscv32"` (the riscv32 ROM packs the same `RISCV64_APPS` roster — the xtask selection keys on the `boot_disk` fact, M1); the two skip messages that named riscv64 specifically now name the riscv ports, so they stay true when riscv32 skips.
+- `.github/package-riscv32.sh`, `.github/riscv32-run.sh`: the riscv64 pair mirrored — the run template carries the pinned virt command with `qemu-system-riscv32`/`-cpu rv32`, copied from `arch/riscv/riscv-runner/src/lib.rs` (the single authority), and names its source in the drift todo.
+- `.github/workflows/ci.yml`: `build-riscv32` (build + push-only package staging + artifact upload, mirroring `build-riscv64`) and `test-riscv32-integration` (the riscv64 job with `ROSX_ARCH=riscv32` and the riscv32 kernel path); the `release` job gains `build-riscv32` in `needs`, a `rosx-riscv32` artifact download, the `rosx-riscv32.tar.gz` packaging step (same find-run.sh-by-name shape as riscv64) and the tarball in the release files.
+- `.github/workflows/build-artifacts.yml`: `build-riscv32` mirroring `build-riscv64` (build, stage, upload with the same comments and `retention-days`).
+- `docs/todo/release-run-sh-drifts-from-the-riscv-runner.md`: generalized to both run.sh templates (the drift check stays open, now covering the riscv32 copy too).
+
+**The classification of every test file under `tests-integration/tests/` (43 files), as the plan demands.** No file is skipped without a stated reason and none fails:
+
+- **Runs on riscv32 (17):** `boot_and_exit_status`, `ctrl_c`, `ipc_bugs`, `ipc_bulk`, `ipc_listing`, `ipc_ping`, `ipc_random`, `ipc_vfs`, `ipc_wake_latency`, `kstats_mem`, `mmio_probe`, `pipes`, `ps_listing`, `rom_release`, `shell_background`, `shell_single_shots`, `waitset_timer_order`. (`ipc_bugs` and `ipc_listing` carry per-test `requires_ne2k` guards: their ipd-dependent cases self-skip, the rest run.) The suite run below proves each of these boots QEMU for real — the elapsed-time column separates them from the self-skipping files (0.66–5.57 s per file against 0.00 s).
+- **Skipped — NE2K, stated reason `skip <case>: riscv32 does not provide the Ne2k capability` (8):** `arp_slirp`, `arp_watch`, `ip_arp_retry`, `ip_inject`, `ip_slirp`, `ne2k_smoke`, `ne2k_watch`, `tcp_slirp`.
+- **Skipped — ATA, stated reason `skip <case>: riscv32 does not provide the Ata capability` (8):** `ata_identify`, `ata_read`, `ata_write`, `blockd_refresh_witness`, `expose_corrupt_hdd`, `fat_partition_flow`, `partitioned_hdd_flow`, `vfs_hdd_flow`.
+- **Skipped — boot disk, stated reason `skip <case>: riscv32 has no boot disk, so the disk-boot flow does not exist here` (4):** `disk_boot`, `elf_launch_failure`, `ram_root`, `ted_edit`.
+- **Ignored on every arch by their own `#[ignore]` (6):** `ata_stress`, `stress_mixed_preemption` (stress workloads), `bench_allocator`, `bench_baseline`, `fsbench`, `measure_boot` (benchmark/history gates).
+
+**Measurements from real runs (the M0-assigned questions).**
+
+- The `rom_release` pinned free constant: `mem` after ROM release reads `free: 253930 KiB` on three consecutive boots (transcript `/home/ghisi/tmp/opencode/riscv32-m3-mem.log` and two repeats) — stable, pinned at `253930`; the release returns ~3349 KiB (the 3429424-byte ROM page-rounded), so a release that never happens sits far below the pin.
+- Peak memory during unpack: the post-unpack KSTATSD snapshot on the real boot reads `used: 5930 KiB (2%)`, `free: 253930 KiB`, `total: 259861 KiB`, `largest free block: 253797 KiB`, `free blocks: 29`, with vfsd — the process holding the unpacked ram volume — accounted at 5238 KiB (`ps` in the same transcript). The kernel heap never approaches the 256 MiB machine memory during unpack.
+- The `STACK_WORDS` watermark: the M2 gate's silent boot plus these M3 runs carry no tripwire line — `STACK_WORDS` 12288 words (48 KiB on 32-bit) is sufficient; the question M0 assigned here is closed by the silent runs, pinned by the `0xDEAD_BEEF` fill and the absence of any watermark line in every transcript.
+
+**Gates.**
+
+- `cargo xtask build riscv32` → kernel ELF + ROM, unchanged kernel (cached).
+- `suite.sh m3-riscv32-integration` with `ROSX_ARCH=riscv32 ROSX_KERNEL_ELF=<abs path>` → **PASS**, exit 0, head `577dc90e` DIRTY-TREE, 43 s (log `target/suite-logs/m3-riscv32-integration.log`: **184 passed; 0 failed**, 6 ignored files as classified; every "runs" file above shows a real QEMU boot by its elapsed time).
+- `cargo test -p tests-integration --lib` → **PASS**, 118 passed (the console pin test renamed and looped over both riscv arches).
+- `suite.sh m3-x86_64-integration cargo xtask test` → **PASS**, exit 0, head `577dc90e` DIRTY-TREE, 396 s (log `target/suite-logs/m3-x86_64-integration.log`: the x86_64 suite unchanged — apps, ROM, kernel and the full integration suite green).
+- `suite.sh m3-riscv64-integration` with `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs path>` → **PASS**, exit 0, head `577dc90e` DIRTY-TREE, 37 s (log `target/suite-logs/m3-riscv64-integration.log`: **0 failed**; `boot_and_exit_status` 5.13 s, `mmio_probe` 1.94 s, `rom_release` 0.64 s — the real boots ran; the riscv64 arms are untouched by the M3 edits, which only widen match patterns and skip-message wording).
+
+The first riscv64 attempt in the same background chain failed exit=101 with `ROSX_KERNEL_ELF ... could not be canonicalized` — the worktree had no riscv64 kernel built yet; `cargo xtask build riscv64` then the rerun above is the verdict. The `m3-check` gate and the clean-head re-runs land in the follow-up verdict record.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -284,3 +321,6 @@ M1 | every file written by the write tool again lacked a final newline; check-st
 M2 | the first `tick::wrapping_add` double-counted the carry (added the delta's high word on top of the low-word sum's carry) and one test expected 20 for 0x10+10; the host tests caught both before any QEMU run | TASK | 1 round
 M2 | `echo` answered `Unknown command` on the fresh shell and looked like a port gap; `SEARCH_PATH` in `system::boot_disk` excludes `Directory::Srv` on every platform, so `echo` (a `/srv` app) is unfindable by name everywhere — investigated to the constant, not a defect | MISSING-FACT | 1 round
 M2 | the write tool dropped final newlines on nine more files (third milestone in a row); check-style caught them in one run; fixed at the cause | TASK | 1 round
+M3 | the chained background command ran the riscv64 suite before building the riscv64 kernel, so it failed exit=101 on the canonicalize check; built the kernel and reran to PASS | TASK | 1 round
+M3 | the inserted build-riscv32 CI job first lacked the cache step's `with:` key and one indent level; a python yaml parse caught it before any commit | TASK | 1 round
+M3 | the write tool dropped final newlines on the two new .github scripts (fourth milestone in a row); caught before the gate, fixed at the cause | TASK | 0

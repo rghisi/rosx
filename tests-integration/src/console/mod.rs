@@ -51,7 +51,7 @@ impl Console {
                 Box::new(DebugconStdout),
                 Box::new(MonitorSendkey),
             ),
-            "riscv64" => Console::new(Box::new(UartStdio), Box::new(UartKeys::new())),
+            "riscv64" | "riscv32" => Console::new(Box::new(UartStdio), Box::new(UartKeys::new())),
             other => panic!("no test console is registered for '{other}'"),
         }
     }
@@ -110,17 +110,19 @@ mod tests {
     }
 
     #[test]
-    fn riscv64_selects_the_uart_console_with_direct_delivery() {
-        let console = Console::for_arch("riscv64");
-        let args: Vec<String> = console
-            .output()
-            .qemu_args()
-            .iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(args, ["-parallel", "none"]);
-        assert!(matches!(console.keys().delivery(), Delivery::Direct));
-        assert!(console.keys().wants_stdin());
+    fn both_riscv_arches_select_the_uart_console_with_direct_delivery() {
+        for arch in ["riscv64", "riscv32"] {
+            let console = Console::for_arch(arch);
+            let args: Vec<String> = console
+                .output()
+                .qemu_args()
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(args, ["-parallel", "none"]);
+            assert!(matches!(console.keys().delivery(), Delivery::Direct));
+            assert!(console.keys().wants_stdin());
+        }
     }
 
     #[test]
