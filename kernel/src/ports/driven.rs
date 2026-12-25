@@ -1,7 +1,5 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::alloc::Layout;
-use core::ptr::NonNull;
 use crate::future::{Future, FutureOwner};
 use crate::handle::FutureHandle;
 use system::ipc::Message;
@@ -13,28 +11,6 @@ pub(crate) trait ForWakingTasks: Send + Sync {
 
 pub(crate) trait ForRequestingResched: Send + Sync {
     fn request_resched(&self);
-}
-
-/// Owner-block memory for tasks, stacks and loaded images: `allocate_image`,
-/// `allocate_stack` and `allocate_heap` stamp the owner by purpose,
-/// `free_owned` returns one block, `sweep_group` frees the group's blocks.
-/// See docs/rationale/group-stamped-program-memory.md.
-pub(crate) trait ForGroupMemory: Send + Sync {
-    fn allocate_image(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>>;
-
-    fn allocate_stack(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>>;
-
-    fn allocate_heap(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>>;
-
-    /// Safety: the block came from this port with exactly this layout and is live.
-    /// See docs/rationale/kernel-slab-heap.md.
-    unsafe fn free_owned(&self, block: NonNull<u8>, layout: Layout);
-
-    /// Safety: the group has no live member and no borrow into its blocks survives.
-    /// See docs/rationale/group-stamped-program-memory.md.
-    unsafe fn sweep_group(&self, group: GroupId);
-
-    fn group_bytes(&self, group: GroupId) -> usize;
 }
 
 pub(crate) trait ForRegisteringFutures: Send + Sync {

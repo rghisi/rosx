@@ -14,7 +14,7 @@ pub(crate) trait ProcessHost {
 
     fn now(&self) -> u64;
 
-    fn spawn(&self, entry: usize) -> Option<FutureHandle>;
+    fn spawn(&self, entry: usize, argument: usize) -> Option<FutureHandle>;
 
     fn task_yield(&self);
 
@@ -33,6 +33,7 @@ pub(crate) enum Request {
     Now,
     Spawn {
         entry: usize,
+        argument: usize,
     },
     Yield,
     Exit {
@@ -54,7 +55,7 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize,
     match request {
         SyscallNum::Print => Decoded::Request(Request::Print { text_ptr: UserAddr(arg1), len: arg2 }),
         SyscallNum::Now => Decoded::Request(Request::Now),
-        SyscallNum::Spawn => Decoded::Request(Request::Spawn { entry: arg1 }),
+        SyscallNum::Spawn => Decoded::Request(Request::Spawn { entry: arg1, argument: arg2 }),
         SyscallNum::Yield => Decoded::Request(Request::Yield),
         SyscallNum::Exit => match system::exit::status_for_exit_request(arg1 as u32) {
             Some(status) => Decoded::Request(Request::Exit { status }),
@@ -82,7 +83,7 @@ pub(crate) fn handle<H: ProcessHost>(host: &H, user: &impl UserMemory, request: 
             Err(error) => error.to_reg(),
         },
         Request::Now => host.now() as usize,
-        Request::Spawn { entry } => match host.spawn(entry) {
+        Request::Spawn { entry, argument } => match host.spawn(entry, argument) {
             Some(handle) => handle.pack(),
             None => u64::MAX as usize,
         },
@@ -229,8 +230,8 @@ mod tests {
             self.clock
         }
 
-        fn spawn(&self, entry: usize) -> Option<FutureHandle> {
-            self.record(format!("spawn {entry}"));
+        fn spawn(&self, entry: usize, argument: usize) -> Option<FutureHandle> {
+            self.record(format!("spawn {entry} {argument}"));
             self.spawns.borrow_mut().remove(0)
         }
 
@@ -263,7 +264,7 @@ mod tests {
         assert!(matches!(decode(SyscallNum::Now, 0, 0, 0, 0), Decoded::Request(Request::Now)));
         assert!(matches!(decode(SyscallNum::Yield, 0, 0, 0, 0), Decoded::Request(Request::Yield)));
         assert!(matches!(decode(SyscallNum::Print, 0x900, 5, 0, 0), Decoded::Request(Request::Print { text_ptr: UserAddr(0x900), len: 5 })));
-        assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000 })));
+        assert!(matches!(decode(SyscallNum::Spawn, 0x1000, 0x2000, 0, 0), Decoded::Request(Request::Spawn { entry: 0x1000, argument: 0x2000 })));
     }
 
     #[test]
@@ -391,11 +392,12 @@ mod tests {
         let host = FakeHost::new();
         let future = FutureHandle::from_packed(SHAPED_BUT_ABSENT).unwrap();
         host.spawns.borrow_mut().push(Some(future));
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Spawn { entry: 0x1000 }), future.pack());
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Spawn { entry: 0x1000, argument: 0x2000 }), future.pack());
+        assert_eq!(host.calls(), vec!["spawn 4096 8192".to_string()]);
 
         let host = FakeHost::new();
         host.spawns.borrow_mut().push(None);
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Spawn { entry: 0x1000 }), u64::MAX as usize);
+        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Spawn { entry: 0x1000, argument: 0x2000 }), u64::MAX as usize);
     }
 
     #[test]

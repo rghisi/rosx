@@ -52,8 +52,7 @@ fn mem_reports_a_memory_snapshot_over_ipc(session: &mut QemuSession) {
         session.expect_output_since(mark, needle, SNAPSHOT_TIMEOUT);
     }
 
-    let after_report = session.mark();
-    session.expect_output_since(after_report, "rose>", SNAPSHOT_TIMEOUT);
+    session.expect_output_since(mark, "rose>", SNAPSHOT_TIMEOUT);
 }
 
 fn elf_app_receives_arguments_from_kernel(session: &mut QemuSession) {

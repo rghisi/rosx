@@ -9,3 +9,6 @@ rustflags = ["-C", "link-arg=-Tlinker.ld", "-C", "link-arg=--pie"]
 
 [target.rosx-riscv64-user]
 rustflags = ["-C", "link-arg=-Tlinker.ld", "-C", "link-arg=--pie"]
+
+[target.rosx-riscv32-user]
+rustflags = ["-C", "link-arg=-Tlinker.ld", "-C", "link-arg=--pie"]

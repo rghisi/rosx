@@ -8,7 +8,7 @@
 
 - **x86_64** — bootstrap platform, complete.
 - **x86_32** — complete (custom BIOS chain on the unified boot disk, `arch/x86/x86_32/`); 486-class hardware is a maintained baseline.
-- **RISC-V** — `riscv64` boots on QEMU `virt` under OpenSBI to the shell: S-mode kernel, ramfs root unpacked from the ROM, UART input via `uartd`; no block device, no NIC. `arch/riscv/` holds `riscv-generic` (the family-shared crate: FDT, SBI, CSR, PLIC, ANSI input), `riscv-runner` and the `riscv64` kernel crate; invariants — `docs/architecture/riscv64-virt.md`.
+- **RISC-V** — `riscv64` boots on QEMU `virt` under OpenSBI to the shell: S-mode kernel, ramfs root unpacked from the ROM, UART input via `uartd`; no block device, no NIC. `riscv32` boots the same machine shape with the 32-bit mechanisms (two-word tick state, 128-byte trap frame, `DT_RELA` relocation). `arch/riscv/` holds `riscv-generic` (the family-shared crate: FDT, SBI, CSR, PLIC, ANSI input), `riscv-runner` and the `riscv64`/`riscv32` kernel crates; invariants — `docs/architecture/riscv64-virt.md`, `docs/architecture/riscv32-virt.md`.
 - **ARM, m68k** — future; no `arch/` directories yet.
 
 x86_64 is the starting point due to tooling, not the focus: keep `kernel/` portable. The workspace layout is `Cargo.toml` plus the directory names (`kernel`, `system`, `usrlib`, `protocol/*`, `fs/*`, `arch/<family>/*`, `apps/*`).
@@ -52,11 +52,13 @@ Each line links the file holding the detail; every file starts with its own inva
 - `kstatsd` is kernel-hosted; the ROM is never a VFS volume, and the ROM is not embedded in the kernel — it ships as `INITRD.BIN` on the boot volume and the kernel boots its `init` from it, and `init` releases the ROM's RAM after bootstrap. — `docs/architecture/kstatsd-and-rom.md`
 - Kernel pipes live in `kpiped` (kernel-hosted, `kstatsd`'s pattern); the wire contract lives only in `system::pipe`; parking and waking stay inside the pure `PipeTable`, a freed slot's generation bumps so a stale id fails closed, and a failed reply send is the only kernel-side peer-death notice; `usrlib::stdio::write` is the raw output entry that `cat` and `wc` ride — only the pipe path is byte-exact, the console `Print` replaces invalid UTF-8 with `U+FFFD`. — `docs/architecture/pipes.md`
 - Shell semantics. — `docs/architecture/shell.md`
+- Memory models: a port picks its model at compile time (`Platform::Memory`); `kernel/` defines the `MemoryModel` trait, names no implementation, and holds no `cfg(feature` — `check-modes` fails on any. — `docs/architecture/memory-models.md`
 - Every CLI app with more than one argument or option, and every daemon, answers `help`; the system must be usable without a manual. — `docs/architecture/cli-help.md`
 - `ted` is a disk app that saves by delete-then-recreate. — `docs/architecture/text-editor.md`
 - Before changing a subsystem, a trait boundary, a crate dependency or a wire format, read the design-review checklist. — `docs/architecture/design-review-checklist.md`
 - x86_32 stays on the 486 baseline: pinned feature floor, no FP, no `cpuid`, atomics of at most 32 bits. — `docs/architecture/486-baseline.md`; hardware checklist — `docs/architecture/real-hardware-x86_32.md`
 - The riscv64 port runs one hart in S-mode under OpenSBI: the FDT is authoritative for RAM and the initrd, `ebreak` is the syscall edge, console output is the SBI legacy putchar while input is `uartd` over the 16550, and `RomMap` assumes the flat address space. — `docs/architecture/riscv64-virt.md`
+- The riscv32 port runs the same machine shape with 32-bit mechanisms: the 64-bit clock state lives as high/low `AtomicU32` words read with a high-low-high retry (`AtomicU64` fails `check-style` under `arch/riscv/riscv32/`), the trap frame is 128 bytes with `sepc` and SPP in the last two slots, ELF32 images relocate through `DT_RELA`/`DT_RELASZ`, and `ebreak` advances `sepc` by 4 or 2 by the trapped instruction's low bits. — `docs/architecture/riscv32-virt.md`
 
 ## Architecture principles (who owns what)
 
@@ -71,7 +73,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Prefer safe Rust; `unsafe` only when unavoidable (hardware access, inline assembly), in the smallest possible blocks behind safe wrappers.
 - Hardware abstraction: platform code goes in `arch/<family>/<platform>/`; family-shared code that is not bit-width-specific goes in the family's `<family>-generic` crate (`arch/x86/x86-generic/`); use traits (`Cpu` is the reference).
 - No test-only production surface: every production item has a non-test caller; test scaffolding lives in the `#[cfg(test)]` module of the unit under test; production API with no caller is deleted.
-- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory is not pluggable yet (low-priority goal).
+- Subsystems are pluggable by trait at boot time (scheduling already is: `SchedulingAlgorithm` via `Platform::Algorithm`); memory models are selected per port at compile time (`Platform::Memory`), `kernel/` defines the trait and names no implementation.
 - Write unit tests for every kernel module (`kernel/src/scheduler/mlfq_strategy.rs` is the model); verify behaviour in QEMU where a unit test cannot.
 - Follow standard Rust conventions, small focused functions, type safety over raw integers and pointers, descriptive names.
 - Every CLI app with more than one argument or option, and every daemon, ships a `usrlib::help` spec and answers `help` (and `help <subcommand>` when it has subcommands); only `help`, spelled exactly so, is recognised. A required-argument app prints its help when called bare; an app with a meaningful default keeps it. The system must be usable without a manual.
@@ -85,6 +87,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - **Mask-call rule:** a `.disable_interrupts(`, `.enable_interrupts(` or `.are_interrupts_enabled(` call, or a `Cpu::`-prefixed call of the same names, in `kernel/src` outside `xtask/irq-mask-allowlist.txt` fails `check-style`. The rule scans test code too.
 - **Final newline:** every tracked non-empty file ends with a newline; a file with a NUL byte in its first 8000 bytes counts as binary (git's sniff) and is exempt, as is an empty file.
 - **Test code follows the production rules:** each rule in this list applies to `#[cfg(test)]` code. A test gets no exemption.
+- **No modes in `kernel/`:** a `cfg`, `cfg!` or `cfg_attr` predicate naming the `feature` key anywhere under `kernel/src` fails `check-modes`; comments and strings do not count, and a `cfg_attr`'s second argument may still carry `feature(...)` declarations.
 - Further rules fail with a message that names the rule: dependency arrows and the 486 feature floor (`xtask/arch-rules.txt`), 32-bit hazards, handle kind guards, warnings as errors and the 486 ISA audit.
 - `RUSTFLAGS` in the environment replaces the user-target rustflags that carry `linker.ld`; never export it when building user ELFs.
 
@@ -106,13 +109,14 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Toolchain notes
 
-- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`), `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`) and `arch/riscv/riscv64/` (`rosx-riscv64.json`, `rosx-riscv64-user.json`).
-- No bootimage and no carrier: the x86 arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`; riscv64 chain-boots nothing — QEMU's `virt` machine loads OpenSBI itself and the runner hands the kernel ELF over as `-kernel` with the ROM as `-initrd`.
+- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`), `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`) and `arch/riscv/` (`riscv64/rosx-riscv64.json`, `riscv64/rosx-riscv64-user.json`, `riscv32/rosx-riscv32.json`, `riscv32/rosx-riscv32-user.json`).
+- No bootimage and no carrier: the x86 arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`; the riscv ports chain-boot nothing — QEMU's `virt` machine loads OpenSBI itself and the runner hands the kernel ELF over as `-kernel` with the ROM as `-initrd`.
 - `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
 - A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.
 - A long suite (`cargo xtask verify`, an integration run) started as a background shell command carries no explicit timeout: a timeout SIGTERMs the run mid-flight and its verdict is then refused INCOMPLETE, costing a full rerun (`plans/memory-request-purpose-impl.md`, V).
 - Taking over a PR starts with `new-plan-step`'s `resume.sh <PR>`: the session worktree can open on a stale detached HEAD where the plan file does not exist.
 - **A behaviour or size claim names the check that pins it, and that check runs against the real entity the claim is about.** A fake host's canned answer is not evidence of the real host, and a size number without section-level attribution goes stale under codegen layout shifts; both misses arrived as review rounds (`plans/group-memory-port-impl.md` REVIEW-R3, `plans/syscall-host-seam-impl.md` review 4805326900).
+- **A plan's milestone boundaries must not cut across a gate-enforced invariant, and a gate does not wait for a post-approval proposal.** Before finalising boundaries, list the per-commit gates the plan's milestones will trip — `check-style` requires every `docs/architecture/` file to be linked from the AGENTS index in the same commit that adds it, and a build that packs the ROM needs a compiling user-target roster — and pull each gate-enforced fragment into the earliest milestone that triggers it (`plans/riscv32-virt-port-impl.md` M0/M1 usrlib stub, M4 AGENTS link; the same shape recurs in `plans/irq-mask-standardization-impl.md` M0).
 
 ## Skills
 

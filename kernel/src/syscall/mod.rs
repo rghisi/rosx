@@ -87,7 +87,7 @@ mod tests {
     use crate::kernel_services::services;
     use crate::memory::free_list_allocator::BAD_FREE_COUNT;
     use crate::memory::memory_manager::MemoryManager;
-    use crate::ports::driven::ForGroupMemory;
+    use crate::platform::memory::BlockStore;
     use crate::task::TaskHandle;
     use core::any::Any;
     use core::sync::atomic::Ordering;
@@ -248,7 +248,7 @@ mod tests {
             let pointer = handle_syscall(SyscallNum::Alloc as usize, 64, 8, 0, 0);
             assert_ne!(pointer, 0);
             assert!(services().memory_manager.group_bytes(group) > before);
-            unsafe { services().memory_manager.sweep_group(group) };
+            unsafe { services().memory_manager.sweep(group) };
             assert_eq!(
                 services().memory_manager.group_bytes(group),
                 before,

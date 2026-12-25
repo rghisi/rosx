@@ -7,6 +7,7 @@ build = "build.rs"
 [dependencies]
 system = { path = "../../../system" }
 kernel = { path = "../../../kernel" }
+memory-flat = { path = "../../../memory/flat" }
 x86-generic = { path = "../x86-generic" }
 usrlib = { path = "../../../usrlib" }
 input-protocol = { path = "../../../protocol/input" }

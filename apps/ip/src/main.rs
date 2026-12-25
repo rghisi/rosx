@@ -5,16 +5,16 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use ip_protocol::client::{Ip, IpEvent};
+use ip_protocol::client::{Ip, IpEvent, IpStream};
 use ip_protocol::wire::{self, IPV4_BYTES};
 use net_protocol::icmp::{self, Icmp};
 use usrlib::help;
 use usrlib::help::{Command, Spec};
 use usrlib::syscall::Syscall;
 use usrlib::println;
+use core::time::Duration;
 
 const PING_TIMEOUT_MS: u64 = 2_000;
-const PING_POLL_MS: u64 = 20;
 const PING_GAP_MS: u64 = 400;
 const DEFAULT_PING_COUNT: u32 = 3;
 const DEFAULT_PING_SIZE: usize = 56;
@@ -157,32 +157,28 @@ fn apply_config(ip: &mut Ip, spec: &AddressSpec, gateway: Option<[u8; IPV4_BYTES
 }
 
 fn wait_for_reply(
-    ip: &mut Ip,
+    stream: &IpStream,
     destination: [u8; IPV4_BYTES],
     id: u16,
     sequence: u16,
 ) -> Option<u64> {
     let started = Syscall::now();
     loop {
-        let Ok(future) = ip.receive_future() else {
-            return None;
-        };
-        while !Syscall::is_future_completed(future) {
-            if Syscall::now().saturating_sub(started) >= PING_TIMEOUT_MS {
-                return None;
-            }
-            Syscall::sleep(PING_POLL_MS);
-        }
         let elapsed = Syscall::now().saturating_sub(started);
         if elapsed >= PING_TIMEOUT_MS {
             return None;
         }
-        match ip.consume_receive(future) {
-            Ok(IpEvent::Datagram {
+        let Ok(Some(event)) =
+            stream.receive_timeout(Duration::from_millis(PING_TIMEOUT_MS - elapsed))
+        else {
+            return None;
+        };
+        match event {
+            IpEvent::Datagram {
                 source,
                 protocol,
                 payload,
-            }) => {
+            } => {
                 if source != destination || protocol != net_protocol::ipv4::PROTO_ICMP {
                     continue;
                 }
@@ -194,29 +190,24 @@ fn wait_for_reply(
                 }) = icmp::decode(&payload)
                 {
                     if reply_id == id && reply_sequence == sequence {
-                        return Some(elapsed);
+                        return Some(Syscall::now().saturating_sub(started));
                     }
                 }
             }
-            Ok(IpEvent::Unreachable { destination: unreachable, .. }) => {
+            IpEvent::Unreachable { destination: unreachable, .. } => {
                 if unreachable == destination {
                     println!("From {}: Destination Host Unreachable", wire::format_address(destination));
                     return None;
                 }
             }
-            Ok(IpEvent::Ack) | Ok(IpEvent::Status(_)) | Ok(IpEvent::Error(_)) => {}
-            Err(_) => return None,
+            IpEvent::Ack | IpEvent::Status(_) | IpEvent::Error(_) => {}
         }
     }
 }
 
-fn run_ping(ip: &mut Ip, destination: [u8; IPV4_BYTES], count: u32, size: usize) {
+fn run_ping(stream: &IpStream, destination: [u8; IPV4_BYTES], count: u32, size: usize) {
     if size > MAX_PING_SIZE {
         println!("ip ping size must be <= {MAX_PING_SIZE}");
-        return;
-    }
-    if ip.subscribe(icmp::ECHO_REPLY).is_err() {
-        println!("ip ping subscribe failed");
         return;
     }
     let id = (Syscall::now() & 0xffff) as u16;
@@ -229,12 +220,12 @@ fn run_ping(ip: &mut Ip, destination: [u8; IPV4_BYTES], count: u32, size: usize)
             payload.push(PING_PATTERN[index % PING_PATTERN.len()]);
         }
         let message = icmp::echo(icmp::ECHO_REQUEST, id, sequence, &payload);
-        if ip.send_ip(destination, net_protocol::ipv4::PROTO_ICMP, &message).is_err() {
+        if stream.send_ip(destination, net_protocol::ipv4::PROTO_ICMP, &message).is_err() {
             println!("ip ping send failed");
             break;
         }
         sent += 1;
-        match wait_for_reply(ip, destination, id, sequence) {
+        match wait_for_reply(stream, destination, id, sequence) {
             Some(rtt) => {
                 received += 1;
                 println!(
@@ -311,6 +302,10 @@ fn main() {
                 println!("ip ping bad address: {target_text}");
                 return;
             };
+            let Ok(stream) = ip.subscribe(icmp::ECHO_REPLY) else {
+                println!("ip ping subscribe failed");
+                return;
+            };
             let count = requested
                 .get(2)
                 .and_then(|text| text.parse::<u32>().ok())
@@ -320,9 +315,8 @@ fn main() {
                 .get(3)
                 .and_then(|text| text.parse::<usize>().ok())
                 .unwrap_or(DEFAULT_PING_SIZE);
-            run_ping(&mut ip, destination, count, size);
+            run_ping(&stream, destination, count, size);
         }
         Some(_) => println!("{}", help::usage_error(&SPEC)),
     }
-    ip.disconnect();
 }

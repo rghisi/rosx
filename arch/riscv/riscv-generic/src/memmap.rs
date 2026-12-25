@@ -1,5 +1,9 @@
 use crate::fdt::MemoryRegion;
 
+pub fn ram_top(start: u64, size: u64, address_max: u64) -> u64 {
+    start.saturating_add(size).min(address_max)
+}
+
 pub fn free_spans(
     top: usize,
     cursor: usize,
@@ -42,6 +46,21 @@ mod tests {
         let mut out = [(0, 0); 16];
         let count = free_spans(top, cursor, reserved, &mut out);
         out[..count].to_vec()
+    }
+
+    #[test]
+    fn the_ram_top_of_a_two_gib_machine_clamps_to_the_address_limit() {
+        assert_eq!(ram_top(0x80000000, 2 * 1024 * 1024 * 1024, 0xffffffff), 0xffffffff);
+    }
+
+    #[test]
+    fn the_ram_top_under_the_limit_is_the_plain_sum() {
+        assert_eq!(ram_top(0x80000000, 256 * 1024 * 1024, 0xffffffff), 0x90000000);
+    }
+
+    #[test]
+    fn the_ram_top_saturates_instead_of_wrapping() {
+        assert_eq!(ram_top(u64::MAX, 1, u64::MAX), u64::MAX);
     }
 
     #[test]

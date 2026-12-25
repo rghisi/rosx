@@ -9,6 +9,8 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(15);
 const SHELL_TIMEOUT: Duration = Duration::from_secs(10);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
+const THREADS_TIMEOUT: Duration = Duration::from_secs(30);
+const PIPED_THREADS_MIN_PIPE_LINES: usize = 12;
 const REPORT_LINES: [&str; 6] = [
     "KSTATSD memory snapshot",
     "used:",
@@ -23,17 +25,17 @@ fn requires_ne2k_service_line(case: &str) -> bool {
         return true;
     }
     eprintln!(
-        "skip {case}: the riscv64 boot plan has no NE2K service step"
+        "skip {case}: the riscv boot plan has no NE2K service step"
     );
     false
 }
 
 fn requires_full_app_set(case: &str) -> bool {
-    if shared::disk_root() || tests_integration::arch::current().facts().name == "riscv64" {
+    if shared::disk_root() || matches!(tests_integration::arch::current().facts().name, "riscv64" | "riscv32") {
         return true;
     }
     eprintln!(
-        "skip {case}: it sweeps the platform's app roster (the directory table on a disk root, RISCV64_APPS on riscv64), and this platform has neither root shape"
+        "skip {case}: it sweeps the platform's app roster (the directory table on a disk root, RISCV64_APPS on the riscv ports), and this platform has neither root shape"
     );
     false
 }
@@ -68,6 +70,8 @@ fn boot_shell_and_exit_status_share_one_session() {
     group.case("a_waiting_parent_always_receives_the_clean_seven", a_waiting_parent_always_receives_the_clean_seven);
     group.case("user_panic_reports_an_abnormal_exit_to_the_shell", user_panic_reports_an_abnormal_exit_to_the_shell);
     group.case("malformed_exit_request_reports_usage_and_the_shell_survives", malformed_exit_request_reports_usage_and_the_shell_survives);
+    group.case("returning_threads_terminate_and_wake_their_parent", returning_threads_terminate_and_wake_their_parent);
+    group.case("piped_threads_do_not_close_the_pipe_for_the_rest_of_the_program", piped_threads_do_not_close_the_pipe_for_the_rest_of_the_program);
     group.case("every_app_answers_help_and_a_daemon_help_starts_no_second_daemon", every_app_answers_help);
     group.case("init_help_documents_the_plan_grammar", init_help_documents_the_plan_grammar);
 }
@@ -102,8 +106,7 @@ fn mem_snapshot_reports_its_lines(session: &mut QemuSession) {
     for needle in REPORT_LINES {
         session.expect_output_since(mark, needle, SNAPSHOT_TIMEOUT);
     }
-    let after_report = session.mark();
-    session.expect_output_since(after_report, "rose>", SNAPSHOT_TIMEOUT);
+    session.expect_output_since(mark, "rose>", SNAPSHOT_TIMEOUT);
 }
 
 fn shell_banner_and_prompt(session: &mut QemuSession) {
@@ -190,6 +193,50 @@ fn malformed_exit_request_reports_usage_and_the_shell_survives(session: &mut Qem
     session.expect_output_since(after_usage, "usage: exiter [code|panic]", EXIT_TIMEOUT);
     session.expect_output_since(after_usage, "exiter exited with code 2", EXIT_TIMEOUT);
     session.expect_output_since(after_usage, "rose>", EXIT_TIMEOUT);
+}
+
+fn returning_threads_terminate_and_wake_their_parent(session: &mut QemuSession) {
+    let after = session.mark();
+    session.send_line("threads");
+    session.expect_output_since(after, "S1 FINAL=2000", THREADS_TIMEOUT);
+    session.expect_output_since(after, "S5 WORKER_EXIT=Clean(0)", THREADS_TIMEOUT);
+    session.expect_output_since(after, "rose>", THREADS_TIMEOUT);
+    let report = session.content_since(after);
+    assert!(
+        !report.contains("exited") && !report.contains("panicked"),
+        "a clean threads run must not produce an exit report, got:\n{report}"
+    );
+}
+
+fn piped_threads_do_not_close_the_pipe_for_the_rest_of_the_program(session: &mut QemuSession) {
+    let after = session.mark();
+    session.send_line("threads | wc");
+    session.expect_output_since(after, "rose>", THREADS_TIMEOUT);
+    let report = session.content_since(after);
+    let Some((lines, words, bytes)) = wc_counts_line(&report) else {
+        panic!(
+            "the pipeline must answer one 'lines words bytes' line, got:\n{report}"
+        );
+    };
+    assert!(
+        lines >= PIPED_THREADS_MIN_PIPE_LINES,
+        "the whole program must cross the pipe: a thread exiting through \
+         Syscall::exit would detach the process stdio on its way out, and \
+         every later print would bypass wc; wc counted {lines} lines \
+         ({words} words, {bytes} bytes), want at least \
+         {PIPED_THREADS_MIN_PIPE_LINES}, transcript:\n{report}"
+    );
+}
+
+fn wc_counts_line(report: &str) -> Option<(usize, usize, usize)> {
+    for line in report.lines().rev() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() == 3 && fields.iter().all(|field| !field.is_empty() && field.chars().all(|c| c.is_ascii_digit())) {
+            let counted = (fields[0].parse().ok()?, fields[1].parse().ok()?, fields[2].parse().ok()?);
+            return Some(counted);
+        }
+    }
+    None
 }
 
 fn run_ps_snapshot(session: &mut QemuSession) -> String {

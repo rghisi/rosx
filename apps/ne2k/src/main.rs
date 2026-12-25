@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use net_protocol::client::Ne2k;
+use net_protocol::client::{NicEvent, Ne2k};
 use net_protocol::wire::{MAC_BYTES, Stats};
 use usrlib::help;
 use usrlib::help::{Command, Spec};
@@ -152,13 +152,14 @@ fn main() {
                 .get(1)
                 .and_then(|text| text.parse::<u32>().ok())
                 .unwrap_or(1);
-            if nic.watch().is_err() {
+            let Ok(link) = nic.watch() else {
                 println!("ne2k watch subscribe failed");
                 return;
-            }
+            };
             for _ in 0..count {
-                match nic.receive_frame() {
-                    Ok(frame) => report_frame(&frame),
+                match link.next_event() {
+                    Ok(NicEvent::Frame(frame)) => report_frame(&frame),
+                    Ok(NicEvent::Reply) => {}
                     Err(err) => {
                         println!("ne2k watch receive failed: {err:?}");
                         break;
@@ -168,5 +169,4 @@ fn main() {
         }
         Some(_) => println!("{}", help::usage_error(&SPEC)),
     }
-    nic.disconnect();
 }

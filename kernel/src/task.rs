@@ -8,7 +8,7 @@ use crate::elf::{inspect, load_into, ElfError};
 use crate::handle::FutureHandle;
 use crate::memory::program_memory::ProgramMemory;
 use crate::platform::elf::ElfArch;
-use crate::ports::driven::ForGroupMemory;
+use crate::platform::memory::MemoryModel;
 use crate::task_stack::{StackObservation, TaskStack, STACK_GUARD_BYTES};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use system::args::{MAX_ARGUMENT_BYTES, MAX_ARGUMENT_COUNT};
@@ -88,7 +88,7 @@ impl GroupId {
         GroupId(NEXT_GROUP_ID.fetch_add(1, Ordering::Relaxed))
     }
 
-    pub(crate) fn from_value(value: usize) -> GroupId {
+    pub fn from_value(value: usize) -> GroupId {
         GroupId(value)
     }
 
@@ -104,6 +104,7 @@ pub struct Task {
     stack_pointer: usize,
     entry_point: usize,
     entry_param: usize,
+    entry_argument: usize,
     stack: TaskStack,
     completion_future: Option<FutureHandle>,
     group: GroupId,
@@ -116,17 +117,18 @@ impl Task {
         entry_point: usize,
         entry_param: usize,
     ) -> SharedTask {
-        Task::build(name, entry_point, entry_param, GroupId::allocate(), test_blocks())
+        Task::build(name, entry_point, entry_param, 0, GroupId::allocate(), test_blocks())
     }
 
     fn build(
         name: &str,
         entry_point: usize,
         entry_param: usize,
+        entry_argument: usize,
         group: GroupId,
-        blocks: &'static dyn ForGroupMemory,
+        memory: &'static dyn MemoryModel,
     ) -> SharedTask {
-        let stack = TaskStack::new(group, blocks);
+        let stack = TaskStack::new(group, memory);
         let stack_pointer = stack.top();
         Box::new(Task {
             name: TaskName::new(name),
@@ -135,6 +137,7 @@ impl Task {
             stack_pointer,
             entry_point,
             entry_param,
+            entry_argument,
             stack,
             completion_future: None,
             group,
@@ -211,6 +214,9 @@ impl Task {
     pub fn entry_param(&self) -> usize {
         self.entry_param
     }
+    pub fn entry_argument(&self) -> usize {
+        self.entry_argument
+    }
     pub(crate) fn group(&self) -> GroupId {
         self.group
     }
@@ -220,7 +226,7 @@ impl Task {
             self.stack_pointer(),
             self.entry_point(),
             self.entry_param(),
-            0,
+            self.entry_argument(),
         );
         self.set_stack_pointer(new_stack_pointer);
         self.set_ready();
@@ -228,33 +234,39 @@ impl Task {
 }
 
 pub(crate) struct TaskFactory {
-    blocks: &'static dyn ForGroupMemory,
+    memory: &'static dyn MemoryModel,
     elf_arch: &'static dyn ElfArch,
 }
 
 impl TaskFactory {
     pub(crate) fn new(
-        blocks: &'static dyn ForGroupMemory,
+        memory: &'static dyn MemoryModel,
         elf_arch: &'static dyn ElfArch,
     ) -> TaskFactory {
-        TaskFactory { blocks, elf_arch }
+        TaskFactory { memory, elf_arch }
     }
 
-    pub(crate) fn blocks(&self) -> &'static dyn ForGroupMemory {
-        self.blocks
+    pub(crate) fn memory(&self) -> &'static dyn MemoryModel {
+        self.memory
     }
 
     pub(crate) fn task(&self, name: &str, entry_point: usize, entry_param: usize) -> SharedTask {
-        Task::build(name, entry_point, entry_param, GroupId::allocate(), self.blocks)
+        Task::build(name, entry_point, entry_param, 0, GroupId::allocate(), self.memory)
     }
 
-    pub(crate) fn entrypoint(&self, entry: usize, group: GroupId) -> SharedTask {
+    pub(crate) fn entrypoint(
+        &self,
+        entry: usize,
+        argument: usize,
+        group: GroupId,
+    ) -> SharedTask {
         Task::build(
             "EPT",
-            task_wrapper as *const () as usize,
+            user_thread_wrapper as *const () as usize,
             entry,
+            argument,
             group,
-            self.blocks,
+            self.memory,
         )
     }
 
@@ -263,8 +275,9 @@ impl TaskFactory {
             name,
             task_wrapper as *const () as usize,
             job as usize,
+            0,
             GroupId::allocate(),
-            self.blocks,
+            self.memory,
         )
     }
 
@@ -274,8 +287,9 @@ impl TaskFactory {
             "[K] Idle",
             idle_entry as *const () as usize,
             cpu_ptr,
+            0,
             GroupId::allocate(),
-            self.blocks,
+            self.memory,
         )
     }
 
@@ -288,13 +302,13 @@ impl TaskFactory {
         let layout = inspect(elf)?;
         let group = GroupId::allocate();
         let plan = ProgramPlan::new(layout.span, &arguments_blob);
-        let mut block = ProgramMemory::allocate(self.blocks, group, plan.total_len, layout.align)
+        let mut block = ProgramMemory::allocate(self.memory, group, plan.total_len, layout.align)
             .ok_or(ElfError::OutOfMemory)?;
         let image_len = layout.span;
         let entry = match load_into(elf, &mut block.bytes_mut()[..image_len], &layout, self.elf_arch) {
             Ok(entry) => entry,
             Err(error) => {
-                unsafe { self.blocks.sweep_group(group) };
+                unsafe { self.memory.destroy(group) };
                 return Err(error);
             }
         };
@@ -306,25 +320,29 @@ impl TaskFactory {
             name,
             elf_task_wrapper as *const () as usize,
             base + plan.record_at,
+            0,
             group,
-            self.blocks,
+            self.memory,
         ))
     }
 }
 
 #[cfg(test)]
-fn test_blocks() -> &'static dyn ForGroupMemory {
+fn test_blocks() -> &'static dyn MemoryModel {
     crate::kernel_services::init();
     <MemoryManager>::ensure_test_memory();
-    crate::kernel_services::services().memory_manager
+    Box::leak(Box::new(crate::memory::test_blocks::TestMemoryModel::new(
+        &crate::memory::memory_manager::MEMORY_MANAGER,
+    )))
 }
 
 #[cfg(test)]
 pub fn new_entrypoint_task(entrypoint: usize, group: GroupId) -> SharedTask {
     Task::build(
         "EPT",
-        task_wrapper as *const () as usize,
+        user_thread_wrapper as *const () as usize,
         entrypoint,
+        0,
         group,
         test_blocks(),
     )
@@ -435,6 +453,21 @@ pub(crate) extern "C" fn task_wrapper(entry_point: usize) {
     kernel().terminate_and_yield();
 }
 
+/// Entry for a user `Spawn` thread: `entry` is the user's trampoline
+/// (usrlib `thread_start`) and `argument` the spawned function's
+/// address; the kernel enters `entry(argument)`. The call after the
+/// user code stays as the fallback until roadmap step R3. See
+/// docs/rationale/user-thread-entry.md.
+pub(crate) extern "C" fn user_thread_wrapper(entry: usize, argument: usize) {
+    let user_entry: fn(usize) = unsafe { core::mem::transmute(entry) };
+
+    kernel().execution_state.allow_preemption();
+
+    user_entry(argument);
+
+    kernel().terminate_and_yield();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +476,7 @@ mod tests {
         elf64_file_larger_than_span_fixture, elf64_with_unreachable_reloc_fixture,
         minimal_elf64_fixture,
     };
+    use crate::platform::memory::BlockStore;
     use crate::task_stack::STACK_WATERMARK;
 
     fn make_future_handle() -> FutureHandle {
@@ -566,7 +600,10 @@ mod tests {
 
     fn fake_factory() -> (TaskFactory, &'static crate::memory::test_blocks::CountingBlocks) {
         let blocks = fake_blocks();
-        (TaskFactory::new(blocks, &StubElfArch), blocks)
+        let memory: &'static dyn MemoryModel = Box::leak(Box::new(
+            crate::memory::test_blocks::TestMemoryModel::new(blocks),
+        ));
+        (TaskFactory::new(memory, &StubElfArch), blocks)
     }
 
     #[test]
@@ -933,6 +970,19 @@ mod tests {
         let caller = Task::new("app", 0, 0);
         let spawned = new_entrypoint_task(0x1000, caller.group());
         assert_eq!(spawned.group(), caller.group());
+    }
+
+    #[test]
+    fn the_entrypoint_task_carries_the_trampoline_and_the_argument() {
+        let (factory, _blocks) = fake_factory();
+        let caller = Task::new("app", 0, 0);
+        let spawned = factory.entrypoint(0xAAAA, 0xBBBB, caller.group());
+        assert_eq!(
+            spawned.entry_point(),
+            user_thread_wrapper as *const () as usize
+        );
+        assert_eq!(spawned.entry_param(), 0xAAAA);
+        assert_eq!(spawned.entry_argument(), 0xBBBB);
     }
 }
 

@@ -17,11 +17,39 @@ use system::rom::RomRef;
 use system::syscall_numbers::SyscallNum;
 use system::waitset::WaitEvent;
 
+macro_rules! raw_ipc_syscall {
+    ($name:ident $($rest:tt)*) => {
+        #[cfg(feature = "raw")]
+        pub fn $name $($rest)*
+
+        #[cfg(not(feature = "raw"))]
+        pub(crate) fn $name $($rest)*
+    };
+}
+
 pub struct Syscall {}
+
+/// Thread entry: the kernel enters here with the spawned function's
+/// address; the thread leaves through the Exit syscall, never by
+/// returning into the kernel. It does not detach stdio: those statics
+/// belong to the whole process and the first thread out must not close
+/// them for the rest. See docs/rationale/user-thread-entry.md.
+pub extern "C" fn thread_start(function: usize) -> ! {
+    let job: fn() = unsafe { core::mem::transmute(function) };
+    job();
+    arch::raw_syscall(SyscallNum::Exit as usize, 0, 0, 0, 0);
+    loop {}
+}
 
 impl Syscall {
     pub fn spawn(entrypoint: usize) -> Option<UserFutureHandle> {
-        let raw = arch::raw_syscall(SyscallNum::Spawn as usize, entrypoint as usize, 0, 0, 0);
+        let raw = arch::raw_syscall(
+            SyscallNum::Spawn as usize,
+            thread_start as *const () as usize,
+            entrypoint,
+            0,
+            0,
+        );
         UserFutureHandle::from_token(raw)
     }
 
@@ -145,7 +173,7 @@ impl Syscall {
         arch::raw_syscall(SyscallNum::Dealloc as usize, ptr as usize, size, align, 0);
     }
 
-    pub fn ipc_connect(service: &str) -> Result<UserConnectionHandle, IpcConnectionError> {
+    raw_ipc_syscall! { ipc_connect(service: &str) -> Result<UserConnectionHandle, IpcConnectionError> {
         let raw = arch::raw_syscall(
             SyscallNum::IpcConnect as usize,
             service.as_ptr() as usize,
@@ -157,9 +185,9 @@ impl Syscall {
             Some(handle) => Ok(handle),
             None => Err(IpcConnectionError::from(ErrorCode::from_code(raw))),
         }
-    }
+    } }
 
-    pub fn ipc_disconnect(connection_handle: UserConnectionHandle) {
+    raw_ipc_syscall! { ipc_disconnect(connection_handle: UserConnectionHandle) {
         arch::raw_syscall(
             SyscallNum::IpcDisconnect as usize,
             connection_handle.value(),
@@ -167,9 +195,9 @@ impl Syscall {
             0,
             0,
         );
-    }
+    } }
 
-    pub fn ipc_bind(service: &str) -> Result<UserBindingHandle, IpcBindingError> {
+    raw_ipc_syscall! { ipc_bind(service: &str) -> Result<UserBindingHandle, IpcBindingError> {
         let raw = arch::raw_syscall(
             SyscallNum::IpcBind as usize,
             service.as_ptr() as usize,
@@ -181,9 +209,9 @@ impl Syscall {
             Some(handle) => Ok(handle),
             None => Err(IpcBindingError::from(ErrorCode::from_code(raw))),
         }
-    }
+    } }
 
-    pub fn ipc_send(
+    raw_ipc_syscall! { ipc_send(
         connection: UserConnectionHandle,
         data: &[u8; MESSAGE_PAYLOAD_BYTES],
     ) -> Result<(), IpcSendError> {
@@ -200,9 +228,9 @@ impl Syscall {
         } else {
             Err(IpcSendError::from(ErrorCode::from_code(raw)))
         }
-    }
+    } }
 
-    pub fn ipc_receive_message(
+    raw_ipc_syscall! { ipc_receive_message(
         connection_handle: UserConnectionHandle,
     ) -> Option<UserFutureHandle> {
         let raw = arch::raw_syscall(
@@ -213,9 +241,9 @@ impl Syscall {
             0,
         );
         UserFutureHandle::from_token(raw)
-    }
+    } }
 
-    pub fn ipc_accept_message(binding_handle: UserBindingHandle) -> Option<UserFutureHandle> {
+    raw_ipc_syscall! { ipc_accept_message(binding_handle: UserBindingHandle) -> Option<UserFutureHandle> {
         let raw = arch::raw_syscall(
             SyscallNum::IpcAcceptMessage as usize,
             binding_handle.value(),
@@ -224,9 +252,9 @@ impl Syscall {
             0,
         );
         UserFutureHandle::from_token(raw)
-    }
+    } }
 
-    pub fn ipc_data_write(
+    raw_ipc_syscall! { ipc_data_write(
         connection: UserConnectionHandle,
         payload: &[u8],
     ) -> Result<UserDataHandle, DataError> {
@@ -241,9 +269,9 @@ impl Syscall {
             Some(handle) => Ok(handle),
             None => Err(DataError::from(ErrorCode::from_code(raw))),
         }
-    }
+    } }
 
-    pub fn ipc_data_read(token: usize, dst: &mut [u8]) -> Result<usize, DataError> {
+    raw_ipc_syscall! { ipc_data_read(token: usize, dst: &mut [u8]) -> Result<usize, DataError> {
         let raw = arch::raw_syscall(
             SyscallNum::IpcDataRead as usize,
             token,
@@ -256,9 +284,9 @@ impl Syscall {
         } else {
             Err(DataError::from(ErrorCode::from_code(raw)))
         }
-    }
+    } }
 
-    pub fn ipc_list_classes(buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
+    raw_ipc_syscall! { ipc_list_classes(buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
         let raw = arch::raw_syscall(
             SyscallNum::IpcListClasses as usize,
             buffer.as_mut_ptr() as usize,
@@ -271,9 +299,9 @@ impl Syscall {
         } else {
             Err(IpcRegistryError::from(ErrorCode::from_code(raw)))
         }
-    }
+    } }
 
-    pub fn ipc_list_services(class: &str, buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
+    raw_ipc_syscall! { ipc_list_services(class: &str, buffer: &mut [u8]) -> Result<usize, IpcRegistryError> {
         let raw = arch::raw_syscall(
             SyscallNum::IpcListServices as usize,
             class.as_ptr() as usize,
@@ -286,7 +314,7 @@ impl Syscall {
         } else {
             Err(IpcRegistryError::from(ErrorCode::from_code(raw)))
         }
-    }
+    } }
 
     pub fn rom_map(out: &mut RomRef) -> Result<(), RomMapError> {
         let raw = arch::raw_syscall(SyscallNum::RomMap as usize, out as *mut RomRef as usize, 0, 0, 0);

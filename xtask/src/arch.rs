@@ -28,10 +28,10 @@ static ALL_SPECS: OnceLock<Vec<ArchSpec>> = OnceLock::new();
 fn spec_of(runner: &'static dyn PlatformRunner) -> ArchSpec {
     let facts = runner.facts();
     ArchSpec {
-        rom_apps: if facts.name == "riscv64" {
-            &RISCV64_APPS
-        } else {
+        rom_apps: if runner.flow_support().boot_disk {
             &BOOTSTRAP_APPS
+        } else {
+            &RISCV64_APPS
         },
         facts,
     }

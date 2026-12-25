@@ -24,3 +24,7 @@ The re-arm advances the previous deadline by `timebase/100` rather than reading 
 ## Consequences
 
 Timer resolution is the tick, as on x86; `get_system_time` counts ticks.
+
+## Revisit (2026-12-25, M4 of `plans/riscv32-virt-port.md`)
+
+The riscv32 port inherits this choice with the 32-bit shapes the question did not have: the deadline splits across `a0` (low) and `a1` (high) on the SBI TIME ecall, the clock read is `timeh`/`time` with a high-word retry, and the port's deadline and clock state are high/low `AtomicU32` words — `AtomicU64` fails `check-style` under `arch/riscv/riscv32/`. The re-arm-from-previous-deadline rule and the resync behaviour are byte-for-byte the same policy, with the arithmetic in the shared `riscv_generic::tick`. The revisit trigger stands unchanged.

@@ -20,8 +20,7 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
     session.send_line(command);
     session.expect_output_since(mark, needle, OP_BUDGET);
     if needle != "rose>" {
-        let after = session.mark();
-        session.expect_output_since(after, "rose>", OP_BUDGET);
+        session.expect_output_since(mark, "rose>", OP_BUDGET);
     }
     session.content_since(mark)
 }
