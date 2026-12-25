@@ -3,13 +3,39 @@
 
 extern crate alloc;
 
+mod cpu;
+mod elf_arch;
+mod interrupt_controller;
+mod interrupts;
+mod virt;
+
+use crate::cpu::Riscv32;
+use crate::elf_arch::Riscv32ElfArch;
 use core::panic::PanicInfo;
+use kernel::future::FutureOwner;
+use kernel::kernel::Kernel;
 use kernel::kprintln;
 use kernel::memory::{BlockUse, MemoryBlock, MemoryBlocks};
+use kernel::platform::io::{IoRange, IoSpace};
 use kernel::platform::output::KernelOutput;
+use kernel::platform::portio::NoPortIo;
+use kernel::scheduler::mlfq_strategy::MlfqStrategy;
+use kernel::Platform;
 use riscv_generic::fdt::{self, MemoryRegion};
 
 core::arch::global_asm!(include_str!("boot.S"));
+
+struct Riscv32Platform;
+
+impl Platform for Riscv32Platform {
+    type Cpu = Riscv32;
+    type ElfArch = Riscv32ElfArch;
+    type PortIo = NoPortIo;
+    type Algorithm = MlfqStrategy;
+    type Memory = memory_flat::FlatMemory;
+    const IO_POOL: &'static [IoRange] =
+        &[IoRange::new(IoSpace::Memory, virt::UART0, virt::UART0_LEN)];
+}
 
 struct SbiConsole;
 
@@ -23,6 +49,8 @@ impl KernelOutput for SbiConsole {
 
 static OUTPUT: SbiConsole = SbiConsole;
 
+const INIT_ARGV: &[u8] = b"init\0rom:init.cfg\0";
+
 #[cfg_attr(not(test), panic_handler)]
 fn panic(info: &PanicInfo) -> ! {
     kernel::panic::handle_panic(info);
@@ -31,16 +59,9 @@ fn panic(info: &PanicInfo) -> ! {
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     kernel::platform::output::setup_default_output(&OUTPUT);
-    let blob = fdt_blob(fdt_ptr);
-    let tree = fdt::parse(blob).unwrap_or_else(|error| {
-        panic!("hart {hartid}: the FDT at {fdt_ptr:#x} was rejected: {error:?}")
-    });
-    let blocks = memory_blocks(&tree);
+    let (blocks, initrd, timebase) = boot_input(hartid, fdt_ptr);
     kernel::kernel::bootstrap(&blocks, &OUTPUT);
     kprintln!("[KERNEL] Initializing");
-    let initrd = tree
-        .initrd()
-        .unwrap_or_else(|| panic!("the FDT carries no initrd window"));
     let rom = unsafe { window_at(initrd.start, initrd.size) };
     let files = kernel::rom::validate(rom)
         .unwrap_or_else(|error| panic!("initrd is not a ROM image: {error:?}"));
@@ -50,8 +71,32 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
         initrd.size,
         files
     );
-    let _ = riscv_generic::sbi::shutdown();
-    panic!("[KERNEL] the firmware refused to shutdown");
+    kernel::rom::init(rom);
+    let mut kernel = Kernel::new::<Riscv32Platform>();
+    interrupts::init(timebase);
+    kernel.setup();
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);
+    let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
+    if let Err(error) = kernel.load_elf_program("init", init_elf, INIT_ARGV.to_vec(), FutureOwner::Kernel) {
+        panic!("init ELF rejected: {error:?}");
+    }
+    kprintln!("[KERNEL] Starting");
+    kernel.start();
+    panic!("[KERNEL] Crashed spectacularly, should never reached here.");
+}
+
+fn boot_input(hartid: usize, fdt_ptr: usize) -> (MemoryBlocks, MemoryRegion, u64) {
+    let blob = fdt_blob(fdt_ptr);
+    let tree = fdt::parse(blob).unwrap_or_else(|error| {
+        panic!("hart {hartid}: the FDT at {fdt_ptr:#x} was rejected: {error:?}")
+    });
+    let blocks = memory_blocks(&tree);
+    let initrd = tree
+        .initrd()
+        .unwrap_or_else(|| panic!("the FDT carries no initrd window"));
+    let timebase = tree.timebase_frequency();
+    (blocks, initrd, timebase)
 }
 
 unsafe extern "C" {

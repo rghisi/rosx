@@ -3,7 +3,7 @@ pub(crate) mod structs;
 use alloc::vec::Vec;
 use core::mem;
 use crate::platform::elf::ElfArch;
-use structs::{Elf32Dyn, Elf32Header, Elf32Phdr, Elf32Rel, Elf64Dyn, Elf64Header, Elf64Phdr, Elf64Rela};
+use structs::{Elf32Dyn, Elf32Header, Elf32Phdr, Elf32Rel, Elf32Rela, Elf64Dyn, Elf64Header, Elf64Phdr, Elf64Rela};
 
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 const EI_CLASS: usize = 4;
@@ -345,6 +345,8 @@ fn apply_relocations32(
 
     let mut rel_offset: Option<usize> = None;
     let mut rel_size: Option<usize> = None;
+    let mut rela_offset: Option<usize> = None;
+    let mut rela_size: Option<usize> = None;
     for i in 0..dyn_size / mem::size_of::<Elf32Dyn>() {
         let dyn_entry: Elf32Dyn =
             read_at(image, dyn_start + i * mem::size_of::<Elf32Dyn>()).ok_or(ElfError::MalformedSegment)?;
@@ -354,7 +356,29 @@ fn apply_relocations32(
         match dyn_entry.d_tag {
             DT_REL => rel_offset = Some(dyn_entry.d_val as usize),
             DT_RELSZ => rel_size = Some(dyn_entry.d_val as usize),
+            _ if dyn_entry.d_tag == DT_RELA as i32 => {
+                rela_offset = Some(dyn_entry.d_val as usize)
+            }
+            _ if dyn_entry.d_tag == DT_RELASZ as i32 => {
+                rela_size = Some(dyn_entry.d_val as usize)
+            }
             _ => {}
+        }
+    }
+
+    if let (Some(offset), Some(size)) = (rela_offset, rela_size) {
+        let entry = mem::size_of::<Elf32Rela>();
+        if offset.checked_add(size).ok_or(ElfError::MalformedSegment)? > image.len() {
+            return Err(ElfError::MalformedSegment);
+        }
+        for i in 0..size / entry {
+            let rela: Elf32Rela =
+                read_at(image, offset + i * entry).ok_or(ElfError::MalformedSegment)?;
+            let patch_offset = rela.r_offset as usize;
+            if patch_offset.checked_add(4).ok_or(ElfError::MalformedSegment)? > image.len() {
+                return Err(ElfError::MalformedSegment);
+            }
+            elf_arch.apply_relocation(base, patch_offset, rela.r_info as u64, rela.r_addend as i64);
         }
     }
 
@@ -935,12 +959,52 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn elf32_a_rela_only_table_is_left_unrelocated_today() {
+    fn elf32_a_rela_only_table_is_relocated() {
         let mock = MockElfArch::new();
         let elf = build_elf32_with_rela_only(0x30, 3, 0x1234);
         let layout = inspect(&elf).unwrap();
         let mut dst = vec![0u8; layout.span];
         load_into(&elf, &mut dst, &layout, &mock).unwrap();
+        let calls = mock.calls();
+        assert_eq!(calls.len(), 1);
+        let (base, offset, info, addend) = calls[0];
+        assert_eq!(base, dst.as_ptr() as usize);
+        assert_eq!(offset, 0x30);
+        assert_eq!(info, 3);
+        assert_eq!(addend, 0x1234);
+    }
+
+    fn build_elf32_with_rela_pointing(dyn_data_at: usize, rela_val: u32, relasz_val: u32) -> Vec<u8> {
+        let mut elf = build_elf32_with_rela_only(0x30, 3, 0x1234);
+        let dyn_size = mem::size_of::<Elf32Dyn>();
+        unsafe {
+            write_at(&mut elf, dyn_data_at, Elf32Dyn { d_tag: DT_RELA as i32, d_val: rela_val });
+            write_at(&mut elf, dyn_data_at + dyn_size, Elf32Dyn { d_tag: DT_RELASZ as i32, d_val: relasz_val });
+        }
+        elf
+    }
+
+    fn dyn_data_at_of_elf32() -> usize {
+        mem::size_of::<Elf32Header>() + 2 * mem::size_of::<Elf32Phdr>()
+    }
+
+    #[test]
+    fn load_into_rejects_an_elf32_rela_table_reaching_past_the_span() {
+        let mock = MockElfArch::new();
+        let elf = build_elf32_with_rela_pointing(dyn_data_at_of_elf32(), u32::MAX - 0xFFFF, 24);
+        let layout = inspect(&elf).unwrap();
+        let mut dst = vec![0u8; layout.span];
+        assert!(matches!(load_into(&elf, &mut dst, &layout, &mock), Err(ElfError::MalformedSegment)));
+        assert!(mock.calls().is_empty());
+    }
+
+    #[test]
+    fn load_into_rejects_an_elf32_reloc_offset_reaching_past_the_span() {
+        let mock = MockElfArch::new();
+        let elf = build_elf32_with_rela_only(u32::MAX - 2, 3, 0x1234);
+        let layout = inspect(&elf).unwrap();
+        let mut dst = vec![0u8; layout.span];
+        assert!(matches!(load_into(&elf, &mut dst, &layout, &mock), Err(ElfError::MalformedSegment)));
         assert!(mock.calls().is_empty());
     }
 

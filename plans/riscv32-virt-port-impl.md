@@ -12,6 +12,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **A trivial PIE binary emits no relocations at all.** The first `uprobe` (a spin loop) linked with an empty `.rela` — the optimizer folded the whole program away. Realistic content (a function-pointer table and a `&str` reference kept alive through `black_box`) produced the shape the real app shows. The relocation facts were then confirmed on the real `echo` app, not the probe alone.
 - **`sbi_get_version` (EID `0x10`) returns `0` in `a0` on this firmware too** — the same anomaly the riscv64 M0 spike recorded; the DBCN probe (`0x44434E43`) returns `-2` (`NOT_SUPPORTED`), consistent with the legacy-putchar console decision. Neither affects the console or timer facts below.
 - **M1 widens the `usrlib` cfg gate instead of waiting for M2's `usrlib/src/arch/riscv32.rs`.** The M1 gate requires `cargo xtask build riscv32` to build the kernel ELF *and the ROM*, and the ROM packs the riscv roster — but no repo app compiles for the riscv32 user target until usrlib has a riscv32 module. `usrlib/src/arch/riscv64.rs` is width-independent (register asm, `usize`; the M0 probe proved it compiles unchanged for riscv32), so M1 extends the gate in `usrlib/src/arch/mod.rs` to `any(target_arch = "riscv32", target_arch = "riscv64")` reusing `riscv64.rs`; the whole 36-app roster then builds as `ELF 32-bit LSB pie executable, UCB RISC-V, RVC, soft-float ABI`. This is the same kind of register-width cfg widening M1 does in `riscv-generic`, and it changes no syscall ABI (same `ebreak`, same registers). M2 still owns `usrlib/src/arch/riscv32.rs` per the plan's copy-first rule: it creates the file when a 32-bit-specific stub is needed, or keeps the shared gate if the stub stays identical.
+- **M2 ships `usrlib/src/arch/riscv32.rs` as a literal copy, superseding M1's shared-gate interim.** The stub stayed identical (the `ebreak` syscall edge and its `usize` registers are width-neutral; the whole roster builds and the shell runs through it), but the plan's layout and the copy-first doctrine both name the file, and the repo already duplicates `x86_64.rs`/`x86_32.rs` the same way. `usrlib/src/arch/mod.rs` now gates `riscv64.rs` and `riscv32.rs` separately; M1's `any(...)` widening is gone. The shared-gate option recorded above stays the fallback if a future port needs no divergence at all.
 - **M1 design-review invariants (docs-for.sh on the M1 tree), each with the code that keeps it true.** `kernel/` stays platform-agnostic and depends only on `system` — the riscv32 crate depends on `kernel`, never the reverse, and M1 touches no kernel file (the ELF32-`RELA` loader change is M2's). Hardware access stays in the arch crate and `riscv-generic` (`main.rs`, `virt.rs`, `sbi.rs`, `csr.rs`); the kernel sees only `KernelOutput` and `MemoryBlocks`. The `arch-rules.txt` row for `riscv32` is copied from `riscv64`'s and the crate's actual dependencies (`system`, `kernel`, `riscv-generic`) are a subset — no new dependency arrow; `check-arch` enforces it. `init.cfg` is copied unchanged from riscv64's and M1's kernel does not read it (it validates the ROM and halts); the boot-plan invariant is untouched. No `system`/`protocol/*` file changes, so no ABI or wire change; the x86 ports and the 486 floor are untouched. `HAZARD_ROOTS` gains `arch/riscv/riscv32/`, so the port can never grow an `AtomicU64`/`f32`/`f64` token; the plan's "no `AtomicU64` anywhere on this port" is gate-enforced from M1 on.
 
 ## Milestones
@@ -189,6 +190,76 @@ Clean-head re-runs on the committed head `5098ca06` (tree clean; the by-hand bui
 
 The clean-head verdicts are the milestone's gate evidence. Milestone SHA: `5098ca06`.
 
+### M2 — traps, 32-bit tick, ELF32 RELA, `init` and the shell
+
+**Edits (the repo).**
+
+- `kernel/src/elf/structs.rs`: `Elf32Rela` (`r_offset`/`r_info` u32, `r_addend` i32 — 12 bytes) with its size test, mirroring `Elf64Rela`.
+- `kernel/src/elf/mod.rs`: `apply_relocations32` learns `DT_RELA`/`DT_RELASZ` (explicit addend, 12-byte entries) next to `DT_REL`/`DT_RELSZ`, mirroring `apply_relocations64`; the `DT_RELA`/`DT_RELASZ` constants stay `i64` and the 32-bit match arms cast (`as i32`), the idiom the M0 test builder already used. The M0 pin test flips: `elf32_a_rela_only_table_is_left_unrelocated_today` → `elf32_a_rela_only_table_is_relocated`, asserting one `apply_relocation` call with the entry's explicit addend. Two new boundary tests mirror the ELF64 ones (`load_into_rejects_an_elf32_rela_table_reaching_past_the_span`, `load_into_rejects_an_elf32_reloc_offset_reaching_past_the_span`), both answering `ElfError::MalformedSegment` with zero relocation calls. The i386 `REL` regression test is untouched and its code path is byte-identical (the RELA arms are purely additive; an i386 image carries `DT_REL`, never `DT_RELA`).
+- `arch/riscv/riscv-generic/src/tick.rs`: the pure 64-bit-on-32 tick arithmetic the plan places here — `wrapping_add(high, low, delta)` (the low-word sum's carry already includes the delta's high word) and `le(a, b)` (explicit word comparison; tuple `PartialOrd` is not const-stable) — with five host tests. No atomics live here; the port holds the state.
+- `arch/riscv/riscv32/src/trap.S`: the 128-byte trap frame — 30 GP registers at slots 0–29, `sstatus.SPP` (bit 8) at slot 30, `sepc` at slot 31 — `sw`/`lw` throughout, `.balign 4` `trap_vector` (the rv64 M0 lesson: a 2-byte-aligned stvec target is reserved mode), exit restores `sepc` and `SPP` before `sret` and sets `SPIE` unconditionally.
+- `arch/riscv/riscv32/src/context_switching.S`: the 60-byte frame — `ra`, `s0`–`s11`, `a0`, `a1` (15 slots, matching `Cpu::initialize_stack`'s slot indices 0/13/14), SIE cleared on the way in.
+- `arch/riscv/riscv32/src/cpu.rs`: the `Cpu` impl — `FRAME_BYTES` 60, `initialize_stack`, `swap_context` (the same register-comment asm wrapper as rv64), interrupt-flag helpers over `sstatus.SIE`, `halt` = `wfi`, `get_system_time` = `u64` from the two-word clock.
+- `arch/riscv/riscv32/src/elf_arch.rs`: `Riscv32ElfArch` — `R_RISCV_RELATIVE` (3) writes `base + addend` as a `u32` (the M0 relocation fact: the real app's 34 entries are all type 3 in a `DT_RELA` table); `image_loaded` runs `fence.i`.
+- `arch/riscv/riscv32/src/interrupt_controller.rs`: `PlicController` over the rv64 `virt` PLIC (the M0 spike proved source 10 at S-context 1; the enable layout is the context-major one `riscv-generic::plic` already serves).
+- `arch/riscv/riscv32/src/interrupts.rs`: the per-port 32-bit tick state — `SYSTEM_TIME_MS` as high/low `AtomicU32` words read with a high-low-high retry, `NEXT_DEADLINE` as two words, `TIMEBASE_HZ` as one `u32` (10 MHz fits); the tick is the SBI TIME call re-armed from the S-timer trap at 100 Hz, resyncing when the deadline falls behind (`riscv-generic::tick`), exactly as `docs/decisions/riscv-tick-is-the-sbi-timer.md` says; `scause` constants `0x8000_0005`/`0x8000_0009`; `trap_dispatch` is an ordinary function called from the trampoline (rv64 M0 lesson 2 — a `noreturn` inline-`sret` handler drops its epilogue); the `ebreak` arm advances `sepc` by 4 when `instr & 3 == 3`, else 2 (M0 spike fact). The high-low-high retry is sound on this port because the only writer (the timer handler) runs inside the trap window with SIE=0 on a single hart: a reader sees either the whole pre-trap snapshot or the whole post-trap state, and a mismatched high pair retries. No `AtomicU64` anywhere — `HAZARD_ROOTS` enforces it from M1 on.
+- `arch/riscv/riscv32/src/main.rs`: the full boot — `Platform` impl (`Cpu = Riscv32`, `ElfArch = Riscv32ElfArch`, `PortIo = NoPortIo`, `MlfqStrategy`, `FlatMemory`, the UART memory range in `IO_POOL` for `uartd`'s `IoWindow::acquire_memory`), `kstatsd` and `kpiped` scheduled, `init` loaded from the ROM with `init\0rom:init.cfg\0` as argv, `kernel.start()`.
+- `arch/riscv/riscv32/src/boot.S`: `stvec` now points at `trap_vector` (the M1 park trampoline is gone).
+- `usrlib`: `src/arch/riscv32.rs` — the copy-first `ebreak` stub; `src/arch/mod.rs` gates `riscv64.rs` and `riscv32.rs` separately (supersedes M1's shared gate, recorded under Decisions taken).
+- `xtask/style-baseline.txt`: riscv32 `unsafe` 7 → 18, kernel 383 → 384, usrlib 71 → 72, with `docs/decisions/gate-baseline-unsafe-raised-2026-12-25-3.md`.
+
+**New `unsafe` tokens (recorded per `record-unsafe-or-baseline-raise`).**
+
+- `arch/riscv/riscv32/src/cpu.rs:44` — `initialize_stack` writes the initial task frame (entry point, params) through raw stack slots; the slot layout is the contract with `context_switching.S`.
+- `arch/riscv/riscv32/src/cpu.rs:59` — the `swap_context` wrapper: the context switch is a bare register save/restore in the assembly pair; no safe Rust equivalent.
+- `arch/riscv/riscv32/src/cpu.rs:71` — `halt`'s `wfi`.
+- `arch/riscv/riscv32/src/cpu.rs:83` — the `unsafe extern "C"` declaration of `swap_context`.
+- `arch/riscv/riscv32/src/elf_arch.rs:13` — `apply_relocation` writes `base + addend` through a raw pointer; the loader bounds-checked the patch site against the image span before the call.
+- `arch/riscv/riscv32/src/elf_arch.rs:20` — `image_loaded`'s `fence.i` after the relocated image is written.
+- `arch/riscv/riscv32/src/interrupt_controller.rs:14` — `Plic::new` over the PLIC MMIO base.
+- `arch/riscv/riscv32/src/interrupts.rs:110` — `#[unsafe(no_mangle)]` on `trap_dispatch`, the symbol `trap.S` calls.
+- `arch/riscv/riscv32/src/interrupts.rs:112` — the `&mut *frame` deref of the 128-byte frame `trap.S` built on the kernel stack.
+- `arch/riscv/riscv32/src/interrupts.rs:119` — `read_unaligned` of the trapped instruction at `sepc` for the `ebreak` advance rule (4 when `instr & 3 == 3`, else 2 — the M0 spike's len-4/len-2 fact).
+- `arch/riscv/riscv32/src/interrupts.rs:130` — `Plic::new` in the external-trap arm.
+- `kernel/src/elf/mod.rs:980` — the `unsafe` block in the test builder `build_elf32_with_rela_pointing`, which rewrites the synthetic image's `DT_RELA`/`DT_RELASZ` entries through `write_at`; it mirrors `build_elf_with_rela_pointing`. Test code gets no exemption.
+- `usrlib/src/arch/riscv32.rs:3` — the `ebreak` syscall stub's `norvc` asm block, a literal copy of `riscv64.rs`.
+- (`arch/riscv/riscv32/src/main.rs` carries the same seven M1-recorded seams — `no_mangle` entry, initrd window, `kernel_phys_end` extern, `window_at` and its two `fdt_blob` calls — at lines 59/65/102/114/115/119/122 after the full-boot rewrite; `kernel/src/elf/mod.rs:947` is M0's builder token shifted by the loader edit; `arch/riscv/riscv-generic/src/csr.rs:111` is M1's.)
+
+**M2 design-review invariants** (docs-for.sh mapping: `kernel/src/elf/*` → memory.md §2, §4), each with the code that keeps it true: the loader change is kernel-internal — the `ElfArch` trait and every wire format are unchanged, no ABI or syscall surface moves; the eager-load invariant holds because relocations apply inside `load_into` before it returns and the kernel retains no ELF bytes after a load; a malformed `RELA` table or reloc offset answers `ElfError::MalformedSegment` and never panics (checklist §2/§4, pinned by the two new boundary tests); the tick stays the SBI timer re-armed from the trap per `docs/decisions/riscv-tick-is-the-sbi-timer.md`; the port's tick state is `AtomicU32` words only, enforced by `HAZARD_ROOTS`.
+
+**By-hand runs (the M2 gate's QEMU line).** `cargo xtask build riscv32` packs the ROM and builds the kernel. Boot log (run 3, the final tree; runs 1–2 on the pre-`riscv32.rs` tree showed the same chain):
+
+```
+[KERNEL] Starting
+[INIT] boot config rom:init.cfg
+[INIT] starting rom:vfsd
+[INIT] vfs ready
+[INIT] starting rom:inputd
+[INIT] input ready
+[INIT] starting rom:uartd
+[UARTD] irq 10 events bound to irq/irq10
+[INIT] uart/uartd0 ready
+[INIT] running rom:mount
+[VFSD] mounted ram volume at /
+mount ok device=ram dir=/
+[INIT] handing over to /bin/shell
+[ROM] released addr=0x88200000 bytes=3429424
+rose> ps
+9 processes, 5868 KiB accounted
+```
+
+The prompt appears over the UART and typed input echoes and executes (`ps` lists the nine processes; runs 1–2 additionally proved the interrupt path end to end — the keystrokes arrive through PLIC source 10). The gate's negative conditions hold on every capture: no `[IRQGUARD]`, no panic, no stack-watermark tripwire line (the `STACK_WORDS` sufficiency question M0 assigned here is answered by a silent boot plus a working shell). `echo` answers `Unknown command` by name — `SEARCH_PATH` excludes `Directory::Srv` on every platform, so that is the shared design, not a port gap. Transcripts: `/home/ghisi/tmp/opencode/riscv32-m2-run{1,2,3}.log`.
+
+**Gates.**
+
+- `suite.sh m2-check cargo xtask check` → **PASS**, exit 0, head `7fe6b030` DIRTY-TREE (log `target/suite-logs/m2-check.log`, 46 s: all stages green, kernel units **855 passed; 0 failed** — the flipped pin test and the two new boundary tests included, tests-integration units green).
+- `suite.sh m2-kernel-units cargo test -p kernel -- --test-threads=1` → **PASS**, exit 0, head `7fe6b030` DIRTY-TREE (log `target/suite-logs/m2-kernel-units.log`: **855 passed; 0 failed**).
+- `suite.sh m2-generic-units cargo test -p riscv-generic` → **PASS**, exit 0, head `7fe6b030` DIRTY-TREE (log `target/suite-logs/m2-generic-units.log`: **46 passed; 0 failed**, the five new tick tests included).
+- `cargo xtask build riscv32` → kernel ELF + ROM (above).
+- By-hand `cargo xtask run riscv32` → the boot log above, prompt and working `ps`.
+
+The clean-head re-runs on the committed head land in the follow-up verdict record below.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -203,3 +274,6 @@ M0 | the first PIE probe emitted no relocations at all — the optimizer folded 
 M0 | the impl file was written without a final newline; `suite.sh m0-check cargo xtask check` failed on the check-style final-newline rule on its first run; fixed at the cause | TASK | 0
 M1 | the M1 gate requires `cargo xtask build riscv32` to pack the ROM, but the plan places the usrlib riscv32 module in M2, so no roster app compiled for the user target; resolved by widening the usrlib arch cfg gate to reuse the width-independent `riscv64.rs` stub (the M0 probe had already proven it), deviation recorded under Decisions taken | PLAN-DEFECT | 2 rounds
 M1 | every file written by the write tool again lacked a final newline; check-style caught all nine at once; fixed at the cause (repeat of the M0 TASK entry — the tool does not append one) | TASK | 1 round
+M2 | the first `tick::wrapping_add` double-counted the carry (added the delta's high word on top of the low-word sum's carry) and one test expected 20 for 0x10+10; the host tests caught both before any QEMU run | TASK | 1 round
+M2 | `echo` answered `Unknown command` on the fresh shell and looked like a port gap; `SEARCH_PATH` in `system::boot_disk` excludes `Directory::Srv` on every platform, so `echo` (a `/srv` app) is unfindable by name everywhere — investigated to the constant, not a defect | MISSING-FACT | 1 round
+M2 | the write tool dropped final newlines on nine more files (third milestone in a row); check-style caught them in one run; fixed at the cause | TASK | 1 round

@@ -6,8 +6,12 @@ mod implementation;
 #[path = "x86_32.rs"]
 mod implementation;
 
-#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+#[cfg(target_arch = "riscv64")]
 #[path = "riscv64.rs"]
+mod implementation;
+
+#[cfg(target_arch = "riscv32")]
+#[path = "riscv32.rs"]
 mod implementation;
 
 pub use implementation::raw_syscall;
