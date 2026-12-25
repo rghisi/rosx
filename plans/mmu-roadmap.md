@@ -1,6 +1,6 @@
 # MMU roadmap — from a flat address space to demand paging
 
-> **Status:** roadmap (2026-12-22). Written against `main@1f6812f`. Each step gets its own plan when the step before it has landed. Design: `docs/architecture/memory-models.md`.
+> **Status:** roadmap (2026-12-22). Written against `main@1f6812f`. P1, P2, P3 and R0 are built (2026-12-25). Each step gets its own plan when the step before it has landed. Design: `docs/architecture/memory-models.md`.
 
 ## Goal
 
@@ -21,7 +21,7 @@ P2 and P3 do not depend on each other.
 | Step | Delivers | Proof |
 |---|---|---|
 | R0 | The `MemoryModel` trait and `memory/flat` (`plans/memory-model-seam.md`) | Every existing port behaves as before |
-| R1 | An `x86_64-mmu` port that uses the flat model on page tables the kernel owns | The integration suite of `x86_64` passes on it |
+| R1 | An `x86_64-mmu` port that uses the flat model on page tables the kernel owns (`plans/x86-64-mmu-port.md`) | The integration suite of `x86_64` passes on it |
 | R2 | Hardening: null page unmapped, kernel text read-only, stack guard pages, faults reported | A deliberate bad access is caught |
 | R3 | User mode, a kernel stack for each task, TSS, user-side syscall entry | Apps run unprivileged |
 | R4 | Page-granular user memory and permissions for each group | A task cannot read or write another group |
@@ -42,7 +42,7 @@ R3 is the largest architecture change. R6c is the hardest design problem.
 
 ## Other ports
 
-`x86_32` and `riscv64` get MMU ports after `x86_64-mmu` reaches R4. The 486 pages with 4 KiB pages only and flushes the whole TLB on a space change. `docs/architecture/486-baseline.md` says "no paging" for the flat port and stays true for it. `riscv64` has no disk, so it cannot reach R6c until `docs/todo/riscv-virtio-blk-provider.md` is done.
+`x86_32`, `riscv64` and `riscv32` get MMU ports after `x86_64-mmu` reaches R4. The 486 pages with 4 KiB pages only and flushes the whole TLB on a space change. `docs/architecture/486-baseline.md` says "no paging" for the flat port and stays true for it. `riscv64` has no disk, so it cannot reach R6c until `docs/todo/riscv-virtio-blk-provider.md` is done.
 
 ## Cost
 
