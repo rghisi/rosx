@@ -258,7 +258,14 @@ The prompt appears over the UART and typed input echoes and executes (`ps` lists
 - `cargo xtask build riscv32` → kernel ELF + ROM (above).
 - By-hand `cargo xtask run riscv32` → the boot log above, prompt and working `ps`.
 
-The clean-head re-runs on the committed head land in the follow-up verdict record below.
+Clean-head re-runs on the committed head `11f52f79` (tree clean; the by-hand runs above ran on byte-identical tree content — the commit adds only this log, the baseline and the decision record):
+
+- `suite.sh m2-check-clean cargo xtask check` → **PASS**, exit 0, head `11f52f79`, 28 s (log `target/suite-logs/m2-check-clean.log`: all stages green).
+- `suite.sh m2-kernel-units-clean cargo test -p kernel -- --test-threads=1` → **PASS**, exit 0, head `11f52f79` (log `target/suite-logs/m2-kernel-units-clean.log`: **855 passed; 0 failed**).
+- `suite.sh m2-generic-units-clean cargo test -p riscv-generic` → **PASS**, exit 0, head `11f52f79` (log `target/suite-logs/m2-generic-units-clean.log`: **46 passed; 0 failed**).
+- By-hand `cargo xtask run riscv32` on the clean head → `[INIT]` plan, `rose>` prompt, working `ps` (9 processes), zero `[IRQGUARD]`/panic/watermark matches (transcript `/home/ghisi/tmp/opencode/riscv32-m2-run4-clean.log`).
+
+The clean-head verdicts are the milestone's gate evidence. Milestone SHA: `11f52f79`.
 
 ## V — merge evidence
 
