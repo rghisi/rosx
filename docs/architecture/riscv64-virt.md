@@ -1,5 +1,7 @@
 # riscv64 on QEMU virt
 
+The 32-bit sibling port is [`riscv32-virt.md`](riscv32-virt.md) — the same machine and kernel shape, with every place where 32 bits changes a mechanism named there.
+
 ## Invariants
 
 - The kernel runs in S-mode under OpenSBI on `qemu-system-riscv64 -machine virt`; the firmware handoff is `a0` = hartid, `a1` = the FDT blob pointer, and `boot.S` parks every hart but 0 — one hart runs the whole system (`docs/decisions/riscv-single-hart-no-smp.md`).

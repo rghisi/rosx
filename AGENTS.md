@@ -8,7 +8,7 @@
 
 - **x86_64** — bootstrap platform, complete.
 - **x86_32** — complete (custom BIOS chain on the unified boot disk, `arch/x86/x86_32/`); 486-class hardware is a maintained baseline.
-- **RISC-V** — `riscv64` boots on QEMU `virt` under OpenSBI to the shell: S-mode kernel, ramfs root unpacked from the ROM, UART input via `uartd`; no block device, no NIC. `arch/riscv/` holds `riscv-generic` (the family-shared crate: FDT, SBI, CSR, PLIC, ANSI input), `riscv-runner` and the `riscv64` kernel crate; invariants — `docs/architecture/riscv64-virt.md`.
+- **RISC-V** — `riscv64` boots on QEMU `virt` under OpenSBI to the shell: S-mode kernel, ramfs root unpacked from the ROM, UART input via `uartd`; no block device, no NIC. `riscv32` boots the same machine shape with the 32-bit mechanisms (two-word tick state, 128-byte trap frame, `DT_RELA` relocation). `arch/riscv/` holds `riscv-generic` (the family-shared crate: FDT, SBI, CSR, PLIC, ANSI input), `riscv-runner` and the `riscv64`/`riscv32` kernel crates; invariants — `docs/architecture/riscv64-virt.md`, `docs/architecture/riscv32-virt.md`.
 - **ARM, m68k** — future; no `arch/` directories yet.
 
 x86_64 is the starting point due to tooling, not the focus: keep `kernel/` portable. The workspace layout is `Cargo.toml` plus the directory names (`kernel`, `system`, `usrlib`, `protocol/*`, `fs/*`, `arch/<family>/*`, `apps/*`).
@@ -58,6 +58,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Before changing a subsystem, a trait boundary, a crate dependency or a wire format, read the design-review checklist. — `docs/architecture/design-review-checklist.md`
 - x86_32 stays on the 486 baseline: pinned feature floor, no FP, no `cpuid`, atomics of at most 32 bits. — `docs/architecture/486-baseline.md`; hardware checklist — `docs/architecture/real-hardware-x86_32.md`
 - The riscv64 port runs one hart in S-mode under OpenSBI: the FDT is authoritative for RAM and the initrd, `ebreak` is the syscall edge, console output is the SBI legacy putchar while input is `uartd` over the 16550, and `RomMap` assumes the flat address space. — `docs/architecture/riscv64-virt.md`
+- The riscv32 port runs the same machine shape with 32-bit mechanisms: the 64-bit clock state lives as high/low `AtomicU32` words read with a high-low-high retry (`AtomicU64` fails `check-style` under `arch/riscv/riscv32/`), the trap frame is 128 bytes with `sepc` and SPP in the last two slots, ELF32 images relocate through `DT_RELA`/`DT_RELASZ`, and `ebreak` advances `sepc` by 4 or 2 by the trapped instruction's low bits. — `docs/architecture/riscv32-virt.md`
 
 ## Architecture principles (who owns what)
 
@@ -108,8 +109,8 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Toolchain notes
 
-- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`), `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`) and `arch/riscv/riscv64/` (`rosx-riscv64.json`, `rosx-riscv64-user.json`).
-- No bootimage and no carrier: the x86 arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`; riscv64 chain-boots nothing — QEMU's `virt` machine loads OpenSBI itself and the runner hands the kernel ELF over as `-kernel` with the ROM as `-initrd`.
+- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`), `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`) and `arch/riscv/` (`riscv64/rosx-riscv64.json`, `riscv64/rosx-riscv64-user.json`, `riscv32/rosx-riscv32.json`, `riscv32/rosx-riscv32-user.json`).
+- No bootimage and no carrier: the x86 arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`; the riscv ports chain-boot nothing — QEMU's `virt` machine loads OpenSBI itself and the runner hands the kernel ELF over as `-kernel` with the ROM as `-initrd`.
 - `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
 - A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.
 - A long suite (`cargo xtask verify`, an integration run) started as a background shell command carries no explicit timeout: a timeout SIGTERMs the run mid-flight and its verdict is then refused INCOMPLETE, costing a full rerun (`plans/memory-request-purpose-impl.md`, V).

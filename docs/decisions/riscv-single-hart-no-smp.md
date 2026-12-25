@@ -21,3 +21,7 @@ One. The runner passes `-smp 1`; if firmware starts more harts, `boot.S` parks e
 ## Consequences
 
 The port is as single-CPU as the x86 ports.
+
+## Revisit (2026-12-25, M4 of `plans/riscv32-virt-port.md`)
+
+The riscv32 port inherits this choice unchanged: the runner passes `-smp 1` for both widths and `boot.S` parks every hart but 0 there too. The single-hart property is load-bearing for one riscv32-specific mechanism as well — the high-low-high retry on the two-word clock is sound only because the timer handler is the sole writer and runs with SIE=0 on the one hart (`docs/architecture/riscv32-virt.md`). The revisit trigger stands: work on a second hart reopens both ports together.
