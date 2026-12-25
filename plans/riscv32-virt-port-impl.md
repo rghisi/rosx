@@ -126,10 +126,14 @@ Facts settled:
 
 **Gates.**
 
-Pre-commit runs on the staged tree (the clean-head re-runs and their verdicts are recorded in the follow-up commit, per the riscv64 pattern):
+Milestone commit: `5572a398`. Pre-commit runs on the staged tree, then the clean-head re-runs on the committed head (the verdicts below belong to `5572a398`; this record rides the follow-up docs commit):
 
 - `suite.sh --no-quiet m0-check cargo xtask check` → **PASS**, exit 0, head `27d0a7a5` DIRTY-TREE (the staged tree is exactly the commit's content; log `target/suite-logs/m0-check.log`, 135 s). An earlier run of the same suite failed on the impl file's missing final newline — fixed at the cause, recorded in the friction log.
 - `suite.sh m0-kernel-units cargo test -p kernel -- --test-threads=1` → **PASS**, exit 0, head `27d0a7a5` DIRTY-TREE (log `target/suite-logs/m0-kernel-units.log`: **852 passed; 0 failed**, including `elf32_a_rela_only_table_is_left_unrelocated_today`, confirmed individually).
+- `suite.sh m0-check-clean cargo xtask check` → **PASS**, exit 0, head `5572a398`, tree clean, 30 s (log `target/suite-logs/m0-check-clean.log`: all stages green).
+- `suite.sh m0-kernel-units-clean cargo test -p kernel -- --test-threads=1` → **PASS**, exit 0, head `5572a398`, tree clean, 1 s (log `target/suite-logs/m0-kernel-units-clean.log`: **852 passed; 0 failed**).
+
+The clean-head verdicts are the milestone's gate evidence.
 
 ## V — merge evidence
 
