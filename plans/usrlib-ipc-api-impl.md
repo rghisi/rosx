@@ -551,6 +551,16 @@ One required finding and one note; both fixes are in:
 
 Merge evidence on the round's head: `PASS v5-verify exit=0 head=2b154fb28bcd seconds=750` — gate, full integration on x86_64, x86_32 and riscv64 (390 test results, 0 failed), boot-test 26 checkpoints 0 failures, the log ends `verify: gate, build, integration on every arch, and boot-test all green`. The docs-only commit after this entry records the verdict (the M0 pattern).
 
+### Review round 4 (at `5f35faf9`)
+
+One required finding and one note; both fixes are in:
+
+- **Required — the `run()` helpers wait for the prompt from a stale mark** (`95c28ea3`): CI's `Integration Tests (x86_64)` failed `vfs_hdd_flow` — the helper waited for the reply text, then re-marked and waited for `rose>` from the new mark; a prompt that arrives with the reply sits behind the mark and the wait can never find it. The log agrees (the wait is for `rose>`, the tail is empty, the guest is idle). The fix waits for `rose>` from the command's own mark — the pattern `boot_and_exit_status.rs` already uses. The reviewer named `blockd_refresh_witness.rs` and `expose_corrupt_hdd.rs` as carrying the same helper; `fat_partition_flow.rs` and `partitioned_hdd_flow.rs` carry the identical helper and get the identical fix, disclosed in the reply.
+- **Note — the same race can explain the eighth and sixth sightings** (`df8447d6`): the first case in `shell_single_shots` waits for the `mem` report lines, then re-marks and waits for `rose>` — fixed to wait from the command's mark; the `boot_and_exit_status` `mem` case and the `ps_listing` prompt wait carry the same shape and get the same fix. The stall-family todo now records that the race can explain the eighth sighting (and that the sixth — a `vfs_hdd_flow` mid-sequence prompt timeout — has the same shape), so an empty tail does not prove the input path stalled.
+- Evidence: `PASS r5-gate exit=0 head=5f35faf98d07 seconds=27 DIRTY-TREE` and `PASS r5-gate2 exit=0 head=95c28ea3089c seconds=28 DIRTY-TREE` (the dirty trees are the fixes); the targeted integration on the final head ran all eight affected suites — vfs_hdd_flow, blockd_refresh_witness, expose_corrupt_hdd, fat_partition_flow, partitioned_hdd_flow, shell_single_shots, boot_and_exit_status, ps_listing — all passed.
+
+Merge evidence on the round's head: `PASS v6-verify exit=0 head=df8447d6bf2e seconds=756` — gate, full integration on x86_64, x86_32 and riscv64 (390 test results, 0 failed), boot-test 26 checkpoints 0 failures, the log ends `verify: gate, build, integration on every arch, and boot-test all green`. The docs-only commit after this entry records the verdict (the M0 pattern).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
