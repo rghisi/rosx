@@ -19,6 +19,7 @@ impl RandomGeneratorServer {
 
     fn run(&mut self) {
         if let Ok(service) = Service::bind("random", "random") {
+            println!("[IPC Server] Random");
             service.serve(|request| self.handle(request));
         }
     }
@@ -50,7 +51,6 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    println!("[IPC Server] Random");
     let mut server = RandomGeneratorServer::new(0xFACADA);
     server.run();
 }

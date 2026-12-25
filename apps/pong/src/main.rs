@@ -39,6 +39,7 @@ impl PingServer {
 
     fn run(&self) {
         if let Ok(service) = Service::bind("ping", "pong") {
+            println!("[IPC Server] Ping");
             service.serve(|request| self.handle(&service, request));
         }
     }
@@ -81,7 +82,6 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    println!("[IPC Server] Ping");
     let server = PingServer::new();
     server.run();
 }

@@ -19,6 +19,7 @@ struct BulkEchoServer;
 impl BulkEchoServer {
     fn run(&self) {
         if let Ok(service) = Service::bind("bulk", "echo") {
+            println!("[IPC Server] BulkEcho");
             service.serve(|request| self.handle(request));
         }
     }
@@ -49,7 +50,6 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    println!("[IPC Server] BulkEcho");
     let server = BulkEchoServer;
     server.run();
 }

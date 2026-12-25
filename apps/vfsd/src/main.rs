@@ -32,6 +32,7 @@ impl VfsServer {
 
     fn run(&mut self) {
         if let Ok(service) = Service::bind(wire::SERVICE_NAME, "vfsd") {
+            println!("[IPC Server] VFS");
             service.serve(|request| self.serve_one(&service, request));
         }
     }
@@ -172,7 +173,6 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    println!("[IPC Server] VFS");
     let mut server = VfsServer::new();
     server.run();
 }
