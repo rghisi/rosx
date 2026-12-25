@@ -145,3 +145,27 @@ console or kstatsd), or run QEMU with `-d int`/chardev tracing — and
 attribute before fixing. Until the seventh sighting above it had never been seen
 in CI; the riscv integration job had run this suite many times without
 one.
+
+An eighth sighting arrived on 2026-12-24 in PR #249's third review
+round, locally (`v3-verify`, head `cc96fd85`):
+`shell_single_shots_share_one_session` timed out after 30 s waiting for
+the prompt. The panic path's verbatim output:
+
+```text
+thread 'shell_single_shots_share_one_session' (2878429) panicked at tests-integration/src/qemu.rs:303:13:
+timed out after 30s waiting for output containing "rose>" after mark 4441
+captured output tail:
+qemu stderr tail:
+qemu registers:
+ pc       000000008020049e
+ sepc     000000008020049e
+ scause   8000000000000005
+```
+
+The registers match the seventh sighting's signature exactly — `pc` and
+`sepc` both at `Riscv64Cpu::halt + 4`, `scause` the supervisor timer —
+so by the rule below this is the live idle guest with the input path
+suspect, and the failure is this family's, not a trap. The empty tail
+fits the fifth and sixth sightings. The single-target rerun against the
+same kernel passed in 1.29 s, and the full-suite rerun (`v4-verify`)
+passed 390/0 with the riscv64 phase green.
