@@ -182,7 +182,12 @@ The clean-head verdicts are the milestone's gate evidence.
 - `cargo xtask build riscv32` → kernel ELF + ROM (above).
 - By-hand `cargo xtask run riscv32` → the banner and `[ROM]` line above, exit 0.
 
-The clean-head re-runs on the committed head land in the follow-up verdict record below.
+Clean-head re-runs on the committed head `5098ca06` (tree clean; the by-hand build/run above ran on byte-identical tree content — the commit adds only this log, the baseline and the decision record):
+
+- `suite.sh m1-check-clean cargo xtask check` → **PASS**, exit 0, head `5098ca06`, 29 s (log `target/suite-logs/m1-check-clean.log`: all stages green).
+- `suite.sh m1-riscv-units-clean cargo test -p riscv-generic -p riscv-runner -p runner-registry` → **PASS**, exit 0, head `5098ca06`, 1 s (log `target/suite-logs/m1-riscv-units-clean.log`: **41 + 13 + 2 passed; 0 failed**).
+
+The clean-head verdicts are the milestone's gate evidence. Milestone SHA: `5098ca06`.
 
 ## V — merge evidence
 
@@ -196,3 +201,5 @@ M0 | the plan's M0 asks for a real repo app built for the riscv32 user target, b
 M0 | spike run 1 injected stdin with immediate EOF (`echo -n X |`) and the byte never arrived (`bytes 0`, 300-tick timeout); delayed injection keeping stdin open (`(sleep 1; printf 'X'; sleep 8) |`) delivered it | ENV-TRAP | 1 round
 M0 | the first PIE probe emitted no relocations at all — the optimizer folded the whole program away; realistic statics kept alive through `black_box` produced the shape, then confirmed on the real `echo` app | TASK | 1 round
 M0 | the impl file was written without a final newline; `suite.sh m0-check cargo xtask check` failed on the check-style final-newline rule on its first run; fixed at the cause | TASK | 0
+M1 | the M1 gate requires `cargo xtask build riscv32` to pack the ROM, but the plan places the usrlib riscv32 module in M2, so no roster app compiled for the user target; resolved by widening the usrlib arch cfg gate to reuse the width-independent `riscv64.rs` stub (the M0 probe had already proven it), deviation recorded under Decisions taken | PLAN-DEFECT | 2 rounds
+M1 | every file written by the write tool again lacked a final newline; check-style caught all nine at once; fixed at the cause (repeat of the M0 TASK entry — the tool does not append one) | TASK | 1 round
