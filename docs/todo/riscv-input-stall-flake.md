@@ -49,7 +49,14 @@ alive and idle (`HLT=1`, `EIP` in kernel text, `A20=1`, `CPL=0`), so
 the side that stalled is the guest's, not the harness's. The single
 case then passed 3/3 on rerun against the same kernel, and the
 clean-tree full-suite rerun passed 147/0 — the sighting stays
-unattributed, and the family is no longer riscv-only.
+unattributed, and the family is no longer riscv-only. A note from the
+2026-12-25 review of PR #249 reopens the attribution: the timeout was
+a `vfs_hdd_flow` wait for `rose>` after a mid-sequence mark, and that
+suite's `run()` helper re-marked after the reply wait — a prompt that
+arrived with the reply sat behind the new mark and the wait could never
+find it. An empty tail is consistent with that harness race, so it does
+not prove the prompt never arrived. The helper now waits for the prompt
+from the command's own mark.
 
 The fix's own log lines rule the fix out: none of the failure
 transcripts carries an `[UARTD] event message refused` or
@@ -95,6 +102,26 @@ the honest caveat that 0-in-40 bounds the current rate near zero but
 does not prove it zero, and the fifth sighting above shows the family
 is still alive. The stall stays open work below.
 
+A seventh sighting arrived in CI on 2026-12-23 — the first one there:
+run 51422071330 (head `b7e5ffe3` of PR #245), attempt 1, job
+158892938793, the `Integration Tests (riscv64)` job failed; the rerun
+(attempt 2) passed. The failing case is
+`rom_is_released_once_after_the_boot_plan`: it sends `mem` as the first
+command after boot and times out after 60 s waiting for `uptime:`
+after mark 3803; the captured tail ends at the echoed `mem` line and
+nothing after. No `[UARTD]` line in the log. The `qemu registers:`
+block shows `pc` and `sepc` at `0x8020049e` and `scause` at
+`0x8000000000000005` — the last trap is the supervisor timer
+interrupt (`CAUSE_S_TIMER` in `arch/riscv/riscv64/src/interrupts.rs`;
+`scause` records the last trap's cause, and the external cause is
+`0x8000000000000009`). Read
+against this build's symbol map, `0x8020049e` is `Riscv64Cpu::halt +
+4` — the instruction after `wfi`, the same `pc` the local snapshots
+above showed — so by the rule below this is a live idle guest with the
+input path suspect, not a dead one. The signature — no output after
+the first command after boot — matches the file's first cluster of
+sightings.
+
 Work: when it recurs, first read the `qemu registers:` block the harness
 appends to the panic-path timeouts — `QemuSession::expect_output` and
 `expect_output_since` panic with it, and a polling caller that wants the
@@ -113,7 +140,7 @@ flag — far more than `pc` alone, so no `-d int` round is needed for
 first attribution. The measured caveat: both riscv64 snapshots showed
 the same `pc` (`0x8020049e`, `Cpu::halt + 4`, the instruction after
 `wfi`) — a constant `pc` is what a live idle guest looks like, with
-`scause` showing the pending supervisor external interrupt. So the
+`scause` showing the last trap was the supervisor timer interrupt. So the
 attribution reads `pc` against the kernel's symbol map plus the
 interrupt state: a `pc` inside a known idle symbol under an empty tail
 means a live guest with the input path suspect; a `pc` outside any
@@ -122,5 +149,42 @@ the transcript for the `[UARTD]` anomaly
 lines `94f0867` added; then capture which side stalled — have the guest
 answer a second, independent channel (a kernel-side counter over the
 console or kstatsd), or run QEMU with `-d int`/chardev tracing — and
-attribute before fixing. It has never been seen in CI; the riscv
-integration job has run this suite many times without it.
+attribute before fixing. Until the seventh sighting above it had never been seen
+in CI; the riscv integration job had run this suite many times without
+one.
+
+An eighth sighting arrived on 2026-12-24 in PR #249's third review
+round, locally (`v3-verify`, head `cc96fd85`):
+`shell_single_shots_share_one_session` timed out after 30 s waiting for
+the prompt. The panic path's verbatim output:
+
+```text
+thread 'shell_single_shots_share_one_session' (2878429) panicked at tests-integration/src/qemu.rs:303:13:
+timed out after 30s waiting for output containing "rose>" after mark 4441
+captured output tail:
+qemu stderr tail:
+qemu registers:
+ pc       000000008020049e
+ sepc     000000008020049e
+ scause   8000000000000005
+```
+
+The registers match the seventh sighting's signature exactly — `pc` and
+`sepc` both at `Riscv64Cpu::halt + 4`, `scause` the supervisor timer —
+so by the rule below this is the live idle guest with the input path
+suspect, and the failure is this family's, not a trap. The empty tail
+fits the fifth and sixth sightings. The single-target rerun against the
+same kernel passed in 1.29 s, and the full-suite rerun (`v4-verify`)
+passed 390/0 with the riscv64 phase green.
+
+A same-day review of PR #249 found a harness race that can also explain
+this sighting, so the input path possibly never stalled: the first case
+of `shell_single_shots` waited for the `mem` report lines, then re-marked
+and waited for `rose>` from that new mark — if the prompt arrived with
+the report, the second wait could never find it, and the guest looks
+live and idle with an empty tail, which is exactly what was captured. An
+empty tail does not prove the prompt never arrived. That wait, and the
+same-shaped waits in `boot_and_exit_status`, `ps_listing` and the
+hdd-flow `run()` helpers, now take the prompt from the command's own
+mark. Until this case fails again on the fixed harness, treat the eighth
+sighting as unattributed between an input stall and this race.

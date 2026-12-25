@@ -1,7 +1,8 @@
 use crate::platform::cpu::Cpu;
 use crate::platform::elf::ElfArch;
-use crate::platform::mmio::MmioRange;
-use crate::platform::portio::{PortIo, PortRange};
+use crate::platform::io::IoRange;
+use crate::platform::memory::MemoryModel;
+use crate::platform::portio::PortIo;
 use crate::scheduler::algorithm::SchedulingAlgorithm;
 
 pub trait Platform {
@@ -9,6 +10,6 @@ pub trait Platform {
     type ElfArch: ElfArch + Default + 'static;
     type PortIo: PortIo + Default + 'static;
     type Algorithm: SchedulingAlgorithm + Default + Send + 'static;
-    const PORT_POOL: &'static [PortRange];
-    const MMIO_POOL: &'static [MmioRange];
+    type Memory: MemoryModel + 'static;
+    const IO_POOL: &'static [IoRange];
 }

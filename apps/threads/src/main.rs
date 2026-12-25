@@ -2,20 +2,20 @@
 
 extern crate alloc;
 
-use alloc::boxed::Box;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
-use usrlib::handle::UserConnectionHandle;
 use usrlib::help;
 use usrlib::help::{Command, Spec};
-use usrlib::ipc::ipc_send_value;
+use usrlib::ipc::Channel;
+use usrlib::ipc::Connection;
+use usrlib::ipc::KernelTransport;
 use usrlib::syscall::Syscall;
 use usrlib::println;
 
 static SHARED_COUNTER: AtomicUsize = AtomicUsize::new(0);
 static S2_STOP: AtomicBool = AtomicBool::new(false);
 static S2_SPIN_TICKS: AtomicUsize = AtomicUsize::new(0);
-static SHARED_CONNECTION: AtomicPtr<UserConnectionHandle> = AtomicPtr::new(null_mut());
+static SHARED_CHANNEL: AtomicPtr<Channel> = AtomicPtr::new(null_mut());
 
 const INCREMENTS_PER_WORKER: usize = 1000;
 const YIELD_EVERY: usize = 100;
@@ -54,6 +54,7 @@ fn run_safe_scenarios() {
     scenario_shared_counter_spawn_and_join();
     scenario_spin_wait_cost();
     scenario_shared_connection_ownership();
+    scenario_worker_exit_status();
 }
 
 fn scenario_shared_counter_spawn_and_join() {
@@ -107,55 +108,76 @@ fn worker_spin_on_flag() {
 }
 
 fn scenario_shared_connection_ownership() {
-    let Ok(connection) = Syscall::ipc_connect("RANDOM") else {
+    let Ok(connection) = Connection::<KernelTransport>::connect("random") else {
         println!("S3 SKIP no RANDOM server");
         return;
     };
-    println!("S3 CONNECTED {}", connection);
-    let leaked = Box::leak(Box::new(connection));
-    SHARED_CONNECTION.store(leaked as *mut UserConnectionHandle, Ordering::SeqCst);
+    let channel = connection.into_channel();
+    println!("S3 CONNECTED");
+    SHARED_CHANNEL.store(
+        &channel as *const Channel as *mut Channel,
+        Ordering::SeqCst,
+    );
     let worker = Syscall::spawn(worker_sends_on_shared_connection as *const () as usize);
     if let Some(handle) = worker {
         Syscall::wait_future(handle);
     }
-    match ipc_send_value(connection, S3_MAIN_SEND_TAG) {
+    let frame = tag_frame(S3_MAIN_SEND_TAG);
+    match channel.send(&frame) {
         Ok(()) => println!("S3 MAIN_SEND=ok"),
-        Err(e) => println!("S3 MAIN_SEND={}", e),
+        Err(error) => println!("S3 MAIN_SEND={}", error),
     }
-    match receive_if_pending(connection) {
-        Some(S3_WORKER_SEND_TAG) => println!(
-            "S3 CLIENT_MAILBOX_FIRST={} worker_message_misrouted_not_rejected",
-            S3_WORKER_SEND_TAG
-        ),
-        Some(value) => println!("S3 CLIENT_MAILBOX_FIRST={}", value),
-        None => println!("S3 CLIENT_MAILBOX_EMPTY"),
+    match channel.try_receive() {
+        Ok(Some(message)) => {
+            let mut bytes = [0u8; core::mem::size_of::<usize>()];
+            bytes.copy_from_slice(&message.data()[..core::mem::size_of::<usize>()]);
+            let value = usize::from_ne_bytes(bytes);
+            if value == S3_WORKER_SEND_TAG {
+                println!(
+                    "S3 CLIENT_MAILBOX_FIRST={} worker_message_misrouted_not_rejected",
+                    S3_WORKER_SEND_TAG
+                );
+            } else {
+                println!("S3 CLIENT_MAILBOX_FIRST={}", value);
+            }
+        }
+        Ok(None) | Err(_) => println!("S3 CLIENT_MAILBOX_EMPTY"),
     }
-    Syscall::ipc_disconnect(connection);
+    drop(channel);
 }
 
-fn receive_if_pending(connection: UserConnectionHandle) -> Option<usize> {
-    let handle = Syscall::ipc_receive_message(connection)?;
-    if !Syscall::is_future_completed(handle) {
-        return None;
-    }
-    let message = Syscall::wait_for_message(handle).ok()?;
-    let mut bytes = [0u8; core::mem::size_of::<usize>()];
-    bytes.copy_from_slice(&message.data()[..core::mem::size_of::<usize>()]);
-    Some(usize::from_ne_bytes(bytes))
+fn tag_frame(tag: usize) -> [u8; system::ipc::MESSAGE_PAYLOAD_BYTES] {
+    let mut frame = [0u8; system::ipc::MESSAGE_PAYLOAD_BYTES];
+    frame[..core::mem::size_of::<usize>()].copy_from_slice(&tag.to_ne_bytes());
+    frame
 }
 
 fn worker_sends_on_shared_connection() {
-    let shared = SHARED_CONNECTION.load(Ordering::SeqCst);
+    let shared = SHARED_CHANNEL.load(Ordering::SeqCst);
     if shared.is_null() {
         println!("S3 WORKER_NO_CONNECTION");
         return;
     }
-    let connection = unsafe { *shared };
-    match ipc_send_value(connection, S3_WORKER_SEND_TAG) {
+    let channel = unsafe { &*shared };
+    let frame = tag_frame(S3_WORKER_SEND_TAG);
+    match channel.send(&frame) {
         Ok(()) => println!("S3 WORKER_SEND=ok"),
-        Err(e) => println!("S3 WORKER_SEND={}", e),
+        Err(error) => println!("S3 WORKER_SEND={}", error),
     }
 }
+
+fn scenario_worker_exit_status() {
+    let Some(worker) = Syscall::spawn(status_worker as *const () as usize) else {
+        println!("S5 SKIP cannot spawn");
+        return;
+    };
+    match Syscall::wait_for_exit_status(worker) {
+        Ok(status) => println!("S5 WORKER_EXIT={:?}", status),
+        Err(error) => println!("S5 WORKER_EXIT_ERROR={:?}", error),
+    }
+}
+
+fn status_worker() {}
 
 fn scenario_image_lifetime_hazard() {
     println!("S4 SPAWN worker that outlives main without join");

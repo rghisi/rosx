@@ -2,18 +2,31 @@ use std::alloc::{alloc, dealloc, Layout};
 use std::sync::Mutex;
 
 use crate::memory::free_list_allocator::BlockOwner;
-use crate::ports::driven::ForGroupMemory;
+use crate::platform::memory::{BlockStore, BlockTag, MemoryModel};
 use crate::task::GroupId;
 use core::ptr::NonNull;
 
 struct LiveBlock {
     pointer: usize,
     layout: Layout,
-    owner: BlockOwner,
+    tag: BlockTag,
 }
 
 pub(crate) struct CountingBlocks {
     live: Mutex<Vec<LiveBlock>>,
+}
+
+fn owner_of(tag: BlockTag) -> BlockOwner {
+    match tag {
+        BlockTag::Group(group) => BlockOwner::Group(group.value()),
+        BlockTag::Stack(group) => BlockOwner::Stack(group.value()),
+    }
+}
+
+fn group_of(tag: BlockTag) -> GroupId {
+    match tag {
+        BlockTag::Group(group) | BlockTag::Stack(group) => group,
+    }
 }
 
 impl CountingBlocks {
@@ -32,9 +45,29 @@ impl CountingBlocks {
             .lock()
             .unwrap()
             .iter()
-            .filter(|block| block.owner == owner)
+            .filter(|block| owner_of(block.tag) == owner)
             .map(|block| block.layout.size())
             .sum()
+    }
+
+    pub(crate) fn tags(&self, group: GroupId) -> Vec<BlockTag> {
+        self.live
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|block| group_of(block.tag) == group)
+            .map(|block| block.tag)
+            .collect()
+    }
+
+    fn allocate_tagged(&self, layout: Layout, tag: BlockTag) -> Option<NonNull<u8>> {
+        let pointer = NonNull::new(unsafe { alloc(layout) })?;
+        self.live.lock().unwrap().push(LiveBlock {
+            pointer: pointer.as_ptr() as usize,
+            layout,
+            tag,
+        });
+        Some(pointer)
     }
 
     fn take_live(&self, pointer: usize) -> LiveBlock {
@@ -47,37 +80,28 @@ impl CountingBlocks {
     }
 }
 
-impl ForGroupMemory for CountingBlocks {
-    fn allocate(&self, layout: Layout, owner: BlockOwner) -> Option<NonNull<u8>> {
-        let pointer = NonNull::new(unsafe { alloc(layout) })?;
-        self.live.lock().unwrap().push(LiveBlock {
-            pointer: pointer.as_ptr() as usize,
-            layout,
-            owner,
-        });
-        Some(pointer)
+impl BlockStore for CountingBlocks {
+    fn allocate(&self, layout: Layout, tag: BlockTag) -> Option<NonNull<u8>> {
+        self.allocate_tagged(layout, tag)
     }
 
     /// Safety: the block came from `allocate` with exactly this layout and is live.
     /// See docs/rationale/kernel-slab-heap.md.
-    unsafe fn free_owned(&self, block: NonNull<u8>, layout: Layout) {
+    unsafe fn free(&self, block: NonNull<u8>, layout: Layout) {
         let held = self.take_live(block.as_ptr() as usize);
-        assert_eq!(
-            held.layout, layout,
-            "free_owned must carry back the layout allocate handed out"
-        );
+        assert_eq!(held.layout, layout, "free must carry back the layout allocate handed out");
         unsafe { dealloc(held.pointer as *mut u8, layout) };
     }
 
     /// Safety: the group has no live member and no borrow into its blocks survives.
     /// See docs/rationale/group-stamped-program-memory.md.
-    unsafe fn sweep_group(&self, group: GroupId) {
+    unsafe fn sweep(&self, group: GroupId) {
         let doomed: Vec<LiveBlock> = {
             let mut live = self.live.lock().unwrap();
             let mut index = 0;
             let mut freed = Vec::new();
             while index < live.len() {
-                if live[index].owner == BlockOwner::Group(group.value()) {
+                if live[index].tag == BlockTag::Group(group) {
                     freed.push(live.remove(index));
                 } else {
                     index += 1;
@@ -95,12 +119,47 @@ impl ForGroupMemory for CountingBlocks {
             .lock()
             .unwrap()
             .iter()
-            .filter(|block| match block.owner {
-                BlockOwner::Group(id) | BlockOwner::Stack(id) => id == group.value(),
-                BlockOwner::Kernel => false,
-            })
+            .filter(|block| group_of(block.tag) == group)
             .map(|block| block.layout.size())
             .sum()
+    }
+}
+
+pub(crate) struct TestMemoryModel {
+    store: &'static dyn BlockStore,
+}
+
+impl MemoryModel for TestMemoryModel {
+    fn new(store: &'static dyn BlockStore) -> Self {
+        TestMemoryModel { store }
+    }
+
+    fn allocate_image(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.store.allocate(layout, BlockTag::Group(group))
+    }
+
+    fn allocate_stack(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.store.allocate(layout, BlockTag::Stack(group))
+    }
+
+    fn allocate_heap(&self, layout: Layout, group: GroupId) -> Option<NonNull<u8>> {
+        self.store.allocate(layout, BlockTag::Group(group))
+    }
+
+    /// Safety: the block came from this model with exactly this layout and is live.
+    /// See docs/rationale/kernel-slab-heap.md.
+    unsafe fn release(&self, block: NonNull<u8>, layout: Layout) {
+        unsafe { self.store.free(block, layout) };
+    }
+
+    /// Safety: the group has no live member and no borrow into its blocks survives.
+    /// See docs/rationale/group-stamped-program-memory.md.
+    unsafe fn destroy(&self, group: GroupId) {
+        unsafe { self.store.sweep(group) };
+    }
+
+    fn group_bytes(&self, group: GroupId) -> usize {
+        self.store.group_bytes(group)
     }
 }
 
@@ -118,55 +177,58 @@ mod tests {
         let group = GroupId::allocate();
         assert_eq!(blocks.live_blocks(), 0);
         let block = blocks
-            .allocate(layout(256), BlockOwner::Group(group.value()))
+            .allocate(layout(256), BlockTag::Group(group))
             .expect("the host allocator serves the fake");
         assert_eq!(blocks.live_blocks(), 1);
         assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 256);
-        unsafe { blocks.free_owned(block, layout(256)) };
+        assert_eq!(blocks.tags(group), vec![BlockTag::Group(group)]);
+        unsafe { blocks.free(block, layout(256)) };
         assert_eq!(blocks.live_blocks(), 0);
         assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 0);
     }
 
     #[test]
-    fn sweep_frees_only_the_groups_heap_blocks() {
+    fn two_group_tagged_blocks_share_the_stamp_and_the_record() {
+        let blocks = CountingBlocks::new();
+        let group = GroupId::allocate();
+        let _image = blocks.allocate(layout(512), BlockTag::Group(group));
+        let _heap = blocks.allocate(layout(256), BlockTag::Group(group));
+        assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 512 + 256);
+        assert_eq!(blocks.tags(group), vec![BlockTag::Group(group), BlockTag::Group(group)]);
+    }
+
+    #[test]
+    fn sweep_frees_the_groups_tagged_blocks_and_spares_its_stack() {
         let blocks = CountingBlocks::new();
         let group = GroupId::allocate();
         let other = GroupId::allocate();
-        let _heap = blocks.allocate(layout(512), BlockOwner::Group(group.value()));
-        let _stack = blocks.allocate(layout(1024), BlockOwner::Stack(group.value()));
-        let _foreign = blocks.allocate(layout(64), BlockOwner::Group(other.value()));
+        let _block = blocks.allocate(layout(512), BlockTag::Group(group));
+        let _heap = blocks.allocate(layout(256), BlockTag::Group(group));
+        let _stack = blocks.allocate(layout(1024), BlockTag::Stack(group));
+        let _foreign = blocks.allocate(layout(64), BlockTag::Group(other));
 
-        unsafe { blocks.sweep_group(group) };
+        unsafe { blocks.sweep(group) };
 
         assert_eq!(blocks.live_blocks(), 2);
         assert_eq!(blocks.bytes_for(BlockOwner::Group(group.value())), 0);
         assert_eq!(blocks.bytes_for(BlockOwner::Stack(group.value())), 1024);
         assert_eq!(blocks.bytes_for(BlockOwner::Group(other.value())), 64);
+        assert_eq!(blocks.tags(group), vec![BlockTag::Stack(group)]);
     }
 
     #[test]
-    fn group_bytes_sums_the_groups_heap_and_stack_blocks() {
+    fn group_bytes_sums_the_groups_image_and_stack_blocks() {
         let blocks = CountingBlocks::new();
         let group = GroupId::allocate();
-        let _heap = blocks.allocate(layout(512), BlockOwner::Group(group.value()));
-        let _stack = blocks.allocate(layout(1024), BlockOwner::Stack(group.value()));
+        let _image = blocks.allocate(layout(512), BlockTag::Group(group));
+        let _stack = blocks.allocate(layout(1024), BlockTag::Stack(group));
         assert_eq!(blocks.group_bytes(group), 512 + 1024);
 
-        unsafe { blocks.sweep_group(group) };
+        unsafe { blocks.sweep(group) };
         assert_eq!(
             blocks.group_bytes(group),
             1024,
             "the stack stays accounted after the sweep, exactly as in Tier 0"
         );
-    }
-
-    #[test]
-    fn kernel_blocks_are_invisible_to_the_group_ledger() {
-        let blocks = CountingBlocks::new();
-        let group = GroupId::allocate();
-        let _kernel = blocks.allocate(layout(128), BlockOwner::Kernel);
-        assert_eq!(blocks.group_bytes(group), 0);
-        unsafe { blocks.sweep_group(group) };
-        assert_eq!(blocks.live_blocks(), 1);
     }
 }

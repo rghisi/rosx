@@ -10,8 +10,7 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
     session.send_line(command);
     session.expect_output_since(mark, needle, OP_BUDGET);
     if needle != "rose>" {
-        let after = session.mark();
-        session.expect_output_since(after, "rose>", OP_BUDGET);
+        session.expect_output_since(mark, "rose>", OP_BUDGET);
     }
     session.content_since(mark)
 }
@@ -30,7 +29,7 @@ fn a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace() {
     session.expect_output("[BLOCKD] ready", BOOT_BUDGET);
     session.expect_output("rose>", BOOT_BUDGET);
 
-    let listing = run(&mut session, "attach ATA", "attach registered ATA");
+    let listing = run(&mut session, "attach ata", "attach registered ata");
     assert!(
         listing.contains("ata0d1p1  ") && !listing.contains("ata0d1  "),
         "the carved table must hide the drive before the edit: {listing}"
@@ -38,7 +37,7 @@ fn a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace() {
 
     run(&mut session, "ata write 1 0", "writeback ok drive=1 lba=0");
 
-    let listing = run(&mut session, "attach ATA", "attach registered ATA");
+    let listing = run(&mut session, "attach ata", "attach registered ata");
     assert!(
         listing.contains("ata0d1  ") && !listing.contains("ata0d1p"),
         "the refresh must re-read sector 0 and expose the drive whole again: {listing}"

@@ -9,8 +9,7 @@ mod elf_arch;
 mod interrupts;
 
 use kernel::Platform;
-use kernel::platform::mmio::MmioRange;
-use kernel::platform::portio::PortRange;
+use kernel::platform::io::IoRange;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 
 struct X86_32Platform;
@@ -20,8 +19,8 @@ impl Platform for X86_32Platform {
     type ElfArch = elf_arch::X86_32ElfArch;
     type PortIo = x86_generic::port::X86PortIo;
     type Algorithm = MlfqStrategy;
-    const PORT_POOL: &'static [PortRange] = x86_generic::port::X86_PORT_POOL;
-    const MMIO_POOL: &'static [MmioRange] = &[];
+    type Memory = memory_flat::FlatMemory;
+    const IO_POOL: &'static [IoRange] = x86_generic::pool::X86_PORT_POOL;
 }
 
 use core::panic::PanicInfo;
@@ -68,6 +67,7 @@ extern "C" fn kernel_main(loader_magic: u32, loader_info: u32) -> ! {
     );
     kernel::rom::init(initrd);
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, kernel::future::FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, kernel::future::FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     if let Err(error) = kernel.load_elf_program("init", init_elf, INIT_ARGV.to_vec(), kernel::future::FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");

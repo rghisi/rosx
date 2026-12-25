@@ -9,16 +9,16 @@ mod interrupt_controller;
 mod interrupts;
 mod virt;
 
-use crate::cpu::{Riscv64, RiscvPortIo};
+use crate::cpu::Riscv64;
 use crate::elf_arch::Riscv64ElfArch;
 use core::panic::PanicInfo;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
 use kernel::kprintln;
 use kernel::memory::{BlockUse, MemoryBlock, MemoryBlocks};
-use kernel::platform::mmio::MmioRange;
+use kernel::platform::io::{IoRange, IoSpace};
 use kernel::platform::output::KernelOutput;
-use kernel::platform::portio::PortRange;
+use kernel::platform::portio::NoPortIo;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 use kernel::Platform;
 use riscv_generic::fdt::{self, MemoryRegion};
@@ -30,13 +30,11 @@ struct Riscv64Platform;
 impl Platform for Riscv64Platform {
     type Cpu = Riscv64;
     type ElfArch = Riscv64ElfArch;
-    type PortIo = RiscvPortIo;
+    type PortIo = NoPortIo;
     type Algorithm = MlfqStrategy;
-    const PORT_POOL: &'static [PortRange] = &[];
-    const MMIO_POOL: &'static [MmioRange] = &[MmioRange {
-        base: virt::UART0,
-        len: virt::UART0_LEN,
-    }];
+    type Memory = memory_flat::FlatMemory;
+    const IO_POOL: &'static [IoRange] =
+        &[IoRange::new(IoSpace::Memory, virt::UART0, virt::UART0_LEN)];
 }
 
 struct SbiConsole;
@@ -78,6 +76,7 @@ extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     interrupts::init(timebase);
     kernel.setup();
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     if let Err(error) = kernel.load_elf_program("init", init_elf, INIT_ARGV.to_vec(), FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");

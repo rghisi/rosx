@@ -2,12 +2,9 @@ use crate::wire::{self, PciError, Reply, Request, Slot};
 use alloc::string::String;
 use alloc::vec::Vec;
 use usrlib::error::DataError;
-use usrlib::handle::{UserConnectionHandle, UserDataHandle};
-use usrlib::syscall::Syscall;
+use usrlib::ipc::{Connection, IpcError, KernelTransport, Retry, read_data};
 
-const CONNECT_ATTEMPTS: usize = 50;
-const CONNECT_RETRY_DELAY_MS: u64 = 100;
-const DATA_READ_CHUNK_BYTES: usize = 4096;
+const CONNECT_ATTEMPTS: u32 = 50;
 
 #[derive(Debug)]
 pub enum ClientError {
@@ -19,53 +16,41 @@ pub enum ClientError {
     Protocol,
 }
 
-fn transact_frame(
-    connection: UserConnectionHandle,
-    request: Request,
-) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
-    let frame = request.encode().map_err(ClientError::Pci)?;
-    Syscall::ipc_send(connection, &frame).map_err(|_| ClientError::Transport)?;
-    let future = Syscall::ipc_receive_message(connection).ok_or(ClientError::Transport)?;
-    let received = Syscall::wait_for_message(future).map_err(|_| ClientError::Transport)?;
-    if received.connection().is_none() {
-        return Err(ClientError::NoConnection);
-    }
-    Ok(*received.data())
-}
-
-fn drain_slots(token: u32) -> Result<Vec<u8>, ClientError> {
-    let mut blob = Vec::new();
-    loop {
-        let mut chunk = [0u8; DATA_READ_CHUNK_BYTES];
-        let copied = Syscall::ipc_data_read(token as usize, &mut chunk).map_err(ClientError::Data)?;
-        if copied == 0 {
-            break;
+impl From<IpcError> for ClientError {
+    fn from(error: IpcError) -> Self {
+        match error {
+            IpcError::ServiceNotFound => ClientError::NoConnection,
+            IpcError::Data(data) => ClientError::Data(data),
+            _ => ClientError::Transport,
         }
-        blob.extend_from_slice(&chunk[..copied]);
     }
-    if let Some(mut object) = UserDataHandle::from_token(token as usize) {
-        let _ = object.release();
-    }
-    Ok(blob)
 }
 
 pub struct Pci {
-    connection: UserConnectionHandle,
+    connection: Connection,
 }
 
 impl Pci {
     pub fn connect() -> Result<Pci, ClientError> {
-        for _ in 0..CONNECT_ATTEMPTS {
-            if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
-                return Ok(Pci { connection });
-            }
-            Syscall::sleep(CONNECT_RETRY_DELAY_MS);
+        let connection = Connection::<KernelTransport>::connect_with(
+            wire::SERVICE_NAME,
+            Retry::Attempts(CONNECT_ATTEMPTS),
+        )
+        .map_err(|_| ClientError::NoConnection)?;
+        Ok(Pci { connection })
+    }
+
+    fn transact(&self, request: Request) -> Result<[u8; wire::FRAME_BYTES], ClientError> {
+        let frame = request.encode().map_err(ClientError::Pci)?;
+        let reply = self.connection.call(&frame).map_err(ClientError::from)?;
+        if !reply.has_connection() {
+            return Err(ClientError::NoConnection);
         }
-        Err(ClientError::NoConnection)
+        Ok(*reply.data())
     }
 
     pub fn find(&self, vendor_id: u16, device_id: u16) -> Result<Option<Slot>, ClientError> {
-        let frame = transact_frame(self.connection, Request::Find { vendor_id, device_id })?;
+        let frame = self.transact(Request::Find { vendor_id, device_id })?;
         match Reply::decode(&frame).map_err(ClientError::Pci)? {
             Reply::Slot(slot) => Ok(Some(slot)),
             Reply::Missing => Ok(None),
@@ -80,7 +65,7 @@ impl Pci {
             device: slot.device,
             function: slot.function,
         };
-        let frame = transact_frame(self.connection, request)?;
+        let frame = self.transact(request)?;
         match Reply::decode(&frame).map_err(ClientError::Pci)? {
             Reply::Slot(updated) => Ok(updated),
             Reply::Missing => Err(ClientError::NoDevice(slot.location().unwrap_or_default())),
@@ -90,11 +75,11 @@ impl Pci {
     }
 
     pub fn list(&self, bus: u8) -> Result<Vec<Slot>, ClientError> {
-        let frame = transact_frame(self.connection, Request::List { bus })?;
+        let frame = self.transact(Request::List { bus })?;
         match Reply::decode(&frame).map_err(ClientError::Pci)? {
             Reply::List { token, entries } => {
-                let slots =
-                    wire::decode_slots_table(&drain_slots(token)?).map_err(ClientError::Pci)?;
+                let slots = wire::decode_slots_table(&read_data(token).map_err(ClientError::from)?)
+                    .map_err(ClientError::Pci)?;
                 if slots.len() != entries as usize {
                     return Err(ClientError::Protocol);
                 }
@@ -106,6 +91,6 @@ impl Pci {
     }
 
     pub fn disconnect(self) {
-        Syscall::ipc_disconnect(self.connection);
+        drop(self.connection);
     }
 }

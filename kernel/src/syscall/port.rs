@@ -1,5 +1,6 @@
 use crate::platform::portio::PortWidth;
 use super::user_memory::{UserAddr, UserMemory};
+use alloc::vec;
 use system::error::ErrorCode;
 use system::syscall_numbers::SyscallNum;
 
@@ -8,10 +9,6 @@ pub(crate) trait PortHost {
     fn authorize_single(&self, raw_port: usize, raw_width: usize) -> Result<(u16, PortWidth), ErrorCode>;
 
     fn authorize_block(&self, raw_port: usize, raw_count: usize) -> Result<(u16, usize), ErrorCode>;
-
-    fn acquire(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode>;
-
-    fn release(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode>;
 
     fn read(&self, port: u16, width: PortWidth) -> u32;
 
@@ -47,14 +44,6 @@ pub(crate) enum Request {
         src_ptr: UserAddr,
         raw_count: usize,
     },
-    Acquire {
-        raw_base: usize,
-        raw_end: usize,
-    },
-    Release {
-        raw_base: usize,
-        raw_end: usize,
-    },
     Subscribe {
         raw_irq: usize,
     },
@@ -70,8 +59,6 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
         SyscallNum::PortOut => Decoded::Request(Request::Out { raw_port: arg1, value: arg2, raw_width: arg3 }),
         SyscallNum::PortInBlock => Decoded::Request(Request::InBlock { raw_port: arg1, dst_ptr: UserAddr(arg2), raw_count: arg3 }),
         SyscallNum::PortOutBlock => Decoded::Request(Request::OutBlock { raw_port: arg1, src_ptr: UserAddr(arg2), raw_count: arg3 }),
-        SyscallNum::PortAcquire => Decoded::Request(Request::Acquire { raw_base: arg1, raw_end: arg2 }),
-        SyscallNum::PortRelease => Decoded::Request(Request::Release { raw_base: arg1, raw_end: arg2 }),
         SyscallNum::IrqSubscribe => Decoded::Request(Request::Subscribe { raw_irq: arg1 }),
         SyscallNum::IrqClear => Decoded::Request(Request::Clear { raw_irq: arg1 }),
         _ => unreachable!(),
@@ -82,11 +69,13 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
     match request {
         Request::In { raw_port, raw_width, out_ptr } => match host.authorize_single(raw_port, raw_width) {
             Err(error) => error.to_reg(),
-            Ok(_) if out_ptr.0 == 0 => ErrorCode::PortRequestInvalid.to_reg(),
+            Ok(_) if out_ptr.0 == 0 => ErrorCode::IoRequestInvalid.to_reg(),
             Ok((port, width)) => {
                 let value = host.read(port, width);
-                user.write_u32(out_ptr, value);
-                0
+                match user.write_u32(out_ptr, value) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::Out { raw_port, value, raw_width } => match host.authorize_single(raw_port, raw_width) {
@@ -99,26 +88,26 @@ pub(crate) fn handle<H: PortHost>(host: &H, user: &impl UserMemory, request: Req
         Request::InBlock { raw_port, dst_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let destination = user.write_words_mut(dst_ptr, count);
-                host.read_words(port, destination);
-                0
+                let mut words = vec![0u16; count];
+                host.read_words(port, &mut words);
+                match user.write_words(dst_ptr, &words) {
+                    Ok(()) => 0,
+                    Err(error) => error.to_reg(),
+                }
             }
         },
         Request::OutBlock { raw_port, src_ptr, raw_count } => match host.authorize_block(raw_port, raw_count) {
             Err(error) => error.to_reg(),
             Ok((port, count)) => {
-                let source = user.read_words(src_ptr, count);
-                host.write_words(port, source);
-                0
+                let mut words = vec![0u16; count];
+                match user.read_words(src_ptr, &mut words) {
+                    Ok(()) => {
+                        host.write_words(port, &words);
+                        0
+                    }
+                    Err(error) => error.to_reg(),
+                }
             }
-        },
-        Request::Acquire { raw_base, raw_end } => match host.acquire(raw_base, raw_end) {
-            Ok(()) => 0,
-            Err(error) => error.to_reg(),
-        },
-        Request::Release { raw_base, raw_end } => match host.release(raw_base, raw_end) {
-            Ok(()) => 0,
-            Err(error) => error.to_reg(),
         },
         Request::Subscribe { raw_irq } => match host.irq_subscribe(raw_irq) {
             Ok(()) => 0,
@@ -144,7 +133,6 @@ mod tests {
         calls: RefCell<Vec<String>>,
         single_grants: RefCell<Vec<Result<(u16, PortWidth), ErrorCode>>>,
         block_grants: RefCell<Vec<Result<(u16, usize), ErrorCode>>>,
-        pool_grants: RefCell<Vec<Result<(), ErrorCode>>>,
         irqs: RefCell<Vec<Result<(), ErrorCode>>>,
         reads: RefCell<Vec<u32>>,
     }
@@ -155,8 +143,7 @@ mod tests {
                 calls: RefCell::new(Vec::new()),
                 single_grants: RefCell::new(Vec::new()),
                 block_grants: RefCell::new(Vec::new()),
-                pool_grants: RefCell::new(Vec::new()),
-                irqs: RefCell::new(Vec::new()),
+                    irqs: RefCell::new(Vec::new()),
                 reads: RefCell::new(Vec::new()),
             }
         }
@@ -179,16 +166,6 @@ mod tests {
         fn authorize_block(&self, raw_port: usize, raw_count: usize) -> Result<(u16, usize), ErrorCode> {
             self.record(format!("authorize_block {raw_port} {raw_count}"));
             self.block_grants.borrow_mut().remove(0)
-        }
-
-        fn acquire(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
-            self.record(format!("acquire {raw_base} {raw_end}"));
-            self.pool_grants.borrow_mut().remove(0)
-        }
-
-        fn release(&self, raw_base: usize, raw_end: usize) -> Result<(), ErrorCode> {
-            self.record(format!("release {raw_base} {raw_end}"));
-            self.pool_grants.borrow_mut().remove(0)
         }
 
         fn read(&self, port: u16, width: PortWidth) -> u32 {
@@ -240,16 +217,14 @@ mod tests {
             decode(SyscallNum::PortOutBlock, 0x60, 0x900, 4),
             Decoded::Request(Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(0x900), raw_count: 4 })
         ));
-        assert!(matches!(decode(SyscallNum::PortAcquire, 0x10, 0x20, 0), Decoded::Request(Request::Acquire { raw_base: 0x10, raw_end: 0x20 })));
-        assert!(matches!(decode(SyscallNum::PortRelease, 0x10, 0x20, 0), Decoded::Request(Request::Release { raw_base: 0x10, raw_end: 0x20 })));
     }
 
     #[test]
     fn port_in_asks_authorization_before_the_out_pointer() {
         let host = FakeHost::new();
-        host.single_grants.borrow_mut().push(Err(ErrorCode::PortAccessDenied));
+        host.single_grants.borrow_mut().push(Err(ErrorCode::IoAccessDenied));
         let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(0) });
-        assert_eq!(value, ErrorCode::PortAccessDenied.to_reg());
+        assert_eq!(value, ErrorCode::IoAccessDenied.to_reg());
         assert_eq!(host.calls(), vec!["authorize_single 1016 1".to_string()]);
     }
 
@@ -258,7 +233,7 @@ mod tests {
         let host = FakeHost::new();
         host.single_grants.borrow_mut().push(Ok((0x3F8, PortWidth::Byte)));
         let value = handle(&host, &FakeUserMemory::new(), Request::In { raw_port: 0x3F8, raw_width: 1, out_ptr: UserAddr(0) });
-        assert_eq!(value, ErrorCode::PortRequestInvalid.to_reg());
+        assert_eq!(value, ErrorCode::IoRequestInvalid.to_reg());
         assert_eq!(host.calls(), vec!["authorize_single 1016 1".to_string()]);
     }
 
@@ -288,7 +263,9 @@ mod tests {
         let dst = fake.alloc(4);
         let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 2 });
         assert_eq!(value, 0);
-        assert_eq!(fake.read_words(UserAddr(dst), 2), &[0xBEEF, 0xBEEF]);
+        let mut words = [0u16; 2];
+        fake.read_words(UserAddr(dst), &mut words).unwrap();
+        assert_eq!(words, [0xBEEF, 0xBEEF]);
 
         let host = FakeHost::new();
         host.block_grants.borrow_mut().push(Ok((0x60, 2)));
@@ -301,29 +278,35 @@ mod tests {
     }
 
     #[test]
-    fn port_blocks_answer_the_authorization_error_without_io() {
+    fn port_blocks_with_a_zero_count_pin_only_the_edge_after_a_fake_grant() {
         let host = FakeHost::new();
-        host.block_grants.borrow_mut().push(Err(ErrorCode::PortAccessDenied));
+        host.block_grants.borrow_mut().push(Ok((0x60, 0)));
         let fake = FakeUserMemory::new();
         let dst = fake.alloc(4);
-        let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 2 });
-        assert_eq!(value, ErrorCode::PortAccessDenied.to_reg());
-        assert_eq!(host.calls(), vec!["authorize_block 96 2".to_string()]);
+        let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["authorize_block 96 0".to_string(), "read_words 96".to_string()]);
         assert_eq!(fake.bytes_at(dst, 4), [0, 0, 0, 0]);
+
+        let host = FakeHost::new();
+        host.block_grants.borrow_mut().push(Ok((0x60, 0)));
+        let fake = FakeUserMemory::new();
+        let src = fake.alloc(4);
+        let value = handle(&host, &fake, Request::OutBlock { raw_port: 0x60, src_ptr: UserAddr(src), raw_count: 0 });
+        assert_eq!(value, 0);
+        assert_eq!(host.calls(), vec!["authorize_block 96 0".to_string(), "write_words 96 []".to_string()]);
     }
 
     #[test]
-    fn acquire_and_release_answer_zero_or_the_grant_error() {
+    fn port_blocks_answer_the_authorization_error_without_io() {
         let host = FakeHost::new();
-        host.pool_grants.borrow_mut().push(Ok(()));
-        assert_eq!(handle(&host, &FakeUserMemory::new(), Request::Acquire { raw_base: 0x10, raw_end: 0x20 }), 0);
-
-        let host = FakeHost::new();
-        host.pool_grants.borrow_mut().push(Err(ErrorCode::PortAccessDenied));
-        assert_eq!(
-            handle(&host, &FakeUserMemory::new(), Request::Release { raw_base: 0x10, raw_end: 0x20 }),
-            ErrorCode::PortAccessDenied.to_reg()
-        );
+        host.block_grants.borrow_mut().push(Err(ErrorCode::IoAccessDenied));
+        let fake = FakeUserMemory::new();
+        let dst = fake.alloc(4);
+        let value = handle(&host, &fake, Request::InBlock { raw_port: 0x60, dst_ptr: UserAddr(dst), raw_count: 2 });
+        assert_eq!(value, ErrorCode::IoAccessDenied.to_reg());
+        assert_eq!(host.calls(), vec!["authorize_block 96 2".to_string()]);
+        assert_eq!(fake.bytes_at(dst, 4), [0, 0, 0, 0]);
     }
 
     #[test]

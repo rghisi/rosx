@@ -6,7 +6,6 @@ use crate::irq_guard::IrqCell;
 use crate::kernel::kernel;
 use crate::kernel_services::services;
 use crate::memory::memory_manager::MemoryStats;
-use crate::ports::driven::ForGroupMemory;
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::ProcessSnapshot;
 use alloc::vec;
@@ -50,7 +49,7 @@ impl KstatsHost for KernelKstatsHost {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service(KSTATSD_SERVICE_NAME)
+            .bind_service(KSTATSD_SERVICE_NAME, None)
     }
 
     fn accept(&self, binding: IpcBindingHandle, task: TaskHandle) -> Option<FutureHandle> {
@@ -84,7 +83,7 @@ impl KstatsHost for KernelKstatsHost {
     }
 
     fn group_bytes(&self, group: GroupId) -> usize {
-        services().memory_manager.group_bytes(group)
+        kernel().task_factory.memory().group_bytes(group)
     }
 
     fn write_table(
@@ -216,6 +215,7 @@ fn snapshot(stats: MemoryStats, uptime_ms: u64) -> MemorySnapshot {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::memory::BlockStore;
     use super::*;
     use crate::handle::{IpcConnectionHandle, IpcDataHandle};
     use crate::kernel_cell::KernelCell;
@@ -271,7 +271,7 @@ mod tests {
         let binding = services()
             .ipc_manager
             .borrow_mut()
-            .bind_service(KSTATSD_SERVICE_NAME)
+            .bind_service(KSTATSD_SERVICE_NAME, None)
             .unwrap();
         let connection = services()
             .ipc_manager
@@ -327,12 +327,12 @@ mod tests {
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("KSTATSD-DISCONNECT-TEST")
+            .bind_service("kstats/disconnect-test", None)
             .unwrap();
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("KSTATSD-DISCONNECT-TEST", client)
+            .connect("kstats/disconnect-test", client)
             .unwrap();
         services().ipc_manager.borrow_mut().disconnect(connection);
         let stale = IpcConnectionHandle::from_packed(connection.pack()).unwrap();
@@ -350,17 +350,19 @@ mod tests {
     #[test]
     fn process_table_reply_encodes_rows_and_carries_a_data_token() {
         init_services();
+        let scheduler = crate::kernel::tests::add_created_task("[T] kstats-proc-sched");
+        crate::kernel::tests::install_stub_kernel(scheduler, None, false, false);
         let client = TaskHandle::new(11, 1);
         let writer = TaskHandle::new(12, 1);
         services()
             .ipc_manager
             .borrow_mut()
-            .bind_service("KSTATSD-PROCTABLE")
+            .bind_service("kstats/proctable", None)
             .unwrap();
         let connection = services()
             .ipc_manager
             .borrow_mut()
-            .connect("KSTATSD-PROCTABLE", client)
+            .connect("kstats/proctable", client)
             .unwrap();
         let first = services()
             .task_manager
@@ -427,6 +429,7 @@ mod tests {
             row_b.mem_bytes,
             services().memory_manager.group_bytes(second_group) as u64
         );
+        crate::kernel::tests::uninstall_stub_kernel();
     }
 
     struct FakeKstatsHost;

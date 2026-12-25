@@ -2,11 +2,11 @@
 
 extern crate alloc;
 
+use system::ipc::{MESSAGE_PAYLOAD_BYTES, decode_data_token};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::{ipc_send_value, receive_data};
+use usrlib::ipc::{Request, Service, read_data};
 use usrlib::println;
-use usrlib::syscall::Syscall;
 
 fn checksum(payload: &[u8]) -> u32 {
     payload
@@ -18,30 +18,27 @@ struct BulkEchoServer;
 
 impl BulkEchoServer {
     fn run(&self) {
-        if let Ok(binding) = Syscall::ipc_bind("BULKECHO") {
-            loop {
-                if let Some(fh) = Syscall::ipc_accept_message(binding) {
-                    if let Ok(received) = Syscall::wait_for_message(fh) {
-                        self.echo(&received);
-                    }
-                }
-            }
+        if let Ok(service) = Service::bind("bulk", "echo") {
+            println!("[IPC Server] BulkEcho");
+            service.serve(|request| self.handle(request));
         }
     }
 
-    fn echo(&self, received: &usrlib::ipc::ReceivedMessage) {
-        if let Ok(payload) = receive_data(received) {
-            println!("BULK Echo: {} {}", payload.len(), checksum(&payload));
-            if let Some(connection) = received.connection() {
-                let _ = ipc_send_value(connection, payload.len());
-            }
-        }
+    fn handle(&self, request: Request<'_>) {
+        let Ok(payload) = read_data(decode_data_token(request.data())) else {
+            return;
+        };
+        println!("BULK Echo: {} {}", payload.len(), checksum(&payload));
+        let mut frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+        frame[..core::mem::size_of::<usize>()]
+            .copy_from_slice(&payload.len().to_ne_bytes());
+        let _ = request.reply(&frame);
     }
 }
 
 const SPEC: Spec = Spec {
     name: "echo",
-    summary: "the bulk echo service, service BULKECHO; client: bulk; started by init, do not run by hand",
+    summary: "the bulk echo service, service bulk/echo0; client: bulk; started by init, do not run by hand",
     usage: &["echo"],
     commands: &[],
     examples: &[],
@@ -53,7 +50,6 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    println!("[IPC Server] BulkEcho");
     let server = BulkEchoServer;
     server.run();
 }

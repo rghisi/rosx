@@ -5,14 +5,15 @@ extern crate alloc;
 use input_protocol::wire;
 use riscv_generic::virt::{UART0, UART0_IRQ, UART0_LEN};
 use uartd::uart::{UartInput, IER, IER_RX_ENABLED, LSR, LSR_DATA_READY, RBR};
-use usrlib::handle::{UserBindingHandle, UserConnectionHandle, UserFutureHandle};
+use usrlib::handle::UserFutureHandle;
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::mmio::MmioWindow;
+use usrlib::io::IoWindow;
+use usrlib::ipc::{Connection, EventSource, KernelTransport, Retry, Selector};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
-const CONNECT_ATTEMPTS: usize = 50;
+const CONNECT_ATTEMPTS: u32 = 50;
 const CONNECT_RETRY_DELAY_MS: u64 = 100;
 const IDLE_DELAY_MS: u64 = 10;
 pub const ESCAPE_TIMEOUT_MS: u64 = 50;
@@ -21,7 +22,7 @@ const ESCAPE_TIMER_TAG: u32 = 2;
 
 const SPEC: Spec = Spec {
     name: "uartd",
-    summary: "the UART input driver, service UART; started by init, do not run by hand",
+    summary: "the UART input driver, source uart/uartd0; client: inputd; started by init, do not run by hand",
     usage: &["uartd"],
     commands: &[],
     examples: &[],
@@ -36,12 +37,12 @@ fn main() {
     println!("[UARTD] UART input driver");
     let _probe = bind_probe();
     let events = bind_event_source(UART0_IRQ);
-    match MmioWindow::acquire(UART0, UART0_LEN) {
+    match IoWindow::acquire_memory(UART0, UART0_LEN) {
         Ok(window) => {
             if let Err(error) = window.write8(IER, IER_RX_ENABLED) {
                 println!("[UARTD] receive interrupt refused ({error})");
             }
-            serve(events, &window);
+            serve(events.as_ref(), &window);
         }
         Err(error) => println!("[UARTD] uart window refused ({error}); no input"),
     }
@@ -50,26 +51,26 @@ fn main() {
     }
 }
 
-fn bind_probe() -> UserBindingHandle {
+fn bind_probe() -> EventSource {
     loop {
-        match Syscall::ipc_bind(wire::SOURCE_NAME_UART) {
-            Ok(binding) => return binding,
+        match EventSource::<KernelTransport>::bind(wire::SOURCE_NAME_UART) {
+            Ok(source) => return source,
             Err(_) => Syscall::sleep(CONNECT_RETRY_DELAY_MS),
         }
     }
 }
 
-fn bind_event_source(irq: u32) -> Option<UserBindingHandle> {
+fn bind_event_source(irq: u32) -> Option<EventSource> {
     if !system::irq::is_subscribable(irq) {
         println!("[UARTD] irq {irq} is not subscribable");
         return None;
     }
     let name = system::irq::SOURCE_NAMES[irq as usize];
-    let binding = Syscall::ipc_bind(name).ok()?;
+    let source = EventSource::<KernelTransport>::bind(name).ok()?;
     match Syscall::irq_subscribe(irq) {
         Ok(()) => {
             println!("[UARTD] irq {irq} events bound to {name}");
-            Some(binding)
+            Some(source)
         }
         Err(error) => {
             println!("[UARTD] irq {irq} subscribe refused ({error})");
@@ -78,47 +79,43 @@ fn bind_event_source(irq: u32) -> Option<UserBindingHandle> {
     }
 }
 
-fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
+fn serve(events: Option<&EventSource>, window: &IoWindow) {
     let mut input = UartInput::new();
-    let mut inputd: Option<UserConnectionHandle> = None;
-    let mut event_future: Option<UserFutureHandle> = None;
+    let mut inputd: Option<Connection> = None;
     let mut escape_timer: Option<UserFutureHandle> = None;
     loop {
-        if event_future.is_none() {
-            event_future = events.and_then(Syscall::ipc_accept_message);
-        }
-        let Ok(set) = Syscall::waitset_create() else {
+        let Ok(mut selector) = Selector::new() else {
             Syscall::sleep(IDLE_DELAY_MS);
             continue;
         };
         let mut armed = false;
-        if let Some(future) = event_future {
-            armed = Syscall::waitset_attach(set, future, IRQ_EVENT_TAG).is_ok();
+        if let Some(source) = events {
+            armed |= selector.add_receive(source, IRQ_EVENT_TAG).is_ok();
         }
         if let Some(timer) = escape_timer {
-            armed |= Syscall::waitset_attach(set, timer, ESCAPE_TIMER_TAG).is_ok();
+            armed |= selector.add_future(timer, ESCAPE_TIMER_TAG).is_ok();
         }
         if !armed {
-            Syscall::waitset_drop(set);
             Syscall::sleep(IDLE_DELAY_MS);
             continue;
         }
-        match Syscall::waitset_wait(set) {
-            Ok((child, IRQ_EVENT_TAG)) => {
-                event_future = None;
+        match selector.wait() {
+            Ok(IRQ_EVENT_TAG) => {
                 if let Some(timer) = escape_timer.take() {
                     let _ = Syscall::future_cancel(timer);
                 }
-                match Syscall::wait_for_message(child) {
-                    Ok(received) => {
-                        if system::irq::event_of(received.data()) != Some(UART0_IRQ) {
-                            println!(
-                                "[UARTD] event did not decode to irq {UART0_IRQ}; draining and clearing anyway"
-                            );
+                if let Some(source) = events {
+                    match source.receive() {
+                        Ok(frame) => {
+                            if system::irq::event_of(&frame) != Some(UART0_IRQ) {
+                                println!(
+                                    "[UARTD] event did not decode to irq {UART0_IRQ}; draining and clearing anyway"
+                                );
+                            }
                         }
-                    }
-                    Err(error) => {
-                        println!("[UARTD] event message refused ({error}); draining and clearing anyway");
+                        Err(error) => {
+                            println!("[UARTD] event message refused ({error}); draining and clearing anyway");
+                        }
                     }
                 }
                 drain(window, &mut input, &mut inputd);
@@ -129,7 +126,7 @@ fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
                     escape_timer = Syscall::timer_start(ESCAPE_TIMEOUT_MS);
                 }
             }
-            Ok((_, ESCAPE_TIMER_TAG)) => {
+            Ok(ESCAPE_TIMER_TAG) => {
                 escape_timer = None;
                 if let Some(c) = input.resolve_escape() {
                     push_char(&mut inputd, c);
@@ -137,11 +134,10 @@ fn serve(events: Option<UserBindingHandle>, window: &MmioWindow) {
             }
             _ => Syscall::sleep(IDLE_DELAY_MS),
         }
-        Syscall::waitset_drop(set);
     }
 }
 
-fn drain(window: &MmioWindow, input: &mut UartInput, inputd: &mut Option<UserConnectionHandle>) {
+fn drain(window: &IoWindow, input: &mut UartInput, inputd: &mut Option<Connection>) {
     loop {
         let Ok(status) = window.read8(LSR) else {
             return;
@@ -158,24 +154,18 @@ fn drain(window: &MmioWindow, input: &mut UartInput, inputd: &mut Option<UserCon
     }
 }
 
-fn push_char(inputd: &mut Option<UserConnectionHandle>, c: char) {
+fn push_char(inputd: &mut Option<Connection>, c: char) {
     if inputd.is_none() {
-        *inputd = connect_to_inputd();
+        *inputd = Connection::<KernelTransport>::connect_path_with(
+            wire::SERVICE_NAME_INPUTD,
+            Retry::Attempts(CONNECT_ATTEMPTS),
+        )
+        .ok();
     }
-    let Some(connection) = *inputd else {
+    let Some(connection) = inputd.as_ref() else {
         return;
     };
-    if Syscall::ipc_send(connection, &wire::encode_push(c)).is_err() {
+    if connection.notify(&wire::encode_push(c)).is_err() {
         *inputd = None;
     }
-}
-
-fn connect_to_inputd() -> Option<UserConnectionHandle> {
-    for _ in 0..CONNECT_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(wire::SERVICE_NAME) {
-            return Some(connection);
-        }
-        Syscall::sleep(CONNECT_RETRY_DELAY_MS);
-    }
-    None
 }

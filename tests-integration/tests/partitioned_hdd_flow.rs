@@ -10,8 +10,7 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
     session.send_line(command);
     session.expect_output_since(mark, needle, OP_BUDGET);
     if needle != "rose>" {
-        let after = session.mark();
-        session.expect_output_since(after, "rose>", OP_BUDGET);
+        session.expect_output_since(mark, "rose>", OP_BUDGET);
     }
     session.content_since(mark)
 }
@@ -31,7 +30,7 @@ fn slices_are_first_class_devices_on_a_partitioned_disk() {
         session.expect_output("[BLOCKD] ready", BOOT_BUDGET);
         session.expect_output("rose>", BOOT_BUDGET);
 
-        let listing = run(&mut session, "attach ATA", "attach registered ATA");
+        let listing = run(&mut session, "attach ata", "attach registered ata");
         assert!(
             listing.contains("ata0d1p1  ") && listing.contains("ata0d1p2  "),
             "both carved slices must be listed: {listing}"
@@ -80,7 +79,7 @@ fn slices_are_first_class_devices_on_a_partitioned_disk() {
     let mut session = QemuSession::spawn_with_partitioned_hdd_disk(&disk);
     session.expect_output("rose>", BOOT_BUDGET);
 
-    let listing = run(&mut session, "attach ATA", "attach registered ATA");
+    let listing = run(&mut session, "attach ata", "attach registered ata");
     assert!(
         listing.contains("ata0d1p1  ") && !listing.contains("ata0d1  "),
         "the second boot must curate the same table the same way: {listing}"

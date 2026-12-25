@@ -1,10 +1,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::alloc::Layout;
-use core::ptr::NonNull;
 use crate::future::{Future, FutureOwner};
 use crate::handle::FutureHandle;
-use crate::memory::free_list_allocator::BlockOwner;
 use system::ipc::Message;
 use crate::task::{GroupId, TaskHandle, TaskState, YieldReason};
 
@@ -14,23 +11,6 @@ pub(crate) trait ForWakingTasks: Send + Sync {
 
 pub(crate) trait ForRequestingResched: Send + Sync {
     fn request_resched(&self);
-}
-
-/// Owner-block memory for tasks, stacks and loaded images: `allocate` stamps the
-/// owner, `free_owned` returns one block, `sweep_group` frees the group's blocks.
-/// See docs/rationale/group-stamped-program-memory.md.
-pub(crate) trait ForGroupMemory: Send + Sync {
-    fn allocate(&self, layout: Layout, owner: BlockOwner) -> Option<NonNull<u8>>;
-
-    /// Safety: the block came from this port with exactly this layout and is live.
-    /// See docs/rationale/kernel-slab-heap.md.
-    unsafe fn free_owned(&self, block: NonNull<u8>, layout: Layout);
-
-    /// Safety: the group has no live member and no borrow into its blocks survives.
-    /// See docs/rationale/group-stamped-program-memory.md.
-    unsafe fn sweep_group(&self, group: GroupId);
-
-    fn group_bytes(&self, group: GroupId) -> usize;
 }
 
 pub(crate) trait ForRegisteringFutures: Send + Sync {
@@ -90,16 +70,16 @@ pub(crate) trait ForDiscardingTaskResources: Send + Sync {
     fn discard(&self, task: TaskHandle, spare_completion: Option<FutureHandle>);
 }
 
-pub(crate) trait ForRevokingPortGrants: Send + Sync {
-    fn revoke(&self, task: TaskHandle);
-}
-
-pub(crate) trait ForRevokingMmioGrants: Send + Sync {
+pub(crate) trait ForRevokingIoGrants: Send + Sync {
     fn revoke(&self, task: TaskHandle);
 }
 
 pub(crate) trait ForReleasingGroupResources: Send + Sync {
     fn release(&self, group: GroupId);
+}
+
+pub(crate) trait ForReleasingGroupServices: Send + Sync {
+    fn release_services(&self, group: GroupId);
 }
 
 pub(crate) trait ForRetiringTasks: Send + Sync {

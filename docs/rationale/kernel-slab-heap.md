@@ -34,7 +34,7 @@ narrows the window by not consulting any per-allocation table. Failures log
 `BAD-FREE slab <reason>` (first ten) and leak the slot. On the
 `outside-arenas` path a `debug_assert!` asks the supplier `owns_pointer`: a
 pointer that is a live Tier 0 alloc-list payload means the caller routed an
-owner block through `dealloc` instead of the port's `free_owned` (the handle option
+owner block through `dealloc` instead of the store's `free` (the handle option
 and its gap for the group sweep:
 `docs/decisions/owner-block-routing-handle-deferred.md`). The membership
 walk matches the plain payload offset and the backref payload offset — the
@@ -48,12 +48,11 @@ header — and reads no memory outside a matched live block.
   `KernelSlabAllocator` policy injected into `MemoryManager`; `alloc` and
   `dealloc` of the same layout always land on the same tier. Owner-tagged
   blocks (`Group`, `Stack`) are allocated and freed through the
-  `ForGroupMemory` port (`allocate`, `free_owned`; the bulk sweep reaches Tier 0
-  `deallocate_by_owner`) and never see Tier 1. The
-  `LoadElf`/`IpcConnect`/`IpcBind` handlers free their `kernel_box` argument
-  cells through the port's `free_owned` for the same reason: user space allocated
-  them with the `Alloc` syscall, so a `Box::from_raw` drop would free a
-  Tier 0 block through the Tier 1 route.
+  `BlockStore` trait (`allocate` with a `BlockTag`, `free`;
+  the bulk sweep reaches Tier 0 `deallocate_by_owner`) and never see Tier 1. The
+  syscall ABI carries no kernel-allocated cells for the handlers to free — the old
+  boxed-argument wire of `LoadElf`/`IpcConnect`/`IpcBind` was retired by
+  `plans/syscall-four-arguments.md`, and the owner free at the edge went with it.
 - A slab page is on its class partial list from its first free slot
   through full capacity: `free_count` `0 → 1` links it, `→ 0` unlinks it.
   Reaching full capacity retires the page to its arena **unless it is the

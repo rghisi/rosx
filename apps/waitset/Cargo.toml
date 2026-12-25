@@ -12,10 +12,10 @@ test = false
 
 [dependencies]
 system = { path = "../../system" }
-usrlib = { path = "../../usrlib" }
+usrlib = { path = "../../usrlib", features = ["raw"] }
 
 [target.'cfg(target_os = "none")'.dependencies]
-usrlib = { path = "../../usrlib", features = ["runtime"] }
+usrlib = { path = "../../usrlib", features = ["runtime", "raw"] }
 
 [lints]
 workspace = true

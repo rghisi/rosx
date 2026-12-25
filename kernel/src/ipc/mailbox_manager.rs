@@ -242,6 +242,28 @@ mod tests {
     }
 
     #[test]
+    fn two_queued_messages_reach_two_parked_receives_in_order() {
+        use system::ipc::MESSAGE_PAYLOAD_BYTES;
+        let mut manager = fake_manager();
+        take_delivered();
+        let handle = manager.create();
+        let first = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(7, 0)).unwrap();
+        let second = manager.pop_front_async(handle, FutureOwner::Kernel, TaskHandle::new(8, 0)).unwrap();
+
+        let pushed = Message::new(Handle::new(1, 1).pack() as u32, &[0x50; MESSAGE_PAYLOAD_BYTES]);
+        let reply = Message::new(Handle::new(1, 1).pack() as u32, &[0x52; MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(manager.push_back(handle, pushed), Ok(()));
+        assert_eq!(manager.push_back(handle, reply), Ok(()));
+
+        let delivered = take_delivered();
+        assert_eq!(delivered.len(), 2);
+        assert_eq!(delivered[0].0, first);
+        assert_eq!(delivered[0].1.data(), &[0x50; MESSAGE_PAYLOAD_BYTES]);
+        assert_eq!(delivered[1].0, second);
+        assert_eq!(delivered[1].1.data(), &[0x52; MESSAGE_PAYLOAD_BYTES]);
+    }
+
+    #[test]
     fn test_push_back_rejects_at_depth_32() {
         let mut manager = fake_manager();
         let handle = manager.create();

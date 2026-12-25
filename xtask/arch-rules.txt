@@ -7,6 +7,7 @@ bench: system usrlib
 block-protocol: usrlib
 blockd: block-protocol rxpart usrlib
 bulk: system usrlib
+cat: usrlib vfs-protocol
 conway: system usrlib
 cp: usrlib vfs-protocol
 dummy: system usrlib
@@ -22,10 +23,13 @@ input-protocol: system
 inputd: input-protocol system usrlib
 ip: ip-protocol net-protocol usrlib
 ip-protocol: system usrlib
+ipc: system usrlib
+ipcprobe: ip-protocol tcp-protocol usrlib vfs-protocol
 ipd: ip-protocol net-protocol usrlib
 kernel: system
 leaky: system usrlib
 mem: system usrlib
+memory-flat: kernel system
 mmio: system usrlib
 mkdir: usrlib vfs-protocol
 mount: usrlib vfs-protocol
@@ -44,13 +48,13 @@ ramfs: fs-core
 randomd: system usrlib
 riscv-generic: input-protocol
 riscv-runner: runner-core tempfile
-riscv64: input-protocol kernel riscv-generic system vfs-protocol
+riscv64: input-protocol kernel memory-flat riscv-generic system vfs-protocol
 rm: usrlib vfs-protocol
 rmdir: usrlib vfs-protocol
-rosx: ata-protocol block-protocol bootloader_api input-protocol kernel pci-protocol pic8259 spin system usrlib vfs-protocol volatile x86-generic x86_64
+rosx: ata-protocol block-protocol bootloader_api input-protocol kernel memory-flat pci-protocol pic8259 spin system usrlib vfs-protocol volatile x86-generic x86_64
 rosx-boot-common: system
 rosx-stage2: fs-core rosx-boot-common rxfat rxpart system
-rosx-x86_32: ata-protocol block-protocol input-protocol kernel pci-protocol spin system vfs-protocol volatile x86-generic
+rosx-x86_32: ata-protocol block-protocol input-protocol kernel memory-flat pci-protocol spin system vfs-protocol volatile x86-generic
 runner-core:
 runner-registry: runner-core riscv-runner x86-runner
 rxfat: fs-core
@@ -74,6 +78,7 @@ vfs: system usrlib vfs-protocol
 vfs-protocol: system usrlib
 vfsd: block-protocol fs-core ramfs rxfat rxfs usrlib vfs-protocol
 waitset: system usrlib
+wc: usrlib vfs-protocol
 x86-generic: kernel spin volatile
 x86-runner: runner-core rxpart tempfile
 xtask: libc rxpart runner-core runner-registry system

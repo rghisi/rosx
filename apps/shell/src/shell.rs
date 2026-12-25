@@ -1,19 +1,28 @@
 use usrlib::{print, println};
 use usrlib::exit::ExitStatus;
-use usrlib::handle::{UserConnectionHandle, UserFutureHandle};
-use usrlib::ipc::{ipc_receive_value, ipc_send_value};
+use usrlib::handle::UserFutureHandle;
+use usrlib::ipc::{Connection, Frame, KernelTransport, Message, ipc_connect_class, ipc_send_value};
 use usrlib::syscall::Syscall;
+use system::ipc::MESSAGE_PAYLOAD_BYTES;
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use crate::command::Command;
+use crate::controller::{self, Reap};
 use crate::launcher;
+use crate::pipeline::{self, PipelineError};
 use vfs_protocol::client::{ClientError, Vfs};
 
 static PROMPT: &str = "\x1B[32mrose>\x1B[m ";
 
-struct BackgroundJob {
+struct SingleJob {
     name: String,
     future: UserFutureHandle,
+}
+
+struct PipelineEntry {
+    launcher: Box<dyn controller::StageLauncher>,
+    job: controller::PipelineJob,
 }
 
 static COMMANDS: [(&str, fn(&Command)); 5] = [
@@ -42,7 +51,8 @@ pub fn main() {
     prompt();
     
     let mut buffer = String::new();
-    let mut jobs: Vec<BackgroundJob> = Vec::new();
+    let mut single_jobs: Vec<SingleJob> = Vec::new();
+    let mut pipeline_jobs: Vec<PipelineEntry> = Vec::new();
     
     loop {
         let c = Syscall::read_char();
@@ -50,25 +60,42 @@ pub fn main() {
         if c == '\n' {
             println!();
 
-            if let Some(cmd) = Command::parse(&buffer) {
-                match lookup_command(&cmd.name) {
-                    Some(command) => {
-                        if cmd.background {
-                            println!("Built-in runs in the foreground: {}", cmd.name);
+            match pipeline::parse(&buffer) {
+                Err(error) => println!("{}", pipeline_error(&error)),
+                Ok(parsed) if parsed.stages.len() <= 1 => {
+                    if let Some(cmd) = Command::parse(&buffer) {
+                        match lookup_command(&cmd.name) {
+                            Some(command) => {
+                                if cmd.background {
+                                    println!("Built-in runs in the foreground: {}", cmd.name);
+                                }
+                                command(&cmd);
+                            }
+                            None => {
+                                if let Some(future) = launcher::run(&cmd) {
+                                    println!("{} started", cmd.name);
+                                    single_jobs.push(SingleJob { name: cmd.name.clone(), future });
+                                }
+                            }
                         }
-                        command(&cmd);
                     }
-                    None => {
-                        if let Some(future) = launcher::run(&cmd) {
-                            println!("{} started", cmd.name);
-                            jobs.push(BackgroundJob { name: cmd.name.clone(), future });
-                        }
+                }
+                Ok(parsed) => {
+                    if let Some(builtin) = parsed
+                        .stages
+                        .iter()
+                        .find(|stage| lookup_command(&stage.name).is_some())
+                    {
+                        println!("Built-in cannot be piped: {}", builtin.name);
+                    } else {
+                        run_pipeline(parsed, &mut pipeline_jobs);
                     }
                 }
             }
             
             buffer.clear();
-            reap_jobs(&mut jobs);
+            reap_single_jobs(&mut single_jobs);
+            reap_pipeline_jobs(&mut pipeline_jobs);
             prompt();
         } else if c == '\x08' {
             if !buffer.is_empty() {
@@ -86,7 +113,44 @@ pub fn main() {
     }
 }
 
-fn reap_jobs(jobs: &mut Vec<BackgroundJob>) {
+fn pipeline_error(error: &PipelineError) -> String {
+    match error {
+        PipelineError::EmptyStage => String::from("Pipeline has an empty stage"),
+        PipelineError::MarkerArgument => {
+            String::from("Cannot pass a stdio marker as an argument")
+        }
+    }
+}
+
+fn run_pipeline(parsed: pipeline::Pipeline, pipeline_jobs: &mut Vec<PipelineEntry>) {
+    let Some(prepared) = launcher::prepare_all(&parsed.stages) else {
+        return;
+    };
+    let mut kernel = launcher::KernelPipeline::new(prepared);
+    if parsed.background {
+        match controller::start_background(&parsed.stages, &mut kernel) {
+            Ok(job) => {
+                println!("{} started", job.name);
+                pipeline_jobs.push(PipelineEntry {
+                    launcher: Box::new(kernel),
+                    job,
+                });
+            }
+            Err(lines) => {
+                for line in lines {
+                    println!("{}", line);
+                }
+            }
+        }
+    } else {
+        let outcome = controller::run_foreground(&parsed.stages, &mut kernel);
+        for line in outcome.lines {
+            println!("{}", line);
+        }
+    }
+}
+
+fn reap_single_jobs(jobs: &mut Vec<SingleJob>) {
     let mut index = 0;
     while index < jobs.len() {
         if Syscall::is_future_completed(jobs[index].future) {
@@ -97,6 +161,29 @@ fn reap_jobs(jobs: &mut Vec<BackgroundJob>) {
             }
         } else {
             index += 1;
+        }
+    }
+}
+
+fn reap_pipeline_jobs(jobs: &mut Vec<PipelineEntry>) {
+    let mut index = 0;
+    while index < jobs.len() {
+        let finished = {
+            let entry = &mut jobs[index];
+            match controller::reap(&mut entry.job, entry.launcher.as_mut()) {
+                Reap::Quiet => None,
+                Reap::Finished { name, status } => Some((name, status)),
+            }
+        };
+        match finished {
+            Some((name, status)) => {
+                jobs.remove(index);
+                match status {
+                    Some(status) => report_finished(&name, status),
+                    None => println!("{} finished", name),
+                }
+            }
+            None => index += 1,
         }
     }
 }
@@ -166,51 +253,49 @@ fn sleep(_cmd: &Command) {
 }
 
 fn random(_cmd: &Command) {
-    let mut first: Option<UserConnectionHandle> = None;
+    let stale_probe = ipc_connect_class("random").ok();
+    if let Some(connection) = stale_probe {
+        Syscall::ipc_disconnect(connection);
+    }
     for _ in 1..260 {
-        let ipc_connection_result = Syscall::ipc_connect("RANDOM");
-        if let Ok(ipc_connection) = ipc_connection_result {
-            if first.is_none() {
-                first = Some(ipc_connection);
-            }
-            println!("RANDOM Server: {}", ipc_connection);
-            for _ in 1..2 {
-                match ipc_send_value(ipc_connection, 123456) {
-                    Ok(_result) => {
-                        println!("RANDOM Value requested");
-                        match ipc_receive_value(ipc_connection) {
-                            Ok(value) => println!("RANDOM Value: {}", value),
-                            Err(e) => println!("RANDOM Value not received: {}", e),
-                        }
-                    },
-                    Err(result) => {
-                        println!("RANDOM Failed to send: {}", result);
-                    }
-                }
-            }
-            Syscall::ipc_disconnect(ipc_connection);
-        } else {
+        let Ok(connection) = Connection::<KernelTransport>::connect("random") else {
             println!("Connection failed");
+            continue;
+        };
+        match connection.call(&value_frame(123456)) {
+            Ok(reply) => {
+                println!("RANDOM Value requested");
+                println!("RANDOM Value: {}", value_of(&reply));
+            }
+            Err(error) => println!("RANDOM Value not received: {error}"),
         }
     }
-    if let Some(stale) = first {
-        match ipc_send_value(stale, 0) {
-            Err(_) => println!("RANDOM Stale rejected"),
-            Ok(()) => println!("RANDOM Stale accepted"),
-        }
-        if let Ok(fresh) = Syscall::ipc_connect("RANDOM") {
-            match ipc_send_value(fresh, 123456) {
-                Ok(_) => match ipc_receive_value(fresh) {
-                    Ok(value) => println!("RANDOM Fresh value: {}", value),
-                    Err(e) => println!("RANDOM Value not received: {}", e),
-                },
-                Err(result) => {
-                    println!("RANDOM Failed to send: {}", result);
-                }
+    if stale_probe.is_some() {
+        if let Some(stale) = stale_probe {
+            match ipc_send_value(stale, 0) {
+                Err(_) => println!("RANDOM Stale rejected"),
+                Ok(()) => println!("RANDOM Stale accepted"),
             }
-            Syscall::ipc_disconnect(fresh);
-        } else {
+        }
+        let Ok(fresh) = Connection::<KernelTransport>::connect("random") else {
             println!("Connection failed");
+            return;
+        };
+        match fresh.call(&value_frame(123456)) {
+            Ok(reply) => println!("RANDOM Fresh value: {}", value_of(&reply)),
+            Err(error) => println!("RANDOM Value not received: {error}"),
         }
     }
+}
+
+fn value_frame(value: usize) -> Frame {
+    let mut frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+    frame[..core::mem::size_of::<usize>()].copy_from_slice(&value.to_ne_bytes());
+    frame
+}
+
+fn value_of(reply: &Message) -> usize {
+    let mut bytes = [0u8; core::mem::size_of::<usize>()];
+    bytes.copy_from_slice(&reply.data()[..core::mem::size_of::<usize>()]);
+    usize::from_ne_bytes(bytes)
 }

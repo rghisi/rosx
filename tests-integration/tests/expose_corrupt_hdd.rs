@@ -10,8 +10,7 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
     session.send_line(command);
     session.expect_output_since(mark, needle, OP_BUDGET);
     if needle != "rose>" {
-        let after = session.mark();
-        session.expect_output_since(after, "rose>", OP_BUDGET);
+        session.expect_output_since(mark, "rose>", OP_BUDGET);
     }
     session.content_since(mark)
 }
@@ -30,7 +29,7 @@ fn a_corrupt_partition_table_exposes_the_whole_drive_for_rescue() {
     session.expect_output("[BLOCKD] ready", BOOT_BUDGET);
     session.expect_output("rose>", BOOT_BUDGET);
 
-    let listing = run(&mut session, "attach ATA", "attach registered ATA");
+    let listing = run(&mut session, "attach ata", "attach registered ata");
     assert!(
         listing.contains("ata0d1  ") && listing.contains("corrupt"),
         "the corrupt drive must be listed whole with its honest state: {listing}"

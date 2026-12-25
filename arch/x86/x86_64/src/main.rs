@@ -19,8 +19,7 @@ use core::panic::PanicInfo;
 use kernel::memory::{MemoryBlock, MemoryBlocks};
 use kernel::platform::output::MultiplexOutput;
 use kernel::Platform;
-use kernel::platform::mmio::MmioRange;
-use kernel::platform::portio::PortRange;
+use kernel::platform::io::IoRange;
 use kernel::scheduler::mlfq_strategy::MlfqStrategy;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
@@ -46,8 +45,8 @@ impl Platform for X86_64Platform {
     type ElfArch = X86_64ElfArch;
     type PortIo = X86PortIo;
     type Algorithm = MlfqStrategy;
-    const PORT_POOL: &'static [PortRange] = x86_generic::port::X86_PORT_POOL;
-    const MMIO_POOL: &'static [MmioRange] = &[];
+    type Memory = memory_flat::FlatMemory;
+    const IO_POOL: &'static [IoRange] = x86_generic::pool::X86_PORT_POOL;
 }
 
 #[cfg_attr(not(test), panic_handler)]
@@ -79,6 +78,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     );
     kernel::rom::init(initrd);
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);
     let init_elf = kernel::rom::program("init").unwrap_or_else(|| panic!("initrd carries no init"));
     if let Err(error) = kernel.load_elf_program("init", init_elf, INIT_ARGV.to_vec(), FutureOwner::Kernel) {
         panic!("init ELF rejected: {error:?}");

@@ -10,6 +10,7 @@ mod boot_test;
 mod check_arch;
 mod check_help;
 mod check_isa;
+mod check_modes;
 mod check_skills;
 mod check_style;
 mod json;
@@ -250,6 +251,23 @@ fn check_arch_command() {
     }
 }
 
+fn check_modes_command() {
+    match check_modes::run(&workspace_root()) {
+        Err(message) => {
+            eprintln!("error: {message}");
+            process::exit(1);
+        }
+        Ok(violations) if violations.is_empty() => println!("==> check-modes: kernel/ holds no cfg(feature"),
+        Ok(violations) => {
+            eprintln!("check-modes violations:");
+            for violation in &violations {
+                eprintln!("  {violation}");
+            }
+            process::exit(1);
+        }
+    }
+}
+
 fn check_style_command(extras: &[String]) {
     let mut update = false;
     let mut allow_increase: Option<String> = None;
@@ -312,17 +330,76 @@ fn gate_stages() {
     check_style_command(&[]);
     println!("==> check stage: check-arch");
     check_arch_command();
+    println!("==> check stage: check-modes");
+    check_modes_command();
     println!("==> check stage: check-skills");
     check_skills_command();
     println!("==> check stage: check-help");
     check_help_command();
     println!("==> check stage: skill-smoke");
     run_skill_smoke();
+    println!("==> check stage: check-raw-surface");
+    check_raw_surface_command();
+    println!("==> check stage: usrlib default surface");
+    let mut cmd = cargo();
+    cmd.args(["check", "-p", "usrlib"]);
+    run(&mut cmd, "the IPC raw surface is crate-private without the raw feature");
     println!("==> check stage: check-isa");
     let spec = arch::find("x86_32").expect("x86_32 is a registered arch");
     build_apps(spec);
     build_kernel(false, spec);
     check_isa_command(spec);
+}
+
+fn check_raw_surface_command() {
+    const ALLOWED: [&str; 2] = [
+        "apps/waitset/src/main.rs",
+        "apps/shell/src/shell.rs",
+    ];
+    const FORBIDDEN: [&str; 6] = [
+        "Syscall::ipc_",
+        "ipc_connect_class",
+        "ipc_send_value",
+        "UserConnectionHandle",
+        "UserBindingHandle",
+        "UserDataHandle",
+    ];
+    let root = workspace_root();
+    let mut violations: Vec<String> = Vec::new();
+    let mut stack = vec![root.join("apps"), root.join("protocol")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let relative = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                if FORBIDDEN.iter().any(|token| text.contains(token))
+                    && !ALLOWED.contains(&relative.as_str())
+                {
+                    violations.push(relative);
+                }
+            }
+        }
+    }
+    if !violations.is_empty() {
+        eprintln!("check-raw-surface violations (the raw IPC surface is crate-private; only apps/waitset and the shell stale probe may name the raw IPC entries, helpers or handle types):");
+        for violation in &violations {
+            eprintln!("  {violation}");
+        }
+        process::exit(1);
+    }
+    println!("    no app or protocol crate outside the two opt-ins names a raw IPC entry, helper or handle type");
 }
 
 fn run_skill_smoke() {
@@ -459,7 +536,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32|riscv64] [--debug] | run [x86_64|x86_32|riscv64] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_32|riscv64] [--debug] | run [x86_64|x86_32|riscv64] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
@@ -576,6 +653,10 @@ fn main() {
         "check-arch" => {
             require_no_extras(extras);
             check_arch_command();
+        }
+        "check-modes" => {
+            require_no_extras(extras);
+            check_modes_command();
         }
         "check" => {
             require_no_extras(extras);

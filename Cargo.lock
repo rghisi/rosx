@@ -96,6 +96,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cat"
+version = "0.1.0"
+dependencies = [
+ "usrlib",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -254,6 +262,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipc"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
+name = "ipcprobe"
+version = "0.1.0"
+dependencies = [
+ "ip-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "ipd"
 version = "0.1.0"
 dependencies = [
@@ -305,6 +331,14 @@ version = "0.1.0"
 dependencies = [
  "system",
  "usrlib",
+]
+
+[[package]]
+name = "memory-flat"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+ "system",
 ]
 
 [[package]]
@@ -478,6 +512,7 @@ name = "riscv64"
 version = "0.1.0"
 dependencies = [
  "kernel",
+ "memory-flat",
  "riscv-generic",
  "system",
 ]
@@ -504,6 +539,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "kernel",
+ "memory-flat",
  "pic8259",
  "spin",
  "system",
@@ -537,6 +573,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "kernel",
+ "memory-flat",
  "spin",
  "system",
  "volatile 0.2.7",
@@ -789,6 +826,14 @@ version = "0.1.0"
 dependencies = [
  "system",
  "usrlib",
+]
+
+[[package]]
+name = "wc"
+version = "0.1.0"
+dependencies = [
+ "usrlib",
+ "vfs-protocol",
 ]
 
 [[package]]

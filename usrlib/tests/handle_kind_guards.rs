@@ -20,7 +20,7 @@ fn check_snippet(name: &str, snippet: &str) -> Output {
     fs::write(
         crate_directory.join("Cargo.toml"),
         format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nusrlib = {{ path = {:?} }}\n\n[workspace]\n",
+            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nusrlib = {{ path = {:?}, features = [\"raw\"] }}\n\n[workspace]\n",
             usrlib_directory()
         ),
     )

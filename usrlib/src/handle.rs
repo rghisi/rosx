@@ -35,8 +35,15 @@ impl Display for UserFutureHandle {
     }
 }
 
+#[cfg(feature = "raw")]
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub struct UserConnectionHandle {
+    token: u32,
+}
+
+#[cfg(not(feature = "raw"))]
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) struct UserConnectionHandle {
     token: u32,
 }
 
@@ -66,8 +73,15 @@ impl Display for UserConnectionHandle {
     }
 }
 
+#[cfg(feature = "raw")]
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub struct UserBindingHandle {
+    token: u32,
+}
+
+#[cfg(not(feature = "raw"))]
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(crate) struct UserBindingHandle {
     token: u32,
 }
 
@@ -97,7 +111,13 @@ impl Display for UserBindingHandle {
     }
 }
 
+#[cfg(feature = "raw")]
 pub struct UserDataHandle {
+    token: Option<u32>,
+}
+
+#[cfg(not(feature = "raw"))]
+pub(crate) struct UserDataHandle {
     token: Option<u32>,
 }
 
@@ -121,7 +141,7 @@ impl UserDataHandle {
             return Ok(());
         };
         let result =
-            arch::raw_syscall(SyscallNum::IpcDataRelease as usize, raw as usize, 0, 0);
+            arch::raw_syscall(SyscallNum::IpcDataRelease as usize, raw as usize, 0, 0, 0);
         if is_token(result) {
             Ok(())
         } else {

@@ -73,7 +73,7 @@ fn boot_disk_mounts_the_root_and_hands_off_the_disk_shell() {
     let disk = build_boot_disk(staging.path(), true);
 
     let mut session = QemuSession::spawn_with_master_disk(disk.path());
-    session.expect_output("attach registered ATA", BOOT_BUDGET);
+    session.expect_output("attach registered ata", BOOT_BUDGET);
     session.expect_output("mount ok device=ata0d0p0 dir=/", BOOT_BUDGET);
     session.expect_output("[INIT] /srv/pcid not available", BOOT_BUDGET);
     session.expect_output("[INIT] handing over to /bin/shell", BOOT_BUDGET);
@@ -257,7 +257,7 @@ fn the_built_boot_disk_boots_to_the_disk_shell() {
     let mut session = QemuSession::spawn_with_master_disk(&image);
     session.expect_output("mount ok device=ata0d0p0 dir=/", BOOT_BUDGET);
     session.expect_output("[INIT] starting /srv/pcid", BOOT_BUDGET);
-    session.expect_output("[INIT] PCI ready", BOOT_BUDGET);
+    session.expect_output("[INIT] pci ready", BOOT_BUDGET);
     session.expect_output("[INIT] handing over to /bin/shell", BOOT_BUDGET);
     session.expect_output("rose>", BOOT_BUDGET);
 

@@ -2,11 +2,11 @@
 
 extern crate alloc;
 
+use system::ipc::MESSAGE_PAYLOAD_BYTES;
 use usrlib::{println};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::ipc_send_value;
-use usrlib::syscall::Syscall;
+use usrlib::ipc::{Request, Service};
 
 struct RandomGeneratorServer {
     state: u32,
@@ -18,18 +18,17 @@ impl RandomGeneratorServer {
     }
 
     fn run(&mut self) {
-        if let Ok(binding) = Syscall::ipc_bind("RANDOM") {
-            loop {
-                if let Some(fh) = Syscall::ipc_accept_message(binding) {
-                    if let Ok(received) = Syscall::wait_for_message(fh) {
-                        let value = self.next() as usize;
-                        if let Some(connection) = received.connection() {
-                            let _ = ipc_send_value(connection, value);
-                        }
-                    }
-                }
-            }
+        if let Ok(service) = Service::bind("random", "random") {
+            println!("[IPC Server] Random");
+            service.serve(|request| self.handle(request));
         }
+    }
+
+    fn handle(&mut self, request: Request<'_>) {
+        let value = self.next() as usize;
+        let mut frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+        frame[..core::mem::size_of::<usize>()].copy_from_slice(&value.to_ne_bytes());
+        let _ = request.reply(&frame);
     }
 
     fn next(&mut self) -> u32 {
@@ -40,7 +39,7 @@ impl RandomGeneratorServer {
 
 const SPEC: Spec = Spec {
     name: "randomd",
-    summary: "the random number service, service RANDOM; clients: ping burst and threads; started by init, do not run by hand",
+    summary: "the random number service, service random/random0; clients: ping burst and threads; started by init, do not run by hand",
     usage: &["randomd"],
     commands: &[],
     examples: &[],
@@ -52,7 +51,6 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    println!("[IPC Server] Random");
     let mut server = RandomGeneratorServer::new(0xFACADA);
     server.run();
 }

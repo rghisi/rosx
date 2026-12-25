@@ -17,6 +17,7 @@ fn run_ps(session: &mut QemuSession) -> String {
     let mark = session.mark();
     session.send_line("ps");
     session.expect_output_since(mark, "processes,", TABLE_TIMEOUT);
+    session.expect_output_since(mark, "rose>", TABLE_TIMEOUT);
     session.content_since(mark)
 }
 
@@ -35,9 +36,6 @@ fn process_row(report: &str, name: &str) -> Option<(u32, u64)> {
 fn ps_reports_a_process_table_over_ipc(session: &mut QemuSession) {
     let report = run_ps(session);
     assert!(report.contains("PID") && report.contains("NAME"), "header missing: {report}");
-
-    let after_report = session.mark();
-    session.expect_output_since(after_report, "rose>", TABLE_TIMEOUT);
 }
 
 fn ps_lists_live_processes_by_their_program_names(session: &mut QemuSession) {
@@ -50,8 +48,8 @@ fn ps_reports_vfsd_memory_against_its_mounted_root(session: &mut QemuSession) {
     let report = run_ps(session);
     let (_, vfsd_mem_kib) = process_row(&report, "vfsd").expect("ps must list vfsd");
     let (cap_kib, claim) = (
-        4096,
-        "vfsd's ramfs root hosts the whole unpacked app set (measured 3046 KiB), so the cap bounds growth, not thinness",
+        6144,
+        "vfsd's ramfs root hosts the whole unpacked app set on the diskless arch (measured 5257 KiB; x86 keeps its apps on the FAT boot disk), so the cap bounds growth, not thinness",
     );
     assert!(
         vfsd_mem_kib < cap_kib,
