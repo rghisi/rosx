@@ -301,8 +301,19 @@ The clean-head verdicts are the milestone's gate evidence. Milestone SHA: `11f52
 - `cargo test -p tests-integration --lib` → **PASS**, 118 passed (the console pin test renamed and looped over both riscv arches).
 - `suite.sh m3-x86_64-integration cargo xtask test` → **PASS**, exit 0, head `577dc90e` DIRTY-TREE, 396 s (log `target/suite-logs/m3-x86_64-integration.log`: the x86_64 suite unchanged — apps, ROM, kernel and the full integration suite green).
 - `suite.sh m3-riscv64-integration` with `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<abs path>` → **PASS**, exit 0, head `577dc90e` DIRTY-TREE, 37 s (log `target/suite-logs/m3-riscv64-integration.log`: **0 failed**; `boot_and_exit_status` 5.13 s, `mmio_probe` 1.94 s, `rom_release` 0.64 s — the real boots ran; the riscv64 arms are untouched by the M3 edits, which only widen match patterns and skip-message wording).
+- `suite.sh m3-check cargo xtask check` → **PASS**, exit 0, head `577dc90e` DIRTY-TREE, 27 s (log `target/suite-logs/m3-check.log`: all stages green — kernel units 855, tests-integration units 118).
 
-The first riscv64 attempt in the same background chain failed exit=101 with `ROSX_KERNEL_ELF ... could not be canonicalized` — the worktree had no riscv64 kernel built yet; `cargo xtask build riscv64` then the rerun above is the verdict. The `m3-check` gate and the clean-head re-runs land in the follow-up verdict record.
+The first riscv64 attempt in the same background chain failed exit=101 with `ROSX_KERNEL_ELF ... could not be canonicalized` — the worktree had no riscv64 kernel built yet; `cargo xtask build riscv64` then the rerun above is the verdict.
+
+Clean-head re-runs on the committed head `0bd19cc9`:
+
+- `suite.sh m3-check-clean cargo xtask check` → **PASS**, exit 0, head `0bd19cc9`, 26 s (log `target/suite-logs/m3-check-clean.log`: all stages green).
+- `suite.sh m3-riscv32-integration-clean` → **FAIL**, exit 101, 96 s (log `target/suite-logs/m3-riscv32-integration-clean.log`): `ctrl_c_cases_share_one_session` timed out 30 s waiting for `rose>`. The failing binary is hash-identical to the one that passed (`ctrl_c-91eb5294838a1bbf`) and the tree content is identical — a flake in the catalogued-flaky `ctrl_c` area (`plans/integration-flakiness-assessment-2026-11-20.md`), not a regression.
+- `suite.sh m3-riscv32-integration-clean2` (the rerun the flakiness guidance prescribes, same kernel) → **PASS**, exit 0, head `0bd19cc9`, 38 s (log `target/suite-logs/m3-riscv32-integration-clean2.log`: **184 passed; 0 failed**).
+- `suite.sh m3-riscv64-integration-clean` → **PASS**, exit 0, head `0bd19cc9`, 38 s (log `target/suite-logs/m3-riscv64-integration-clean.log`: 0 failed).
+- CI on the pushed head: run 51833426853 **success** — the new `Build Kernel (riscv32)` and `Integration Tests (riscv32)` jobs pass on GitHub Actions alongside every existing job.
+
+The clean-head verdicts are the milestone's gate evidence. Milestone SHA: `0bd19cc9`.
 
 ## V — merge evidence
 
@@ -324,3 +335,4 @@ M2 | the write tool dropped final newlines on nine more files (third milestone i
 M3 | the chained background command ran the riscv64 suite before building the riscv64 kernel, so it failed exit=101 on the canonicalize check; built the kernel and reran to PASS | TASK | 1 round
 M3 | the inserted build-riscv32 CI job first lacked the cache step's `with:` key and one indent level; a python yaml parse caught it before any commit | TASK | 1 round
 M3 | the write tool dropped final newlines on the two new .github scripts (fourth milestone in a row); caught before the gate, fixed at the cause | TASK | 0
+M3 | the clean-head riscv32 rerun failed once in `ctrl_c` (30 s `rose>` timeout) on a hash-identical binary; the catalogued-flake rerun passed — flake, not regression, both verdicts recorded | ENV-TRAP | 1 round
