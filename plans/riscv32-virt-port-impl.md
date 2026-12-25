@@ -11,6 +11,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **Spike stdin injection needs a delay; immediate EOF delivers nothing.** `echo -n X | qemu … -serial stdio` ran the spike to its 300-tick timeout with `bytes 0` (run 1); `(sleep 1; printf 'X'; sleep 8) | qemu …` delivered the byte and the UART interrupt fired (run 2). Recorded as a harness fact for M3's console work: the injector must keep stdin open past the guest's UART setup.
 - **A trivial PIE binary emits no relocations at all.** The first `uprobe` (a spin loop) linked with an empty `.rela` — the optimizer folded the whole program away. Realistic content (a function-pointer table and a `&str` reference kept alive through `black_box`) produced the shape the real app shows. The relocation facts were then confirmed on the real `echo` app, not the probe alone.
 - **`sbi_get_version` (EID `0x10`) returns `0` in `a0` on this firmware too** — the same anomaly the riscv64 M0 spike recorded; the DBCN probe (`0x44434E43`) returns `-2` (`NOT_SUPPORTED`), consistent with the legacy-putchar console decision. Neither affects the console or timer facts below.
+- **M1 widens the `usrlib` cfg gate instead of waiting for M2's `usrlib/src/arch/riscv32.rs`.** The M1 gate requires `cargo xtask build riscv32` to build the kernel ELF *and the ROM*, and the ROM packs the riscv roster — but no repo app compiles for the riscv32 user target until usrlib has a riscv32 module. `usrlib/src/arch/riscv64.rs` is width-independent (register asm, `usize`; the M0 probe proved it compiles unchanged for riscv32), so M1 extends the gate in `usrlib/src/arch/mod.rs` to `any(target_arch = "riscv32", target_arch = "riscv64")` reusing `riscv64.rs`; the whole 36-app roster then builds as `ELF 32-bit LSB pie executable, UCB RISC-V, RVC, soft-float ABI`. This is the same kind of register-width cfg widening M1 does in `riscv-generic`, and it changes no syscall ABI (same `ebreak`, same registers). M2 still owns `usrlib/src/arch/riscv32.rs` per the plan's copy-first rule: it creates the file when a 32-bit-specific stub is needed, or keeps the shared gate if the stub stays identical.
+- **M1 design-review invariants (docs-for.sh on the M1 tree), each with the code that keeps it true.** `kernel/` stays platform-agnostic and depends only on `system` — the riscv32 crate depends on `kernel`, never the reverse, and M1 touches no kernel file (the ELF32-`RELA` loader change is M2's). Hardware access stays in the arch crate and `riscv-generic` (`main.rs`, `virt.rs`, `sbi.rs`, `csr.rs`); the kernel sees only `KernelOutput` and `MemoryBlocks`. The `arch-rules.txt` row for `riscv32` is copied from `riscv64`'s and the crate's actual dependencies (`system`, `kernel`, `riscv-generic`) are a subset — no new dependency arrow; `check-arch` enforces it. `init.cfg` is copied unchanged from riscv64's and M1's kernel does not read it (it validates the ROM and halts); the boot-plan invariant is untouched. No `system`/`protocol/*` file changes, so no ABI or wire change; the x86 ports and the 486 floor are untouched. `HAZARD_ROOTS` gains `arch/riscv/riscv32/`, so the port can never grow an `AtomicU64`/`f32`/`f64` token; the plan's "no `AtomicU64` anywhere on this port" is gate-enforced from M1 on.
 
 ## Milestones
 
@@ -134,6 +136,53 @@ Milestone commit: `5572a398`. Pre-commit runs on the staged tree, then the clean
 - `suite.sh m0-kernel-units-clean cargo test -p kernel -- --test-threads=1` → **PASS**, exit 0, head `5572a398`, tree clean, 1 s (log `target/suite-logs/m0-kernel-units-clean.log`: **852 passed; 0 failed**).
 
 The clean-head verdicts are the milestone's gate evidence.
+
+### M1 — the riscv32 kernel prints its banner
+
+**Edits (the repo).**
+
+- New crate `arch/riscv/riscv32/`, the 32-bit copy of the riscv64 banner stage: `Cargo.toml` (deps `system`, `kernel`, `riscv-generic`, exactly riscv64's set), `build.rs` (emits `-T<linker.ld>` like riscv64's), `rosx-riscv32.json` and `rosx-riscv32-user.json` (the exact M0-recorded JSONs; the user one adds the two PIE keys), `linker.ld` at `0x80200000` with a 64 KiB `.stack` section, `src/boot.S` (hart-0-only entry, `sp` setup, `.bss` cleared with `sw` at step 4, `stvec` park trampoline at `.align 2` — the rv64 M0 lesson kept), `src/main.rs` (SBI console as `KernelOutput`, FDT sized by `declared_totalsize` then parsed allocation-free, `MemoryBlocks` carved around the initrd and the FDT's reserved ranges, `bootstrap` → `[KERNEL] Initializing` → ROM validate → `[ROM] addr=… size=… files=…` → SBI shutdown — the rv64 banner-stage shape at 32-bit widths), `src/virt.rs` (`UART0`/`UART0_LEN` re-export, `PLIC`, `S_CONTEXT`), `src/init.cfg` (copy of riscv64's, unread by M1's kernel). No `cpu.rs`, `elf_arch.rs`, `interrupts.rs`, `trap.S` or `context_switching.S` yet — those are M2.
+- `arch/riscv/riscv-generic`: the `#[cfg(target_arch = "riscv64")]` gates on the CSR read/write helpers and on `ecall`/`console_putchar`/`shutdown` widen to `any(target_arch = "riscv32", target_arch = "riscv64")`; `csr::read_time` gains an RV32 variant (the `timeh`/`time`/`timeh` retry loop the M0 spike proved) and `sbi::set_timer` gains an RV32 variant (deadline low word in `a0`, high word in `a1`, also M0-proven). The rv64 variants are byte-identical to before. The pure tick-arithmetic module stays M2, as the plan places it there.
+- `arch/riscv/riscv-runner`: the x86-runner `Arch`-enum pattern — `RiscvArch::{Riscv64, Riscv32}`, `RISCV32_FACTS` with the plan's exact `PlatformFacts`, `pub static RISCV32`, and the refusal/ROM messages rebuilt from `facts.name` so both ports read naturally. New tests pin the riscv32 facts, the riscv32 command vector (`qemu-system-riscv32 -machine virt -cpu rv32 …`, identical elsewhere to the rv64 vector), the riscv32 boot-medium resolution, and the shared capability/flow assertions.
+- `arch/runner-registry`: `RUNNERS` 3 → 4 with `&riscv_runner::RISCV32`; the `find` and order tests updated (count, order, `find`).
+- `xtask`: `arch-rules.txt` gains `riscv32: input-protocol kernel memory-flat riscv-generic system vfs-protocol` (riscv64's row); `HAZARD_ROOTS` gains `arch/riscv/riscv32/`; `spec_of` picks the roster by the runner's `flow_support().boot_disk` fact (`false` → the riscv roster, `true` → `BOOTSTRAP_APPS`) instead of a second name test, per the plan; the usage text lists `riscv32` for `build` and `run`; the workspace gains the member; `.cargo/config.toml` gains `[target.rosx-riscv32-user]`.
+- `usrlib/src/arch/mod.rs`: the cfg gate widens to `any(target_arch = "riscv32", target_arch = "riscv64")` reusing `riscv64.rs` — the deviation recorded under Decisions taken.
+- `tests-integration/src/arch.rs`: the two registry-name pins (the panic text and `the_valid_values_text_is_the_registry_names_in_order`) now include `riscv32` — a direct consequence of the registry change; the full harness coverage (console, per-arch arms, ROM-size constant, classification) stays M3.
+- `xtask/style-baseline.txt`: riscv-generic `unsafe` 8 → 9, riscv32 `unsafe` 0 → 7, with `docs/decisions/gate-baseline-unsafe-raised-2026-12-25-2.md`.
+
+**New `unsafe` tokens (recorded per `record-unsafe-or-baseline-raise`).**
+
+- `arch/riscv/riscv-generic/src/csr.rs:111` — the RV32 `read_time` retry loop reads the `timeh`/`time`/`timeh` CSRs through inline asm; CSR access has no safe Rust equivalent, and the M0 spike proved the loop reads consistently.
+- `arch/riscv/riscv32/src/main.rs:31` — `#[unsafe(no_mangle)]` on `kernel_main`, the symbol `boot.S` calls.
+- `arch/riscv/riscv32/src/main.rs:44` — `window_at(initrd.start, initrd.size)`: the initrd window the FDT declares, turned into a slice for `rom::validate`; the firmware never reclaims it.
+- `arch/riscv/riscv32/src/main.rs:57` — the `unsafe extern "C"` block declaring the `kernel_phys_end` linker symbol.
+- `arch/riscv/riscv32/src/main.rs:69` — `unsafe fn window_at`, the single physical-address-to-slice seam (doc comment links `docs/rationale/riscv-machine-seams.md`).
+- `arch/riscv/riscv32/src/main.rs:70` — `core::slice::from_raw_parts` inside `window_at`.
+- `arch/riscv/riscv32/src/main.rs:74` and `:77` — the two `window_at` calls in `fdt_blob` (the 8-byte header window, then the full blob at the declared size).
+- (`kernel/src/elf/mod.rs:923` is M0's test-builder token, already recorded in the M0 section above; `new-unsafe.sh` lists it because its base is `main`.)
+
+**By-hand run (the M1 gate's QEMU line).** `cargo xtask build riscv32` packed the ROM (`target/rosx-riscv32-user/rom.img`, 36 roster apps + `unpack.recipe` + `init.cfg`) and built the kernel; `cargo xtask run riscv32` (exit 0, SBI shutdown) printed, after the OpenSBI banner:
+
+```
+[MEMORY] Region: 0x88200000-0x88545448 (3349 KB)
+[MEMORY] Region: 0x80216490-0x88200000 (130982 KB)
+[MEMORY] Region: 0x88545448-0x90000000 (125674 KB)
+[MEMORY] Total: 253 MB
+[KERNEL] Bootstrapped
+[KERNEL] Initializing
+[ROM] addr=0x88200000 size=3429448 files=38
+```
+
+`files=38` = 36 apps + `unpack.recipe` + `init.cfg`, the riscv64 flow's shape; the ROM lands at `0x88200000` under `-m 256M`, matching the M0 spike's initrd property. The ROM size (3429448) is recorded here as a measurement, but the plan assigns the riscv32 ROM-size *constant* to M3 ("measure from a real run").
+
+**Gates.**
+
+- `suite.sh m1-check cargo xtask check` → **PASS**, exit 0, head `947c17c5` DIRTY-TREE (staged tree = the commit's content; log `target/suite-logs/m1-check.log`, 46 s: all stages green, kernel units **852 passed; 0 failed**, tests-integration units **118 passed; 0 failed** including the re-pinned registry names).
+- `suite.sh m1-riscv-units cargo test -p riscv-generic -p riscv-runner -p runner-registry` → **PASS**, exit 0, head `947c17c5` DIRTY-TREE (log `target/suite-logs/m1-riscv-units.log`, 1 s: **41 + 13 + 2 passed; 0 failed**, including the new riscv32 facts/command-vector/boot-medium pins).
+- `cargo xtask build riscv32` → kernel ELF + ROM (above).
+- By-hand `cargo xtask run riscv32` → the banner and `[ROM]` line above, exit 0.
+
+The clean-head re-runs on the committed head land in the follow-up verdict record below.
 
 ## V — merge evidence
 

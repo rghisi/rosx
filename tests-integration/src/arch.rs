@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "ROSX_ARCH is set to 'mips'; valid values are: x86_64, x86_32, riscv64"
+        expected = "ROSX_ARCH is set to 'mips'; valid values are: x86_64, x86_32, riscv64, riscv32"
     )]
     fn unknown_selection_panics_with_the_full_valid_values_text() {
         from_selection(Some("mips"));
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn the_valid_values_text_is_the_registry_names_in_order() {
-        assert_eq!(registry_names(), "x86_64, x86_32, riscv64");
+        assert_eq!(registry_names(), "x86_64, x86_32, riscv64, riscv32");
     }
 
     #[test]

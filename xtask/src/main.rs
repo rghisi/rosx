@@ -536,7 +536,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32|riscv64] [--debug] | run [x86_64|x86_32|riscv64] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_32|riscv64|riscv32] [--debug] | run [x86_64|x86_32|riscv64|riscv32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 

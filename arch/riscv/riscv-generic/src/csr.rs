@@ -38,7 +38,7 @@ pub fn sip_pending_timer(mask: usize) -> bool {
 
 macro_rules! supervisor_csr {
     ($read:ident, $write:ident, $csr:ident) => {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
         pub fn $read() -> usize {
             let value: usize;
             unsafe {
@@ -47,7 +47,7 @@ macro_rules! supervisor_csr {
             value
         }
 
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
         pub fn $write(value: usize) {
             unsafe {
                 core::arch::asm!(concat!("csrw ", stringify!($csr), ", {0}"), in(reg) value);
@@ -67,7 +67,7 @@ supervisor_csr!(read_satp, write_satp, satp);
 
 macro_rules! supervisor_csr_read {
     ($read:ident, $csr:ident) => {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
         pub fn $read() -> usize {
             let value: usize;
             unsafe {
@@ -94,6 +94,29 @@ pub fn read_time() -> u64 {
         core::arch::asm!("csrr {0}, time", out(reg) value);
     }
     value
+}
+
+/// The free-running `time` CSR, widened for RV32's 32-bit counter: read
+/// `timeh`, `time`, `timeh` again and retry when the halves disagree.
+/// See docs/rationale/riscv-machine-seams.md.
+///
+/// # Safety
+/// Read-only counters the firmware has delegated; reading cannot fault.
+#[cfg(target_arch = "riscv32")]
+pub fn read_time() -> u64 {
+    loop {
+        let high: u32;
+        let low: u32;
+        let high_again: u32;
+        unsafe {
+            core::arch::asm!("csrr {0}, timeh", out(reg) high);
+            core::arch::asm!("csrr {0}, time", out(reg) low);
+            core::arch::asm!("csrr {0}, timeh", out(reg) high_again);
+        }
+        if high == high_again {
+            return ((high as u64) << 32) | low as u64;
+        }
+    }
 }
 
 #[cfg(test)]

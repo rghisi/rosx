@@ -48,6 +48,7 @@ ramfs: fs-core
 randomd: system usrlib
 riscv-generic: input-protocol
 riscv-runner: runner-core tempfile
+riscv32: input-protocol kernel memory-flat riscv-generic system vfs-protocol
 riscv64: input-protocol kernel memory-flat riscv-generic system vfs-protocol
 rm: usrlib vfs-protocol
 rmdir: usrlib vfs-protocol
