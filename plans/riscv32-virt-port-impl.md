@@ -334,8 +334,9 @@ The clean-head verdicts are the milestone's gate evidence. Milestone SHA: `0bd19
 **Gate.**
 
 - `suite.sh m4-check cargo xtask check` → first run **FAIL** (the missing AGENTS.md link, above), then **PASS**, exit 0, head `1e38f945` DIRTY-TREE, 27 s (log `target/suite-logs/m4-check.log`: all stages green).
+- `suite.sh m4-check-clean cargo xtask check` → **PASS**, exit 0, head `01da3a99`, 26 s (log `target/suite-logs/m4-check-clean.log`: all stages green).
 
-The clean-head re-run lands in the follow-up verdict record.
+The clean-head verdict is the milestone's gate evidence. Milestone SHA: `01da3a99`.
 
 ## V — merge evidence
 
