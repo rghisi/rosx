@@ -8,4 +8,5 @@ pub mod fdt;
 pub mod memmap;
 pub mod plic;
 pub mod sbi;
+pub mod tick;
 pub mod virt;

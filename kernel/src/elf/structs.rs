@@ -91,6 +91,14 @@ pub(crate) struct Elf32Rel {
     pub(crate) r_info: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Elf32Rela {
+    pub(crate) r_offset: u32,
+    pub(crate) r_info: u32,
+    pub(crate) r_addend: i32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +122,11 @@ mod tests {
     #[test]
     fn elf32_rel_has_correct_size() {
         assert_eq!(mem::size_of::<Elf32Rel>(), 8);
+    }
+
+    #[test]
+    fn elf32_rela_has_correct_size() {
+        assert_eq!(mem::size_of::<Elf32Rela>(), 12);
     }
 
     #[repr(align(4))]

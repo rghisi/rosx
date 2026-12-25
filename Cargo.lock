@@ -508,6 +508,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "riscv32"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+ "memory-flat",
+ "riscv-generic",
+ "system",
+]
+
+[[package]]
 name = "riscv64"
 version = "0.1.0"
 dependencies = [

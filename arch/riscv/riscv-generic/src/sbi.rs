@@ -39,7 +39,7 @@ pub const fn decode_error(code: i32) -> Option<SbiError> {
 /// arguments; the firmware answers with an error in `a0` and a value in `a1`.
 /// The register contract is the SBI call ABI, not Rust's. See
 /// docs/rationale/riscv-machine-seams.md.
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 fn ecall(extension: usize, function: usize, arg0: usize, arg1: usize) -> (i32, usize) {
     let error: usize;
     let value: usize;
@@ -55,7 +55,7 @@ fn ecall(extension: usize, function: usize, arg0: usize, arg1: usize) -> (i32, u
     (error as i32, value)
 }
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 pub fn console_putchar(character: u8) -> Result<(), SbiError> {
     let (code, _) = ecall(EXTENSION_CONSOLE, FUNCTION_CONSOLE_PUTCHAR, character as usize, 0);
     decode_error(code).map_or(Ok(()), Err)
@@ -67,7 +67,18 @@ pub fn set_timer(stime_value: u64) -> Result<(), SbiError> {
     decode_error(code).map_or(Ok(()), Err)
 }
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(target_arch = "riscv32")]
+pub fn set_timer(stime_value: u64) -> Result<(), SbiError> {
+    let (code, _) = ecall(
+        EXTENSION_SET_TIMER,
+        FUNCTION_SET_TIMER,
+        stime_value as u32 as usize,
+        (stime_value >> 32) as usize,
+    );
+    decode_error(code).map_or(Ok(()), Err)
+}
+
+#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 pub fn shutdown() -> Result<(), SbiError> {
     let (code, _) = ecall(EXTENSION_SRST, FUNCTION_SRST_SHUTDOWN, 0, 0);
     decode_error(code).map_or(Ok(()), Err)

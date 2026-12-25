@@ -34,7 +34,8 @@ allow kernel/src/memory/bitmap_chunk_allocator.rs 1
 unsafe apps/bench 5
 unsafe apps/stress 4
 unsafe apps/threads 1
-unsafe arch/riscv/riscv-generic 8
+unsafe arch/riscv/riscv-generic 9
+unsafe arch/riscv/riscv32 18
 unsafe arch/riscv/riscv64 18
 unsafe arch/x86/x86-bootloader/common 9
 unsafe arch/x86/x86-bootloader/fake-kernel-32 6
@@ -43,8 +44,8 @@ unsafe arch/x86/x86-bootloader/stage2 34
 unsafe arch/x86/x86-generic 22
 unsafe arch/x86/x86_32 31
 unsafe arch/x86/x86_64 36
-unsafe kernel 382
+unsafe kernel 384
 unsafe memory/flat 8
 unsafe tests-integration 5
-unsafe usrlib 71
+unsafe usrlib 72
 unsafe xtask 5
