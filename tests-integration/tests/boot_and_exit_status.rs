@@ -106,8 +106,7 @@ fn mem_snapshot_reports_its_lines(session: &mut QemuSession) {
     for needle in REPORT_LINES {
         session.expect_output_since(mark, needle, SNAPSHOT_TIMEOUT);
     }
-    let after_report = session.mark();
-    session.expect_output_since(after_report, "rose>", SNAPSHOT_TIMEOUT);
+    session.expect_output_since(mark, "rose>", SNAPSHOT_TIMEOUT);
 }
 
 fn shell_banner_and_prompt(session: &mut QemuSession) {

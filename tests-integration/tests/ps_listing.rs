@@ -17,6 +17,7 @@ fn run_ps(session: &mut QemuSession) -> String {
     let mark = session.mark();
     session.send_line("ps");
     session.expect_output_since(mark, "processes,", TABLE_TIMEOUT);
+    session.expect_output_since(mark, "rose>", TABLE_TIMEOUT);
     session.content_since(mark)
 }
 
@@ -35,9 +36,6 @@ fn process_row(report: &str, name: &str) -> Option<(u32, u64)> {
 fn ps_reports_a_process_table_over_ipc(session: &mut QemuSession) {
     let report = run_ps(session);
     assert!(report.contains("PID") && report.contains("NAME"), "header missing: {report}");
-
-    let after_report = session.mark();
-    session.expect_output_since(after_report, "rose>", TABLE_TIMEOUT);
 }
 
 fn ps_lists_live_processes_by_their_program_names(session: &mut QemuSession) {
