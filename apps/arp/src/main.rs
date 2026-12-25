@@ -355,5 +355,4 @@ fn main() {
         }
         Some(_) | None => println!("{}", help::usage_error(&SPEC)),
     }
-    nic.disconnect();
 }

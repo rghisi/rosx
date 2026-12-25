@@ -5,30 +5,12 @@ extern crate alloc;
 use system::kstats::{
     KSTATSD_SERVICE_NAME, MemorySnapshot, decode_memory_snapshot, encode_memory_request,
 };
-use usrlib::handle::UserConnectionHandle;
 use usrlib::help;
 use usrlib::help::Spec;
+use usrlib::ipc::{Connection, KernelTransport, Retry};
 use usrlib::println;
-use usrlib::syscall::Syscall;
 
-const CONNECT_ATTEMPTS: usize = 20;
-
-fn connect_to_kstatsd() -> Option<UserConnectionHandle> {
-    for _ in 0..CONNECT_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(KSTATSD_SERVICE_NAME) {
-            return Some(connection);
-        }
-        Syscall::sleep(100);
-    }
-    None
-}
-
-fn fetch_snapshot(connection: UserConnectionHandle) -> Option<MemorySnapshot> {
-    Syscall::ipc_send(connection, &encode_memory_request()).ok()?;
-    let future = Syscall::ipc_receive_message(connection)?;
-    let reply = Syscall::wait_for_message(future).ok()?;
-    decode_memory_snapshot(reply.data())
-}
+const CONNECT_ATTEMPTS: u32 = 20;
 
 fn in_kib(bytes: u64) -> u64 {
     bytes / 1024
@@ -77,13 +59,18 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    let Some(connection) = connect_to_kstatsd() else {
+    let Ok(connection) = Connection::<KernelTransport>::connect_path_with(
+        KSTATSD_SERVICE_NAME,
+        Retry::Attempts(CONNECT_ATTEMPTS),
+    ) else {
         println!("KSTATSD unavailable");
         return;
     };
-    match fetch_snapshot(connection) {
-        Some(snapshot) => report(&snapshot),
-        None => println!("KSTATSD request failed"),
+    match connection.call(&encode_memory_request()) {
+        Ok(reply) => match decode_memory_snapshot(reply.data()) {
+            Some(snapshot) => report(&snapshot),
+            None => println!("KSTATSD request failed"),
+        },
+        Err(_) => println!("KSTATSD request failed"),
     }
-    Syscall::ipc_disconnect(connection);
 }

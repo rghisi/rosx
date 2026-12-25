@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use ip_protocol::client::{Ip, IpEvent};
@@ -132,19 +133,23 @@ fn target(arguments: &[&str]) -> Option<([u8; 4], u16)> {
 }
 
 fn a2() {
-    let mut ip = match Ip::connect() {
+    let ip = match Ip::connect() {
         Ok(ip) => ip,
         Err(error) => {
             println!("IPCPROBE A2 connect failed: {:?}", error);
             return;
         }
     };
-    if let Err(error) = ip.request_status() {
+    let Ok(stream) = ip.subscribe(ip_protocol::wire::KIND_ALL) else {
+        println!("IPCPROBE A2 subscribe failed");
+        return;
+    };
+    if let Err(error) = stream.request_status() {
         println!("IPCPROBE A2 status request failed: {:?}", error);
         return;
     }
-    let sent = ip.send_ip(A2_DESTINATION, 6, b"ipcprobe a2");
-    let received = ip.receive();
+    let sent = stream.send_ip(A2_DESTINATION, 6, b"ipcprobe a2");
+    let received = stream.receive();
     match sent {
         Ok(()) => println!("IPCPROBE A2 sent"),
         Err(error) => println!("IPCPROBE A2 send failed: {:?}", error),
@@ -155,12 +160,11 @@ fn a2() {
         Err(error) => println!("IPCPROBE A2 receive failed: {:?}", error),
     }
     Syscall::sleep(200);
-    match ip.status() {
+    match stream.request_status().and_then(|()| stream.receive()) {
         Ok(_) => println!("IPCPROBE A2 status ok"),
         Err(error) => println!("IPCPROBE A2 status failed: {:?}", error),
     }
     println!("IPCPROBE A2 done");
-    ip.disconnect();
 }
 
 fn a3() {
@@ -189,20 +193,24 @@ fn a3() {
         return;
     }
 
-    let mut opened: Vec<(Vfs, VfsFile)> = Vec::new();
-    let mut done = 0usize;
+    let mut connections: Vec<Option<Box<Vfs>>> = Vec::new();
     for index in 0..A3_CONNECTIONS {
-        let connection = match Vfs::connect() {
-            Ok(connection) => connection,
+        match Vfs::connect() {
+            Ok(connection) => connections.push(Some(Box::new(connection))),
             Err(error) => {
-                println!("IPCPROBE A3 connect {} failed: {:?}", index, error);
-                continue;
+                println!("IPCPROBE A3 connect {index} failed: {:?}", error);
+                connections.push(None);
             }
-        };
-        let mut file = match connection.open(A3_FILE, 0) {
+        }
+    }
+    let mut opened: Vec<VfsFile<'_>> = Vec::new();
+    let mut done = 0usize;
+    for (index, slot) in connections.iter().enumerate() {
+        let Some(boxed) = slot else { continue };
+        let mut file = match boxed.open(A3_FILE, 0) {
             Ok(file) => file,
             Err(error) => {
-                println!("IPCPROBE A3 open {} failed: {:?}", index, error);
+                println!("IPCPROBE A3 open {index} failed: {:?}", error);
                 continue;
             }
         };
@@ -210,18 +218,18 @@ fn a3() {
         match file.read(&mut buffer) {
             Ok(count) if count == A3_SIZE => {
                 done += 1;
-                println!("IPCPROBE A3 read {} ok {}", index, count);
+                println!("IPCPROBE A3 read {index} ok {count}");
             }
-            Ok(count) => println!("IPCPROBE A3 read {} short {}", index, count),
-            Err(error) => println!("IPCPROBE A3 read {} failed: {:?}", index, error),
+            Ok(count) => println!("IPCPROBE A3 read {index} short {count}"),
+            Err(error) => println!("IPCPROBE A3 read {index} failed: {:?}", error),
         }
-        opened.push((connection, file));
+        opened.push(file);
     }
     println!("IPCPROBE A3 done {}/{}", done, A3_CONNECTIONS);
-    for (connection, file) in opened {
+    for file in opened {
         let _ = file.close();
-        connection.disconnect();
     }
+    drop(connections);
     match vfs.delete(A3_FILE) {
         Ok(()) => println!("IPCPROBE A3 deleted"),
         Err(error) => println!("IPCPROBE A3 delete failed: {:?}", error),

@@ -16,12 +16,12 @@ test = false
 
 [dependencies]
 system = { path = "../../system" }
-usrlib = { path = "../../usrlib" }
+usrlib = { path = "../../usrlib", features = ["raw"] }
 vfs-protocol = { path = "../../protocol/vfs" }
 input-protocol = { path = "../../protocol/input" }
 
 [target.'cfg(target_os = "none")'.dependencies]
-usrlib = { path = "../../usrlib", features = ["runtime"] }
+usrlib = { path = "../../usrlib", features = ["runtime", "raw"] }
 
 [lints]
 workspace = true

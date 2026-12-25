@@ -11,7 +11,8 @@ use system::rom::RomImage;
 use usrlib::handle::UserFutureHandle;
 use usrlib::help;
 use usrlib::help::{Command, Spec};
-use usrlib::ipc::ipc_connect_class;
+use usrlib::ipc::Connection;
+use usrlib::ipc::KernelTransport;
 use usrlib::println;
 use usrlib::rom::RomView;
 use usrlib::syscall::Syscall;
@@ -20,7 +21,6 @@ use vfs_protocol::wire::{MODE_CREATE, MODE_WRITE};
 
 const PROBE_ATTEMPTS: usize = 100;
 const PROBE_DELAY_MS: u64 = 100;
-const EXITED_TAG: u32 = 1;
 
 enum Image<'a> {
     Rom(&'a [u8]),
@@ -282,56 +282,28 @@ fn start_service(rom: &RomImage<'_>, token: &str, probe: &str) {
     await_service(probe, completion);
 }
 
-fn watch_exit(completion: UserFutureHandle) -> Option<UserFutureHandle> {
-    let watch = Syscall::waitset_create().ok()?;
-    if Syscall::waitset_attach(watch, completion, EXITED_TAG).is_err() {
-        Syscall::waitset_drop(watch);
-        return None;
-    }
-    Some(watch)
-}
-
-fn exited(watch: Option<UserFutureHandle>) -> bool {
-    watch.is_some_and(|set| Syscall::is_future_completed(set))
-}
-
-fn close_watch(watch: Option<UserFutureHandle>) {
-    if let Some(set) = watch {
-        Syscall::waitset_drop(set);
-    }
-}
-
 fn await_service(probe: &str, completion: UserFutureHandle) {
-    let watch = watch_exit(completion);
     for _ in 0..PROBE_ATTEMPTS {
         if probe_ready(probe) {
             println!("[INIT] {probe} ready");
             return;
         }
         Syscall::sleep(PROBE_DELAY_MS);
-        if exited(watch) {
-            close_watch(watch);
+        if Syscall::is_future_completed(completion) {
             println!("[INIT] {probe} service exited before ready");
             return;
         }
     }
-    close_watch(watch);
     println!("[INIT] {probe} not ready");
 }
 
 fn probe_ready(probe: &str) -> bool {
-    if probe.contains('/') {
-        let Ok(connection) = Syscall::ipc_connect(probe) else {
-            return false;
-        };
-        Syscall::ipc_disconnect(connection);
-        return true;
-    }
-    let Ok(connection) = ipc_connect_class(probe) else {
-        return false;
+    let connected = if probe.contains('/') {
+        Connection::<KernelTransport>::connect_path(probe)
+    } else {
+        Connection::<KernelTransport>::connect(probe)
     };
-    Syscall::ipc_disconnect(connection);
-    true
+    connected.is_ok()
 }
 
 fn run_tool(rom: &RomImage<'_>, token: &str, arguments: &[&str]) {

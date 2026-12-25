@@ -2,37 +2,18 @@
 
 extern crate alloc;
 
-use alloc::vec::Vec;
+use system::ipc::decode_data_token;
 use system::kstats::{
     KSTATSD_SERVICE_NAME, PROCESS_STATE_BLOCKED, PROCESS_STATE_CREATED, PROCESS_STATE_READY,
     PROCESS_STATE_RUNNING, decode_process_entry, decode_process_table_count,
     encode_process_table_request,
 };
-use usrlib::handle::UserConnectionHandle;
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::receive_data;
+use usrlib::ipc::{Connection, KernelTransport, Retry, read_data};
 use usrlib::println;
-use usrlib::syscall::Syscall;
 
-const CONNECT_ATTEMPTS: usize = 20;
-
-fn connect_to_kstatsd() -> Option<UserConnectionHandle> {
-    for _ in 0..CONNECT_ATTEMPTS {
-        if let Ok(connection) = Syscall::ipc_connect(KSTATSD_SERVICE_NAME) {
-            return Some(connection);
-        }
-        Syscall::sleep(100);
-    }
-    None
-}
-
-fn fetch_process_table(connection: UserConnectionHandle) -> Option<Vec<u8>> {
-    Syscall::ipc_send(connection, &encode_process_table_request()).ok()?;
-    let future = Syscall::ipc_receive_message(connection)?;
-    let reply = Syscall::wait_for_message(future).ok()?;
-    receive_data(&reply).ok()
-}
+const CONNECT_ATTEMPTS: u32 = 20;
 
 fn state_name(state: u8) -> &'static str {
     match state {
@@ -89,13 +70,18 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
-    let Some(connection) = connect_to_kstatsd() else {
+    let Ok(connection) = Connection::<KernelTransport>::connect_path_with(
+        KSTATSD_SERVICE_NAME,
+        Retry::Attempts(CONNECT_ATTEMPTS),
+    ) else {
         println!("KSTATSD unavailable");
         return;
     };
-    match fetch_process_table(connection) {
-        Some(blob) => report(&blob),
-        None => println!("KSTATSD process table request failed"),
+    match connection.call(&encode_process_table_request()) {
+        Ok(reply) => match read_data(decode_data_token(reply.data())) {
+            Ok(blob) => report(&blob),
+            Err(_) => println!("KSTATSD process table request failed"),
+        },
+        Err(_) => println!("KSTATSD process table request failed"),
     }
-    Syscall::ipc_disconnect(connection);
 }
