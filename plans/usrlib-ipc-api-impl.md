@@ -542,6 +542,15 @@ One required finding and two notes; all three fixes are in:
 
 Gate on the fix tree: `PASS r3-gate exit=0 head=54fac71d3baf seconds=31 DIRTY-TREE` (the dirty tree is the two fixes).
 
+### Review round 3 (at `4cbf8e43`)
+
+One required finding and one note; both fixes are in:
+
+- **Required — the ready line precedes the bind** (`017cdf96`): CI's `Integration Tests (riscv64)` failed `shell_random_capability_ipc_roundtrip` at 176 of 259 values — the harness starts `random` once `randomd` prints, the shell's connect tries one time, and `randomd` printed before `Service::bind`. The order was the same on `main`; the PR did not cause it, and the fix is the ordering, not the test: the ready line prints after the bind succeeds. `echo`, `pong` and `vfsd` carry the same order and get the same one-line move — the race is identical and CI would meet it next. Evidence: `PASS r4-gate exit=0 head=4cbf8e439aa2 seconds=27 DIRTY-TREE`; `PASS r4-integration` (ipc_random, ipc_ping, ipc_bulk, ipc_vfs, ipc_wake_latency — 5 passed, 0 failed, x86_64); `PASS r4-integration-riscv` (ipc_random on the rebuilt riscv64 ROM — 1 passed); all three user arches rebuilt.
+- **Note — the `v3-verify` entry overclaimed** (`2b154fb2`): the entry called the riscv64 `shell_single_shots` failure a transient trap; the harness's register block (`pc = sepc = 0x8020049e`, `Riscv64Cpu::halt + 4`; `scause` the supervisor timer) is the live-idle signature the rerun rule's family file records — it is the eighth sighting of `docs/todo/riscv-input-stall-flake.md`, which now carries the verbatim panic output and the rerun facts, and the entry points at the file instead of asserting transience.
+
+Merge evidence on the round's head: `PASS v5-verify exit=0 head=2b154fb28bcd seconds=750` — gate, full integration on x86_64, x86_32 and riscv64 (390 test results, 0 failed), boot-test 26 checkpoints 0 failures, the log ends `verify: gate, build, integration on every arch, and boot-test all green`. The docs-only commit after this entry records the verdict (the M0 pattern).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
