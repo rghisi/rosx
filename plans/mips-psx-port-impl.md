@@ -432,7 +432,45 @@ the flipped pin test).
   (the write-tool file again lacked the final newline; the known recurring
   trap, appended and re-gated).
 
-#### Commits C
+#### Commit C1 — the psx ELF face: REL32 and the local-GOT rebase
+
+The psx package grows a `[lib]` target (pure modules, no kernel dep, host
+tested under the gate) and the bin's `PsxElfArch` fills the two hooks.
+`got::rebase(image, base, dynamic_offset, dynamic_size)` parses the dynamic
+table (stopping at `DT_NULL`), refuses a global GOT (`DT_MIPS_SYMTABNO`
+above `DT_MIPS_GOTSYM` — the kernel's new `ElfError::UnsupportedGlobalGot`)
+and adds the load base to each of the first `DT_MIPS_LOCAL_GOTNO` slots at
+`DT_PLTGOT` (vaddr == offset in these PIEs, the spike4-proven fact), with
+wrapping arithmetic and bounds-checked slice access — no unsafe, eight host
+tests. `apply_relocation` accepts `R_MIPS_REL32` (info & 0xff == 3) and
+writes `addend + base` through the image the loader just wrote; any other
+type panics loudly. The REL32 arithmetic itself stays in the bin (one line,
+boot is its pin — the shell running is the proof the twelve `.data` slots
+rebased).
+
+`build.rs` learned its lesson the hard way: the MIPS `-T linker.ld` link arg
+was unconditional, so the new lib's **host** test binary linked with a MIPS
+script and segfaulted at startup; the arg is now emitted only when
+`CARGO_CFG_TARGET_ARCH` is `mips`.
+
+Edits: `arch/mips/psx/Cargo.toml` (`[lib]`); `arch/mips/psx/src/lib.rs`
+(new); `arch/mips/psx/src/got.rs` (new, 8 host tests);
+`arch/mips/psx/src/elf_arch.rs` (REL32 + the hook);
+`arch/mips/psx/build.rs` (target-gated link arg).
+
+New `unsafe` tokens (1, recorded per `record-unsafe-or-baseline-raise`;
+baseline 20 → 21, decision record
+`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-4.md`):
+
+- `arch/mips/psx/src/elf_arch.rs:22` — `apply_relocation`'s REL32 write:
+  the trait hands the arch base + offset with no slice; the slot lives in
+  the image the loader just wrote and the kernel checked its bounds.
+
+- `cargo test -p psx --lib`: **8 passed, 0 failed**.
+- `cargo xtask check`: **PASS** — all stages green (see the gate line below
+  for the final run).
+
+#### Commits C2–C4
 
 _(filled per commit)_
 
@@ -475,3 +513,5 @@ M2 | "and" with an immediate is a pseudo-instruction needing $at; the trap and s
 M3 | the first draft of sio1d's lib was written from memory and invented APIs (`last_rx`, `IoWindow` under `usrlib::ipc`, an IRQ import); reading uartd's real source before the rewrite cost one round and the draft never shipped | UNGUARDED | 1 round
 M3 | the `spec_of` if/else coerced the roster arrays; the match form needed an explicit `&` on every arm, caught by rustc in the first gate round | TASK | 0
 M3 | check-arch caught `uartd`'s missing `ansi-input` arrow on the first gate pass; the gate worked as designed | UNGUARDED | 0
+M3 | psx's build.rs linked every target with the MIPS `-T linker.ld`, so the new lib's host test binary segfaulted at startup; the arg is now gated on CARGO_CFG_TARGET_ARCH=mips | MISSING-FACT | 2 rounds
+M3 | the got fixture hardcoded the GOT offset while the layout moved with the entry count; the fixture now patches DT_PLTGOT to the real offset | TASK | 1 round
