@@ -2,7 +2,7 @@
 set -u
 
 if [ "$#" -lt 3 ] || [ "$2" != "--arch" ]; then
-  echo "usage: rerun-failed.sh <name> --arch <x86_64|x86_32> [--suite <test-target>]" >&2
+  echo "usage: rerun-failed.sh <name> --arch <x86_64|x86_64-mmu|x86_32> [--suite <test-target>]" >&2
   exit 2
 fi
 name="$1"

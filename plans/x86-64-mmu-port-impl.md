@@ -124,9 +124,9 @@ M2 landed as `cb15d265`. M3 makes the twin's tables its own: a page-aligned stat
 
 **Unsafe records** — the one added `unsafe` line of M3, per `record-unsafe-or-baseline-raise`:
 
-- `arch/x86/x86_64-mmu/src/main.rs:46` — `install_kernel_tables`: takes the mutable address of the static table set, writes CR3 through the `x86_64` crate and reads it back; hardware access, the plan's "static tables and the CR3 load". No recovery path by design — the plan states a fault points at the switch, and the integration test pins that the boot survives it.
+- `arch/x86/x86_64-mmu/src/main.rs:51` — `install_kernel_tables`: takes the mutable address of the static table set, writes CR3 through the `x86_64` crate and reads it back; hardware access, the plan's "static tables and the CR3 load". No recovery path by design — the plan states a fault points at the switch; the read-back assertion (review fix) panics if CR3 does not hold the loaded root, and the integration test pins that the boot survives the swap. (Line 46 at the M3 commit; the review fix's doc comment shifted it.)
 
-(The M2-recorded `main.rs:50`/`main.rs:88` lines shifted to `main.rs:75`/`main.rs:115` under the new code; they are the same copied `#[unsafe(no_mangle)]` and `unsafe extern "C"` lines.)
+(The M2-recorded `main.rs:50`/`main.rs:88` lines shifted to `main.rs:75`/`main.rs:115` under the M3 code, and to `main.rs:84`/`main.rs:124` under the review fix's doc comment; they are the same copied `#[unsafe(no_mangle)]` and `unsafe extern "C"` lines.)
 
 The baseline raise (13 → 14) carries `docs/decisions/gate-baseline-unsafe-raised-2026-12-26-3.md`.
 
@@ -153,9 +153,33 @@ What it proves: the twin's kernel replaces the loader's page tables with its own
 
 ## V — merge evidence
 
-`cargo xtask verify` through the `xtask-verify` suite script, on the final head `a4086393bd4a` (M3): PASS, exit 0, 1250 s, verdict log `target/suite-logs/verify.log`. Clean tree (no DIRTY-TREE marker). The run covers the gate, then build + integration for every registered arch — x86_64, x86_64-mmu, x86_32, riscv64, riscv32 — then boot-test: 14185 integration tests passed, 0 failed; the twin's section is 2837/0 including `the_twin_reports_its_tables_root_and_the_other_ports_skip ... ok`; boot-test 26 checkpoints, 0 failures, 0 skipped; the run's last line is `==> verify: gate, build, integration on every arch, and boot-test all green`.
+`cargo xtask verify` through the `xtask-verify` suite script, on the final head `a4086393bd4a` (M3): PASS, exit 0, 1250 s, verdict log `target/suite-logs/verify.log`. Clean tree (no DIRTY-TREE marker). The run covers the gate, then build + integration for every registered arch — x86_64, x86_64-mmu, x86_32, riscv64, riscv32 — then boot-test: boot-test 26 checkpoints, 0 failures, 0 skipped; the run's last line is `==> verify: gate, build, integration on every arch, and boot-test all green`.
+
+The test totals, corrected after the review (the earlier wording called them integration tests; they are unit and integration together — `cargo xtask test` runs `cargo test --workspace`): 14185 is the total of all tests across the five arch stages (5 × 2837), 0 failed. The twin's stage decomposes: 2737 unit tests in 86 binaries (including the `tests-integration` lib's 118) plus 100 integration-directory tests in 49 binaries — `tests-integration`'s 44 files contribute 67, and five build-script-generated targets of `rxfat`/`rxpart`/`usrlib` contribute 33. The CI `Integration Tests (x86_64-mmu)` job runs the narrower `cargo test -p tests-integration` scope and reports 185 passed in 46 binaries: the 67 integration tests plus the lib's 118.
 
 The milestone gates above (m0–m3, per-arch) are the intermediate evidence; verify on this head is the merge evidence.
+
+## Review fixes (PR #253 review of `3e1b15e8`)
+
+The maintainer's review raised three required findings and one question, plus an unanchored README note. All are fixed in the commit that carries this section.
+
+**Finding 1 — the `[MMU]` test passed without the CR3 write.** The loader's root is also non-zero and page-aligned, so `Cr3::read` alone could not pin goal (C). Fixed by the reviewer's second option: `install_kernel_tables` now compares the `Cr3::read` value with the computed root and panics naming both when they differ — every boot (and therefore every test on the twin) fails if the write did not take. Verified: the twin reboots with the assertion in place, root `0x157000`.
+
+**Finding 2 — the test counts conflated unit and integration tests.** "14185 integration tests" and the twin's "2837/0" are unit-plus-integration totals (`cargo xtask test` runs `cargo test --workspace`). The V section now carries the corrected wording and the decomposition (5 × 2837 = 14185; the twin's stage: 2737 unit + 100 integration-directory; the CI job's 185 is the `-p tests-integration` scope: 67 + 118). The PR body carries the same correction.
+
+**Finding 3 — `by-hand-env.sh` refused `x86_64-mmu`, so `rerun-failed.sh` could not rerun a failed twin case.** Fixed by adding the twin to the scripts, the reviewer's second option: `by-hand-env.sh` gains the `x86_64|x86_64-mmu` case arm and usage text (it reads the twin's facts from `x86-runner` and exits 0 — verified), `rerun-failed.sh` its usage text, and the three doc lines quoting the usage (qemu-integration-debugging `SKILL.md`, xtask-verify `SKILL.md`, `SKILLS.md`). This supersedes the M2 decision that extending the scripts was not this plan's work: `check-skills` only verifies that paths named in `SKILL.md` exist, not script contents, so extending them trips no gate, and the review named the gap — restoring the procedure beats recording its absence in a todo.
+
+**Question — does `install_kernel_tables` need a rationale doc comment?** Yes: checklist §4 requires a short doc comment linking `docs/rationale/<slug>.md` for each new `unsafe` item, and this is the PR's only new `unsafe` block that is not a copy or a move. Added `docs/rationale/x86-64-mmu-kernel-tables.md` (template headings) and a five-line `///` block on the function; `check-style` accepts the block under the rationale-link rule.
+
+**README note** — the status table had no `x86_64-mmu` entry: added, one line after `x86_64`.
+
+**Twin kernel size after the fixes** — `target/rosx-mmu/release/rosx-x86_64-mmu`, md5 `9cf4a953411158eb3b5ae5790c272033`, file 1448712 B. Sections vs the M3 record: `.text` 265198 (+128), `.rodata` 11230 (+64), `.data` 8808 (+24), `.got` 1624 (=), `.bss` 95432 (=), total 382292 (+216 — the assertion's comparison and panic string). The tables root moved to `0x157000` with the code growth. No unsafe token was added: the baseline stays 14.
+
+**Gate after the fixes**, all three through the `xtask-verify` suite script, verdicts read from `target/suite-logs/`:
+
+- `cargo xtask check`: PASS, exit 0, head `3e1b15e8d575`, 29 s, log `target/suite-logs/rf-check.log`. DIRTY-TREE as expected: the tree carries the uncommitted review fixes.
+- `ROSX_ARCH=x86_64-mmu cargo xtask test`: PASS, exit 0, head `3e1b15e8d575`, 364 s, log `target/suite-logs/rf-test-twin.log`; 2837 passed, 0 failed — `the_twin_reports_its_tables_root_and_the_other_ports_skip ... ok` on the assertion-carrying kernel, `rom_is_released_once_after_the_boot_plan ... ok` (the pin 127753 held; the +216 B of code moved no free-KiB count).
+- `cargo xtask test`: PASS, exit 0, head `3e1b15e8d575`, 356 s, log `target/suite-logs/rf-test.log`; 2837 passed, 0 failed (the new test skips on x86_64).
 
 ## Friction log
 
@@ -168,3 +192,7 @@ M2 | write overwrote docs/todo/x86-64-ports-share-one-rom-path.md, which the pla
 M2 | quiet-host.sh's load check died on gawk again (M0 recurrence; todo file quiet-host-load-check-is-a-noop-on-gawk.md exists), suites proceeded unthrottled and passed | ENV-TRAP | 0 rounds
 M3 | first twin gate run failed rom_is_released_once_after_the_boot_plan: M3's own kernel growth (28 KiB measured) exceeded the 24 KiB slack against the M2 pin 127781; re-pinned to the measured 127753 in the same commit per the same-series rule | MISSING-FACT | 1 gate round
 M2 | the M2 unsafe bullets carried reasons written from the pre-strip layout: the line numbers were right but seven reasons named the wrong code (e.g. cpu.rs:68 called 'interrupt enable/disable', actually the stack builder); found while drafting the PR body, corrected in a follow-up commit | MISSING-FACT | PR-draft round
+review | the [MMU] integration test passed even without the CR3 write (the loader's root is also non-zero and page-aligned), so goal (C) had no pin; the maintainer's review caught it; fixed with the kernel-side read-back assertion the reviewer offered | UNGUARDED | 1 review round
+review | the V entry and PR body called the 14185/2837 totals 'integration tests'; they are unit-plus-integration (cargo test --workspace) — the CI job's 185 is the -p tests-integration scope | MISSING-FACT | 1 review round
+review | the M2 decision claimed extending by-hand-env.sh 'would trip check-skills' — wrong fact: check-skills only checks that SKILL.md-named paths exist; the twin was left out of the rerun procedure on that false premise | MISSING-FACT | 1 review round
+review | install_kernel_tables shipped without the rationale doc comment checklist §4 requires for each new unsafe item; the review asked, the answer was yes | MISSING-FACT | 1 review round

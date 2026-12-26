@@ -42,6 +42,11 @@ struct TableSet([[u64; ENTRIES_PER_TABLE]; TABLES_PER_SET]);
 
 static mut TABLES: TableSet = TableSet([[0; ENTRIES_PER_TABLE]; TABLES_PER_SET]);
 
+/// Builds the port's own six-table identity set in `.bss` and loads CR3
+/// with interrupts off; the read-back must equal the computed root, or the
+/// kernel panics naming both. The mappings equal the loader's by
+/// construction: the same `fill_identity_map` fills them. See
+/// `docs/rationale/x86-64-mmu-kernel-tables.md`.
 fn install_kernel_tables() -> u64 {
     unsafe {
         let tables = core::ptr::addr_of_mut!(TABLES);
@@ -52,7 +57,11 @@ fn install_kernel_tables() -> u64 {
             Cr3Flags::empty(),
         );
         let (frame, _) = Cr3::read();
-        frame.start_address().as_u64()
+        let loaded = frame.start_address().as_u64();
+        if loaded != root {
+            panic!("CR3 holds {loaded:#x}, the kernel loaded {root:#x}: the tables did not take");
+        }
+        loaded
     }
 }
 
