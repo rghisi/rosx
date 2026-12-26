@@ -5,6 +5,9 @@ edition.workspace = true
 build = "build.rs"
 
 [dependencies]
+system = { path = "../../../system" }
+kernel = { path = "../../../kernel" }
+memory-flat = { path = "../../../memory/flat" }
 
 [[bin]]
 name = "psx"

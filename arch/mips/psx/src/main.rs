@@ -2,35 +2,81 @@
 #![no_main]
 #![feature(asm_experimental_arch)]
 
+extern crate alloc;
+
+mod cpu;
+mod elf_arch;
+mod interrupt_controller;
+mod interrupts;
+mod virt;
+
+use crate::cpu::Mips;
+use crate::elf_arch::PsxElfArch;
+use crate::virt::{DEBUG_PORT, RAM_BASE, RAM_SIZE_REG, RAM_WINDOW};
 use core::panic::PanicInfo;
+use kernel::future::FutureOwner;
+use kernel::kernel::Kernel;
+use kernel::kprintln;
+use kernel::memory::{MemoryBlock, MemoryBlocks};
+use kernel::platform::io::IoRange;
+use kernel::platform::output::KernelOutput;
+use kernel::platform::portio::NoPortIo;
+use kernel::scheduler::mlfq_strategy::MlfqStrategy;
+use kernel::Platform;
 
 core::arch::global_asm!(include_str!("boot.S"));
 
-const RAM_SIZE_REG: usize = 0x1f80_1060;
-const DEBUG_PORT: usize = 0x1f80_2080;
-const EXIT_PORT: usize = 0x1f80_2082;
-const RAM_BASE: usize = 0x8000_0000;
-const RAM_WINDOW: usize = 8 * 1024 * 1024;
+struct PsxPlatform;
 
-#[panic_handler]
-fn panic(info: &PanicInfo) -> ! {
-    put_str("ROSX-PSX panic at line ");
-    match info.location() {
-        Some(location) => put_dec(location.line() as u32),
-        None => put_str("?"),
+impl Platform for PsxPlatform {
+    type Cpu = Mips;
+    type ElfArch = PsxElfArch;
+    type PortIo = NoPortIo;
+    type Algorithm = MlfqStrategy;
+    type Memory = memory_flat::FlatMemory;
+    const IO_POOL: &'static [IoRange] = &[];
+}
+
+struct DebugPortConsole;
+
+impl KernelOutput for DebugPortConsole {
+    fn write_str(&self, s: &str) {
+        for byte in s.bytes() {
+            unsafe {
+                (DEBUG_PORT as *mut u8).write_volatile(byte);
+            }
+        }
     }
-    put_str("\n");
-    exit(0xdd);
+}
+
+static OUTPUT: DebugPortConsole = DebugPortConsole;
+
+unsafe extern "C" {
+    static kernel_end: u8;
+}
+
+#[cfg_attr(not(test), panic_handler)]
+fn panic(info: &PanicInfo) -> ! {
+    kernel::panic::handle_panic(info);
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main() -> ! {
+    kernel::platform::output::setup_default_output(&OUTPUT);
+    unsafe { crate::cpu::exc_install() };
     let ram = probe_ram();
-    put_str("ROSX-PSX boot\n");
-    put_str("RAM ");
-    put_dec((ram / (1024 * 1024)) as u32);
-    put_str(" MiB\n");
-    exit(0);
+    kprintln!("[PSX] RAM {ram} bytes at {RAM_BASE:#x}");
+    let blocks = boot_memory(ram);
+    kernel::kernel::bootstrap(&blocks, &OUTPUT);
+    kprintln!("[KERNEL] Initializing");
+    let mut kernel = Kernel::new::<PsxPlatform>();
+    interrupts::init();
+    kernel.setup();
+    let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
+    let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);
+    kprintln!("[KERNEL] Starting");
+    kernel.start();
+    panic!("[KERNEL] Crashed spectacularly, should never reached here.");
 }
 
 /// Ask the emulator for the largest RAM the machine may present, then size
@@ -62,44 +108,14 @@ fn probe_ram() -> usize {
     }
 }
 
-/// One byte to the emulator's debug port: line-buffered, flushed on '\n',
-/// and a partial line is lost when the guest exits — verdicts end with '\n'.
-/// See docs/rationale/mips-psx-machine-seams.md.
-///
-/// # Safety
-/// The address is the pinned emulator's console port; nothing else maps it.
-unsafe fn put_byte(b: u8) {
-    unsafe {
-        (DEBUG_PORT as *mut u8).write_volatile(b);
-    }
-}
-
-fn put_str(s: &str) {
-    for b in s.bytes() {
-        unsafe { put_byte(b) };
-    }
-}
-
-fn put_dec(v: u32) {
-    let mut buf = [0u8; 10];
-    let mut n = v;
-    let mut i = buf.len();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    put_str(core::str::from_utf8(&buf[i..]).unwrap());
-}
-
-fn exit(code: u16) -> ! {
-    unsafe {
-        (EXIT_PORT as *mut u16).write_volatile(code);
-    }
-    loop {
-        core::hint::spin_loop();
-    }
+fn boot_memory(ram: usize) -> MemoryBlocks {
+    let top = RAM_BASE + ram;
+    let cursor = (core::ptr::addr_of!(kernel_end) as usize + 15) & !15;
+    let mut blocks = MemoryBlocks {
+        blocks: core::array::from_fn(|_| MemoryBlock::free(0, 0)),
+        count: 0,
+    };
+    blocks.blocks[0] = MemoryBlock::free(cursor, top - cursor);
+    blocks.count = 1;
+    blocks
 }

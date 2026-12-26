@@ -14,6 +14,8 @@ Host: Linux x86_64 (Ubuntu 26.04.1), 4 cores. Toolchain: rustc 1.101.0-nightly (
 - **I_STAT clear is write-1-to-KEEP, calibrated at runtime.** The interrupt status register at `0x1f801070` keeps a bit when 1 is written and clears it when 0 is written (the inverse of the usual write-1-to-clear); the spike calibrates `_istat_invert=1` rather than assuming. Root counter 2 ticks in mode `0x25A` (RcIrqRegenerate) at ~100 Hz. Code that must keep this true: the M2 interrupt controller.
 - **The M0 ELF test pins today's GOT behaviour and lives entirely in `#[cfg(test)]`.** The loader must not act on `DT_MIPS_LOCAL_GOTNO`/`DT_MIPS_GOTSYM` until M3, so those tags are test-module constants, not production ones (a production const would be dead code and fail `check-style`). The test's fixture builder mirrors `build_elf32_with_rel` and uses the existing `unsafe write_at` helper in one `unsafe` block; the `unsafe` ratchet rose 384→385 with a decision record (`docs/decisions/gate-baseline-unsafe-raised-2026-12-26.md`), per the 2026-12-25 precedent for the RELA-gap pin test. Code that must keep this true: `kernel/src/elf/mod.rs` tests; M3 flips the behaviour and the test with it.
 - **No plain comments were added to `kernel/src/elf/mod.rs`.** The `comments` baseline ratchets down only; the explanation lives in assertion messages (strings) and here. Code that must keep this true: any future edit to the ELF tests.
+- **The delay-slot rule covers the whole producer family, not just loads (M2).** `mfhi`/`mflo`/`mfc0` commit their destination one instruction late on the pinned interpreter, exactly like `lw`; M0's rule ("every `lw`/load is followed by a `nop`") was too narrow and the first trap prologue stored stale values through it. Every consumer of a `mfhi`/`mflo`/`mfc0`/`lw` result now sits at least three instructions past its producer; ALU immediate pairs stay adjacent (they commit immediately, proven by boot.S and the spikes). Code that must keep this true: `arch/mips/psx/src/trap.S`, `arch/mips/psx/src/context_switching.S`, `exc_install`.
+- **The tick handler is the observer; no kernel task may busy-wait on time (M2).** Under the port's IF=0 kernel model the tick fires only while idle runs with IE=1, and `pick_next` reaches idle only when nothing is runnable — a busy-waiting kernel task starves idle and freezes scheduler time (measured: 30 s of pending tick with IE=0 after tick #1). `tick_proof` is gone; `tick_handler` prints the `[TICKS]` proof line every 500 ticks. Code that must keep this true: `arch/mips/psx/src/interrupts.rs` (`tick_handler`), the `rfe` epilogue in `trap.S`, `swap_context`'s IE+EXL clear.
 
 ## Milestones
 
@@ -155,6 +157,158 @@ New `unsafe` token (recorded per `record-unsafe-or-baseline-raise`):
 - `arch/mips/psx/src/main.rs:99` — `exit`'s volatile halfword write to the exit port 0x1f802082.
 - `usrlib/src/arch/mips.rs:3` — `raw_syscall`'s `unsafe { asm!("syscall") }`: the syscall instruction is the arch's only user/kernel boundary; numeric registers per the constraint fact above.
 
+### M2 — exceptions, tick, context switch, syscalls
+
+#### Exception machinery
+
+- 36-word trap frame (32 GPR slots, HI, LO, Cause, EPC) on the interrupted
+  task's own stack; `$k0`/`$k1` stay reserved for the trampoline and EPC.
+  `exc_trampoline` (`j exc_handler; nop`) is copied to `0x80000080` — the
+  encoding is position-independent within the same top nibble, proven by the
+  M0 spikes; `exc_install` parks it and sets Status IM2 with IE and EXL clear.
+- `swap_context` clears Status IE and EXL on the way in (the x86 `cli` /
+  riscv32 `csrc` pattern); the 12-slot frame carries ra, s0-s7, fp, a0, a1 —
+  a0 the resume return value and first dispatch's param1, a1 param2.
+  `initialize_stack` puts the entry in the ra slot.
+- The syscall edge routes `handle_syscall($v0, $a0..$a3)`, writes the result
+  to `$v0` and advances EPC by 4. `ll`/`sc` (ExcCode 11) panic loudly until
+  M3. A `Cause.BD` fault panics loudly.
+- The tick is IRQ 6 from root counter 2, mode `0x25A`, target 42336 (M0's
+  settled facts); the handler advances the 64-bit system time by 10 ms and
+  calls `request_resched`. `maybe_resched` runs at the interrupt tail.
+
+#### The delay-slot hazard (first-handler failure, root cause)
+
+The pinned interpreter commits `mfhi`/`mflo`/`mfc0`/`lw` results one
+instruction late — the instruction immediately after reads the OLD register
+(the classic delay-slot rule; M0's friction line recorded it for loads only).
+The first trap prologue put `sw $t0, ...` in the delay slots of `mfhi`/`mfc0`,
+so the frame's Cause slot recorded a stale `$t0` and the EPC slot recorded the
+Cause value: the panic's "AdEL at 0x400" was frame garbage, and the epilogue's
+`jr $k1` would have jumped to 0x400. The fix: every consumer sits at least
+three instructions past its producer (producers grouped, `nop`, then stores);
+ALU pairs (`lui`/`ori`/`addiu`/`andi`) commit immediately and stay adjacent,
+as boot.S and the M0 spikes prove. The rule is pinned in trap.S's header and
+the rationale doc.
+
+#### The tick model and the starvation lesson
+
+The port keeps the x86 contract the rationale pins: IF=0 from entry, kernel
+code runs with IF=0, the only IF=1 contexts are idle and user code, `rfe`
+restores IE from the hardware-saved IEmp slot. (riscv32 deviates — its trap
+exit sets SPIE unconditionally so tasks run with SIE=1 and the timer preempts
+them; psx deliberately does not, because the lowered-atomics decision
+`docs/decisions/mips-psx-atomics-lowered-in-kernel-emulated-in-user.md`
+depends on IF=0 in kernel code.)
+
+The first evidence design used a temporary kernel-hosted `tick_proof` task
+busy-waiting until scheduler time reached 500 ms. It deadlocked: `pick_next`
+falls back to idle only when nothing is runnable, a busy-waiting task is
+always runnable, so idle never ran, IE never returned to 1, and the tick never
+fired again — measured with the tick pending (`istat` bit 6 set on every
+dump), the line unmasked (`imask=0x40`) and `status=0x400` (IE=0) for 30 s
+after tick #1. A busy-waiting kernel task can never wait for time under this
+model. Fix: `tick_proof` deleted; the tick handler itself is the observer and
+prints `[TICKS] tick #N, scheduler time T ms` every 500 ticks. kstatsd and
+kpiped block on their futures, idle spins with IE=1, ticks advance.
+
+#### Gate
+
+- `cargo xtask build psx`: green; the emulator run boots to `[KERNEL] Starting`
+  and then prints `[TICKS] tick #500` … `#3500, scheduler time 5000` …
+  `35000 ms` — ticks advancing at 100 Hz, monotone, no panic, no `[IRQGUARD]`,
+  silent stack watermark, kstatsd/kpiped blocked into idle.
+- `cargo xtask check`: **PASS** — all stages green (check-style with the
+  raised unsafe baseline 6 → 20 and decision record, check-arch arrows
+  including `psx: kernel memory-flat system`, check-isa x86_32 486-clean and
+  psx MIPS-I-clean).
+- `cargo test -p kernel -- --test-threads=1`: **856 passed, 0 failed**.
+- The syscall edge is compiled and wired but not exercised by this gate — M2
+  has no user space and kernel tasks do not syscall; M3's first user program
+  exercises it. The vector, `rfe` and the counter mode were proven by the M0
+  spike5 transcript.
+
+New `unsafe` tokens (18, recorded per `record-unsafe-or-baseline-raise`;
+baseline 6 → 20, decision record
+`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-3.md`):
+
+- `arch/mips/psx/src/cpu.rs:25` — `enable_interrupts`: read-modify-write of
+  the CP0 Status register through the asm helpers; hardware edge.
+- `arch/mips/psx/src/cpu.rs:29` — `disable_interrupts`: same Status RMW.
+- `arch/mips/psx/src/cpu.rs:33` — `are_interrupts_enabled`: CP0 Status read
+  through the asm helper.
+- `arch/mips/psx/src/cpu.rs:45` — `initialize_stack`: builds the seed frame in
+  raw memory handed by the kernel's task manager; same shape as riscv32's.
+- `arch/mips/psx/src/cpu.rs:60` — `swap_context`: the asm barrier and the
+  call into the hand-written context switch; the `state` argument is consumed
+  by the barrier exactly as riscv32's is.
+- `arch/mips/psx/src/cpu.rs:84` — `unsafe extern "C"` block declaring the asm
+  symbols (`swap_context`, `exc_install`, `read_status`, `write_status`);
+  edition-2024 requirement, same as riscv32's.
+- `arch/mips/psx/src/interrupt_controller.rs:32` — `mask`: RMW of the I_MASK
+  MMIO register.
+- `arch/mips/psx/src/interrupt_controller.rs:43` — `unmask`: same register.
+- `arch/mips/psx/src/interrupts.rs:32` — `#[unsafe(no_mangle)]` on
+  `exc_dispatch`: the trap assembly calls the symbol by name.
+- `arch/mips/psx/src/interrupts.rs:34` — `exc_dispatch`'s frame deref: the
+  frame pointer comes from the trap assembly; the caller guarantees it.
+- `arch/mips/psx/src/interrupts.rs:41` — volatile read of I_STAT in dispatch.
+- `arch/mips/psx/src/interrupts.rs:42` — volatile read of I_MASK in dispatch.
+- `arch/mips/psx/src/interrupts.rs:98` — `enable_tick`: RCNT2 mode/target
+  MMIO writes.
+- `arch/mips/psx/src/interrupts.rs:113` — `calibrate_istat`: the one-shot
+  RCNT2 + I_STAT probe MMIO.
+- `arch/mips/psx/src/interrupts.rs:138` — `clear_istat_bit`: I_STAT MMIO
+  write under the settled clear policy (`eoi`).
+- `arch/mips/psx/src/main.rs:45` — the console's volatile byte write to the
+  emulator debug port 0x1f802080.
+- `arch/mips/psx/src/main.rs:54` — `unsafe extern "C"` block for the
+  `kernel_end` linker symbol.
+- `arch/mips/psx/src/main.rs:66` — `exc_install` call: installs the vector
+  and the Status bits through hand-written assembly.
+
+#### Design review (M2)
+
+Applicable checklist sections: 1, 2, 4, 5, 6, 7. Stop-and-ask triggers:
+the changed `Cargo.toml` adds no third-party dependency and no new crate
+(the `psx` crate existed since M0; its arrows `psx: kernel memory-flat system`
+were added to `xtask/arch-rules.txt` at M0/M1 and check-arch passes them).
+
+1. **Document claims vs code:** the rationale's Evidence line claimed a
+   syscall at the M2 gate — corrected in this commit to match what the gate
+   proves (timer IRQ + ticks; syscall first exercised at M3). The rationale's
+   frame/IE/EXL/I_STAT invariants match `trap.S`, `context_switching.S` and
+   `interrupts.rs` line for line.
+2. **Lower-layer types:** the port names `kernel`'s platform traits only
+   (`Cpu`, `ElfArch`, `InterruptController`, `KernelOutput` via `Platform`'s
+   associated types) plus `memory_flat::FlatMemory` (the compile-time
+   `Platform::Memory` model, by design concrete). No `system` type is named
+   by M2 code; the dependency stays for the workspace pattern the plan pins.
+3. **Wrong routes:** `exc_dispatch` is reachable only from `exc_handler`'s
+   `jal`, and the frame pointer only from the prologue's `addiu $sp`; the
+   dispatch loop iterates `istat & imask` only. A wrong Cause code, a branch
+   delay slot, or `ll`/`sc` before M3 panic loudly — nothing fails silently.
+4. **Create/release cost:** none — the trap frame is stack-allocated, the
+   tick path allocates nothing, no handle exists yet.
+5. **`system`/`protocol/*` additions:** none. The unsafe baseline rose by
+   the ratchet's approved mechanism (decision record
+   `gate-baseline-unsafe-raised-2026-12-26-3.md`).
+6. **Stale numbers:** the rationale Evidence line (fixed here); the plan's
+   M2 gate text is unchanged and still accurate. The PR body gains the M2
+   section when the branch is next pushed/refreshed.
+7. **x86_32 cost:** none — M2 touches only `arch/mips/psx`, the rationale,
+   the impl log, `xtask/style-baseline.txt` and `docs/decisions`; the gate
+   rebuilt and re-audited x86_32 (486-clean).
+
+**Not run:** the QEMU integration suites and `cargo xtask verify` (V
+milestone); `cargo xtask test` does not cover psx. **Run:** `cargo xtask
+check` (all stages), `cargo test -p kernel -- --test-threads=1`,
+`cargo xtask build psx` plus the manual emulator run quoted above.
+
+**Subsystem map:** `arch/mips/*` has no `subsystem-map.tsv` entry because no
+architecture doc owns it yet — `docs/architecture/psx.md` is M5's
+post-approval deliverable; the map line lands in that same commit.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict. _(filled at V)_
@@ -188,3 +342,6 @@ M1 | an unsafe fn body still needs an inner unsafe block (unsafe_op_in_unsafe_fn
 M1 | check-style sees only git-tracked files: the new rationale link looked orphaned until git add; the skill names this, the gate confirmed it | ENV-TRAP | 1 round
 M1 | the M1 write-tool files again lacked final newlines (12 files); check-style caught them in one pass (known recurring trap, same as M0's) | ENV-TRAP | one gate round-trip
 M1 | ROSX_PCSX_REDUX names the extracted install root, not the binary; my first env-path test passed the binary and got a clear error | TASK | 1 round
+M2 | mfhi/mflo/mfc0 share the one-instruction commit latency of lw; the trap prologue's sw sat in their delay slots and stored stale values (frame Cause slot held $t0, EPC slot held Cause), so the panic's "AdEL at 0x400" was frame garbage | MISSING-FACT | 3 rounds
+M2 | the busy-waiting kernel task tick_proof starved idle: pick_next falls back to idle only when nothing is runnable, and the tick fires only with IE=1 (idle/user), so scheduler time froze after tick #1; the tick handler now observes the ticks itself | MISSING-FACT | 2 rounds
+M2 | "and" with an immediate is a pseudo-instruction needing $at; the trap and switch code carries .set noat and uses the andi form instead | MISSING-FACT | 0

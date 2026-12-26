@@ -474,6 +474,11 @@ dependencies = [
 [[package]]
 name = "psx"
 version = "0.1.0"
+dependencies = [
+ "kernel",
+ "memory-flat",
+ "system",
+]
 
 [[package]]
 name = "psx-runner"
