@@ -17,7 +17,7 @@ while :; do
     fi
   done
   load1="$(cut -d' ' -f1 /proc/loadavg)"
-  if awk -v load="${load1}" -v cores="${cores}" 'BEGIN { exit !(load >= cores / 2) }'; then
+  if awk -v load1="${load1}" -v cores="${cores}" 'BEGIN { exit !(load1 >= cores / 2) }'; then
     busy+=("load average ${load1} is at or above half of ${cores} cores")
   fi
 
