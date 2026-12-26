@@ -1205,9 +1205,33 @@ Purpose section's platform list gains
 
 - Gate: `cargo xtask check` green (the pre-commit hook runs it again).
 - The M4 gate's CI evidence stands at run `52018652016` (head
-  `a736bd69`): every job green, `Integration Tests (psx)` included.## V — merge evidence
+  `a736bd69`): every job green, `Integration Tests (psx)` included.
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict. _(filled at V)_
+## V — merge evidence
+
+The verdict comes from the suite-logs files, not the piped output:
+
+```
+PASS verify exit=0 head=6f830f04b77f seconds=1569
+cmd: cargo xtask verify
+log: target/suite-logs/verify.log
+```
+
+`cargo xtask verify` on the final head runs the gate stages, the build and
+the integration suite for **all six arches** (`all_specs()` includes psx —
+the plan's "both arches plus the psx integration" is one command now) and
+the boot test. The log totals: **17628 passed, 0 failed, 36 ignored**
+(882 `test result: ok` lines, no FAILED, no stray panic). The psx stage
+inside verify ran the same 45 test binaries as the literal gate command;
+the standalone trimmed-tree run recorded in M4-D2 (190 passed, 0 failed,
+6 ignored, head `a736bd69`) covers the identical code — M5 is docs-only.
+
+CI evidence: run `52018652016` (head `a736bd69`) and run `52019724369`
+(head `6f830f04`) — every job green on both, `Integration Tests (psx)`
+included.
+
+Every psx claim above is an emulator claim: PCSX-Redux `b9df8e0d` (the
+pinned digest), open BIOS, `-8mb`. No real hardware was touched.
 
 ## Friction log
 
@@ -1257,3 +1281,4 @@ M3 | the SIO1 verification client's reader thread used a 5s socket timeout while
 M3 | a user task dispatched after swap_context runs with IE=0 and is never preemptible — the tick is gated on IE and only tick_handler advances scheduler time — so the threads app's pure-spin S2 phase livelocked (25M+ spins, the task that would stop it never woke); the EXC_SYSCALL arm now ORs IE back into the carried Status | MISSING-FACT | 2 rounds
 M4-D2 | the merge with main broke the psx boot: vfsd's +40 KB (ISO9660 engine) ate the ~40-110 KB shell-hand-off margin; the design was on a knife edge and real peak consumption (~4.9 MB) ran ~1.4 MB above naive file-size math — only measurable with temporary kernel instrumentation at the allocate site | MISSING-FACT | root-cause rounds + the maintainer decision round + one suite rerun
 M4-D2 | the trim's first edit set missed the stale games needle in boot_and_exit_status; the first trimmed suite run failed at 16.99 s on it, the fixed file (games -> bin) passed in 29.12 s | TASK | one suite round
+M5 | the psx.md written by the write tool again lacked the final newline; check-style caught it at the pre-commit gate (known recurring trap, same as M0's and M1's — the gate worked as designed, no new lesson) | ENV-TRAP | one gate round-trip
