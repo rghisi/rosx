@@ -9,7 +9,7 @@ Each rule below comes from a friction-log entry in `plans/`. The harness facts a
 
 ## Set up a by-hand run
 
-1. Run `bash .claude/skills/qemu-integration-debugging/scripts/by-hand-env.sh <x86_64|x86_32>`. It prints `ROSX_ARCH` and the absolute `ROSX_KERNEL_ELF`. It names each missing kernel or boot-chain file and the command that builds it.
+1. Run `bash .claude/skills/qemu-integration-debugging/scripts/by-hand-env.sh <x86_64|x86_64-mmu|x86_32>`. It prints `ROSX_ARCH` and the absolute `ROSX_KERNEL_ELF`. It names each missing kernel or boot-chain file and the command that builds it.
 2. `ROSX_KERNEL_ELF` must be an absolute path. The harness canonicalizes it against the test process directory, so a relative path fails at once.
 3. The kernel directory is not the package name. The x86_32 kernel is `target/rosx-i486/release/rosx-x86_32`. Take the path from the script. Do not write it by hand.
 4. Run the suite with `ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<path> cargo test -p tests-integration -- --test-threads=1`.

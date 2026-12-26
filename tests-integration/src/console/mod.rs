@@ -47,7 +47,7 @@ impl Console {
 
     pub fn for_arch(arch: &str) -> Console {
         match arch {
-            "x86_64" | "x86_32" => Console::new(
+            "x86_64" | "x86_64-mmu" | "x86_32" => Console::new(
                 Box::new(DebugconStdout),
                 Box::new(MonitorSendkey),
             ),
@@ -89,8 +89,8 @@ mod tests {
     }
 
     #[test]
-    fn both_x86_arches_select_the_debugcon_and_monitor_console() {
-        for arch in ["x86_64", "x86_32"] {
+    fn every_x86_arch_selects_the_debugcon_and_monitor_console() {
+        for arch in ["x86_64", "x86_64-mmu", "x86_32"] {
             let console = Console::for_arch(arch);
             let args: Vec<String> = console
                 .output()

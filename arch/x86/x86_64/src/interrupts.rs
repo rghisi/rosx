@@ -1,5 +1,4 @@
 use crate::cpu::syscall_handler_entry;
-use crate::interrupt_controller::PicController;
 use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering::Relaxed;
@@ -9,6 +8,7 @@ use kernel::kernel::{kernel, request_resched};
 use usrlib::println;
 use x86_64::instructions::port::Port;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
+use x86_64_generic::interrupt_controller::PicController;
 
 const SYSCALL_VECTOR: u8 = 0x80;
 
@@ -88,10 +88,10 @@ fn build_idt() -> InterruptDescriptorTable {
 
 pub fn init() {
     IDT.get_or_init(build_idt).load();
-    if crate::apic::cpu_supports_local_apic() {
+    if x86_64_generic::apic::cpu_supports_local_apic() {
         kernel::kprintln!("[KERNEL] Interrupt controller: Local APIC + I/O APIC");
         USING_LOCAL_APIC.store(true, Relaxed);
-        interrupt::install::<crate::apic::LocalApic>();
+        interrupt::install::<x86_64_generic::apic::LocalApic>();
     } else {
         kernel::kprintln!("[KERNEL] Interrupt controller: 8259 PIC");
         interrupt::install::<PicController>();
@@ -110,7 +110,7 @@ pub fn enable_keyboard() {
 
 pub fn enable_timer() {
     if USING_LOCAL_APIC.load(Relaxed) {
-        crate::apic::arm_periodic_tick(MS_PER_TICK as u32);
+        x86_64_generic::apic::arm_periodic_tick(MS_PER_TICK as u32);
     } else {
         set_frequency_to_100hz();
         let _ = interrupt::unmask(InterruptIndex::Timer.as_irq());

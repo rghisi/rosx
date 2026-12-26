@@ -2,8 +2,9 @@ use runner_core::PlatformRunner;
 
 pub use x86_runner::chain;
 
-pub static RUNNERS: [&'static dyn PlatformRunner; 4] = [
+pub static RUNNERS: [&'static dyn PlatformRunner; 5] = [
     &x86_runner::X86_64,
+    &x86_runner::X86_64_MMU,
     &x86_runner::X86_32,
     &riscv_runner::RISCV64,
     &riscv_runner::RISCV32,
@@ -31,6 +32,10 @@ mod tests {
             Some("x86_64")
         );
         assert_eq!(
+            find("x86_64-mmu").map(|runner| runner.facts().name),
+            Some("x86_64-mmu")
+        );
+        assert_eq!(
             find("x86_32").map(|runner| runner.facts().name),
             Some("x86_32")
         );
@@ -49,6 +54,9 @@ mod tests {
     #[test]
     fn all_lists_every_runner_in_order() {
         let names: Vec<&str> = all().iter().map(|runner| runner.facts().name).collect();
-        assert_eq!(names, vec!["x86_64", "x86_32", "riscv64", "riscv32"]);
+        assert_eq!(
+            names,
+            vec!["x86_64", "x86_64-mmu", "x86_32", "riscv64", "riscv32"]
+        );
     }
 }

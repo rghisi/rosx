@@ -127,10 +127,36 @@ mod tests {
     }
 
     #[test]
+    fn x86_64_mmu_build_facts_are_pinned() {
+        let twin = find("x86_64-mmu").expect("x86_64-mmu is a registered arch");
+        assert_eq!(twin.name, "x86_64-mmu");
+        assert_eq!(twin.kernel_package, "rosx-x86_64-mmu");
+        assert_eq!(twin.kernel_manifest, "arch/x86/x86_64-mmu/Cargo.toml");
+        assert_eq!(twin.kernel_target_spec, "arch/x86/x86_64-mmu/rosx-mmu.json");
+        assert_eq!(twin.user_target_spec, "arch/x86/x86_64/rosx-user.json");
+        assert_eq!(twin.kernel_dir_name, "rosx-mmu");
+        assert_eq!(twin.kernel_binary, "rosx-x86_64-mmu");
+        assert_eq!(twin.user_dir_name, "rosx-user");
+        assert_eq!(
+            twin.kernel_elf("release"),
+            workspace_root()
+                .join("target")
+                .join("rosx-mmu")
+                .join("release")
+                .join("rosx-x86_64-mmu")
+        );
+    }
+
+    #[test]
     fn boot_disk_path_follows_the_kernel_dir_name_rule_under_target() {
         assert_eq!(
             boot_disk_path(x86_64()),
             workspace_root().join("target").join("rosx-boot-disk.img")
+        );
+        let twin = find("x86_64-mmu").expect("x86_64-mmu is a registered arch");
+        assert_eq!(
+            boot_disk_path(twin),
+            workspace_root().join("target").join("rosx-mmu-boot-disk.img")
         );
         assert_eq!(
             boot_disk_path(x86_32()),
@@ -143,6 +169,10 @@ mod tests {
     #[test]
     fn find_selects_each_registered_arch_by_name_and_rejects_unknown_names() {
         assert_eq!(find("x86_64").map(|spec| spec.name), Some("x86_64"));
+        assert_eq!(
+            find("x86_64-mmu").map(|spec| spec.name),
+            Some("x86_64-mmu")
+        );
         assert_eq!(find("x86_32").map(|spec| spec.name), Some("x86_32"));
         assert_eq!(find("m68k").map(|spec| spec.name), None);
         assert_eq!(find("").map(|spec| spec.name), None);

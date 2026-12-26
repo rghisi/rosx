@@ -4,9 +4,9 @@ set -u
 arch="${1:-}"
 profile="${2:-release}"
 case "${arch}" in
-  x86_64) chain_dir=boot64; stage2=stage2-64.bin ;;
+  x86_64|x86_64-mmu) chain_dir=boot64; stage2=stage2-64.bin ;;
   x86_32) chain_dir=boot32; stage2=stage2-32.bin ;;
-  *) echo "usage: by-hand-env.sh <x86_64|x86_32> [release|debug]" >&2; exit 2 ;;
+  *) echo "usage: by-hand-env.sh <x86_64|x86_64-mmu|x86_32> [release|debug]" >&2; exit 2 ;;
 esac
 
 root="$(git rev-parse --show-toplevel)"
