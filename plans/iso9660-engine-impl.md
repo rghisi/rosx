@@ -99,6 +99,12 @@ Gate:
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-v cargo xtask verify` → FAIL, exit=101, head d2061eb13773, 842 s (clean tree). The gate and the x86_64 and x86_32 build and integration stages were fully green — `the_mastered_iso_mounts_lists_and_reads_through_the_shell ... ok` on both x86 arches — and the run aborted in the riscv64 integration stage on `ctrl_c_cases_share_one_session`: a 30 s timeout waiting for `rose>` after mark 3803, the tail ending at the echoed `ps` line, and the harness register dump showing `pc` and `sepc` at `0x8020049e` (`Riscv64Cpu::halt + 4`) with `scause` the supervisor timer. That is the exact signature of the documented input-stall flake family (`docs/todo/riscv-input-stall-flake.md`, sightings seven and eight), which the commit `a9d45a05` records as a ninth sighting; the boot-test stage never ran because the riscv64 stage aborted the run.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh ctrl-c-rv64-rerun env ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=<absolute riscv64 kernel> cargo test -p tests-integration --test ctrl_c -- --test-threads=1` → PASS, exit=0, head d2061eb13773, 3 s. Per the `xtask-verify` rule, only a second failure is real; the failing target passed on the same kernel.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-v2 cargo xtask verify` → PASS, exit=0, head a9d45a059623, 882 s (clean tree, no notes). Zero `test result: FAILED` lines in the whole log; `the_mastered_iso_mounts_lists_and_reads_through_the_shell ... ok` in every integration stage; the boot-test stage ran to `26 checkpoints, 0 failures, 0 skipped`; the final line is `==> verify: gate, build, integration on every arch, and boot-test all green`. This is the merge evidence: the gate, full integration on every registered arch and the boot test, on the final head.
+
+The first run left the boot-test stage without a verdict and its own verdict FAIL, so it cannot serve as the merge evidence; the full `verify` was rerun once on the clean tree at the final head for exactly that reason — the same shape the eighth sighting's round took (`v4-verify` after `v3-verify`).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -111,3 +117,4 @@ M1 | Cargo.lock (the rxiso entry) was left out of the M1 commit; the amended com
 M2 | the file-writing tool stripped the final newline from standard_tools.rs (second occurrence in this plan); the tail check before the gate caught it | ENV-TRAP | none, caught before the gate
 M3 | the first attempt at the Engine-impl edit guessed the close arm's shape instead of quoting the file; the edit tool refused and the retry quoted the real text | TASK | one refused edit
 M3 | the file-writing tool stripped the final newline from the rewritten iso_flow.rs (third occurrence in this plan); the tail check before the gate caught it | ENV-TRAP | none, caught before the gate
+V | verify-v aborted in the riscv64 stage on ctrl_c — the ninth sighting of the documented input-stall flake family; the register dump matched the signature recorded in docs/todo/riscv-input-stall-flake.md, the sighting rode in its own commit, and the full verify was rerun once on the clean tree because the aborted run left the boot-test stage without a verdict and a FAIL verdict cannot be merge evidence | ENV-TRAP | one diagnosis cycle plus one full verify rerun (~15 min)
