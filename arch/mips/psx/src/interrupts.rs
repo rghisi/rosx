@@ -2,7 +2,7 @@ use crate::interrupt_controller::PsxInterruptController;
 use crate::virt::{
     CAUSE_BD, EXC_COP_USABLE, EXC_INTERRUPT, EXC_SYSCALL, I_MASK, I_STAT, ISTAT_RCNT2,
     MS_PER_TICK, RCNT2_MODE, RCNT2_MODE_ONE_SHOT, RCNT2_MODE_REGENERATE, RCNT2_PERIOD,
-    RCNT2_TARGET, TICK_IRQ,
+    RCNT2_TARGET, STATUS_IE_SHIFTED, TICK_IRQ,
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use kernel::kernel::{kernel, request_resched};
@@ -66,6 +66,10 @@ extern "C" fn exc_dispatch(frame: *mut TrapFrame) {
             let result = handle_syscall(number, arg1, arg2, arg3, arg4);
             frame.set(TrapFrame::V0, result);
             frame.set(TrapFrame::EPC, frame.get(TrapFrame::EPC) + 4);
+            frame.set(
+                TrapFrame::STATUS,
+                frame.get(TrapFrame::STATUS) | STATUS_IE_SHIFTED as usize,
+            );
             kernel().maybe_resched();
         }
         EXC_COP_USABLE if ce == 0 => handle_llsc(frame),
@@ -124,6 +128,7 @@ impl TrapFrame {
     const A3: usize = 7;
     const CAUSE: usize = 34;
     const EPC: usize = 35;
+    const STATUS: usize = 36;
     const FRAME_BYTES: usize = 148;
 
     fn get(&self, slot: usize) -> usize {

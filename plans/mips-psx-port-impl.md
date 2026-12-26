@@ -18,6 +18,7 @@ Host: Linux x86_64 (Ubuntu 26.04.1), 4 cores. Toolchain: rustc 1.101.0-nightly (
 - **The tick handler is the observer; no kernel task may busy-wait on time (M2).** Under the port's IF=0 kernel model the tick fires only while idle runs with IE=1, and `pick_next` reaches idle only when nothing is runnable — a busy-waiting kernel task starves idle and freezes scheduler time (measured: 30 s of pending tick with IE=0 after tick #1). `tick_proof` is gone; `tick_handler` prints the `[TICKS]` proof line every 500 ticks. Code that must keep this true: `arch/mips/psx/src/interrupts.rs` (`tick_handler`), the `rfe` epilogue in `trap.S`, `swap_context`'s IE+EXL clear.
 - **The production ll/sc decoder uses the encodings LLVM actually emits — `ll` = opcode 0x30, `sc` = opcode 0x38 — not the spikes' hand-written 0x31/0x39 (M3).** `target/rosx-psx-user/release/threads` disassembles `ll $1, 0x0($21)` = `0xC2A10000` and `sc $2, 0x0($21)` = `0xE2A20000`; the opcode is bits 31-26. The emulator's opcode table (psxinterpreter.cc:1469-1471) routes 0x30-0x3F to `psxLSCz` = `copUsable((code>>26)&3)`; LLVM's pair is z=0, so SR.CU0 (bit 28) is the gate. Spike5's observed boot Status `0x40000000` has bit 28 clear and nothing on this port ever sets bits 28-31 (boot.S never touches Status; exc_install, swap_context and the interrupt helpers touch only bits 0-1, 10 and IE), so both instructions trap with ExcCode 11 and EPC points at the instruction itself (copUsable rewinds PC by 4 before raising). The spikes' 0x31/0x39 trap through CU1 — also clear — which is why they worked, but they are not what user code executes. Code that must keep this true: the psx ll/sc decode, and every Status write in the port.
 - **One link flag, cleared on every exception return except the ll's own, and on every context switch (M3).** `sc` always consumes it; a tick or syscall between ll and sc invalidates the reservation (sc fails, user code retries). That is the software approximation of the hardware guarantee that any store to the watched word clears the reservation — the emulator provides none. The clear lives in `exc_dispatch` (every arm except the cop-unusable ll path) and in `swap_context` (asm, before the switch). Code that must keep this true: `arch/mips/psx/src/interrupts.rs`, `arch/mips/psx/src/context_switching.S`.
+- **The syscall edge hands IE back to the user task; the kernel keeps IF=0 because kernel code never executes `syscall` (M3, C4).** The trap frame already carries the interrupted Status (the seam fix above), and `swap_context` clears IE on every dispatch, so a user task resumed after its first syscall would `rfe` back to IE=0 and stay there. The tick line is gated on IE, and `tick_handler` is the only place that advances system time — the clock `Syscall::sleep` deadlines are measured against — and the only caller of `request_resched()`; `maybe_resched` returns at once unless that flag is set. An IE=0 user task that never blocks therefore freezes scheduler time and is never preempted: the `threads` S2 phase (a pure spin worker whose stop flag only the sleeping main task can set) livelocks — measured, the spinner passed 25,000,000 spins with the hand-back absent and completed at `SPIN_TICKS=5656018` with it. The `EXC_SYSCALL` arm ORs `STATUS_IE_SHIFTED` (frame bit 2) into the carried Status so `rfe` hands IE back, the same hand-back x86_64 performs at the user boundary. Code that must keep this true: `arch/mips/psx/src/interrupts.rs` (`exc_dispatch`, `TrapFrame::STATUS`), `arch/mips/psx/src/virt.rs` (`STATUS_IE_SHIFTED`), the `rfe` epilogue in `trap.S`.
 - **The loader's GOT hook is one new `ElfArch` method with a no-op default (M3).** `fixup_dynamic(image, base, dynamic_offset, dynamic_size) -> Result<(), ElfError>`, called from `apply_relocations32` after the REL/RELA passes; the arch parses its own MIPS tags, so production `kernel/` still names no `DT_MIPS_*`. Global GOT (`DT_MIPS_SYMTABNO` above `DT_MIPS_GOTSYM`) is rejected through a new `ElfError::UnsupportedGlobalGot`. `R_MIPS_REL32` (type 3) goes through the existing REL path: the kernel passes the implicit addend (the word's current value), the arch writes `addend + base`. The M0 pin test flips to pin that the loader hands PT_DYNAMIC's bounds and the base to the arch; the rebase itself is pinned by host tests in the psx lib. Code that must keep this true: `kernel/src/platform/elf.rs`, `kernel/src/elf/mod.rs`, `arch/mips/psx/src/elf_arch.rs`.
 - **The ROM length is derived structurally; the runner keeps its `_rom_base` contract (M3).** The kernel takes `_rom_base` (the linker symbol 4 KiB past `kernel_end`), slices leniently to the top of RAM, parses with `system::rom::RomImage::parse` (it tolerates trailing bytes; the region past the ROM is zero), takes `max(offset + len)` over the entries as the exact length, and re-slices. The block is `Held` from boot until `RomRelease`, as on riscv64; the free pool is `[align16(kernel_end), _rom_base)` plus `[rom_end, top)`. No runner patching, no new linker contract. Code that must keep this true: `arch/mips/psx/src/main.rs`.
 - **The ANSI decoder moves to a new first-party crate `ansi-input` (M3).** The checklist keeps mechanism out of `system` and `protocol/*`, and `riscv-generic` cannot compile for the psx user target, so the decoder can stay where it is nor be shared app-to-app. `ansi-input` depends only on `input-protocol` (the key constants it produces); `uartd`, `tests-integration` (dev) and the new `sio1d` consume it, and the decoder's host tests move with it. This is a design change — a new crate and new dependency edges — recorded in the PR description per the checklist's layer rule. Code that must keep this true: the `xtask/arch-rules.txt` rows.
@@ -603,7 +604,84 @@ baseline 25 → 27, decision record
   #4000, no panic and no OOM.
 - `cargo xtask check`: **PASS**.
 
-#### Commit C4 — the SIO1 console
+#### Commit C4 — hand IE back to the user task at the syscall edge
+
+The seam fix (`9c8b5550`) made the trap frame carry the interrupted Status and
+the epilogue restore it before `rfe`, so a task resumed after a context switch
+gets back the IE it had when it trapped. But `swap_context` clears IE on every
+dispatch and only `Kernel::start`/idle re-raise it, so a user task dispatched
+for the first time traps its first syscall with IE=0 in the frame — and without
+a hand-back every later `rfe` restores IE=0 too. The user task would run its
+whole life unpreemptable.
+
+That is fatal only for a user task that never blocks, and the machine has one:
+the tick line is gated on IE, and `tick_handler` is the sole place that advances
+`SYSTEM_TIME_HIGH/LOW` — the clock `Syscall::sleep` deadlines are measured
+against via `TimerManager::pop_expired(now)` — and the sole caller of
+`request_resched()`; `maybe_resched` returns at once unless that flag is set
+(`kernel.rs:285`). An IE=0 spinner therefore freezes scheduler time and is never
+preempted, so the task it waits on never runs. The `threads` app's S2 phase is
+exactly that: a pure spin worker (`while !S2_STOP`) whose stop flag only the
+sleeping main task can set. Main sleeps 500 ms of scheduler time that never
+arrives; the spinner never ends.
+
+The fix is one OR in the `EXC_SYSCALL` arm of `exc_dispatch`: after the syscall
+result is stored, set frame bit 2 (`STATUS_IE_SHIFTED`, `virt.rs`) in the
+carried Status, so `rfe` hands IE back to the user task — the same hand-back
+x86_64's syscall path performs at the user boundary. Kernel code never executes
+`syscall`, so this arm never runs for a kernel task and the kernel's IF=0
+invariant is untouched.
+
+Edits: `arch/mips/psx/src/virt.rs` (`STATUS_IE_SHIFTED`);
+`arch/mips/psx/src/interrupts.rs` (the `EXC_SYSCALL` hand-back, the named
+`TrapFrame::STATUS` slot 36); `docs/rationale/mips-psx-machine-seams.md` (the
+IE hand-back bullet + its "what breaks" sentence); this log (the decision entry
+and A/B evidence).
+
+**A/B evidence** (pinned emulator, SIO1 Raw console, blocking-socket client —
+the client fix is in C5's story; both runs use it):
+
+- Hand-back **absent**: `threads` S1 completes (`FINAL=2000` — those workers run
+  to completion and exit, needing no preemption), S2 livelocks: the spin worker
+  prints `S2 spin ticks: 5000000 … 20000000 … 25000000` and never stops,
+  `S2 SPIN_TICKS=` never prints, verdict **FAIL**.
+- Hand-back **present**: S2 completes at `SPIN_TICKS=5656018`, S3 skips (no
+  RANDOM server on psx), S5 `WORKER_EXIT=Clean(0)`, the shell returns to the
+  prompt, verdict **PASS**.
+
+- `cargo test -p psx --lib`: **19 passed, 0 failed**.
+- `cargo xtask check`: **PASS** — all stages green.
+
+#### Design review (M3 commit C4)
+
+Applicable checklist sections: 1, 2, 4, 5, 6, 7 (the `docs-for.sh` run against
+the working tree; the psx port's files carry no map entry yet — a new port, the
+same as commits A–C3). Stop-and-ask triggers: none fire — no `system`/
+`protocol/*` change, no `Cargo.toml` dependency addition, no `arch-rules.txt`
+change, no 486 floor widening.
+
+1. **Document claims vs code:** the rationale gains the IE hand-back bullet and
+   its "what breaks" sentence in this commit. `syscall-edge.md`'s "the syscall
+   path runs with IF=0" stays true: dispatch runs with IE=0/EXL=1; the hand-back
+   only sets the Status the epilogue restores for the *user* task, after
+   `handle_syscall` has returned. No other doc claim goes false.
+2. **Lower-layer types:** the change names only the arch's own `TrapFrame` and a
+   `virt.rs` constant; no new lower-layer type, no `kernel/` change.
+3. **Wrong routes:** the hand-back lives in the `EXC_SYSCALL` arm, selected by
+   `Cause.EXC`; only a user `syscall` instruction produces it. A kernel task
+   cannot reach the arm (kernel code executes no `syscall`), so IF=0 holds.
+4. **Create/release cost:** none — one OR against a stack-frame slot.
+5. **`system`/`protocol/*` additions:** none.
+6. **Stale numbers:** none — the plan's M3 text is unchanged; the PR body gains
+   the M3 section when the branch is next refreshed.
+7. **x86_32 cost:** none — the change is psx-only; the gate rebuilt and
+   re-audited x86_32 (486-clean).
+
+**Not run:** the QEMU integration suites and `cargo xtask verify` (V milestone).
+**Run:** `cargo xtask check` (all stages), `cargo test -p psx --lib`, and the
+A/B emulator runs above.
+
+#### Commit C5 — the SIO1 console
 
 _(filled per commit)_
 

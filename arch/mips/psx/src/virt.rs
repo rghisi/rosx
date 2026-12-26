@@ -19,6 +19,7 @@ pub const RCNT2_MODE_ONE_SHOT: u16 = 0x21A;
 pub const RCNT2_MODE_REGENERATE: u16 = 0x25A;
 
 pub const STATUS_IE: u32 = 1 << 0;
+pub const STATUS_IE_SHIFTED: u32 = 1 << 2;
 
 pub const EXC_INTERRUPT: u32 = 0;
 pub const EXC_SYSCALL: u32 = 8;

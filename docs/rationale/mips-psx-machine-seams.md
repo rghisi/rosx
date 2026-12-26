@@ -46,6 +46,14 @@ aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
   leaves the machine canonical for whoever runs next. A fault in a branch delay
   slot (`Cause.BD`) is refused loudly: with the delay filler off, slots hold no
   `ll`/`sc`.
+- The syscall return hands IE back: the frame's Status slot carries the
+  interrupted context's IE in bit 2 (the position the pinned emulator shifts
+  it into at entry), and the `EXC_SYSCALL` arm ORs `STATUS_IE_SHIFTED` into
+  it, so every user task becomes preemptible after its first syscall — the
+  same hand-back x86_64's syscall path performs at the user boundary. Kernel
+  tasks never execute `syscall`, so kernel code keeps IF=0. Without the
+  hand-back a user task that never blocks is unpreemptable: it takes no tick,
+  scheduler time freezes, and a pure spin loop livelocks the machine.
 - `I_STAT` clears write-1-to-KEEP on the pinned emulator (its source's net
   effect) while silicon documents write-1-to-clear; `calibrate_istat` settles
   which one the running machine implements with a one-shot root-counter probe
@@ -69,7 +77,11 @@ aliasing goes unseen. A shared (non-stack) trap frame loses registers when a
 preempted trap handler is resumed after another task trapped. Leaving EXL set
 across a context switch masks interrupts machine-wide and wedges the idle loop.
 Assuming write-1-to-clear on the emulator re-arms every pending line the moment
-`eoi` writes, and the CPU livelocks in the tick handler.
+`eoi` writes, and the CPU livelocks in the tick handler. Dropping the
+syscall-boundary IE hand-back leaves every never-blocking user task
+unpreemptable, and a pure spin loop livelocks the machine: the threads app's
+S2 spin worker ran past 25 million iterations while the task that would stop
+it never woke, and the app never completed.
 
 ## Evidence
 M1's gate runs `cargo xtask run psx` on the pinned emulator: with `-8mb` the probe
