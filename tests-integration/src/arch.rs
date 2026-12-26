@@ -21,6 +21,25 @@ pub fn requires_ata(case: &str) -> bool {
     requires(Capability::Ata, case)
 }
 
+pub fn requires_roster_app(app: &str, case: &str) -> bool {
+    let name = current().facts().name;
+    if roster_has(name, app) {
+        return true;
+    }
+    eprintln!("skip {case}: {app} is not in the {name} app roster");
+    false
+}
+
+fn roster_has(arch: &str, app: &str) -> bool {
+    match arch {
+        "psx" => system::boot_disk::PSX_APPS.contains(&app),
+        "riscv64" | "riscv32" => system::boot_disk::RISCV64_APPS.contains(&app),
+        _ => system::boot_disk::APP_DIRECTORIES
+            .iter()
+            .any(|(name, _)| *name == app),
+    }
+}
+
 fn requires_via(
     arch: &'static dyn PlatformRunner,
     capability: Capability,
@@ -116,6 +135,17 @@ mod tests {
     #[test]
     fn the_valid_values_text_is_the_registry_names_in_order() {
         assert_eq!(registry_names(), "x86_64, x86_32, riscv64, riscv32, psx");
+    }
+
+    #[test]
+    fn the_roster_membership_answers_per_arch() {
+        use super::roster_has;
+        assert!(roster_has("psx", "sio1d"));
+        assert!(!roster_has("psx", "ipcprobe"));
+        assert!(roster_has("riscv64", "uartd"));
+        assert!(!roster_has("riscv64", "sio1d"));
+        assert!(roster_has("x86_64", "ipcprobe"));
+        assert!(roster_has("x86_32", "atad"));
     }
 
     #[test]
