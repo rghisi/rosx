@@ -8,6 +8,7 @@ mod cpu;
 mod elf_arch;
 mod interrupt_controller;
 mod interrupts;
+mod sio;
 mod virt;
 
 use crate::cpu::Mips;
@@ -38,19 +39,23 @@ impl Platform for PsxPlatform {
         &[IoRange::new(IoSpace::Memory, SIO1_IO, SIO1_LEN)];
 }
 
-struct DebugPortConsole;
+struct PsxConsole;
 
-impl KernelOutput for DebugPortConsole {
+impl KernelOutput for PsxConsole {
     fn write_str(&self, s: &str) {
-        for byte in s.bytes() {
-            unsafe {
-                (DEBUG_PORT as *mut u8).write_volatile(byte);
+        if sio::is_ready() {
+            sio::write_str(s);
+        } else {
+            for byte in s.bytes() {
+                unsafe {
+                    (DEBUG_PORT as *mut u8).write_volatile(byte);
+                }
             }
         }
     }
 }
 
-static OUTPUT: DebugPortConsole = DebugPortConsole;
+static OUTPUT: PsxConsole = PsxConsole;
 
 const INIT_ARGV: &[u8] = b"init\0rom:init.cfg\0";
 
@@ -73,6 +78,7 @@ extern "C" fn kernel_main() -> ! {
     let top = RAM_BASE + ram;
     let rom = rom_window(top);
     let blocks = boot_memory(top, rom);
+    sio::init();
     kernel::kernel::bootstrap(&blocks, &OUTPUT);
     kprintln!("[KERNEL] Initializing");
     let files = kernel::rom::validate(rom)

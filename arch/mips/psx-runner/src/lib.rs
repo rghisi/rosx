@@ -18,6 +18,7 @@ const PINNED_SHA256: &str = "45e1a81c93cc213f7ff6d019543944ccb97b0f9172163fe2219
 const APPIMAGE_MEMBER: &str = "PCSX-Redux-HEAD-x86_64.AppImage";
 const KERNEL_LOAD_ADDR: u32 = 0x8001_0000;
 const PS_EXE_HEADER_LEN: usize = 2048;
+const SIO1_SERVER_PORT: u16 = 45761;
 
 static PSX_FACTS: PlatformFacts = PlatformFacts {
     name: "psx",
@@ -73,19 +74,35 @@ fn bios_path(binary: &Path) -> PathBuf {
         .join("openbios.bin")
 }
 
-fn psx_command(binary: &Path, psexe: &Path) -> Command {
+fn psx_command(binary: &Path, psexe: &Path, portable_dir: &Path) -> Command {
     let mut command = Command::new(binary);
     command
-        .arg("-cli")
-        .arg("-testmode")
+        .arg("-no-gui-log")
+        .arg("-no-ui")
         .arg("-interpreter")
         .arg("-8mb")
         .arg("-bios")
         .arg(bios_path(binary))
         .arg("-loadexe")
         .arg(psexe)
-        .arg("-run");
+        .arg("-run")
+        .arg("-portable")
+        .arg(portable_dir);
     command
+}
+
+fn sio_portable_dir() -> PathBuf {
+    tools_root().join("pcsx-portable")
+}
+
+fn sio_config_json() -> String {
+    r#"{"emulator":{"Debug":{"SIO1Mode":1,"SIO1Server":true,"SIO1ServerPort":__PORT__,"FirstChanceException":0}}}"#
+        .replace("__PORT__", &SIO1_SERVER_PORT.to_string())
+}
+
+fn write_sio_config(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join("pcsx.json"), sio_config_json())
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -366,7 +383,14 @@ impl PlatformRunner for PsxRunner {
                 install.display()
             )));
         }
-        Ok(psx_command(&binary, psexe))
+        let portable_dir = sio_portable_dir();
+        write_sio_config(&portable_dir).map_err(|err| {
+            UnsupportedRequest::new(format!(
+                "cannot write the psx SIO1 config into {}: {err}",
+                portable_dir.display()
+            ))
+        })?;
+        Ok(psx_command(&binary, psexe, &portable_dir))
     }
 
     fn resolve_boot_medium(&self, kernel_elf: &Path) -> Result<BootMedium, ImageError> {
@@ -503,9 +527,13 @@ mod tests {
     }
 
     #[test]
-    fn the_pinned_command_vector_matches_the_plan_exactly() {
+    fn the_pinned_command_vector_leaves_safe_mode_for_sio1_raw() {
         let install = Path::new("/opt/pcsx-redux");
-        let command = psx_command(&emulator_binary(install), Path::new("/tmp/boot.psexe"));
+        let command = psx_command(
+            &emulator_binary(install),
+            Path::new("/tmp/boot.psexe"),
+            Path::new("/tmp/pcsx-portable"),
+        );
         assert_eq!(
             command.get_program(),
             "/opt/pcsx-redux/usr/bin/pcsx-redux"
@@ -513,8 +541,8 @@ mod tests {
         assert_eq!(
             args_of(&command),
             vec![
-                "-cli",
-                "-testmode",
+                "-no-gui-log",
+                "-no-ui",
                 "-interpreter",
                 "-8mb",
                 "-bios",
@@ -522,7 +550,17 @@ mod tests {
                 "-loadexe",
                 "/tmp/boot.psexe",
                 "-run",
+                "-portable",
+                "/tmp/pcsx-portable",
             ]
+        );
+    }
+
+    #[test]
+    fn the_sio1_config_selects_raw_mode_and_parks_first_chance_exceptions() {
+        assert_eq!(
+            sio_config_json(),
+            r#"{"emulator":{"Debug":{"SIO1Mode":1,"SIO1Server":true,"SIO1ServerPort":45761,"FirstChanceException":0}}}"#
         );
     }
 

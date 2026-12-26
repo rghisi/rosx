@@ -683,7 +683,109 @@ A/B emulator runs above.
 
 #### Commit C5 — the SIO1 console
 
-_(filled per commit)_
+From M3 the console rides SIO1. The kernel writes by polling
+(`sio::write_str` waits on `SR_TXRDY` with a bounded spin and drops the byte on
+exhaustion — a serial hiccup must not wedge an IF=0 kernel), and input is the
+`sio1d` daemon from commit A (it pushes to `inputd`; the kernel owns bring-up
+and no register is read or written outside `sio.rs`). `sio::init()` brings SIO1
+up (`CTRL=RESET`, a bounded spin, then `MODE=0`, `BAUD=0`,
+`CTRL=TXEN|DTR|RXEN|RTS`) before `bootstrap`, and `Platform::IO_POOL` names the
+SIO1 window for `sio1d`. `main.rs`'s `PsxConsole` is the default output once
+`sio::init()` has run, so `[KERNEL]`, ticks, init and the shell all ride the
+serial port the harness connects to.
+
+The runner leaves safe mode for the SIO1 Raw server: `-no-gui-log -no-ui
+-portable <dir>` with a `pcsx.json` setting `SIO1Mode:1` (Raw), `SIO1Server:true`,
+`SIO1ServerPort:45761` and `FirstChanceException:0`. The first-chance mask
+matters: the pinned emulator's default (`0x1cf0`) includes bit 11
+(CoprocessorUnusable), and outside test mode its `exception()` path prints
+"First chance exception" and pauses the whole system before the guest vector
+runs. This port's ll/sc emulation makes Cop0U an ordinary event on every user
+atomic, so a headless run that leaves the default mask freezes at the first `ll`
+of the first loaded app. Zeroing the whole mask also turns a genuine fault
+(AdEL/AdES/Inst) into a visible kernel panic instead of a silent pause.
+
+New `unsafe` tokens (2, per `record-unsafe-or-baseline-raise`; baseline
+27 → 29, decision record
+`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-7.md`):
+
+- `arch/mips/psx/src/sio.rs:31` — `init()` writes the bring-up register
+  sequence (RESET, MODE, BAUD, CTRL): volatile device MMIO at the pinned
+  emulator's fixed addresses, one block wrapping the whole sequence.
+- `arch/mips/psx/src/sio.rs:51` — `write_str()` polls STAT then writes DATA:
+  the same volatile MMIO, with no safe Rust equivalent.
+
+Edits: `arch/mips/psx/src/sio.rs` (new); `arch/mips/psx/src/main.rs`
+(`PsxConsole`, the `sio::init()` call, the IO_POOL entry);
+`arch/mips/psx-runner/src/lib.rs` (the SIO1 config, `-portable`, the command
+and config tests); `xtask/style-baseline.txt` + the decision record (unsafe
+27 → 29); `docs/rationale/mips-psx-machine-seams.md` (the SIO1 console +
+first-chance bullets, the "what breaks" sentence).
+
+**The "freeze" that was not a freeze.** Every SIO1 run appeared to freeze after
+boot: output stopped and no input answered. Three hypotheses were tested and
+retracted. (1) An emulator pause — ruled out: the host CPU held at ~43% across
+the "freeze" (a pause would idle the main loop's 10 ms pacing sleep). (2) The
+guest stopped taking ticks — ruled out by a temporary debug-port heartbeat,
+which kept advancing to tick #7000 while the SIO1 console was silent, and by a
+TX-drop counter that stayed 0 with healthy STAT/CTRL snapshots (TXRDY, TXRDY2,
+TXEN all set). (3) The kernel wedged in the output path — ruled out: the path
+is lock-free. The real cause was in the test client: its reader thread used a
+5-second socket timeout, and the guest's tick log arrives only every ~5 seconds,
+so the reader died just before each log and the transcript looked frozen. A
+blocking socket fixed it; the guest was never broken. The heartbeat and
+drop-counter diagnostics were reverted before this commit (the gate baselines
+count them).
+
+- `cargo test -p psx --lib`: **19 passed, 0 failed**.
+- `cargo test -p psx-runner --lib`: **8 passed** (the pinned command vector, the
+  SIO1 Raw + first-chance config, the PS-X header, the digest, …).
+- M3 gate (`c4_verify` against the pinned emulator, SIO1 Raw, blocking socket):
+  **PASS** — the `rose>` prompt, per-character echo (`cat /bin/shell | wc`
+  echoes one char at a time), `threads` S1 `FINAL=2000` + S2 `SPIN_TICKS=`
+  (S3 skips: no RANDOM server on psx) + S5 `WORKER_EXIT=Clean(0)`, pipeline
+  `288 4227 141848`, the prompt returns, `reader_died=None`.
+- Kernel unit suite (the M3 gate names it): `cargo test -p kernel --
+  --test-threads=1`: **856 passed, 0 failed, exit 0**.
+- M3 gate through the literal runner path: `cargo xtask run psx` + a blocking
+  SIO1 client: **PASS** — server up at 1.5 s, `rose>` prompt at 7.0 s, typed
+  input echoed back, `reader_died=None`. (`Unknown command: help`/`echo` is by
+  design: `help` is not an app and Srv is not in `SEARCH_PATH`.)
+- `cargo xtask check`: **PASS** — all stages green.
+
+#### Design review (M3 commit C5)
+
+Applicable checklist sections: 1, 2, 4, 5, 6, 7 (the `docs-for.sh` run; the psx
+port's files carry no map entry yet — a new port, as commits A–C3).
+Stop-and-ask triggers: none fire — no `system`/`protocol/*` change, no new
+third-party dependency (the runner writes a settings file; sio.rs is first-party
+MMIO), no `arch-rules.txt` change, no 486 floor widening.
+
+1. **Document claims vs code:** the rationale gains the SIO1 console +
+   first-chance bullets and the "what breaks" sentence in this commit.
+   `input.md`'s "the kernel owns SIO1 bring-up; `sio1d` never writes a register"
+   stays true — `sio.rs` owns the registers and `sio1d` reads through its
+   `IoWindow`. `boot-media-and-harness.md`'s psx mention is a forward reference
+   to M4, still accurate. No other doc claim goes false.
+2. **Lower-layer types:** `sio.rs` is raw MMIO over `core` pointers; `main.rs`'s
+   `PsxConsole` implements the kernel's output face over it. No kernel internals
+   are named by user space, and no new lower-layer type appears.
+3. **Wrong routes:** `sio::write_str` is the only console writer; `sio1d` never
+   writes a register (the `input.md` invariant). The bounded spin drops the byte
+   on exhaustion rather than wedging the IF=0 kernel. `IO_POOL` names the SIO1
+   window, granted to `sio1d` for the boot's life.
+4. **Create/release cost:** one `IoWindow` grant held for the boot (the riscv64
+   UART0 pattern) and one `sio::init()` at boot; no per-byte allocation.
+5. **`system`/`protocol/*` additions:** none (`PSX_APPS` landed with C3).
+6. **Stale numbers:** the runner test count (8) and the unsafe baseline
+   (27 → 29); the PR body gains the M3 section when the branch is next
+   refreshed.
+7. **x86_32 cost:** none — the change is psx-only; the gate rebuilt and
+   re-audited x86_32 (486-clean).
+
+**Not run:** the QEMU integration suites and `cargo xtask verify` (V milestone).
+**Run:** `cargo xtask check` (all stages), `cargo test -p psx --lib`,
+`cargo test -p psx-runner --lib`, and the M3 gate run above.
 
 ## V — merge evidence
 
@@ -732,3 +834,6 @@ M3 | the plan's 3.0 MB stripped-roster estimate modelled neither the ramfs Vec d
 M3 | handoff /bin/shell reads the whole shell into a 256 KiB Vec (read_from_vfs) and OOM'd on the fragmented heap; rom:shell is the zero-copy path the daemons already launch through | MISSING-FACT | 2 rounds
 M3 | a user-space allocation failure returns null and panics through the default alloc handler, bypassing the kernel OOM instrumentation, so the failing 128 KiB layout needed a temporary print in alloc_for_caller_group to see | MISSING-FACT | 2 rounds
 M3 | ping reads as a network app by name but is an IPC probe; ipcprobe is the only roster app pulling in ip-protocol/tcp-protocol and so cannot run on psx | MISSING-FACT | 1 round
+M3 | the pinned emulator's default FirstChanceException mask (0x1cf0) includes bit 11 (CoprocessorUnusable) and pauses a headless run before the guest vector on the first user ll/sc; the psx runner parks the mask at 0 | ENV-TRAP | 2 rounds
+M3 | the SIO1 verification client's reader thread used a 5s socket timeout while the guest's tick log lands only every ~5s, so the reader died just before each log and every run looked frozen after boot; a debug-port heartbeat (ticking to #7000) and a TX-drop counter (0) proved the guest alive, a blocking socket fixed it | ENV-TRAP | 4 rounds
+M3 | a user task dispatched after swap_context runs with IE=0 and is never preemptible — the tick is gated on IE and only tick_handler advances scheduler time — so the threads app's pure-spin S2 phase livelocked (25M+ spins, the task that would stop it never woke); the EXC_SYSCALL arm now ORs IE back into the carried Status | MISSING-FACT | 2 rounds

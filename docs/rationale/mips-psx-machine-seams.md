@@ -66,6 +66,21 @@ aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
   back to idle only when nothing is runnable) and freezes scheduler time after
   the first tick — tick evidence must not busy-wait; the tick handler itself
   observes the ticks.
+- SIO1 is the console after `sio::init()`: bring-up is `CTRL=RESET`, a bounded
+  spin, then `MODE=0`, `BAUD=0`, `CTRL=TXEN|DTR|RXEN|RTS`; TX polls `SR_TXRDY`
+  with a bounded spin and drops the byte on exhaustion — a serial hiccup must
+  not wedge an IF=0 kernel. The pinned emulator uses the TCP peer as the fifo
+  (no TX→RX loopback), so output written before a client connects is dropped;
+  a harness must connect and nudge the shell for a fresh prompt.
+- The runner parks the emulator's `FirstChanceException` mask at 0. The pinned
+  emulator's default mask (`0x1cf0`) includes bit 11, and outside test mode its
+  `exception()` path prints "First chance exception" and pauses the whole
+  system on any masked exception — before the guest vector runs. This port's
+  ll/sc emulation makes CoprocessorUnusable (ExcCode 11) an ordinary program
+  event on every user atomic, so a headless run that leaves the default mask
+  freezes at the first `ll` of the first loaded app. Zeroing the whole mask,
+  not just bit 11, also turns a genuine fault (AdEL/AdES/Inst) into a visible
+  kernel panic through the console instead of a silent pause nobody can see.
 
 ## What breaks if changed
 Reading the size from RAM_SIZE instead of probing reports 2 MiB as 8 MiB (or the
@@ -81,7 +96,11 @@ Assuming write-1-to-clear on the emulator re-arms every pending line the moment
 syscall-boundary IE hand-back leaves every never-blocking user task
 unpreemptable, and a pure spin loop livelocks the machine: the threads app's
 S2 spin worker ran past 25 million iterations while the task that would stop
-it never woke, and the app never completed.
+it never woke, and the app never completed. Leaving the default
+`FirstChanceException` mask on a headless run pauses the emulator at the first
+user `ll`/`sc` — CoprocessorUnusable is in the default mask — and the boot
+freezes right after the first loaded app traps, with one "First chance
+exception" line and no guest handler ever running.
 
 ## Evidence
 M1's gate runs `cargo xtask run psx` on the pinned emulator: with `-8mb` the probe
