@@ -1,0 +1,14 @@
+[package]
+name = "x86_64-generic"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+system = { path = "../../../system" }
+kernel = { path = "../../../kernel" }
+pic8259 = "0.11"
+spin = "0.10.0"
+x86_64 = "0.15"
+
+[lints]
+workspace = true

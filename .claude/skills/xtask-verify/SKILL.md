@@ -34,7 +34,7 @@ A suite verdict comes from files. It never comes from piped, truncated or notifi
 ## When an integration case fails
 
 1. The first session boot after a kernel rebuild can run several times slower than the steady state. A slow boot can overrun the harness window and fail with `RESET FAILURE ... never ended at a prompt`.
-2. Run `bash .claude/skills/xtask-verify/scripts/rerun-failed.sh <name> --arch <x86_64|x86_32>`. It reads the failed test target from the log, takes the kernel path from `by-hand-env.sh` and reruns that one target through `run-suite.sh`. When the log names more than one target, add `--suite <target>`.
+2. Run `bash .claude/skills/xtask-verify/scripts/rerun-failed.sh <name> --arch <x86_64|x86_64-mmu|x86_32>`. It reads the failed test target from the log, takes the kernel path from `by-hand-env.sh` and reruns that one target through `run-suite.sh`. When the log names more than one target, add `--suite <target>`.
 3. Only a second failure is real. Do not rerun a whole `verify` for a first slow boot.
 4. Known load-sensitive rows are in `plans/integration-flakiness-assessment-2026-11-20.md`. They fail only under contention.
 5. For by-hand runs, the kernel path and the QEMU flags, load `qemu-integration-debugging`.

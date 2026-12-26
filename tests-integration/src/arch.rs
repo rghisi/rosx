@@ -102,12 +102,13 @@ mod tests {
     #[test]
     fn explicit_arch_names_select_the_matching_platform() {
         assert_eq!(from_selection(Some("x86_64")).facts().name, "x86_64");
+        assert_eq!(from_selection(Some("x86_64-mmu")).facts().name, "x86_64-mmu");
         assert_eq!(from_selection(Some("x86_32")).facts().name, "x86_32");
     }
 
     #[test]
     #[should_panic(
-        expected = "ROSX_ARCH is set to 'mips'; valid values are: x86_64, x86_32, riscv64, riscv32"
+        expected = "ROSX_ARCH is set to 'mips'; valid values are: x86_64, x86_64-mmu, x86_32, riscv64, riscv32"
     )]
     fn unknown_selection_panics_with_the_full_valid_values_text() {
         from_selection(Some("mips"));
@@ -115,7 +116,10 @@ mod tests {
 
     #[test]
     fn the_valid_values_text_is_the_registry_names_in_order() {
-        assert_eq!(registry_names(), "x86_64, x86_32, riscv64, riscv32");
+        assert_eq!(
+            registry_names(),
+            "x86_64, x86_64-mmu, x86_32, riscv64, riscv32"
+        );
     }
 
     #[test]
@@ -127,6 +131,14 @@ mod tests {
         assert_eq!(x86_64.kernel_dir_name, "rosx");
         assert_eq!(x86_64.kernel_binary, "rosx");
         assert_eq!(x86_64.user_dir_name, "rosx-user");
+
+        let twin = from_selection(Some("x86_64-mmu")).facts();
+        assert_eq!(twin.name, "x86_64-mmu");
+        assert_eq!(twin.kernel_manifest, "arch/x86/x86_64-mmu/Cargo.toml");
+        assert_eq!(twin.kernel_target_spec, "arch/x86/x86_64-mmu/rosx-mmu.json");
+        assert_eq!(twin.kernel_dir_name, "rosx-mmu");
+        assert_eq!(twin.kernel_binary, "rosx-x86_64-mmu");
+        assert_eq!(twin.user_dir_name, "rosx-user");
 
         let x86_32 = from_selection(Some("x86_32")).facts();
         assert_eq!(x86_32.name, "x86_32");

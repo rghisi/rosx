@@ -6,6 +6,7 @@ use x86_runner::Arch;
 use x86_runner::LaunchMode;
 use x86_runner::X86_32;
 use x86_runner::X86_64;
+use x86_runner::X86_64_MMU;
 
 fn main() {
     let mut args = std::env::args();
@@ -17,6 +18,7 @@ fn main() {
 
     let runner: &dyn PlatformRunner = match arch {
         Arch::X86_64 => &X86_64,
+        Arch::X86_64Mmu => &X86_64_MMU,
         Arch::X86_32 => &X86_32,
     };
 

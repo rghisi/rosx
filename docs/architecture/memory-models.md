@@ -1,6 +1,6 @@
 # Memory models
 
-> **Status:** R0 is built (2026-12-23): `kernel/` defines `MemoryModel`, `memory/flat` is the first model, and every port selects it at compile time (`check-modes` keeps `kernel/` free of `cfg(feature`). Everything else here is still a design target. `docs/architecture/memory.md` describes the code as it is. The order of work is `plans/mmu-roadmap.md`.
+> **Status:** R0 is built (2026-12-23): `kernel/` defines `MemoryModel`, `memory/flat` is the first model, and every port selects it at compile time (`check-modes` keeps `kernel/` free of `cfg(feature`). R1 is built (2026-12-26): the `x86_64-mmu` twin runs the flat model on page tables its kernel owns (`plans/x86-64-mmu-port.md`). Everything else here is still a design target. `docs/architecture/memory.md` describes the code as it is. The order of work is `plans/mmu-roadmap.md`.
 
 ## Invariants (binding from roadmap step R0)
 
@@ -20,7 +20,7 @@ kernel/              defines MemoryModel, knows no mode        (built)
 memory/flat/         allocate now; faults never happen         (built)
 memory/paged/        regions, frames, demand paging; generic over page tables (design)
 arch/x86/x86_64/       Memory = flat                           (built)
-arch/x86/x86_64-mmu/   Memory = paged over the x86_64 page tables (design)
+arch/x86/x86_64-mmu/   Memory = flat over kernel-owned identity tables (built, R1)
 ```
 
 `Kernel` holds the model as `&'static dyn MemoryModel`, as it holds `ElfArch`. The choice is made at compile time and no generic parameter spreads through the kernel.

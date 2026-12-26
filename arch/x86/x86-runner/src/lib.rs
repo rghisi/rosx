@@ -18,6 +18,7 @@ pub mod chain;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arch {
     X86_64,
+    X86_64Mmu,
     X86_32,
 }
 
@@ -25,6 +26,7 @@ impl Arch {
     pub fn name(self) -> &'static str {
         match self {
             Arch::X86_64 => "x86_64",
+            Arch::X86_64Mmu => "x86_64-mmu",
             Arch::X86_32 => "x86_32",
         }
     }
@@ -32,6 +34,7 @@ impl Arch {
     pub fn from_name(value: &str) -> Option<Arch> {
         match value {
             "x86_64" => Some(Arch::X86_64),
+            "x86_64-mmu" => Some(Arch::X86_64Mmu),
             "x86_32" => Some(Arch::X86_32),
             _ => None,
         }
@@ -40,6 +43,7 @@ impl Arch {
     pub fn qemu_binary(self) -> &'static str {
         match self {
             Arch::X86_64 => "qemu-system-x86_64",
+            Arch::X86_64Mmu => "qemu-system-x86_64",
             Arch::X86_32 => "qemu-system-i386",
         }
     }
@@ -47,6 +51,7 @@ impl Arch {
     pub const fn facts(self) -> &'static PlatformFacts {
         match self {
             Arch::X86_64 => &X86_64_FACTS,
+            Arch::X86_64Mmu => &X86_64_MMU_FACTS,
             Arch::X86_32 => &X86_32_FACTS,
         }
     }
@@ -60,6 +65,17 @@ static X86_64_FACTS: PlatformFacts = PlatformFacts {
     user_target_spec: "arch/x86/x86_64/rosx-user.json",
     kernel_dir_name: "rosx",
     kernel_binary: "rosx",
+    user_dir_name: "rosx-user",
+};
+
+static X86_64_MMU_FACTS: PlatformFacts = PlatformFacts {
+    name: "x86_64-mmu",
+    kernel_package: "rosx-x86_64-mmu",
+    kernel_manifest: "arch/x86/x86_64-mmu/Cargo.toml",
+    kernel_target_spec: "arch/x86/x86_64-mmu/rosx-mmu.json",
+    user_target_spec: "arch/x86/x86_64/rosx-user.json",
+    kernel_dir_name: "rosx-mmu",
+    kernel_binary: "rosx-x86_64-mmu",
     user_dir_name: "rosx-user",
 };
 
@@ -116,7 +132,7 @@ fn qemu_command(arch: Arch, disk: &Path, mode: LaunchMode) -> Command {
     match mode {
         LaunchMode::Interactive => {
             command.arg("-no-shutdown");
-            if arch == Arch::X86_64 {
+            if matches!(arch, Arch::X86_64 | Arch::X86_64Mmu) {
                 command.args(["-d", "cpu_reset"]);
             }
         }
@@ -147,6 +163,10 @@ pub struct X86Runner {
 
 pub static X86_64: X86Runner = X86Runner {
     arch: Arch::X86_64,
+};
+
+pub static X86_64_MMU: X86Runner = X86Runner {
+    arch: Arch::X86_64Mmu,
 };
 
 pub static X86_32: X86Runner = X86Runner { arch: Arch::X86_32 };
@@ -285,10 +305,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_both_arch_names() {
+    fn parses_every_arch_name() {
         assert_eq!(Arch::from_name("x86_64"), Some(Arch::X86_64));
+        assert_eq!(Arch::from_name("x86_64-mmu"), Some(Arch::X86_64Mmu));
         assert_eq!(Arch::from_name("x86_32"), Some(Arch::X86_32));
         assert_eq!(Arch::X86_64.name(), "x86_64");
+        assert_eq!(Arch::X86_64Mmu.name(), "x86_64-mmu");
         assert_eq!(Arch::X86_32.name(), "x86_32");
     }
 
@@ -306,6 +328,12 @@ mod tests {
                 "/build/target/rosx/release/rosx",
                 "the x86_64 boot medium /build/target/rosx-boot-disk.img does not exist; \
                  run `cargo xtask build x86_64` first",
+            ),
+            (
+                Arch::X86_64Mmu,
+                "/build/target/rosx-mmu/release/rosx-x86_64-mmu",
+                "the x86_64-mmu boot medium /build/target/rosx-mmu-boot-disk.img does not exist; \
+                 run `cargo xtask build x86_64-mmu` first",
             ),
             (
                 Arch::X86_32,
@@ -331,13 +359,18 @@ mod tests {
     }
 
     #[test]
-    fn run_medium_runs_both_arches_from_the_unified_disk() {
+    fn run_medium_runs_every_arch_from_the_unified_disk() {
         let dir = tempfile::tempdir().expect("tempdir");
         for (arch, kernel_relative, disk_relative) in [
             (
                 Arch::X86_64,
                 "target/rosx/release/rosx",
                 "target/rosx-boot-disk.img",
+            ),
+            (
+                Arch::X86_64Mmu,
+                "target/rosx-mmu/release/rosx-x86_64-mmu",
+                "target/rosx-mmu-boot-disk.img",
             ),
             (
                 Arch::X86_32,
@@ -354,28 +387,29 @@ mod tests {
     }
 
     #[test]
-    fn interactive_x86_64_uses_the_window_and_keeps_reset_diagnostics() {
-        let command = qemu_command(
-            Arch::X86_64,
-            Path::new("/tmp/rosx-boot-disk.img"),
-            LaunchMode::Interactive,
-        );
-        assert_eq!(command.get_program(), "qemu-system-x86_64");
-        let args = args_of(&command);
-        assert!(contains_pair(
-            &args,
-            "-drive",
-            "if=none,id=rosxboot,format=raw,file=/tmp/rosx-boot-disk.img"
-        ));
-        assert!(contains_pair(
-            &args,
-            "-device",
-            "ide-hd,drive=rosxboot,bus=ide.0,unit=0,bootindex=1"
-        ));
-        assert!(contains(&args, "-no-shutdown"));
-        assert!(contains(&args, "-d"));
-        assert!(!contains(&args, "-display"));
-        assert!(!contains(&args, "-cpu"));
+    fn interactive_x86_64_ports_use_the_window_and_keep_reset_diagnostics() {
+        for (arch, disk) in [
+            (Arch::X86_64, "/tmp/rosx-boot-disk.img"),
+            (Arch::X86_64Mmu, "/tmp/rosx-mmu-boot-disk.img"),
+        ] {
+            let command = qemu_command(arch, Path::new(disk), LaunchMode::Interactive);
+            assert_eq!(command.get_program(), "qemu-system-x86_64");
+            let args = args_of(&command);
+            assert!(contains_pair(
+                &args,
+                "-drive",
+                &format!("if=none,id=rosxboot,format=raw,file={disk}")
+            ));
+            assert!(contains_pair(
+                &args,
+                "-device",
+                "ide-hd,drive=rosxboot,bus=ide.0,unit=0,bootindex=1"
+            ));
+            assert!(contains(&args, "-no-shutdown"));
+            assert!(contains(&args, "-d"));
+            assert!(!contains(&args, "-display"));
+            assert!(!contains(&args, "-cpu"));
+        }
     }
 
     #[test]
@@ -410,6 +444,11 @@ mod tests {
         assert_eq!(
             boot_disk_image(kernel, Arch::X86_64.facts()),
             Some(PathBuf::from("/build/target/rosx-boot-disk.img"))
+        );
+        let kernel_mmu = Path::new("/build/target/rosx-mmu/release/rosx-x86_64-mmu");
+        assert_eq!(
+            boot_disk_image(kernel_mmu, Arch::X86_64Mmu.facts()),
+            Some(PathBuf::from("/build/target/rosx-mmu-boot-disk.img"))
         );
         let kernel32 = Path::new("/build/target/rosx-i486/release/rosx-x86_32");
         assert_eq!(
@@ -463,6 +502,26 @@ mod tests {
         assert_eq!(command.get_program(), "qemu-system-x86_64");
         let mut expected = core_launch_args(disk);
         expected.extend(["-no-shutdown", "-d", "cpu_reset"].map(String::from));
+        assert_eq!(args_of(&command), expected);
+    }
+
+    #[test]
+    fn pinned_full_vector_interactive_x86_64_mmu() {
+        let disk = "/tmp/pin-rosx-mmu-boot-disk.img";
+        let command = qemu_command(Arch::X86_64Mmu, Path::new(disk), LaunchMode::Interactive);
+        assert_eq!(command.get_program(), "qemu-system-x86_64");
+        let mut expected = core_launch_args(disk);
+        expected.extend(["-no-shutdown", "-d", "cpu_reset"].map(String::from));
+        assert_eq!(args_of(&command), expected);
+    }
+
+    #[test]
+    fn pinned_full_vector_headless_x86_64_mmu() {
+        let disk = "/tmp/pin-rosx-mmu-boot-disk.img";
+        let command = qemu_command(Arch::X86_64Mmu, Path::new(disk), LaunchMode::Headless);
+        assert_eq!(command.get_program(), "qemu-system-x86_64");
+        let mut expected = core_launch_args(disk);
+        expected.extend(["-display", "none"].map(String::from));
         assert_eq!(args_of(&command), expected);
     }
 
@@ -539,7 +598,11 @@ mod tests {
 
     #[test]
     fn trait_path_reproduces_the_pinned_vectors_for_every_arch_and_mode() {
-        for (runner, arch) in [(&X86_64, Arch::X86_64), (&X86_32, Arch::X86_32)] {
+        for (runner, arch) in [
+            (&X86_64, Arch::X86_64),
+            (&X86_64_MMU, Arch::X86_64Mmu),
+            (&X86_32, Arch::X86_32),
+        ] {
             let disk = "/tmp/pin-rosx-boot-disk.img";
             for (mode, tail) in [
                 (
@@ -656,7 +719,7 @@ mod tests {
             data_disks: Vec::new(),
             nic: None,
         };
-        for runner in [&X86_64, &X86_32] {
+        for runner in [&X86_64, &X86_64_MMU, &X86_32] {
             let err = runner
                 .qemu_command(&spec)
                 .expect_err("a direct kernel boot is refused on x86");
@@ -687,16 +750,16 @@ mod tests {
     }
 
     #[test]
-    fn both_x86_runners_support_every_declared_capability() {
-        for runner in [&X86_64, &X86_32] {
+    fn every_x86_runner_supports_every_declared_capability() {
+        for runner in [&X86_64, &X86_64_MMU, &X86_32] {
             assert!(runner.supports(Capability::Ata), "{} lost Ata", runner.facts().name);
             assert!(runner.supports(Capability::Ne2k), "{} lost Ne2k", runner.facts().name);
         }
     }
 
     #[test]
-    fn both_x86_runners_run_the_full_flow() {
-        for runner in [&X86_64, &X86_32] {
+    fn every_x86_runner_runs_the_full_flow() {
+        for runner in [&X86_64, &X86_64_MMU, &X86_32] {
             assert_eq!(
                 runner.flow_support(),
                 FlowSupport { boot_disk: true },
@@ -708,7 +771,11 @@ mod tests {
 
     #[test]
     fn interactive_default_matches_the_launch_sequence_exactly() {
-        for (runner, arch) in [(&X86_64, Arch::X86_64), (&X86_32, Arch::X86_32)] {
+        for (runner, arch) in [
+            (&X86_64, Arch::X86_64),
+            (&X86_64_MMU, Arch::X86_64Mmu),
+            (&X86_32, Arch::X86_32),
+        ] {
             let disk = "/tmp/pin-rosx-boot-disk.img";
             let hdd = "/tmp/pin-rosx-hdd.img";
             let spec = session_spec(
@@ -730,7 +797,7 @@ mod tests {
 
     #[test]
     fn headless_launches_suppress_the_window_and_parking() {
-        for arch in [Arch::X86_64, Arch::X86_32] {
+        for arch in [Arch::X86_64, Arch::X86_64Mmu, Arch::X86_32] {
             let args = args_of(&qemu_command(
                 arch,
                 Path::new("/tmp/boot-disk.img"),
@@ -745,7 +812,7 @@ mod tests {
             assert!(contains(&args, "-no-reboot"));
             match arch {
                 Arch::X86_32 => assert!(contains_pair(&args, "-cpu", "486")),
-                Arch::X86_64 => assert!(!contains(&args, "-cpu")),
+                Arch::X86_64 | Arch::X86_64Mmu => assert!(!contains(&args, "-cpu")),
             }
         }
     }

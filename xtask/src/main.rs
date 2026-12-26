@@ -536,7 +536,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32|riscv64|riscv32] [--debug] | run [x86_64|x86_32|riscv64|riscv32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_64-mmu|x86_32|riscv64|riscv32] [--debug] | run [x86_64|x86_64-mmu|x86_32|riscv64|riscv32] [--debug] | image [x86_64|x86_64-mmu|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_64-mmu|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
@@ -802,5 +802,21 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{}: {error}", spec.name));
             assert!(!bytes.is_empty(), "{} ships an empty init.cfg", spec.name);
         }
+    }
+
+    #[test]
+    fn the_x86_64_ports_share_one_init_cfg() {
+        let x86_64 = arch::find("x86_64").expect("x86_64 is a registered arch");
+        let twin = arch::find("x86_64-mmu").expect("x86_64-mmu is a registered arch");
+        assert_eq!(
+            x86_64.user_dir_name, twin.user_dir_name,
+            "the ports share one ROM path through the user dir"
+        );
+        assert_eq!(
+            read_init_cfg(x86_64).expect("x86_64 ships an init.cfg"),
+            read_init_cfg(twin).expect("x86_64-mmu ships an init.cfg"),
+            "one init.cfg rides the shared ROM; the ports may share it only while \
+             their files are equal (docs/todo/x86-64-ports-share-one-rom-path.md)"
+        );
     }
 }

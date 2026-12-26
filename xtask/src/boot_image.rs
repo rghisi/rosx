@@ -49,6 +49,7 @@ impl Stage2Flavor {
         match spec.name {
             "x86_32" => Stage2Flavor::Flat32,
             "x86_64" => Stage2Flavor::Long64,
+            "x86_64-mmu" => Stage2Flavor::Long64,
             other => panic!("no stage2 flavor is staged for the arch '{other}'"),
         }
     }
