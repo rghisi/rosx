@@ -20,4 +20,5 @@ pub const STATUS_IE: u32 = 1 << 0;
 
 pub const EXC_INTERRUPT: u32 = 0;
 pub const EXC_SYSCALL: u32 = 8;
+pub const EXC_COP_USABLE: u32 = 11;
 pub const CAUSE_BD: u32 = 1 << 31;

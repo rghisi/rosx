@@ -21,6 +21,10 @@ swap_context:
     andi $t0, $t0, 0xfffc
     nop
     mtc0 $t0, $12
+    lui $t0, %hi(LLSC_LINK)
+    ori $t0, $t0, %lo(LLSC_LINK)
+    addiu $t1, $zero, -1
+    sw $t1, 0($t0)
     beqz $a0, 2f
     nop
     addiu $sp, $sp, -FRAME_BYTES

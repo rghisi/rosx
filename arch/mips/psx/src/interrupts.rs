@@ -1,16 +1,20 @@
 use crate::interrupt_controller::PsxInterruptController;
 use crate::virt::{
-    CAUSE_BD, EXC_INTERRUPT, EXC_SYSCALL, I_MASK, I_STAT, ISTAT_RCNT2, MS_PER_TICK, RCNT2_MODE,
-    RCNT2_MODE_ONE_SHOT, RCNT2_MODE_REGENERATE, RCNT2_PERIOD, RCNT2_TARGET, TICK_IRQ,
+    CAUSE_BD, EXC_COP_USABLE, EXC_INTERRUPT, EXC_SYSCALL, I_MASK, I_STAT, ISTAT_RCNT2,
+    MS_PER_TICK, RCNT2_MODE, RCNT2_MODE_ONE_SHOT, RCNT2_MODE_REGENERATE, RCNT2_PERIOD,
+    RCNT2_TARGET, TICK_IRQ,
 };
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use kernel::kernel::{kernel, request_resched};
 use kernel::platform::interrupt;
 use kernel::syscall::handle_syscall;
+use psx::llsc::{self, LlSc};
 
 static SYSTEM_TIME_HIGH: AtomicU32 = AtomicU32::new(0);
 static SYSTEM_TIME_LOW: AtomicU32 = AtomicU32::new(0);
 static ISTAT_KEEP: AtomicBool = AtomicBool::new(false);
+#[unsafe(no_mangle)]
+static LLSC_LINK: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 pub(crate) fn system_time_ms() -> u64 {
     loop {
@@ -36,7 +40,13 @@ extern "C" fn exc_dispatch(frame: *mut TrapFrame) {
     if cause & CAUSE_BD as usize != 0 {
         panic!("psx: fault in a branch delay slot, cause={cause:#x}");
     }
-    match (cause as u32 >> 2) & 0x1f {
+    let cause_word = cause as u32;
+    let exc = (cause_word >> 2) & 0x1f;
+    let ce = (cause_word >> 28) & 0xf;
+    if exc != EXC_COP_USABLE || ce != 0 {
+        LLSC_LINK.store(usize::MAX, Relaxed);
+    }
+    match exc {
         EXC_INTERRUPT => {
             let istat = unsafe { (I_STAT as *const u32).read_volatile() };
             let masked = unsafe { (I_MASK as *const u32).read_volatile() };
@@ -58,6 +68,7 @@ extern "C" fn exc_dispatch(frame: *mut TrapFrame) {
             frame.set(TrapFrame::EPC, frame.get(TrapFrame::EPC) + 4);
             kernel().maybe_resched();
         }
+        EXC_COP_USABLE if ce == 0 => handle_llsc(frame),
         other => {
             panic!(
                 "psx: exception code {other} at epc={:#x}",
@@ -65,6 +76,41 @@ extern "C" fn exc_dispatch(frame: *mut TrapFrame) {
             );
         }
     }
+}
+
+/// Emulates `ll`/`sc` with one link flag that every other exception and
+/// every context switch clears; the words live in flat kernel-mapped memory.
+/// docs/rationale/mips-psx-machine-seams.md
+///
+/// # Safety
+/// Only from `exc_dispatch`, for a cop-0 trap whose EPC names the ll/sc.
+fn handle_llsc(frame: &mut TrapFrame) {
+    let epc = frame.get(TrapFrame::EPC);
+    let word = unsafe { (epc as *const u32).read_unaligned() };
+    match llsc::classify(word) {
+        LlSc::LoadLinked { rt, rs, offset } => {
+            let address = frame.read_reg(rs as usize).wrapping_add(offset as usize);
+            let value = unsafe { (address as *const u32).read_unaligned() };
+            frame.write_reg(rt as usize, value as usize);
+            LLSC_LINK.store(address, Relaxed);
+        }
+        LlSc::StoreConditional { rt, rs, offset } => {
+            let address = frame.read_reg(rs as usize).wrapping_add(offset as usize);
+            let held = LLSC_LINK.load(Relaxed) == address;
+            LLSC_LINK.store(usize::MAX, Relaxed);
+            if held {
+                let value = frame.read_reg(rt as usize);
+                unsafe { (address as *mut u32).write_unaligned(value as u32) };
+                frame.write_reg(rt as usize, 1);
+            } else {
+                frame.write_reg(rt as usize, 0);
+            }
+        }
+        LlSc::Neither => {
+            panic!("psx: coprocessor-unusable trap on instruction {word:#010x} at epc={epc:#x}")
+        }
+    }
+    frame.set(TrapFrame::EPC, epc + 4);
 }
 
 #[repr(C)]
@@ -78,6 +124,7 @@ impl TrapFrame {
     const A3: usize = 7;
     const CAUSE: usize = 34;
     const EPC: usize = 35;
+    const FRAME_BYTES: usize = 144;
 
     fn get(&self, slot: usize) -> usize {
         self.0[slot]
@@ -85,6 +132,25 @@ impl TrapFrame {
 
     fn set(&mut self, slot: usize, value: usize) {
         self.0[slot] = value;
+    }
+
+    fn read_reg(&self, index: usize) -> usize {
+        match index {
+            0 => 0,
+            26 | 27 => panic!("psx: ${index} is kernel scratch and has no frame slot"),
+            29 => core::ptr::addr_of!(self.0) as usize + Self::FRAME_BYTES,
+            1..=25 | 28 | 30 | 31 => self.0[index],
+            _ => panic!("psx: register {index} is not a MIPS I register"),
+        }
+    }
+
+    fn write_reg(&mut self, index: usize, value: usize) {
+        match index {
+            0 => {}
+            26 | 27 | 29 => panic!("psx: ${index} has no writable frame slot"),
+            1..=25 | 28 | 30 | 31 => self.0[index] = value,
+            _ => panic!("psx: register {index} is not a MIPS I register"),
+        }
     }
 }
 

@@ -470,7 +470,63 @@ baseline 20 → 21, decision record
 - `cargo xtask check`: **PASS** — all stages green (see the gate line below
   for the final run).
 
-#### Commits C2–C4
+#### Commit C2 — ll/sc emulation over one link flag
+
+The ExcCode 11 arm lands in `exc_dispatch`: the Cause's CE field selects
+coprocessor 0 (LLVM's `ll`/`sc` encodings are opcodes 0x30/0x38, so
+`(code>>26)&3 == 0`; the 0x31-0x3F opcodes that trap the same way carry
+CE != 0 and fall through to the loud panic), and `handle_llsc` decodes the
+instruction at EPC — which the pinned emulator points at the `ll`/`sc`
+itself — with the pure `llsc::classify` in the psx lib (five host tests,
+including the spikes' hand-written 0x31/0x39 encodings classified as
+`Neither`: they are not what user code executes). `ll` loads the word at
+`$rs + sext(offset)` into `$rt` and records the address in `LLSC_LINK`;
+`sc` stores and reports 1 only when the flag still names that address, and
+reports 0 otherwise — the software approximation of the reservation the
+hardware guarantees and the emulator does not provide. Every exception
+whose code is not the cop-0 trap clears the flag at the top of
+`exc_dispatch`, and `swap_context`'s asm stores -1 over the
+`#[no_mangle]` static before every switch (`lui`/`ori`/`addiu`/`sw`, the
+immediate-commit pattern the pin allows; verified in the linked kernel:
+`lui $8, 0x8005; ori $8, $8, 0x6b24` against the symbol at 0x80056b24).
+`TrapFrame` gains `read_reg`/`write_reg`: slots {1..25, 28, 30, 31} are
+the saved registers, `$zero` reads 0 and discards writes, `$sp` reads
+`frame_base + 144` — the prologue subtracts the frame from `$sp`, so the
+task's live value is exactly the frame's top — and writes to it panic;
+`$k0`/`$k1` (26/27) panic on either side as kernel scratch.
+
+A discovery that simplifies the story: **the kernel itself never executes
+ll/sc** — the MIPS-I target emits plain `lw`/`addiu`/`sw` for the
+atomics (zero `ll`/`sc` in the linked kernel), which is why M2 was green
+before this arm existed. The first executor of the new path is user code,
+from C3's first loaded image on.
+
+Edits: `arch/mips/psx/src/lib.rs` (`+llsc`); `arch/mips/psx/src/llsc.rs`
+(new, 5 host tests); `arch/mips/psx/src/virt.rs` (`EXC_COP_USABLE`);
+`arch/mips/psx/src/interrupts.rs` (the arm, `handle_llsc`, `LLSC_LINK`,
+the frame accessors); `arch/mips/psx/src/context_switching.S` (the clear).
+
+New `unsafe` tokens (4, recorded per `record-unsafe-or-baseline-raise`;
+baseline 21 → 25, decision record
+`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-5.md`):
+
+- `arch/mips/psx/src/interrupts.rs:16` — `#[unsafe(no_mangle)]` on
+  `LLSC_LINK`: the context-switch asm stores through the symbol.
+- `arch/mips/psx/src/interrupts.rs:89` — the instruction fetch at EPC:
+  the trap frame's EPC names the trapped `ll`/`sc` in kernel-mapped text.
+- `arch/mips/psx/src/interrupts.rs:93` — the `ll` load: the watched word
+  lives in flat kernel-mapped memory at the decoded address.
+- `arch/mips/psx/src/interrupts.rs:103` — the `sc` store: same address,
+  same reasoning.
+
+- `cargo test -p psx --lib`: **13 passed, 0 failed** (got 8, llsc 5).
+- Emulator boot regression (`-cli -testmode -interpreter -8mb`, 40 s):
+  `[KERNEL] Starting` then `[TICKS]` #500 … #3500, monotone, no panic, no
+  `[IRQGUARD]` — the new `swap_context` store runs on every switch and
+  the scheduler is unchanged.
+- `cargo xtask check`: **PASS** (final run below).
+
+#### Commits C3–C4
 
 _(filled per commit)_
 
@@ -515,3 +571,5 @@ M3 | the `spec_of` if/else coerced the roster arrays; the match form needed an e
 M3 | check-arch caught `uartd`'s missing `ansi-input` arrow on the first gate pass; the gate worked as designed | UNGUARDED | 0
 M3 | psx's build.rs linked every target with the MIPS `-T linker.ld`, so the new lib's host test binary segfaulted at startup; the arg is now gated on CARGO_CFG_TARGET_ARCH=mips | MISSING-FACT | 2 rounds
 M3 | the got fixture hardcoded the GOT offset while the layout moved with the entry count; the fixture now patches DT_PLTGOT to the real offset | TASK | 1 round
+M3 | the handle_llsc doc group ran 10 lines past the 6-line rationale cap (and the blank `///` counts); compressed to 6 | UNGUARDED | 2 rounds
+M3 | the kernel's own atomics compile to plain lw/addiu/sw on MIPS-I — zero ll/sc in the linked kernel — so M2 never trapped and the new arm's first executor is user code from C3 | MISSING-FACT | 0
