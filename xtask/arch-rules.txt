@@ -60,6 +60,7 @@ runner-core:
 runner-registry: runner-core riscv-runner x86-runner
 rxfat: fs-core
 rxfs: fs-core
+rxiso: fs-core
 rxpart:
 shell: input-protocol system usrlib vfs-protocol
 snake: system usrlib
