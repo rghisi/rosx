@@ -391,6 +391,7 @@ mod tests {
 
     #[test]
     fn dispatch_of_subscribed_irq_stays_masked_for_the_driver() {
+        crate::kernel_services::init();
         reset_state();
         install::<MockController>();
         subscribe(SUBSCRIBABLE_IRQ).unwrap();
