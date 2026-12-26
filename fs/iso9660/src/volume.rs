@@ -766,6 +766,28 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_member_past_the_device_is_corrupt() {
+        let mut device = TestDevice::new(32);
+        device.put(16, &descriptor_bytes(17, BLOCK_BYTES as u64));
+        let root = vec![
+            record_bytes(b"F.BIN;1", 18, 2048, FLAG_MULTI_EXTENT, 0, 0),
+            record_bytes(b"F.BIN;1", 100, 2048, 0, 0, 0),
+        ];
+        put_directory(&mut device, 17, &root);
+        let mut fs = FileSystem::new(device).expect("volume opens");
+        let items = Engine::readdir(&mut fs, b"/").expect("lists");
+        assert_eq!(names_of(&items), vec![b"f.bin".as_slice()]);
+        assert!(matches!(
+            Engine::lookup(&mut fs, b"/f.bin"),
+            Err(FsError::Corrupt)
+        ));
+        assert!(matches!(
+            Engine::open(&mut fs, b"/f.bin"),
+            Err(FsError::Corrupt)
+        ));
+    }
+
+    #[test]
     fn an_interleaved_file_is_listed_and_open_is_unsupported() {
         let mut device = TestDevice::new(32);
         device.put(16, &descriptor_bytes(17, BLOCK_BYTES as u64));
