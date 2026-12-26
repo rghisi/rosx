@@ -656,6 +656,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rxiso"
+version = "0.1.0"
+dependencies = [
+ "fs-core",
+]
+
+[[package]]
 name = "rxpart"
 version = "0.1.0"
 
@@ -833,6 +840,7 @@ dependencies = [
  "ramfs",
  "rxfat",
  "rxfs",
+ "rxiso",
  "usrlib",
  "vfs-protocol",
 ]

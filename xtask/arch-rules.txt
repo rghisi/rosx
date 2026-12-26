@@ -61,6 +61,7 @@ runner-core:
 runner-registry: runner-core riscv-runner x86-runner
 rxfat: fs-core
 rxfs: fs-core
+rxiso: fs-core
 rxpart:
 shell: input-protocol system usrlib vfs-protocol
 snake: system usrlib
@@ -78,7 +79,7 @@ uartd: input-protocol riscv-generic system usrlib
 usrlib: input-protocol system
 vfs: system usrlib vfs-protocol
 vfs-protocol: system usrlib
-vfsd: block-protocol fs-core ramfs rxfat rxfs usrlib vfs-protocol
+vfsd: block-protocol fs-core ramfs rxfat rxfs rxiso usrlib vfs-protocol
 waitset: system usrlib
 wc: usrlib vfs-protocol
 x86-generic: kernel spin volatile

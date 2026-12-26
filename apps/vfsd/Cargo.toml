@@ -20,6 +20,7 @@ fs-core = { path = "../../fs/core" }
 ramfs = { path = "../../fs/ramfs" }
 rxfs = { path = "../../fs/rxfs" }
 rxfat = { path = "../../fs/fat" }
+rxiso = { path = "../../fs/iso9660" }
 usrlib = { path = "../../usrlib" }
 vfs-protocol = { path = "../../protocol/vfs" }
 

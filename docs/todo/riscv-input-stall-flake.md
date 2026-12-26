@@ -188,3 +188,19 @@ same-shaped waits in `boot_and_exit_status`, `ps_listing` and the
 hdd-flow `run()` helpers, now take the prompt from the command's own
 mark. Until this case fails again on the fixed harness, treat the eighth
 sighting as unattributed between an input stall and this race.
+
+A ninth sighting arrived on 2026-12-26 locally, in PR #254's plan V
+step (`verify-v`, head `d2061eb1`): `ctrl_c_cases_share_one_session`
+timed out after 30 s waiting for `rose>` after mark 3803; the captured
+tail ends at the echoed `ps` line, the stderr tail is empty, and the
+`qemu registers:` block shows `pc` and `sepc` at `0x8020049e` and
+`scause` at `8000000000000005` — the same signature as the seventh and
+eighth sightings, so by the rule above this is the live idle guest with
+the input path suspect, and the failure is this family's, not a trap.
+The x86_64 and x86_32 verify stages were fully green (the new `iso_flow`
+case included); the single-target rerun (`ctrl-c-rv64-rerun`) against
+the same kernel passed in 2.91 s, and per the `xtask-verify` rule only a
+second failure would be real — but the aborted run left the boot-test
+stage without a verdict and its own verdict FAIL, so the whole `verify`
+was rerun once on the clean tree at the final head (`verify-v2`, PASS at
+`a9d45a05`) and that run is the merge evidence.
