@@ -25,14 +25,22 @@ aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
 - Volatile accesses only: the window is device and shared state, and the compiler
   must not merge, reorder or drop a probe word (`docs/rationale/mmio-window-volatile-access.md`
   is the user-side counterpart).
-- The trap frame (36 words: 32 GPR slots, HI, LO, Cause, EPC) rides the
+- The trap frame (37 words: 32 GPR slots, HI, LO, Cause, EPC, Status) rides the
   interrupted task's own stack, because a context switch inside `exc_dispatch`
   lets another task take its own exception and would overwrite any shared save
   area. The epilogue reloads EPC from the frame after `exc_dispatch` may have
-  advanced it, then `rfe` (encoded `0x42000010`: this assembler rejects the
-  mnemonic), which restores IE from the slot the hardware saved at entry — the
-  only IF=1 contexts on this port (idle, user code) get IE=1 back and kernel
-  code gets IE=0, the one contract every port meets.
+  advanced it, puts the interrupted context's Status bits back from the frame,
+  then `rfe` (encoded `0x42000010`: this assembler rejects the mnemonic). The
+  Status restore is not ceremony: the pinned emulator moves Status bits 0-3 up
+  to bits 2-5 at entry and `rfe` moves them back down, so the interrupted
+  context's IE rides in a per-machine register — and a context switch inside
+  `exc_dispatch` lets the next task's entry overwrite it. Without the restore,
+  a resumed task's `rfe` hands back the wrong IE: idle once came back with
+  IE=0, the pending tick never fired again and the machine sat silent in the
+  halt spin with `I_STAT` still set. With it, the only IF=1 contexts on this
+  port (idle, user code) get IE=1 back and kernel code gets IE=0, the one
+  contract every port meets — the same shape as riscv64, whose exit restores
+  `sepc` and SPP from the frame before `sret` for the same per-hart reason.
 - `swap_context` clears Status IE and EXL on the way in: every resumed task
   enters with IF=0, and EXL clears so a task suspended inside a trap handler
   leaves the machine canonical for whoever runs next. A fault in a branch delay

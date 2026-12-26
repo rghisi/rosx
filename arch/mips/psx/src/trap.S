@@ -1,16 +1,18 @@
 /* Exception machinery for the psx port, against PCSX-Redux b9df8e0d.
  *
- * The frame is 36 words on the interrupted task's own stack: the 32 GPR
- * slots (numbered, $0 never written), then HI, LO, Cause, EPC. The frame
- * rides the stack because a context switch inside exc_dispatch lets another
- * task take its own exception and overwrite any shared save area.
+ * The frame is 37 words on the interrupted task's own stack: the 32 GPR
+ * slots (numbered, $0 never written), then HI, LO, Cause, EPC, Status.
+ * The frame rides the stack because a context switch inside exc_dispatch
+ * lets another task take its own exception and overwrite any shared save
+ * area.
  *
- * Entry state (set by the hardware): Cause, EPC and BadVAddr loaded; Status
- * bits 0-3 moved up, IE and EXL cleared (EXL masks interrupts for the whole
- * handler); PC = 0x80000080, where exc_install parked a two-word trampoline.
- * The prologue touches only $sp and the saved registers: building the frame
- * base into any other register first would clobber that register's live
- * value before its slot records it.
+ * Entry state (set by the hardware): Cause, EPC and BadVAddr loaded;
+ * Status bits 0-3 moved up to 2-5 (the pinned emulator shifts the old
+ * IE/EXL/ERL/U left by two, so the interrupted context's IE rides in
+ * bit 2), IE and EXL cleared; PC = 0x80000080, where exc_install parked
+ * a two-word trampoline. The prologue touches only $sp and the saved
+ * registers: building the frame base into any other register first would
+ * clobber that register's live value before its slot records it.
  *
  * The pinned emulator commits mfhi/mflo/mfc0/lw results one instruction
  * late: the instruction immediately after one of them reads the OLD
@@ -20,19 +22,24 @@
  * instructions past its producer; ALU pairs (lui/ori/addiu/andi) commit
  * immediately and may stay adjacent, as boot.S and the M0 spikes prove.
  *
- * The epilogue restores HI/LO and every GPR except $0, then rfe
- * (0x42000010 — this assembler rejects the mnemonic) with a nop delay slot,
- * then jumps to the EPC slot, which exc_dispatch may have advanced. rfe
- * restores IE from the slot the hardware saved at entry: the only IF=1
- * contexts on this port (idle, user code) get IE=1 back, kernel code gets
- * IE=0, matching the one contract every port meets.
+ * The epilogue restores HI/LO and every GPR except $0, puts the interrupted
+ * context's Status bits back from the frame, then rfe (0x42000010 — this
+ * assembler rejects the mnemonic) with a nop delay slot, then jumps to the
+ * EPC slot, which exc_dispatch may have advanced. The Status restore is
+ * not optional: Status is per-machine, so a context switch inside
+ * exc_dispatch lets the next task's entry overwrite the saved IE, and the
+ * resumed task's rfe would hand back the wrong IE — idle once came back
+ * with IE=0 and the tick line never fired again. With the restore, the
+ * only IF=1 contexts on this port (idle, user code) get IE=1 back and
+ * kernel code gets IE=0, matching the one contract every port meets.
  */
 
-    .set FRAME_BYTES, 144
+    .set FRAME_BYTES, 148
     .set F_HI, 128
     .set F_LO, 132
     .set F_CAUSE, 136
     .set F_EPC, 140
+    .set F_STATUS, 144
     .set noat
 
     .section .text
@@ -96,6 +103,11 @@ exc_handler:
     sw $gp, 112($sp)
     sw $fp, 120($sp)
     sw $ra, 124($sp)
+    mfc0 $t0, $12
+    nop
+    nop
+    andi $t0, $t0, 0x3c
+    sw $t0, F_STATUS($sp)
     mfhi $t0
     mflo $t1
     mfc0 $t2, $13
@@ -113,6 +125,15 @@ exc_handler:
     nop
     mthi $t0
     mtlo $t1
+    lw $t0, F_STATUS($sp)
+    mfc0 $t1, $12
+    nop
+    nop
+    andi $t1, $t1, 0xffc3
+    or $t1, $t1, $t0
+    nop
+    mtc0 $t1, $12
+    nop
     lw $v0, 8($sp)
     lw $v1, 12($sp)
     lw $a0, 16($sp)

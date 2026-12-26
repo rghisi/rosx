@@ -31,7 +31,7 @@ pub(crate) fn system_time_ms() -> u64 {
 /// docs/rationale/mips-psx-machine-seams.md.
 ///
 /// # Safety
-/// `frame` is the 36-word trap frame `exc_handler` built on the
+/// `frame` is the 37-word trap frame `exc_handler` built on the
 /// interrupted task's stack.
 #[unsafe(no_mangle)]
 extern "C" fn exc_dispatch(frame: *mut TrapFrame) {
@@ -114,7 +114,7 @@ fn handle_llsc(frame: &mut TrapFrame) {
 }
 
 #[repr(C)]
-struct TrapFrame([usize; 36]);
+struct TrapFrame([usize; 37]);
 
 impl TrapFrame {
     const V0: usize = 2;
@@ -124,7 +124,7 @@ impl TrapFrame {
     const A3: usize = 7;
     const CAUSE: usize = 34;
     const EPC: usize = 35;
-    const FRAME_BYTES: usize = 144;
+    const FRAME_BYTES: usize = 148;
 
     fn get(&self, slot: usize) -> usize {
         self.0[slot]

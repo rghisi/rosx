@@ -526,7 +526,38 @@ baseline 21 → 25, decision record
   the scheduler is unchanged.
 - `cargo xtask check`: **PASS** (final run below).
 
-#### Commits C3–C4
+#### The trap-frame Status carry (a C2 seam fix, committed before C3)
+
+The machine stalled with two or more user daemons: the PC sat in `Cpu::halt`'s
+`j .` with I_STAT bit 6 pending and I_MASK enabled, and the tick was never
+delivered again. The pinned emulator source is the ground truth (`r3000a.cc`,
+`psxinterpreter.cc` at `b9df8e0d`): exception entry runs
+`Status = (Status & ~0x3f) | ((Status & 0xf) << 2)` — the interrupted context's
+IE rides in per-machine bit 2 (ERL) — and `psxRFE` runs
+`Status = (Status & 0xfffffff0) | ((Status & 0x3c) >> 2)`. A context switch
+inside `exc_dispatch` lets the next task's entry overwrite the saved IE, so the
+resumed idle task's `rfe` hands back IE=0 and the machine sits silent forever.
+
+The fix mirrors riscv64, which restores `sepc` and SPP from the frame before
+`sret`: the frame grows 36 to 37 words (`FRAME_BYTES` 144→148, `F_STATUS` =
+word 36 at offset 144); the prologue saves `Status & 0x3c`; the epilogue,
+between `mtlo` and the GPR restores while `$t0`/`$t1` are still free, clears
+the live Status's bits 2–5 and ORs in the frame's copy before `rfe`.
+
+Edits: `arch/mips/psx/src/trap.S` (prologue save, epilogue restore,
+`FRAME_BYTES`/`F_STATUS`); `arch/mips/psx/src/interrupts.rs` (`TrapFrame`
+36→37 words, `FRAME_BYTES` 144→148, the safety doc);
+`docs/rationale/mips-psx-machine-seams.md` (the frame description). No new
+`unsafe` tokens.
+
+- Emulator boot regression: the two-daemon config that stalled now ticks,
+  `[TICKS]` reaching #2500, no panic.
+
+#### Commit C3 — boot the packed ROM into a ramfs root and hand off to the shell
+
+_(filled per commit)_
+
+#### Commit C4 — the SIO1 console
 
 _(filled per commit)_
 
