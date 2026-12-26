@@ -592,6 +592,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosx-x86_64-mmu"
+version = "0.1.0"
+dependencies = [
+ "input-protocol",
+ "kernel",
+ "memory-flat",
+ "pic8259",
+ "spin",
+ "system",
+ "usrlib",
+ "volatile 0.2.7",
+ "x86-generic",
+ "x86_64",
+ "x86_64-generic",
+]
+
+[[package]]
 name = "runner-core"
 version = "0.1.0"
 

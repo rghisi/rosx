@@ -12,6 +12,13 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1 comments ratchet: the moved files drop their baseline entries; the two `// SAFETY:` lines in `elf_arch.rs` become a `///` doc comment on `apply_relocation` linking the new `docs/rationale/elf64-relative-relocation.md` — the only comment form `check-style` allows on an item containing `unsafe`.
 - M1 unsafe ratchet: `unsafe arch/x86/x86_64-generic 19` is moved code only — 17 tokens from the three files plus the 2 from the boot-info readers that left `main.rs`; the port drops 36 → 17; the total is preserved (36 = 17 + 19), no unsafe is new. The raise carries `docs/decisions/gate-baseline-unsafe-raised-2026-12-26.md`.
 - M1 boot-info readers: `boot_info_memory` takes `kernel_end` as a parameter (plan: "kernel_phys_end is passed in"); the `kernel_phys_end` linker symbol stays in the port's `main.rs`, which passes `core::ptr::addr_of!(kernel_phys_end)`.
+- M2 twin crate content: the twin does not copy `framebuffer.rs`/`terminal_fonts.rs` — the plan keeps them in `x86_64` ("a copy ... would give them none" — no caller) and the twin's `main.rs` drops the two detached `mod` declarations with them; the ports' live code stays identical.
+- M2 twin comments: the twin's copied `cpu.rs` drops its 32 comment lines — the `comments` baseline only goes down, so a new file cannot carry them (plan Design). The rationale stays in the tree: the source `arch/x86/x86_64/src/cpu.rs` keeps its comments under the frozen baseline, and the GDT layout lives in `plans/bootloader/00-boot-abi.md` §4 and the boot.S assembly comments, which stay.
+- M2 twin manifest: the twin keeps the `volatile` dependency declared-but-unused exactly as the source port does (a copy stays a copy); the `rosx-x86_64-mmu` arch-rules line mirrors the source port's allow list. Unused-dependency cleanup is not this plan's work.
+- M2 twin pin: the `rom_release` pin is the twin's own measurement — the sentinel run booted the twin to the shell and measured `free 127781 KiB` (released 860 KiB); the arm pins 127781 with the standard 24 KiB slack. The x86_64 pin (127775) is untouched.
+- M2 release: the twin is not added to the release assets (plan) — the CI build job uploads no artifact and the release job's `needs` list is unchanged.
+- M2 by-hand runs: `by-hand-env.sh` keeps naming only x86_64/x86_32; the twin's by-hand run applied the skill's checks manually (absolute `ROSX_KERNEL_ELF`, kernel dir `rosx-mmu`, chain files verified). Extending the script is not this plan's work and would trip check-skills.
+- M2 doc same-commit rule: the plan's doc list (M3: memory-models.md, AGENTS.md platform list, roadmap) does not name `docs/architecture/boot-media-and-harness.md`, but M2 falsifies its statements — the `X86_64`/`X86_32` statics enumeration, "both ports", the two-disk boot-disk list. The same-commit rule outranks the plan's silence, so M2 updates exactly those statements (chain-boot ports wording, the three statics, `target/rosx-mmu-boot-disk.img`, the twin's spec copy); the fuller platform story stays M3.
 
 ## Milestones
 
@@ -73,6 +80,44 @@ What it proves: the move is behaviour-preserving on x86_64 — the kernel still 
 
 Attribution: the workspace release profile is `opt-level = 2` with no LTO, so the moved items (`cpu_supports_local_apic`, `arm_periodic_tick`, the boot-info readers) went from inlinable same-crate code to out-of-line cross-crate calls; `.text` +208 and `.got` +88 are that call overhead plus the relocated rodata strings. `.data` and `.bss` are unchanged, as a pure move must leave them. The plan asks for the record, not for a size freeze; the delta is the expected cost of the crate boundary.
 
+### M2 — the twin
+
+M1 landed as `0ee9e650`. M2 registers the twin port `x86_64-mmu`: the new crate `arch/x86/x86_64-mmu` (package and binary `rosx-x86_64-mmu`, kernel spec `rosx-mmu.json`, shared user spec and dir `rosx-user`), the `Arch::X86_64Mmu` variant and facts in `x86-runner`, the registry entry (RUNNERS 4 → 5), the `Stage2Flavor::for_arch` arm, the usage text, the test-harness arms (`chain_bins`, `Console::for_arch`, the registry name lists), the twin's own `rom_release` pin, the CI build and integration jobs, and the `init.cfg` equality test whose failure message points at the pre-existing `docs/todo/x86-64-ports-share-one-rom-path.md` (tracked from the plan commit; M2 does not touch it). No table code yet — that is M3.
+
+**Unsafe records** — every added `unsafe` line of the branch against `main`, per `record-unsafe-or-baseline-raise` (the two `boot_info.rs` lines belong to M1's move; M1's commit did not carry the bullets, this record completes them):
+
+- `arch/x86/x86_64-generic/src/boot_info.rs:6` — `kernel::platform::bootinfo::initrd` is the only unsafe boot-info API; the reader moved verbatim from the port's `main.rs` (M1).
+- `arch/x86/x86_64-generic/src/boot_info.rs:15` — same for `bootinfo::usable_blocks`; moved verbatim (M1).
+- `arch/x86/x86_64-mmu/src/cpu.rs:30` — MSR writes (EFER/LSTAR/STAR/SFMA) are hardware access; copied verbatim from the port's `cpu.rs`.
+- `arch/x86/x86_64-mmu/src/cpu.rs:68` — interrupt enable/disable is CPU flag access; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:117` — the stack-building unsafe block; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:129` — `asm!` compiler barrier and the `swap_context` call; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:138` — `asm!("hlt")`; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:143` — `unsafe extern "C"` declaration of the assembly symbols; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:144` — `#[unsafe(no_mangle)]` on `syscall_handler`, the ABI entry; copied verbatim.
+- `arch/x86/x86_64-mmu/src/interrupts.rs:81` — IDT installation writes hardware descriptor tables; copied verbatim.
+- `arch/x86/x86_64-mmu/src/interrupts.rs:104` — PIT port I/O; copied verbatim.
+- `arch/x86/x86_64-mmu/src/interrupts.rs:121` — PIC port I/O; copied verbatim.
+- `arch/x86/x86_64-mmu/src/interrupts.rs:146` — keyboard scancode port read; copied verbatim.
+- `arch/x86/x86_64-mmu/src/main.rs:50` — `#[unsafe(no_mangle)]` on `kernel_main`, the loader's ABI entry; copied verbatim.
+- `arch/x86/x86_64-mmu/src/main.rs:88` — `unsafe extern "C"` declaration of the `kernel_phys_end` linker symbol; copied verbatim.
+
+lines with unsafe: added 15, removed 2 (the two removed are the same `match unsafe {` lines that reappear in `boot_info.rs`; the net is +13, all in the twin).
+
+The twin's baseline raise carries `docs/decisions/gate-baseline-unsafe-raised-2026-12-26-2.md` (`unsafe arch/x86/x86_64-mmu 13`); the twin counts 4 fewer than the source port because the detached `framebuffer.rs` (4 unsafe tokens) is not copied.
+
+**Twin kernel size at M2** — `target/rosx-mmu/release/rosx-x86_64-mmu`, md5 `672a4e23be03a47692e1beca01365e1e`, file 1443536 B. Section sizes are identical to the M1 x86_64 kernel (`.text` 264398, `.rodata` 11070, `.data` 8760, `.got` 1616, `.bss` 70344, total 356188): M2 is a pure copy, and the comment strip changes no codegen. The file size differs (1443536 vs 1443008) only in packaging metadata.
+
+**Gate**, all three through the `xtask-verify` suite script, verdicts read from `target/suite-logs/`:
+
+- `cargo xtask check`: PASS, exit 0, head `0ee9e650a195`, 30 s, log `target/suite-logs/m2-check.log`. DIRTY-TREE as expected: the tree carries the uncommitted M2 change; the pre-commit hook re-runs the gate on the staged content at commit.
+- `ROSX_ARCH=x86_64-mmu cargo xtask test`: PASS, exit 0, head `0ee9e650a195`, 353 s, log `target/suite-logs/m2-test-twin.log`; 2836 passed, 0 failed across 48 test binaries, the twin's own QEMU integration suite included (`the_built_boot_disk_boots_to_the_disk_shell ... ok`, `shell_vfs_filesystem_roundtrip ... ok`, `rom_is_released_once_after_the_boot_plan ... ok` — the twin's 127781 pin held on its own boot, boot-test 26 checkpoints 0 failures 2 skipped). DIRTY-TREE for the same reason.
+- `cargo xtask test`: PASS, exit 0, head `0ee9e650a195`, 345 s, log `target/suite-logs/m2-test.log`; 2836 passed, 0 failed across 48 test binaries, boot-test 26 checkpoints 0 failures 2 skipped. The +4 over M1's 2832 are exactly the four new twin tests (two pinned runner vectors, the xtask init.cfg equality pin, the xtask twin-facts pin); they run under every arch because they are workspace unit tests, not boot tests. DIRTY-TREE for the same reason.
+
+What it proves: the twin is a working port — it chain-boots its own disk to the shell on the shared ROM, releases the ROM with its own measured pin, and the registration changes (runner, registry, xtask, harness) hold the whole suite green on x86_64.
+
+**CI note** — the PR's `Integration Tests (riscv32)` job failed once at M1 head `0ee9e650` (run 51885898997): `boot_shell_and_exit_status_share_one_session` timed out after 10 s waiting for `usage: mmio` with the guest still echoing `mmio hel` — console-timing flake on the runner. M1 touches only x86, xtask and docs, so no riscv32 path changed; the failed job was re-run and went green. No action taken.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -84,3 +129,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | quiet-host.sh's load check died on gawk (`awk: fatal: cannot use gawk builtin 'load' as variable name`), so the test suite proceeded at load 2.18 against the 2.0 busy threshold; the suite passed anyway | ENV-TRAP | 0 rounds
 M0 | first commit attempt failed in the pre-commit hook: the new todo file lacked a final newline, and the suite's check-style survey had skipped it because an untracked file is invisible to `git ls-files` | ENV-TRAP | 1 round
 M1 | check-style attributed the new crate's 17 unsafe tokens to '.' because the crate files were untracked (attribution scans git ls-files); git add fixed it and the rerun attributed correctly | ENV-TRAP | 1 round
+M2 | write overwrote docs/todo/x86-64-ports-share-one-rom-path.md, which the plan commit a29c7693 already carried; caught in the staged-diff review, restored with git checkout HEAD -- | UNGUARDED | 1 round
+M2 | quiet-host.sh's load check died on gawk again (M0 recurrence; todo file quiet-host-load-check-is-a-noop-on-gawk.md exists), suites proceeded unthrottled and passed | ENV-TRAP | 0 rounds
