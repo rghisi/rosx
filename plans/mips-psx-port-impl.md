@@ -26,12 +26,13 @@ Host: Linux x86_64 (Ubuntu 26.04.1), 4 cores. Toolchain: rustc 1.101.0-nightly (
 - **The console switches from the debug port to SIO1 polling writes at boot (M3).** Early output (the RAM probe) stays on `0x1f802080`; after `sio::init()` the default output is the SIO1 console, so `[KERNEL]`, ticks, init and the shell all ride the serial port the harness connects to. TX waits on `SR_TXRDY` with a bounded spin and drops the byte on exhaustion — a serial hiccup must not wedge an IF=0 kernel. Code that must keep this true: `arch/mips/psx/src/sio.rs`.
 - **The interactive run leaves safe mode: `-no-ui` plus a portable config directory (M3).** `-cli` and `-testmode` both imply safe mode, which skips `pcsx.json`, so SIO1Mode would stay Protobuf; the runner writes `pcsx.json` (`SIO1Mode: 1`, `SIO1Server: true`, `SIO1ServerPort: 45761` — the spike2-proven port) into a `-portable` directory under `target/`, and the interactive command drops `-testmode` (the emulator runs until the session ends; the M4 harness decides its own exit strategy). Code that must keep this true: `arch/mips/psx-runner/src/lib.rs` (`psx_command`).
 - **The `$t9` entry convention needs no trampoline: the kernel's indirect calls already load the target into `$25` (M3, resolved).** Disassembly of the M2 kernel: `elf_task_wrapper` loads `program.entry` into `$25` with an `lwl`/`lwr` pair and calls `jalr $25`; `user_thread_wrapper` does `move $25, ...; jalr $25`. The o32 PIC callee computes `$gp` from `$t9`, so the app entry arrives with the right `$t9` and the plan's "keep abicalls" branch holds. Code that must keep this true: nothing — a future codegen that stops setting `$t9` breaks user space loudly at the first PIC `$gp` use.
-- **The psx roster is `RISCV64_APPS` with `uartd` swapped for `sio1d`; `spec_of` picks it by arch name (M3).** The riscv64 roster carries no disk or NIC drivers, so the plan's "roster without disk and NIC drivers" is that set minus `uartd` plus `sio1d` — 36 apps. `xtask::spec_of` matches `facts.name == "psx"` (the `strip_apps` precedent); `USER_APPS` and `APP_DIRECTORIES` grow to 52 with `sio1d` in `Directory::Srv`. Code that must keep this true: `system/src/boot_disk.rs`, `xtask/src/arch.rs`.
+- **The psx roster is `RISCV64_APPS` with `uartd` swapped for `sio1d`; `spec_of` picks it by arch name (M3).** Superseded in part by M4-D2: the five capacity trims (`snake`, `tetris`, `stress`, `bench`, `fsbench`) leave the roster — `docs/decisions/psx-roster-capacity-trim.md`. The riscv64 roster carries no disk or NIC drivers, so the plan's "roster without disk and NIC drivers" is that set minus `uartd` plus `sio1d` — 36 apps. `xtask::spec_of` matches `facts.name == "psx"` (the `strip_apps` precedent); `USER_APPS` and `APP_DIRECTORIES` grow to 52 with `sio1d` in `Directory::Srv`. Code that must keep this true: `system/src/boot_disk.rs`, `xtask/src/arch.rs`.
 - **The psx package grows a `[lib]` target for its host-tested pure logic (M3).** The local-GOT rebase and the ll/sc decode live in `arch/mips/psx/src/lib.rs` with no dependencies (the rebase works over byte slices; the decode is one word in, fields out), mirroring `uartd`'s lib+bin shape; the bin reaches the lib by package name. `cargo test --workspace` then covers both on the host, as the plan requires. Code that must keep this true: `arch/mips/psx/Cargo.toml`.
 - **The harness gives each psx session its own SIO1 port through `ROSX_PCSX_SIO1_PORT`; the runner's default stays 45761 (M4).** The pinned emulator's SIO1 server binds one TCP port from `pcsx.json`; a fixed port would collide with a by-hand `cargo xtask run psx` session and across back-to-back harness sessions. The harness binds `127.0.0.1:0`, takes the OS-assigned port and releases it before `emulator_command` writes the config; the runner reads the env var and falls back to the pinned 45761 when it is unset. An unparseable or out-of-range value is refused by name, never guessed. Code that must keep this true: `arch/mips/psx-runner/src/lib.rs` (`sio_port`, `emulator_command`), `tests-integration/src/qemu.rs` (the per-session port pick).
 - **`ipc_random` waited for a prompt, not for the sweep's end (M4-C).** Its `wait_until_since` predicate `delta.contains("rose>")` matches the *pre-command* prompt the shell echoes inside the window (`rose> random`), so the wait returns as soon as the command line exists. The x86 ports finish the 259-iteration sweep between two polls and never notice; the 3.5×-slower psx guest returns after 5 iterations. The predicate now waits for `RANDOM Fresh value:` — the sweep's last line, emitted after every iteration and the stale-connection test (`apps/shell/src/shell.rs` prints it last). Code that must keep this true: `tests-integration/tests/ipc_random.rs`.
 - **Three psx-timing-sensitive assertions are skipped with a reason and a todo, not weakened (M4-C).** `ipc_wake_latency` asserts the woken pong prints inside the producer's burst; `wake_tasks` marks ready without forcing a switch, so the ordering is emergent tick alignment — on psx the pong runs when the producer blocks and still answers correctly (`docs/todo/psx-wake-ordering.md`). `kstats_mem::repeated_mem_runs_report_stable_used_bytes` caught a transient +64 KiB used-bytes spike in its second of five psx snapshots (returned by the third — not erosion; `docs/todo/psx-kstats-transient.md`). `shell_background`'s launch-line case expects the immediately-exiting job's report to miss the pre-prompt reap; on psx the SIO1 write latency gives it a scheduling slot and the report batches in — flaky across runs (`docs/todo/psx-background-launch-window.md`). Every guard prints its reason and names the todo; the sibling tests keep running. Code that must keep this true: the three guard functions and their todo files.
 - **The CI psx jobs cache the emulator by the pinned digest parsed from the runner source (M4).** `build-psx` and `test-psx-integration` mirror the riscv jobs; the integration job resolves `PINNED_SHA256`/`PINNED_URL`/`APPIMAGE_MEMBER` from `arch/mips/psx-runner/src/lib.rs` (no duplicated pin in YAML), caches the extracted install under a `<os>-pcsx-redux-<sha256>` key, and points `ROSX_PCSX_REDUX` at it — `prepare()` short-circuits on an existing binary, so a hit skips the download and a new pin is a new key. Code that must keep this true: `.github/workflows/ci.yml`.
+- **The psx roster drops five apps for the 8 MiB budget (M4-D2, maintainer's choice).** The merge with main grew `vfsd` by ~40 KB and the shell hand-off — the peak, ROM still held — OOM'd at 289 KB free / 109 KB largest block against a 137058-byte 4 KiB-aligned request. PCSX-Redux tops out at `-8mb`, so the budget cannot be raised; the maintainer chose the roster trim (`snake`, `tetris`, `stress`, `bench`, `fsbench` — no live psx test uses them) over the recommended release-ROM-before-handoff boot-flow fix. `docs/decisions/psx-roster-capacity-trim.md` records both with the measurements. Code that must keep this true: `PSX_APPS` and its pin test, the harness doc's roster sentence.
 
 ## Milestones
 
@@ -1012,12 +1013,13 @@ empirical full run below. 43 test binaries plus the lib suite.
 
 **M4-E — memory at boot:** the runner-path measurement (`measure_free.py`:
 `cargo xtask run psx` + a blocking SIO1 client) gives two identical `mem`
-snapshots in one boot (uptime 4 s and 64 s): `used: 4982 KiB (63%)`,
-`free: 2825 KiB`, `total: 7807 KiB` — the total is the 8 MiB dev memory minus
-385 KiB of kernel image and static regions, and the run-2 `kstats_mem`
-sequence shows the same 4982 KiB in a separate boot. kstatsd carries no peak
-counter, so the record is the prompt-point snapshot — the post-boot steady
-state, not the unpack-time peak, which is not observable without
+snapshots in one boot (uptime 3 s and 64 s) on the trimmed roster:
+`used: 4502 KiB (57%)`, `free: 3305 KiB`, `total: 7807 KiB` — the total is
+the 8 MiB dev memory minus 385 KiB of kernel image and static regions.
+(The pre-trim tree measured `used: 4982 KiB (63%)`, `free: 2825 KiB`; the
+trim freed 480 KiB and is recorded in the M4-D2 entry.) kstatsd carries no
+peak counter, so the record is the prompt-point snapshot — the post-boot
+steady state, not the unpack-time peak, which is not observable without
 instrumentation.
 
 **Design review (M4-C):** (1) doc claims — the harness doc's ipc_vfs claim is
@@ -1050,6 +1052,117 @@ stronger on all ports (it waits for the sweep's end, not a prompt).
   unit suites and the full x86_64 integration run, boot-test 26 checkpoints /
   0 failures; `shell_random_capability_ipc_roundtrip` passes with the new
   predicate (`/home/ghisi/tmp/opencode/x86-evidence.log`).
+
+#### Merge with origin/main (2026-12-26, `72e0168d`)
+
+Main landed the x86_64-mmu twin (R1, #253) and the ISO9660 engine (#254)
+while this branch carried M4; the PR had gone `CONFLICTING`, which is also
+why the M4-A/B/C push triggered no CI run (GitHub cannot compute a merge
+ref for a conflicting PR). The merge resolves five collisions, all
+additive:
+
+- `docs/decisions/gate-baseline-unsafe-raised-2026-12-26{,-2,-3}.md` —
+  add/add: both sides raised the unsafe baseline the same day for
+  unrelated ports. Main's records keep their names; the psx records move
+  to `-9`/`-10`/`-11` and the impl file's five references follow.
+- `arch/runner-registry/src/lib.rs` — the registry takes both new entries
+  (`x86_64-mmu` after `x86_64`, `psx` last); the auto-merge had left the
+  array type at `; 5]` for six entries, fixed to `; 6]`; the order test
+  pins the combined list.
+- `tests-integration/src/arch.rs` — the valid-values text and the
+  registry-names test take the combined order; the roster-membership test
+  is kept as-is.
+- `xtask/src/main.rs` — the usage line is the union: mmu joins
+  build/run/image/boot-artifacts, psx stays in build/run/apps/rom/check-isa.
+- `xtask/style-baseline.txt` — main's x86_64 crate split (17/19/14) with
+  our kernel 385 (M0's +1 over main's 384).
+
+Main's two new test files skip psx cleanly (`iso_flow` behind
+`requires_boot_disk`, `mmu_tables_root` behind the mmu name check), so
+the M4-C classification gains two skips and no runs — the entry above
+counts the tree as it stood at M4-C. Main touched no `kernel/`,
+`system/` or `apps/shell/` source, so the psx kernel binary is unchanged
+by the merge (`cargo xtask build psx` is a cache hit).
+
+Gate on the merge: `cargo xtask check` green (the pre-commit hook ran it
+again for the merge commit).
+
+Post-merge evidence:
+
+- psx suite (literal gate command, post-merge tree): **failed** — the boot
+  regression this branch then fixed: the shell hand-off OOM'd and
+  `boot_and_exit_status` timed out (`/home/ghisi/tmp/opencode/psx-suite-postmerge.log`).
+  Root cause, measurement and the fix: the M4-D2 entry below.
+- CI run `52009663473` (the first with `build-psx` and
+  `test-psx-integration`): `Build Kernel (psx)` **success** — the new job
+  and the emulator download path work on CI — and every other job green
+  (including the mmu twin's integration suite); `Integration Tests (psx)`
+  **failure** for the same boot regression. A rerun after the trim is the
+  M4 gate's CI evidence.
+
+#### Commit M4-D2 — the roster trim that restores the boot
+
+The merge with main (`72e0168d`) broke the psx boot: main's ISO9660
+engine grew `vfsd` by ~40 KB, and the shell hand-off — the peak, with the
+ROM still held — OOM'd. A temporary kernel diagnostic at the BlockStore
+allocate site (reverted before the commit) measured it:
+
+```
+[DIAG] alloc OOM size=137058 align=4096 free=295712 largest=111724 count=30
+```
+
+The shell image needs 137058 bytes at 4 KiB alignment; 289 KB was free
+but the largest contiguous block was 109 KB — capacity and fragmentation
+both failed. The pre-merge margin had been ~40-110 KB; the design was on
+a knife edge, and 8 MiB is the emulator's ceiling (PCSX-Redux offers only
+`-8mb` and `-2mb`), so the budget cannot be raised.
+
+**The maintainer chose the roster trim** over the recommended boot-flow
+fix (release the held ROM before hand-off) — `docs/decisions/psx-roster-capacity-trim.md`
+records both, with the measurements. `PSX_APPS` drops `snake`, `tetris`,
+`stress`, `bench` and `fsbench` (34 -> 29): no live psx test uses any of
+the five (their test references are all boot-disk-guarded —
+`disk_boot`, `expose_corrupt_hdd`, `fat_partition_flow`,
+`partitioned_hdd_flow` — or `#[ignore]`d — `fsbench`,
+`stress_mixed_preemption`, `bench_*`; `ipc_bugs`' "bench" is an
+`ipcprobe` subcommand, not the app). The M4-C classification is
+unchanged: the same 15 files run, the same files skip.
+
+**Edits:**
+
+- `system/src/boot_disk.rs`: `PSX_APPS` 34 -> 29; the count test renamed
+  to `psx_roster_carries_twenty_nine_unique_apps`; new
+  `psx_roster_drops_the_five_apps_the_eight_mib_budget_cannot_host`
+  pins the trim (and that the five stay in `RISCV64_APPS`).
+- `docs/decisions/psx-roster-capacity-trim.md`: the decision, the
+  measured failure and the rejected alternative.
+- `docs/architecture/boot-media-and-harness.md`: the roster sentence —
+  psx is "the same roster with `uartd` swapped for `sio1d`, minus the
+  five capacity trims", with the reason.
+- `tests-integration/tests/rom_release.rs`: the psx pin re-measured
+  (the ROM shrinks 2713428 -> 2322191 bytes; free-at-prompt moves with it).
+- `tests-integration/tests/boot_and_exit_status.rs`: the `ls` needle
+  "games" -> "bin". `ls` with no arguments prints the builtins line
+  (`ls clear rose sleep random`) and then the root listing; the recipe
+  creates only directories the trimmed roster still fills, so psx's root
+  is `bin srv stress tests` — no `games`, no `bench`. "bin" is the most
+  stable root directory across every roster and cannot collide with the
+  builtin line. The first trimmed suite run caught this (the file failed
+  at 16.99 s on the stale needle); the fixed file passes in 29.12 s.
+  `disk_boot`'s `ls /games` case is boot-disk-guarded and skips psx.
+
+**Evidence:**
+
+- The ROM repacks to 31 files / 2322191 bytes with the five apps gone.
+- Boot: the prompt arrives at 6.01 s; two identical `mem` snapshots (uptime
+  3 s and 64 s): `used: 4502 KiB (57%)`, `free: 3305 KiB`, `total: 7807 KiB`
+  — the pre-trim prompt numbers were 4982/2825, so the trim freed 480 KiB.
+- `rom_release` pin: 2825 -> 3305 (the measured free at the prompt).
+- Full psx suite (literal gate command, trimmed tree): **190 passed,
+  0 failed, 6 ignored** (`/home/ghisi/tmp/opencode/psx-suite-trimmed2.log`);
+  the +2 over the pre-merge 188 are main's `iso_flow` and
+  `mmu_tables_root`, which skip psx through their own guards.
+- Gate: `cargo xtask check` green (the pre-commit hook ran it).
 
 ## V — merge evidence
 

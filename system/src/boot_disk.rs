@@ -113,7 +113,7 @@ pub fn directory_of(app: &str) -> Option<Directory> {
 
 pub const RISCV64_APPS: [&str; 36] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ipcprobe", "ted", "exiter", "spinner", "mmio"];
 
-pub const PSX_APPS: [&str; 34] = ["mount", "vfsd", "inputd", "sio1d", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
+pub const PSX_APPS: [&str; 29] = ["mount", "vfsd", "inputd", "sio1d", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "threads", "waitset", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
 
 #[cfg(test)]
 mod tests {
@@ -281,8 +281,8 @@ mod tests {
     }
 
     #[test]
-    fn psx_roster_carries_thirty_four_unique_apps() {
-        assert_eq!(PSX_APPS.len(), 34);
+    fn psx_roster_carries_twenty_nine_unique_apps() {
+        assert_eq!(PSX_APPS.len(), 29);
         for name in PSX_APPS {
             assert_eq!(
                 PSX_APPS.iter().filter(|other| **other == name).count(),
@@ -308,5 +308,13 @@ mod tests {
         assert!(!PSX_APPS.contains(&"uartd"));
         assert!(RISCV64_APPS.contains(&"uartd"));
         assert!(!RISCV64_APPS.contains(&"sio1d"));
+    }
+
+    #[test]
+    fn psx_roster_drops_the_five_apps_the_eight_mib_budget_cannot_host() {
+        for name in ["snake", "tetris", "stress", "bench", "fsbench"] {
+            assert!(!PSX_APPS.contains(&name), "capacity trim leaked back: {name}");
+            assert!(RISCV64_APPS.contains(&name), "{name} left the shared roster");
+        }
     }
 }
