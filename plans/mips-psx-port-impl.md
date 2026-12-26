@@ -403,7 +403,36 @@ milestone). **Run:** `cargo xtask check` (all stages), `cargo test -p sio1d
   sio1d 4).
 - `target/rosx-psx-user/release/sio1d`: built by the gate's user roster.
 
-#### Commits B–C
+#### Commit B — the loader's dynamic hook
+
+One new `ElfArch` method, `fixup_dynamic(image: &mut [u8], base, dynamic_offset,
+dynamic_size) -> Result<(), ElfError>`, with a no-op default, so x86_64,
+x86_32, riscv64, riscv32 and the kernel's two stubs do not change.
+`apply_relocations32` takes the image `&mut` now and calls the hook after the
+REL and RELA passes with the PT_DYNAMIC window (`p_vaddr`/`p_memsz`) and the
+load base; `image_loaded` still fires after it. `ElfError` gains
+`UnsupportedGlobalGot` for the arch to refuse a global GOT with (the rejection
+lives in the psx arch, commit C — the kernel names no MIPS tag). The M0 pin
+test flips to `load_into32_hands_the_dynamic_window_and_base_to_the_arch_hook`:
+the recording mock pins `(base, dyn_at, 4·dyn_size)` and that a hook that
+rewrites nothing leaves the image verbatim — the rebase itself is pinned by
+the psx lib's host tests in C1. `R_MIPS_REL32` needs no kernel change: it is
+REL type 3, the existing REL path already passes the implicit addend (the
+word's current value), and the arch's `apply_relocation` writes
+`addend + base` for it.
+
+Edits: `kernel/src/platform/elf.rs` (the trait method + default);
+`kernel/src/elf/mod.rs` (`ElfError::UnsupportedGlobalGot`,
+`apply_relocations32` signature + hook call, `MockElfArch` fixup recorder,
+the flipped pin test).
+
+- `cargo test -p kernel -- --test-threads=1`: **856 passed, 0 failed** (the
+  count is unchanged — the pin test renamed 1:1).
+- `cargo xtask check`: **PASS** — all stages green, after one in-round fix
+  (the write-tool file again lacked the final newline; the known recurring
+  trap, appended and re-gated).
+
+#### Commits C
 
 _(filled per commit)_
 

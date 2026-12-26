@@ -30,6 +30,7 @@ pub enum ElfError {
     SpanTooLarge,
     OutOfMemory,
     CannotBeScheduled,
+    UnsupportedGlobalGot,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -332,7 +333,7 @@ fn apply_relocations64(
 }
 
 fn apply_relocations32(
-    image: &[u8],
+    image: &mut [u8],
     base: usize,
     dynamic_phdr: &Elf32Phdr,
     elf_arch: &dyn ElfArch,
@@ -399,6 +400,8 @@ fn apply_relocations32(
             elf_arch.apply_relocation(base, patch_offset, rel.r_info as u64, implicit_addend);
         }
     }
+
+    elf_arch.fixup_dynamic(image, base, dyn_start, dyn_size)?;
     Ok(())
 }
 
@@ -411,11 +414,16 @@ pub(crate) mod tests {
     struct MockElfArch {
         calls: Mutex<Vec<(usize, usize, u64, i64)>>,
         loaded: Mutex<Vec<(usize, usize)>>,
+        fixups: Mutex<Vec<(usize, usize, usize)>>,
     }
 
     impl MockElfArch {
         fn new() -> Self {
-            Self { calls: Mutex::new(Vec::new()), loaded: Mutex::new(Vec::new()) }
+            Self {
+                calls: Mutex::new(Vec::new()),
+                loaded: Mutex::new(Vec::new()),
+                fixups: Mutex::new(Vec::new()),
+            }
         }
 
         fn calls(&self) -> Vec<(usize, usize, u64, i64)> {
@@ -424,6 +432,10 @@ pub(crate) mod tests {
 
         fn image_loads(&self) -> Vec<(usize, usize)> {
             self.loaded.lock().unwrap().clone()
+        }
+
+        fn fixups(&self) -> Vec<(usize, usize, usize)> {
+            self.fixups.lock().unwrap().clone()
         }
     }
 
@@ -434,6 +446,17 @@ pub(crate) mod tests {
 
         fn image_loaded(&self, base: usize, len: usize) {
             self.loaded.lock().unwrap().push((base, len));
+        }
+
+        fn fixup_dynamic(
+            &self,
+            _image: &mut [u8],
+            base: usize,
+            dynamic_offset: usize,
+            dynamic_size: usize,
+        ) -> Result<(), ElfError> {
+            self.fixups.lock().unwrap().push((base, dynamic_offset, dynamic_size));
+            Ok(())
         }
     }
 
@@ -1111,23 +1134,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn load_into32_keeps_the_mips_local_got_unchanged() {
+    fn load_into32_hands_the_dynamic_window_and_base_to_the_arch_hook() {
         let mock = MockElfArch::new();
         let elf = build_elf32_mips_local_gotno(2, 2);
         let layout = inspect(&elf).unwrap();
         let mut dst = vec![0u8; layout.span];
         load_into(&elf, &mut dst, &layout, &mock).unwrap();
 
-        assert_eq!(dst, elf, "the whole image, GOT included, must copy verbatim");
-        assert!(mock.calls().is_empty(), "DT_REL/DT_RELSZ are zero and the MIPS tags are skipped, so no relocation is raised");
-
         let header_size = mem::size_of::<Elf32Header>();
         let phdr_size = mem::size_of::<Elf32Phdr>();
         let dyn_size = mem::size_of::<Elf32Dyn>();
-        let got_at = header_size + 2 * phdr_size + 4 * dyn_size;
-        let got = &dst[got_at..got_at + 8];
-        assert_eq!(read_at::<u32>(got, 0), Some(0x8000_0000), "first local GOT slot keeps its pre-relocation value");
-        assert_eq!(read_at::<u32>(got, 4), Some(0x8001_0000), "second local GOT slot keeps its pre-relocation value");
+        let dyn_at = header_size + 2 * phdr_size;
+        assert_eq!(
+            mock.fixups(),
+            vec![(dst.as_ptr() as usize, dyn_at, 4 * dyn_size)],
+            "the hook receives the load base and the PT_DYNAMIC window, and only then"
+        );
+        assert!(
+            mock.image_loads().len() == 1,
+            "image_loaded still fires after the hook"
+        );
+        assert!(mock.calls().is_empty(), "DT_REL/DT_RELSZ are zero, so no relocation is raised");
+        assert_eq!(
+            dst, elf,
+            "a hook that rewrites nothing leaves the image verbatim — the rebase belongs to the arch, and the kernel names no MIPS tag"
+        );
     }
 
     pub(crate) fn minimal_elf64_fixture(entry_vaddr: u64) -> Vec<u8> {
