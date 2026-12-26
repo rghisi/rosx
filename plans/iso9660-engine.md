@@ -1,4 +1,4 @@
-# ISO9660 engine — `vfsd` mounts a CD image and loads programs from it
+# ISO9660 engine — `vfsd` mounts a CD image and reads its files
 
 > **Status:** planned (2026-12-26). Written against `main@2f3b246`. Nothing in this plan is built yet.
 > **Origin:** the maintainer wants the PlayStation port (PR #252) to boot from CD-ROM and load binaries from it. The filesystem engine is the first piece, and it needs no PlayStation hardware.
@@ -11,7 +11,7 @@ A. A new read-only engine, `fs/iso9660` (crate `rxiso`), implements the `fs/core
 
 B. `mount <device> <dir>` detects an ISO9660 volume and mounts it.
 
-C. On x86_64 and x86_32, an image attached as the second IDE disk mounts, lists, reads and runs a program.
+C. On x86_64 and x86_32, an image attached as the second IDE disk mounts, lists and reads.
 
 What does not change: `system`, `protocol/*`, the VFS and block wires, `blockd`, `atad`, the 486 floor. No new `unsafe`. No new dependency for build, test or CI: `xorriso` runs once, by hand, to generate committed test images (`docs/decisions/iso-test-images-are-mastered-by-xorriso.md`).
 
@@ -23,7 +23,6 @@ What does not change: `system`, `protocol/*`, the VFS and block wires, `blockd`,
 - The mastered image has `CD001` at byte 32769 and a logical block size of 2048. Names read as `INIT.CFG;1`, `SHELL.;1` (no extension) and `LONGER_N.TEX;1` (cut to 8.3); directories have no suffix.
 - `FsError` has no read-only variant. `error_map::fs` sends `Unsupported` to `VfsError::Unsupported`.
 - `cargo xtask check` runs `cargo test --workspace`, so a new crate's tests are in the gate.
-- The `echo` ELF is about 50 KiB on x86_32 and 54 KiB on x86_64 (release).
 - **Unverified:** QEMU's IDE disk serves the image unchanged and `blockd` names it `ata0d1` (M0).
 
 ## Design
@@ -44,9 +43,7 @@ What does not change: `system`, `protocol/*`, the VFS and block wires, `blockd`,
 
 **Handles.** An open table with generation-checked handles, so a closed handle is `BadHandle`, as in the other engines.
 
-**Fixtures.** As `fs/partition/fixtures`: `fs/iso9660/fixtures/generate.sh` masters tiny images with `xorriso`, and the images are committed. The script builds its own source tree, so the tests can name every expected name, size and byte. It sets `SOURCE_DATE_EPOCH=0`, `--set_all_file_dates =0` and `-no-pad`; its header records the `xorriso` version. No test runs the tool. Each image starts with 32 KiB of zeros, so `check-style` takes it as binary and asks for no final newline.
-
-**The program in the image.** A committed image cannot hold a built ELF: it differs per arch and goes stale. The image holds `bin/echo` as a 128 KiB placeholder that starts with a unique marker. The integration test copies the image, finds the marker and writes the fresh ELF over it. The loader ignores the zeros after the ELF (**Unverified:** M3).
+**Fixtures.** As `fs/partition/fixtures`: `fs/iso9660/fixtures/generate.sh` masters a tiny image with `xorriso`, and the image is committed. The script builds its own source tree of text files and binary files with a fixed pattern (each 2048-byte block differs, so a wrong or swapped block shows), so the tests know every name, size and byte. It sets `SOURCE_DATE_EPOCH=0`, `--set_all_file_dates =0` and `-no-pad`; its header records the `xorriso` version. No test runs the tool. The image starts with 32 KiB of zeros, so `check-style` takes it as binary and asks for no final newline. One image serves the engine tests and the integration case.
 
 **Cost.** `lookup` is O(path depth × directory blocks); nothing is cached. `read` sends each run of whole blocks as one `read_blocks` call and uses a one-block buffer for the unaligned ends.
 
@@ -55,7 +52,7 @@ What does not change: `system`, `protocol/*`, the VFS and block wires, `blockd`,
 ## Milestones
 
 ### M0 — pin the behaviour
-`fs/iso9660/fixtures/generate.sh` and the committed images: one for the engine (files, a file of several blocks, versions, a cut name, nested directories, a directory of more than one block) and one for the integration case (`hello.txt`, the `bin/echo` placeholder). Add `tests-integration/tests/iso_flow.rs`: start a copy of the image with `QemuSession::spawn_with_hdd_disk`, and pin that `attach` lists `ata0d1` whole and that `mount ata0d1 /cd` fails as not formatted. The case runs only where the port has a boot disk.
+`fs/iso9660/fixtures/generate.sh` and the committed image: text files, a binary file of several blocks, an empty file, versions, a cut name, nested directories and a directory of more than one block. Add `tests-integration/tests/iso_flow.rs`: start a copy of the image with `QemuSession::spawn_with_hdd_disk`, and pin that `attach` lists `ata0d1` whole and that `mount ata0d1 /cd` fails as not formatted. The case runs only where the port has a boot disk.
 Gate: `cargo xtask check`; `cargo xtask test` on x86_64 and on x86_32 (`ROSX_ARCH=x86_32`), `iso_flow` green; a second run of `generate.sh` with the recorded version leaves `git status` clean.
 
 ### M1 — the engine
@@ -63,11 +60,11 @@ Gate: `cargo xtask check`; `cargo xtask test` on x86_64 and on x86_32 (`ROSX_ARC
 Gate: `cargo test -p rxiso`; `cargo xtask check`.
 
 ### M2 — the real images
-`fs/iso9660/tests/standard_tools.rs`, after `fs/partition/tests/standard_tools.rs`: mount the engine image with `include_bytes!` and compare every name, size and byte with what `generate.sh` wrote; read across block ends and past the end of a file.
+`fs/iso9660/tests/standard_tools.rs`, after `fs/partition/tests/standard_tools.rs`: mount the image with `include_bytes!` and compare every name, size and byte with what `generate.sh` wrote; read across block ends and past the end of a file.
 Gate: `cargo test -p rxiso --test standard_tools`; `cargo xtask check`.
 
 ### M3 — `vfsd` mounts it
-The `VolumeKind` and `MountedEngine` arms, the `vfsd` dependency and its `arch-rules.txt` row. Change the M0 case: the test writes the built ELF over the placeholder; the mount succeeds; `ls /cd` and `cat /cd/hello.txt` show the content; `/cd/bin/echo` runs from the shell; `mkdir /cd/x` and `rm /cd/hello.txt` fail and the file stays. Record the size of the `vfsd` ELF before and after, on both arches.
+The `VolumeKind` and `MountedEngine` arms, the `vfsd` dependency and its `arch-rules.txt` row. Change the M0 case: the mount succeeds; `ls` lists the root and a nested directory; `cat` shows the text files; `mkdir /cd/x` and `rm /cd/hello.txt` fail and the file stays. Record the size of the `vfsd` ELF before and after, on both arches.
 Gate: `cargo xtask check`; `cargo xtask test` on both x86 arches, `iso_flow` green.
 
 ### M4 — docs

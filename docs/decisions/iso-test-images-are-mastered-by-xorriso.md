@@ -21,4 +21,4 @@ What produces the images that prove `rxiso` reads real ISO9660 volumes?
 
 ## Consequences
 
-Build, test and CI need no new tool. A change to an image needs `xorriso` and a new binary in history. An integration test that runs a program patches it into a placeholder.
+Build, test and CI need no new tool. A change to an image needs `xorriso` and a new binary in history.
