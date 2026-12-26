@@ -84,6 +84,17 @@ Gate:
 - `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh test-32-m3 cargo xtask test` → PASS, exit=0, head 0bad5c02daf7, 362 s (DIRTY-TREE); the same case `... ok`, zero failures. The same facts on the 486-baseline port.
 - `vfsd` ELF size, before → after: x86_64 252 624 → 265 000 bytes (+12 376); x86_32 251 344 → 267 048 bytes (+15 704). Both readings are the `cargo xtask test` build artifacts of the head each suite ran on.
 
+### M4 — docs
+
+Edits:
+
+- `docs/architecture/fs-engines.md` — the dependency invariant names rxiso; a new invariant states the read-only rule (`create`/`mkdir`/`rmdir`/`remove`/`write` are `Unsupported`, `sync` is `Ok` without a flush, primary descriptor only, 2048-byte blocks only); a design paragraph describes the engine, its name and flag rules, its proof (synthetic tests plus `standard_tools` on the committed image) and its `Iso` arm; the ramfs paragraph now names all four mountable arms.
+- `docs/architecture/vfs.md` — the MOUNT invariant names the third detector; the `MountedEngine` enum gains the `Iso` arm; the `RemoteWindow` sentence gains the 2 048-byte window; the auto-detect paragraph carries the probe rule: block 16 read only when the device holds at least 17 such blocks and 2048 is a multiple of its block size, and a PVD naming another block size answers `Unsupported`.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m4 cargo xtask check` → PASS, exit=0, head f6c8a4c06d57, 26 s (DIRTY-TREE: the milestone's own edits, uncommitted). Proves the doc edits keep every gate green — check-style's index-link rule included, both files already linked from the AGENTS index.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -98,3 +109,5 @@ M0 | the agent polled a running background suite instead of ending its turn; the
 M1 | the file-writing tool stripped final newlines from four new files again (second occurrence); a manual tail check before the gate caught them | ENV-TRAP | minor
 M1 | Cargo.lock (the rxiso entry) was left out of the M1 commit; the amended commit needed a force-with-lease push; no gate complains about a dirty tree at commit time | UNGUARDED | one amend plus a forced push
 M2 | the file-writing tool stripped the final newline from standard_tools.rs (second occurrence in this plan); the tail check before the gate caught it | ENV-TRAP | none, caught before the gate
+M3 | the first attempt at the Engine-impl edit guessed the close arm's shape instead of quoting the file; the edit tool refused and the retry quoted the real text | TASK | one refused edit
+M3 | the file-writing tool stripped the final newline from the rewritten iso_flow.rs (third occurrence in this plan); the tail check before the gate caught it | ENV-TRAP | none, caught before the gate
