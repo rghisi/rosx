@@ -32,7 +32,7 @@ fn main() {
             nic: None,
         };
         let mut command = runner
-            .qemu_command(&session)
+            .emulator_command(&session)
             .expect("the interactive x86 session is supported");
         let status = command.status().expect("failed to run QEMU");
         std::process::exit(status.code().unwrap_or(1));

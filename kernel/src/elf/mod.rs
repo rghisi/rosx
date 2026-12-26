@@ -30,6 +30,7 @@ pub enum ElfError {
     SpanTooLarge,
     OutOfMemory,
     CannotBeScheduled,
+    UnsupportedGlobalGot,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -332,7 +333,7 @@ fn apply_relocations64(
 }
 
 fn apply_relocations32(
-    image: &[u8],
+    image: &mut [u8],
     base: usize,
     dynamic_phdr: &Elf32Phdr,
     elf_arch: &dyn ElfArch,
@@ -399,6 +400,8 @@ fn apply_relocations32(
             elf_arch.apply_relocation(base, patch_offset, rel.r_info as u64, implicit_addend);
         }
     }
+
+    elf_arch.fixup_dynamic(image, base, dyn_start, dyn_size)?;
     Ok(())
 }
 
@@ -411,11 +414,16 @@ pub(crate) mod tests {
     struct MockElfArch {
         calls: Mutex<Vec<(usize, usize, u64, i64)>>,
         loaded: Mutex<Vec<(usize, usize)>>,
+        fixups: Mutex<Vec<(usize, usize, usize)>>,
     }
 
     impl MockElfArch {
         fn new() -> Self {
-            Self { calls: Mutex::new(Vec::new()), loaded: Mutex::new(Vec::new()) }
+            Self {
+                calls: Mutex::new(Vec::new()),
+                loaded: Mutex::new(Vec::new()),
+                fixups: Mutex::new(Vec::new()),
+            }
         }
 
         fn calls(&self) -> Vec<(usize, usize, u64, i64)> {
@@ -424,6 +432,10 @@ pub(crate) mod tests {
 
         fn image_loads(&self) -> Vec<(usize, usize)> {
             self.loaded.lock().unwrap().clone()
+        }
+
+        fn fixups(&self) -> Vec<(usize, usize, usize)> {
+            self.fixups.lock().unwrap().clone()
         }
     }
 
@@ -434,6 +446,17 @@ pub(crate) mod tests {
 
         fn image_loaded(&self, base: usize, len: usize) {
             self.loaded.lock().unwrap().push((base, len));
+        }
+
+        fn fixup_dynamic(
+            &self,
+            _image: &mut [u8],
+            base: usize,
+            dynamic_offset: usize,
+            dynamic_size: usize,
+        ) -> Result<(), ElfError> {
+            self.fixups.lock().unwrap().push((base, dynamic_offset, dynamic_size));
+            Ok(())
         }
     }
 
@@ -1040,6 +1063,102 @@ pub(crate) mod tests {
         let mut dst = vec![0u8; layout.span];
         assert!(matches!(load_into(&elf, &mut dst, &layout, &mock), Err(ElfError::MalformedSegment)));
         assert!(mock.calls().is_empty());
+    }
+
+    const DT_MIPS_LOCAL_GOTNO: i32 = 0x7000_000A;
+    const DT_MIPS_GOTSYM: i32 = 0x7000_0013;
+
+    fn build_elf32_mips_local_gotno(local_gotno: u32, gotsym: u32) -> Vec<u8> {
+        let header_size = mem::size_of::<Elf32Header>();
+        let phdr_size = mem::size_of::<Elf32Phdr>();
+        let dyn_size = mem::size_of::<Elf32Dyn>();
+        let got_words = 2usize;
+
+        let load_phdr_at = header_size;
+        let dyn_phdr_at = load_phdr_at + phdr_size;
+        let dyn_data_at = dyn_phdr_at + phdr_size;
+        let got_data_at = dyn_data_at + 4 * dyn_size;
+        let total = got_data_at + got_words * 4;
+
+        let mut buf = vec![0u8; total];
+
+        let header = Elf32Header {
+            e_ident: { let mut id = [0u8; 16]; id[..4].copy_from_slice(&ELF_MAGIC); id[4] = 1; id },
+            e_type: 3,
+            e_machine: 8,
+            e_version: 1,
+            e_entry: 0,
+            e_phoff: load_phdr_at as u32,
+            e_shoff: 0,
+            e_flags: 0x5000_1002,
+            e_ehsize: header_size as u16,
+            e_phentsize: phdr_size as u16,
+            e_phnum: 2,
+            e_shentsize: 0,
+            e_shnum: 0,
+            e_shstrndx: 0,
+        };
+        let load_phdr = Elf32Phdr {
+            p_type: PT_LOAD,
+            p_offset: 0,
+            p_vaddr: 0,
+            p_paddr: 0,
+            p_filesz: total as u32,
+            p_memsz: total as u32,
+            p_flags: 6,
+            p_align: 0x1000,
+        };
+        let dyn_phdr = Elf32Phdr {
+            p_type: PT_DYNAMIC,
+            p_offset: dyn_data_at as u32,
+            p_vaddr: dyn_data_at as u32,
+            p_paddr: dyn_data_at as u32,
+            p_filesz: (4 * dyn_size) as u32,
+            p_memsz: (4 * dyn_size) as u32,
+            p_flags: 6,
+            p_align: 4,
+        };
+
+        unsafe {
+            write_at(&mut buf, 0, header);
+            write_at(&mut buf, load_phdr_at, load_phdr);
+            write_at(&mut buf, dyn_phdr_at, dyn_phdr);
+            write_at(&mut buf, dyn_data_at, Elf32Dyn { d_tag: DT_REL, d_val: 0 });
+            write_at(&mut buf, dyn_data_at + dyn_size, Elf32Dyn { d_tag: DT_RELSZ, d_val: 0 });
+            write_at(&mut buf, dyn_data_at + 2 * dyn_size, Elf32Dyn { d_tag: DT_MIPS_LOCAL_GOTNO, d_val: local_gotno });
+            write_at(&mut buf, dyn_data_at + 3 * dyn_size, Elf32Dyn { d_tag: DT_MIPS_GOTSYM, d_val: gotsym });
+            write_at(&mut buf, got_data_at, 0x8000_0000u32);
+            write_at(&mut buf, got_data_at + 4, 0x8001_0000u32);
+        }
+        buf
+    }
+
+    #[test]
+    fn load_into32_hands_the_dynamic_window_and_base_to_the_arch_hook() {
+        let mock = MockElfArch::new();
+        let elf = build_elf32_mips_local_gotno(2, 2);
+        let layout = inspect(&elf).unwrap();
+        let mut dst = vec![0u8; layout.span];
+        load_into(&elf, &mut dst, &layout, &mock).unwrap();
+
+        let header_size = mem::size_of::<Elf32Header>();
+        let phdr_size = mem::size_of::<Elf32Phdr>();
+        let dyn_size = mem::size_of::<Elf32Dyn>();
+        let dyn_at = header_size + 2 * phdr_size;
+        assert_eq!(
+            mock.fixups(),
+            vec![(dst.as_ptr() as usize, dyn_at, 4 * dyn_size)],
+            "the hook receives the load base and the PT_DYNAMIC window, and only then"
+        );
+        assert!(
+            mock.image_loads().len() == 1,
+            "image_loaded still fires after the hook"
+        );
+        assert!(mock.calls().is_empty(), "DT_REL/DT_RELSZ are zero, so no relocation is raised");
+        assert_eq!(
+            dst, elf,
+            "a hook that rewrites nothing leaves the image verbatim — the rebase belongs to the arch, and the kernel names no MIPS tag"
+        );
     }
 
     pub(crate) fn minimal_elf64_fixture(entry_vaddr: u64) -> Vec<u8> {

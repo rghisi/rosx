@@ -3,8 +3,5 @@ name = "riscv-generic"
 version = "0.1.0"
 edition.workspace = true
 
-[dependencies]
-input-protocol = { path = "../../../protocol/input" }
-
 [lints]
 workspace = true

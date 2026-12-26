@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "ansi-input"
+version = "0.1.0"
+dependencies = [
+ "input-protocol",
+]
+
+[[package]]
 name = "arp"
 version = "0.1.0"
 dependencies = [
@@ -472,6 +479,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "psx"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+ "memory-flat",
+ "system",
+]
+
+[[package]]
+name = "psx-runner"
+version = "0.1.0"
+dependencies = [
+ "runner-core",
+ "tempfile",
+]
+
+[[package]]
 name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -495,9 +519,6 @@ dependencies = [
 [[package]]
 name = "riscv-generic"
 version = "0.1.0"
-dependencies = [
- "input-protocol",
-]
 
 [[package]]
 name = "riscv-runner"
@@ -598,6 +619,7 @@ version = "0.1.0"
 name = "runner-registry"
 version = "0.1.0"
 dependencies = [
+ "psx-runner",
  "riscv-runner",
  "runner-core",
  "x86-runner",
@@ -654,6 +676,15 @@ dependencies = [
  "system",
  "usrlib",
  "vfs-protocol",
+]
+
+[[package]]
+name = "sio1d"
+version = "0.1.0"
+dependencies = [
+ "ansi-input",
+ "input-protocol",
+ "usrlib",
 ]
 
 [[package]]
@@ -744,9 +775,9 @@ dependencies = [
 name = "tests-integration"
 version = "0.1.0"
 dependencies = [
+ "ansi-input",
  "input-protocol",
  "libc",
- "riscv-generic",
  "runner-core",
  "runner-registry",
  "rxpart",
@@ -774,6 +805,7 @@ dependencies = [
 name = "uartd"
 version = "0.1.0"
 dependencies = [
+ "ansi-input",
  "input-protocol",
  "riscv-generic",
  "system",

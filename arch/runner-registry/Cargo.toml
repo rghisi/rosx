@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 runner-core = { path = "../runner-core" }
+psx-runner = { path = "../mips/psx-runner" }
 riscv-runner = { path = "../riscv/riscv-runner" }
 x86-runner = { path = "../x86/x86-runner" }
 

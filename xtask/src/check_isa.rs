@@ -292,6 +292,332 @@ pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+pub(crate) fn llvm_tool(name: &str) -> Result<PathBuf, String> {
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .map_err(|err| format!("cannot ask rustc for its sysroot to locate {name}: {err}"))?;
+    if !sysroot.status.success() {
+        return Err(format!("rustc --print sysroot failed while locating {name}"));
+    }
+    let root = String::from_utf8_lossy(&sysroot.stdout).trim().to_string();
+    let rustlib = Path::new(&root).join("lib").join("rustlib");
+    let entries =
+        std::fs::read_dir(&rustlib).map_err(|err| format!("cannot read {}: {err}", rustlib.display()))?;
+    for entry in entries {
+        let entry =
+            entry.map_err(|err| format!("cannot scan {}: {err}", rustlib.display()))?;
+        let candidate = entry.path().join("bin").join(name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(format!(
+        "{name} is not in the rustup toolchain at {root}; install the llvm-tools-preview component"
+    ))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LoadDelay {
+    pub prev_addr: u64,
+    pub cur_addr: u64,
+    pub reg: u8,
+    pub prev_mnemonic: String,
+    pub cur_mnemonic: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Default)]
+pub struct MipsAudit {
+    pub forbidden: Vec<Violation>,
+    pub load_delay: Vec<LoadDelay>,
+}
+
+const MIPS1_MNEMONICS: [&str; 69] = [
+    "add", "addi", "addiu", "addu", "and", "andi", "div", "divu", "lui", "mult", "multu", "nor",
+    "or", "ori", "sll", "sllv", "slt", "slti", "sltu", "sltiu", "sra", "srav", "srl", "srlv",
+    "sub", "subu", "xor", "xori", "beq", "bne", "blez", "bgtz", "bltz", "bgez", "bltzal",
+    "bgezal", "j", "jal", "jr", "jalr", "lb", "lbu", "lh", "lhu", "lw", "lwl", "lwr", "sb",
+    "sh", "sw", "swl", "swr", "mfc0", "mtc0", "mfhi", "mflo", "mthi", "mtlo", "syscall",
+    "break", "nop", "move", "not", "neg", "negu", "beqz", "bnez", "b", "bal",
+];
+
+const DELAY_PRODUCERS: [&str; 9] = [
+    "lw", "lb", "lbu", "lh", "lhu", "lwl", "lwr", "mfc0", "mfc2",
+];
+
+const DRET_ENCODING: &str = "10 00 00 42";
+
+enum OperandClass {
+    DestFirst,
+    Cp0Dest,
+    FirstTokenOnly,
+    AllSources,
+    NoReg,
+}
+
+fn operand_class(mnemonic: &str) -> OperandClass {
+    match mnemonic {
+        "mfc0" | "mfc2" => OperandClass::Cp0Dest,
+        "mtc0" | "mtc2" | "mthi" | "mtlo" => OperandClass::FirstTokenOnly,
+        "j" | "jal" | "nop" | "syscall" | "break" | "mfhi" | "mflo" => OperandClass::NoReg,
+        "sw" | "sb" | "sh" | "swl" | "swr" | "beq" | "bne" | "blez" | "bgtz" | "bltz" | "bgez"
+        | "bltzal" | "bgezal" | "beqz" | "bnez" | "jr" | "jalr" | "mult" | "multu" | "div"
+        | "divu" => OperandClass::AllSources,
+        _ => OperandClass::DestFirst,
+    }
+}
+
+fn reg_number(token: &str) -> Option<u8> {
+    let name = token.strip_prefix('$')?;
+    if let Ok(number) = name.parse::<u8>() {
+        return Some(number);
+    }
+    let mapped = match name {
+        "zero" => 0,
+        "at" => 1,
+        "v0" => 2,
+        "v1" => 3,
+        "a0" => 4,
+        "a1" => 5,
+        "a2" => 6,
+        "a3" => 7,
+        "t0" => 8,
+        "t1" => 9,
+        "t2" => 10,
+        "t3" => 11,
+        "t4" => 12,
+        "t5" => 13,
+        "t6" => 14,
+        "t7" => 15,
+        "s0" => 16,
+        "s1" => 17,
+        "s2" => 18,
+        "s3" => 19,
+        "s4" => 20,
+        "s5" => 21,
+        "s6" => 22,
+        "s7" => 23,
+        "t8" => 24,
+        "t9" => 25,
+        "k0" => 26,
+        "k1" => 27,
+        "gp" => 28,
+        "sp" => 29,
+        "fp" | "s8" => 30,
+        "ra" => 31,
+        _ => return None,
+    };
+    Some(mapped)
+}
+
+fn reg_tokens(operands: &str) -> Vec<u8> {
+    let mut tokens = Vec::new();
+    let bytes = operands.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'$' {
+            let mut end = index + 1;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+            {
+                end += 1;
+            }
+            if let Some(number) = reg_number(&operands[index..end]) {
+                tokens.push(number);
+            }
+            index = end;
+        } else {
+            index += 1;
+        }
+    }
+    tokens
+}
+
+fn strip_symbol_annotation(text: &str) -> String {
+    match text.find(" <") {
+        Some(pos) => text[..pos].trim().to_string(),
+        None => text.to_string(),
+    }
+}
+
+fn mips_instruction_of(line: &str) -> Option<(u64, String, String, String)> {
+    let mut fields = line.split('\t');
+    let head = fields.next()?.trim();
+    let (address, bytes) = head.split_once(':')?;
+    let digits = address.trim();
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let addr = u64::from_str_radix(digits, 16).ok()?;
+    let bytes = bytes.trim();
+    if bytes.is_empty() {
+        return None;
+    }
+    let mnemonic = fields.next().map(|field| strip_symbol_annotation(field.trim()));
+    let Some(mnemonic) = mnemonic else {
+        return None;
+    };
+    if mnemonic.is_empty() {
+        return None;
+    }
+    let operands = fields
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string();
+    let operands = strip_symbol_annotation(&operands);
+    Some((addr, bytes.to_string(), mnemonic, operands))
+}
+
+fn count_mips_instructions(text: &str) -> usize {
+    text.lines()
+        .filter(|line| mips_instruction_of(line).is_some())
+        .count()
+}
+
+fn is_mips1_ok(bytes: &str, mnemonic: &str, allow_llsc: bool) -> bool {
+    if mnemonic == "<unknown>" {
+        return bytes == DRET_ENCODING;
+    }
+    if mnemonic == "dret" {
+        return true;
+    }
+    if (mnemonic == "ll" || mnemonic == "sc") && allow_llsc {
+        return true;
+    }
+    MIPS1_MNEMONICS.contains(&mnemonic)
+}
+
+fn reads_register(mnemonic: &str, tokens: &[u8], reg: u8) -> bool {
+    match operand_class(mnemonic) {
+        OperandClass::DestFirst => tokens.get(1..).is_some_and(|rest| rest.contains(&reg)),
+        OperandClass::Cp0Dest => false,
+        OperandClass::FirstTokenOnly => tokens.first() == Some(&reg),
+        OperandClass::AllSources => tokens.contains(&reg),
+        OperandClass::NoReg => false,
+    }
+}
+
+fn lwl_lwr_pair(prev: &str, cur: &str, prev_tokens: &[u8], cur_tokens: &[u8]) -> bool {
+    let unaligned = |mnemonic: &str| mnemonic == "lwl" || mnemonic == "lwr";
+    unaligned(prev)
+        && unaligned(cur)
+        && prev_tokens.first() == cur_tokens.first()
+}
+
+pub fn audit_mips1_disassembly(text: &str, allow_llsc: bool) -> MipsAudit {
+    let mut forbidden: BTreeMap<String, usize> = BTreeMap::new();
+    let mut load_delay = Vec::new();
+    let mut prev: Option<(u64, String, Vec<u8>)> = None;
+    for line in text.lines() {
+        if line.starts_with("Disassembly of section ") {
+            prev = None;
+            continue;
+        }
+        let Some((addr, bytes, mnemonic, operands)) = mips_instruction_of(line) else {
+            continue;
+        };
+        if !is_mips1_ok(&bytes, &mnemonic, allow_llsc) {
+            *forbidden.entry(mnemonic.clone()).or_insert(0) += 1;
+        }
+        let tokens = reg_tokens(&operands);
+        if let Some((prev_addr, prev_mnemonic, prev_tokens)) = prev.as_ref() {
+            if *prev_addr + 4 == addr
+                && DELAY_PRODUCERS.contains(&prev_mnemonic.as_str())
+                && let Some(reg) = prev_tokens.first()
+                && !lwl_lwr_pair(prev_mnemonic, &mnemonic, prev_tokens, &tokens)
+                && reads_register(&mnemonic, &tokens, *reg)
+            {
+                load_delay.push(LoadDelay {
+                    prev_addr: *prev_addr,
+                    cur_addr: addr,
+                    reg: *reg,
+                    prev_mnemonic: prev_mnemonic.clone(),
+                    cur_mnemonic: mnemonic.clone(),
+                });
+            }
+        }
+        prev = Some((addr, mnemonic, tokens));
+    }
+    MipsAudit {
+        forbidden: forbidden
+            .into_iter()
+            .map(|(mnemonic, occurrences)| Violation { mnemonic, occurrences })
+            .collect(),
+        load_delay,
+    }
+}
+
+pub fn run_check_isa_mips(spec: &ArchSpec, user_elfs: &[&str]) -> Result<Vec<String>, String> {
+    let objdump = llvm_tool("llvm-objdump")?;
+    let kernel_elf = spec.kernel_elf("release");
+    let mut audited = vec![(kernel_elf.clone(), true)];
+    let release_dir = spec.user_release_dir();
+    audited.extend(
+        user_elfs
+            .iter()
+            .map(|name| (release_dir.join(name), false)),
+    );
+    let mut failures = Vec::new();
+    for (elf, is_kernel) in &audited {
+        let output = Command::new(&objdump)
+            .args(["-d", "-z"])
+            .arg(elf)
+            .output()
+            .map_err(|err| {
+                format!(
+                    "failed to run {} on {}: {err}",
+                    objdump.display(),
+                    elf.display()
+                )
+            })?;
+        if !output.status.success() {
+            return Err(format!(
+                "llvm-objdump failed on {} (missing? run `cargo xtask build {}` first)",
+                elf.display(),
+                spec.name
+            ));
+        }
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        if count_mips_instructions(&text) == 0 {
+            return Err(format!(
+                "llvm-objdump decoded no instructions from {}; the MIPS audit would pass vacuously",
+                elf.display()
+            ));
+        }
+        let audit = audit_mips1_disassembly(&text, !is_kernel);
+        if audit.forbidden.is_empty() && audit.load_delay.is_empty() {
+            continue;
+        }
+        let mut detail = Vec::new();
+        if !audit.forbidden.is_empty() {
+            let mnemonics = audit
+                .forbidden
+                .iter()
+                .map(|v| format!("{} x{}", v.mnemonic, v.occurrences))
+                .collect::<Vec<_>>()
+                .join(", ");
+            detail.push(format!("non-MIPS-I mnemonics: {mnemonics}"));
+        }
+        if !audit.load_delay.is_empty() {
+            let hazards = audit
+                .load_delay
+                .iter()
+                .map(|h| {
+                    format!(
+                        "{} at {:#x} feeds {} at {:#x} reading ${}",
+                        h.prev_mnemonic, h.prev_addr, h.cur_mnemonic, h.cur_addr, h.reg
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            detail.push(format!("load-delay hazards: {hazards}"));
+        }
+        failures.push(format!("{}: {}", elf.display(), detail.join("; ")));
+    }
+    Ok(failures)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,5 +848,200 @@ mod tests {
         assert_eq!(count_decoded_instructions(header_only), 0);
         let with_code = stage_lines(&[("0f a2", "cpuid"), ("c3", "ret")]);
         assert_eq!(count_decoded_instructions(&with_code), 2);
+    }
+
+    fn mips_line(addr: u64, bytes: &str, text: &str) -> String {
+        format!("{addr:08x}: {bytes}\t{text}")
+    }
+
+    fn mips_instr(addr: u64, text: &str) -> String {
+        mips_line(addr, "00 00 00 00", text)
+    }
+
+    fn audit_mips(lines: &[String], allow_llsc: bool) -> MipsAudit {
+        audit_mips1_disassembly(&lines.join("\n"), allow_llsc)
+    }
+
+    #[test]
+    fn the_assessment_miscompile_sequence_is_a_load_delay_violation() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "beqz\t$1, 0x80010044 <unpadded>"),
+            mips_instr(0x8001_0004, "lw\t$2, 0x0($4)"),
+            mips_instr(0x8001_0008, "sltiu\t$1, $2, 0x80"),
+        ];
+        let audit = audit_mips(&lines, false);
+        assert!(audit.forbidden.is_empty());
+        assert_eq!(
+            audit.load_delay,
+            vec![LoadDelay {
+                prev_addr: 0x8001_0004,
+                cur_addr: 0x8001_0008,
+                reg: 2,
+                prev_mnemonic: "lw".to_string(),
+                cur_mnemonic: "sltiu".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_nop_between_load_and_use_is_clean() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "lw\t$2, 0x0($4)"),
+            mips_instr(0x8001_0004, "nop"),
+            mips_instr(0x8001_0008, "sltiu\t$1, $2, 0x80"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay, vec![]);
+    }
+
+    #[test]
+    fn stores_and_branches_read_their_register_operands() {
+        let store = vec![
+            mips_instr(0x8001_0000, "lw\t$2, 0x0($4)"),
+            mips_instr(0x8001_0004, "sw\t$3, 0x0($2)"),
+        ];
+        assert_eq!(audit_mips(&store, false).load_delay.len(), 1);
+        let branch = vec![
+            mips_instr(0x8001_0000, "lw\t$2, 0x0($4)"),
+            mips_instr(0x8001_0004, "beq\t$2, $3, 0x80010044"),
+        ];
+        assert_eq!(audit_mips(&branch, false).load_delay.len(), 1);
+        let jump = vec![
+            mips_instr(0x8001_0000, "lw\t$31, 0x0($4)"),
+            mips_instr(0x8001_0004, "jalr\t$31"),
+        ];
+        assert_eq!(audit_mips(&jump, false).load_delay.len(), 1);
+    }
+
+    #[test]
+    fn register_names_and_numbers_are_the_same_register() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "lw\t$v0, 0x0($a0)"),
+            mips_instr(0x8001_0004, "addiu\t$sp, $v0, 0x4"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay.len(), 1);
+        let mixed = vec![
+            mips_instr(0x8001_0000, "lw\t$2, 0x0($4)"),
+            mips_instr(0x8001_0004, "addu\t$3, $4, $v0"),
+        ];
+        assert_eq!(audit_mips(&mixed, false).load_delay.len(), 1);
+    }
+
+    #[test]
+    fn the_unaligned_load_pair_is_legal() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "lwl\t$2, 0x1($4)"),
+            mips_instr(0x8001_0004, "lwr\t$2, 0x0($4)"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay, vec![]);
+        let unpaired = vec![
+            mips_instr(0x8001_0000, "lwl\t$2, 0x1($4)"),
+            mips_instr(0x8001_0004, "lw\t$3, 0x0($2)"),
+        ];
+        assert_eq!(audit_mips(&unpaired, false).load_delay.len(), 1);
+    }
+
+    #[test]
+    fn coprocessor_operands_are_not_general_purpose_registers() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "lw\t$12, 0x0($4)"),
+            mips_instr(0x8001_0004, "mtc0\t$3, $12, 0x0"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay, vec![]);
+        let cp0_number_is_never_a_flag = vec![
+            mips_instr(0x8001_0000, "mfc0\t$2, $12, 0x0"),
+            mips_instr(0x8001_0004, "mtc0\t$3, $12, 0x0"),
+        ];
+        assert_eq!(audit_mips(&cp0_number_is_never_a_flag, false).load_delay, vec![]);
+        let mtc0_reads_its_first_operand = vec![
+            mips_instr(0x8001_0000, "lw\t$3, 0x0($4)"),
+            mips_instr(0x8001_0004, "mtc0\t$3, $12, 0x0"),
+        ];
+        assert_eq!(audit_mips(&mtc0_reads_its_first_operand, false).load_delay.len(), 1);
+    }
+
+    #[test]
+    fn hi_lo_is_not_a_producer_and_not_checked() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "multu\t$2, $3"),
+            mips_instr(0x8001_0004, "mfhi\t$4"),
+            mips_instr(0x8001_0008, "addu\t$5, $4, $6"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay, vec![]);
+    }
+
+    #[test]
+    fn post_mips_i_mnemonics_are_forbidden() {
+        for mnemonic in ["movn", "movz", "madd", "mul", "clz", "sync", "ext", "eret"] {
+            let lines = vec![mips_instr(0x8001_0000, &format!("{mnemonic}\t$2, $3"))];
+            let audit = audit_mips(&lines, true);
+            assert_eq!(audit.forbidden.len(), 1, "{mnemonic} must be rejected");
+            assert_eq!(audit.forbidden[0].mnemonic, mnemonic);
+        }
+    }
+
+    #[test]
+    fn ll_sc_are_refused_in_the_kernel_and_allowed_in_user() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "ll\t$2, 0x0($4)"),
+            mips_instr(0x8001_0004, "sc\t$3, 0x0($4)"),
+        ];
+        let kernel = audit_mips(&lines, false);
+        assert_eq!(kernel.forbidden.len(), 2);
+        assert_eq!(kernel.load_delay, vec![]);
+        let user = audit_mips(&lines, true);
+        assert!(user.forbidden.is_empty());
+    }
+
+    #[test]
+    fn the_dret_word_encoding_is_admitted_and_other_unknowns_are_not() {
+        let dret = vec![mips_line(0x8001_0000, "10 00 00 42", "<unknown>")];
+        assert!(audit_mips(&dret, false).forbidden.is_empty());
+        let dret_named = vec![mips_instr(0x8001_0000, "dret")];
+        assert!(audit_mips(&dret_named, false).forbidden.is_empty());
+        let other = vec![mips_line(0x8001_0000, "11 00 00 42", "<unknown>")];
+        assert_eq!(audit_mips(&other, false).forbidden.len(), 1);
+    }
+
+    #[test]
+    fn symbol_annotations_do_not_leak_into_mnemonics_or_operands() {
+        let lines = vec![
+            mips_line(0x1c, "00 00 00 00", "nop <main>"),
+            mips_line(0x20, "01 00 02 24", "addiu\t$2, $zero, 0x1 <main+0x1>"),
+            mips_line(0x24, "21 00 00 10", "b\t0x290 <sym+0x1a4>"),
+            mips_line(0x28, "b5 02 11 04", "bal\t0xcd8 <sym>"),
+            mips_line(0x2c, "00 00 00 0c", "syscall <main>"),
+        ];
+        let audit = audit_mips(&lines, false);
+        assert!(audit.forbidden.is_empty());
+        assert!(audit.load_delay.is_empty());
+        let hazard = vec![
+            mips_line(0x30, "02 00 02 8c", "lw\t$2, 0x0($4) <main+0x30>"),
+            mips_line(0x34, "01 00 42 00", "addu\t$1, $2, $2 <main+0x34>"),
+        ];
+        assert_eq!(audit_mips(&hazard, false).load_delay.len(), 1);
+    }
+
+    #[test]
+    fn section_changes_break_the_pairing() {
+        let lines = vec![
+            String::from("Disassembly of section .text.init:"),
+            mips_instr(0x8001_0000, "lw\t$2, 0x0($4)"),
+            String::from("Disassembly of section .text:"),
+            mips_instr(0x8001_0004, "addu\t$3, $2, $5"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay, vec![]);
+    }
+
+    #[test]
+    fn symbol_and_header_lines_do_not_break_the_pairing() {
+        let lines = vec![
+            String::from("/build/psx: file format elf32-mips"),
+            String::from("Disassembly of section .text:"),
+            String::from("80010000 <_start>:"),
+            mips_instr(0x8001_0000, "lw\t$2, 0x0($4)"),
+            String::from("80010004 <kernel_main>:"),
+            mips_instr(0x8001_0004, "addu\t$3, $2, $5"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay.len(), 1);
     }
 }

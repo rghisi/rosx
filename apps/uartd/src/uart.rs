@@ -1,4 +1,4 @@
-use riscv_generic::ansi_input::AnsiInput;
+use ansi_input::AnsiInput;
 
 pub const RBR: usize = 0;
 pub const IER: usize = 1;

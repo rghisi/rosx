@@ -172,7 +172,7 @@ impl PlatformRunner for X86Runner {
         FlowSupport { boot_disk: true }
     }
 
-    fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
+    fn emulator_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
         let boot_disk = match &spec.boot {
             BootMedium::Disk(disk) => disk,
             BootMedium::Kernel { elf, initrd } => {
@@ -554,7 +554,7 @@ mod tests {
             ] {
                 let spec = session_spec(mode, disk, &[], None);
                 let command = runner
-                    .qemu_command(&spec)
+                    .emulator_command(&spec)
                     .expect("the base session is supported");
                 assert_eq!(command.get_program(), arch.qemu_binary());
                 let mut expected = Vec::new();
@@ -572,7 +572,7 @@ mod tests {
     fn trait_path_puts_the_first_data_disk_at_ide_index_1() {
         let disk = "/tmp/pin-rosx-boot-disk.img";
         let spec = session_spec(LaunchMode::Headless, disk, &["/tmp/pin-hdd.img"], None);
-        let command = X86_64.qemu_command(&spec).expect("one data disk is supported");
+        let command = X86_64.emulator_command(&spec).expect("one data disk is supported");
         let mut expected = core_launch_args(disk);
         expected.extend(["-display".to_string(), "none".to_string()]);
         expected.extend([
@@ -589,7 +589,7 @@ mod tests {
         base.extend(["-display".to_string(), "none".to_string()]);
 
         let isa = X86_64
-            .qemu_command(&session_spec(
+            .emulator_command(&session_spec(
                 LaunchMode::Headless,
                 disk,
                 &[],
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(args_of(&isa), expected_isa);
 
         let pci = X86_64
-            .qemu_command(&session_spec(
+            .emulator_command(&session_spec(
                 LaunchMode::Headless,
                 disk,
                 &[],
@@ -634,7 +634,7 @@ mod tests {
             None,
         );
         let err = X86_64
-            .qemu_command(&spec)
+            .emulator_command(&spec)
             .expect_err("a second data disk is refused");
         let message = err.to_string();
         assert!(
@@ -658,7 +658,7 @@ mod tests {
         };
         for runner in [&X86_64, &X86_32] {
             let err = runner
-                .qemu_command(&spec)
+                .emulator_command(&spec)
                 .expect_err("a direct kernel boot is refused on x86");
             let message = err.to_string();
             assert!(
@@ -718,7 +718,7 @@ mod tests {
                 Some(Nic::Ne2kPci),
             );
             let command = runner
-                .qemu_command(&spec)
+                .emulator_command(&spec)
                 .expect("the interactive default is supported");
 
             let mut today = qemu_command(arch, Path::new(disk), LaunchMode::Interactive);
