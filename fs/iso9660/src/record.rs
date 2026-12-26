@@ -1,4 +1,3 @@
-use crate::descriptor::BLOCK_BYTES;
 use alloc::vec::Vec;
 use fs_core::error::FsError;
 
@@ -35,7 +34,7 @@ impl DirRecord {
     }
 
     pub fn data_extent(&self) -> u64 {
-        self.extent + (self.ext_attr_length + BLOCK_BYTES as u64 - 1) / BLOCK_BYTES as u64
+        self.extent + self.ext_attr_length
     }
 }
 
@@ -84,6 +83,7 @@ fn read_u32_le(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::descriptor::BLOCK_BYTES;
     use alloc::vec;
 
     fn record(name: &[u8], extent: u32, size: u32, flags: u8) -> Vec<u8> {
@@ -173,16 +173,16 @@ mod tests {
     }
 
     #[test]
-    fn the_data_extent_skips_whole_extended_attribute_blocks() {
+    fn the_data_extent_adds_the_extended_attribute_block_count() {
         let block = record(b"A.TXT;1", 30, 5, 0);
         let mut found = record_at(&block, 0).expect("parses").expect("a record");
         assert_eq!(found.data_extent(), 30);
         found.ext_attr_length = 1;
         assert_eq!(found.data_extent(), 31);
-        found.ext_attr_length = BLOCK_BYTES as u64;
-        assert_eq!(found.data_extent(), 31);
-        found.ext_attr_length = BLOCK_BYTES as u64 + 1;
+        found.ext_attr_length = 2;
         assert_eq!(found.data_extent(), 32);
+        found.ext_attr_length = 255;
+        assert_eq!(found.data_extent(), 285);
     }
 
     #[test]

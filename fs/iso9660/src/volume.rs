@@ -1,6 +1,5 @@
 use crate::descriptor::{self, BLOCK_BYTES, PVD_BLOCK};
 use crate::record::{self, DirRecord};
-use alloc::vec;
 use alloc::vec::Vec;
 use fs_core::device::BlockDevice;
 use fs_core::engine::{DirItem, Engine, Kind, MetadataView};
@@ -135,25 +134,34 @@ impl<D: BlockDevice> FileSystem<D> {
             return Ok(available);
         }
         let head_len = BLOCK_BYTES - head;
-        self.device
-            .read_block(first, &mut scratch)
-            .map_err(FsError::Io)?;
-        buf[..head_len].copy_from_slice(&scratch[head..]);
-        let middle = (last - first - 1) as usize;
-        if middle > 0 {
-            let mut run = vec![0u8; middle * BLOCK_BYTES];
+        let tail_used = ((offset + available as u64) % BLOCK_BYTES as u64) as usize;
+        let mut at = 0;
+        if head > 0 {
             self.device
-                .read_blocks(first + 1, middle, &mut run)
+                .read_block(first, &mut scratch)
                 .map_err(FsError::Io)?;
-            buf[head_len..head_len + middle * BLOCK_BYTES].copy_from_slice(&run);
+            buf[..head_len].copy_from_slice(&scratch[head..]);
+            at = head_len;
         }
-        let tail = available - head_len - middle * BLOCK_BYTES;
-        if tail > 0 {
+        let run_first = if head > 0 { first + 1 } else { first };
+        let run_last = if tail_used == 0 { last } else { last - 1 };
+        let run_count = if run_last >= run_first {
+            (run_last - run_first + 1) as usize
+        } else {
+            0
+        };
+        if run_count > 0 {
+            let run = &mut buf[at..at + run_count * BLOCK_BYTES];
+            self.device
+                .read_blocks(run_first, run_count, run)
+                .map_err(FsError::Io)?;
+            at += run_count * BLOCK_BYTES;
+        }
+        if tail_used > 0 {
             self.device
                 .read_block(last, &mut scratch)
                 .map_err(FsError::Io)?;
-            let at = head_len + middle * BLOCK_BYTES;
-            buf[at..at + tail].copy_from_slice(&scratch[..tail]);
+            buf[at..at + tail_used].copy_from_slice(&scratch[..tail_used]);
         }
         Ok(available)
     }
@@ -184,17 +192,25 @@ impl<D: BlockDevice> FileSystem<D> {
             (found.data_extent(), found.data_length)
         };
         let records = self.directory_records(extent, size)?;
-        Ok(records
-            .iter()
-            .map(|found| DirItem {
+        let mut items = Vec::new();
+        let mut previous: Option<&DirRecord> = None;
+        for found in &records {
+            if let Some(previous) = previous {
+                if previous.is_multi_extent() && previous.name == found.name {
+                    continue;
+                }
+            }
+            previous = Some(found);
+            items.push(DirItem {
                 kind: if found.is_directory() {
                     Kind::Directory
                 } else {
                     Kind::Regular
                 },
                 name: record::display_name(&found.name),
-            })
-            .collect())
+            });
+        }
+        Ok(items)
     }
 
     pub fn create(&mut self, _path_bytes: &[u8]) -> Result<IsoHandle, FsError> {
@@ -226,16 +242,17 @@ impl<D: BlockDevice> FileSystem<D> {
         let mut extent = self.root.data_extent();
         let mut size = self.root.data_length;
         for (index, part) in parts.iter().enumerate() {
-            let found = self
-                .directory_records(extent, size)?
-                .into_iter()
-                .find(|candidate| {
+            let records = self.directory_records(extent, size)?;
+            let at = records
+                .iter()
+                .position(|candidate| {
                     record::display_name(&candidate.name).eq_ignore_ascii_case(part)
                 })
                 .ok_or(FsError::NotFound)?;
+            let found = &records[at];
             if index + 1 == parts.len() {
                 self.check_extent(found.data_extent(), found.data_length)?;
-                return Ok(found);
+                return Ok(self.chain_total(found, &records[at + 1..])?);
             }
             if !found.is_directory() {
                 return Err(FsError::NotADirectory);
@@ -244,6 +261,23 @@ impl<D: BlockDevice> FileSystem<D> {
             size = found.data_length;
         }
         Err(FsError::NotFound)
+    }
+
+    fn chain_total(&self, first: &DirRecord, rest: &[DirRecord]) -> Result<DirRecord, FsError> {
+        let mut total = first.clone();
+        let mut previous = first;
+        for record in rest {
+            if !previous.is_multi_extent() || previous.name != record.name {
+                break;
+            }
+            self.check_extent(record.data_extent(), record.data_length)?;
+            total.data_length = total
+                .data_length
+                .checked_add(record.data_length)
+                .ok_or(FsError::Corrupt)?;
+            previous = record;
+        }
+        Ok(total)
     }
 
     fn directory_records(&mut self, extent: u64, size: u64) -> Result<Vec<DirRecord>, FsError> {
@@ -397,6 +431,7 @@ fn split_path(path: &[u8]) -> Result<Vec<&[u8]>, FsError> {
 mod tests {
     use super::*;
     use crate::record::{FLAG_ASSOCIATED, FLAG_DIRECTORY, FLAG_MULTI_EXTENT};
+    use alloc::vec;
     use fs_core::error::IoError;
 
     struct TestDevice {
@@ -425,14 +460,8 @@ mod tests {
             let at = block as usize * BLOCK_BYTES + pos;
             self.bytes[at..at + record.len()].copy_from_slice(record);
         }
-    }
 
-    impl BlockDevice for TestDevice {
-        fn block_count(&self) -> u64 {
-            (self.bytes.len() / BLOCK_BYTES) as u64
-        }
-
-        fn read_block(&mut self, block: u64, buf: &mut [u8]) -> Result<(), IoError> {
+        fn copy_block(&mut self, block: u64, buf: &mut [u8]) -> Result<(), IoError> {
             if buf.len() != BLOCK_BYTES {
                 return Err(IoError::Device);
             }
@@ -442,6 +471,17 @@ mod tests {
             };
             buf.copy_from_slice(region);
             Ok(())
+        }
+    }
+
+    impl BlockDevice for TestDevice {
+        fn block_count(&self) -> u64 {
+            (self.bytes.len() / BLOCK_BYTES) as u64
+        }
+
+        fn read_block(&mut self, block: u64, buf: &mut [u8]) -> Result<(), IoError> {
+            self.runs.push((block, 1));
+            self.copy_block(block, buf)
         }
 
         fn write_block(&mut self, block: u64, buf: &[u8]) -> Result<(), IoError> {
@@ -467,7 +507,7 @@ mod tests {
             let unit = fs_core::device::run_unit(count, dest.len()).ok_or(IoError::Device)?;
             for (index, chunk) in dest.chunks_exact_mut(unit).enumerate() {
                 let block = first.checked_add(index as u64).ok_or(IoError::Device)?;
-                self.read_block(block, chunk)?;
+                self.copy_block(block, chunk)?;
             }
             Ok(())
         }
@@ -704,21 +744,23 @@ mod tests {
     }
 
     #[test]
-    fn a_multi_extent_chain_lists_once_and_open_is_unsupported() {
+    fn a_multi_extent_chain_lists_once_and_resolves_to_its_total_size() {
         let mut device = TestDevice::new(32);
         device.put(16, &descriptor_bytes(17, BLOCK_BYTES as u64));
         let root = vec![
-            record_bytes(b"FILE.TXT;1", 18, 100, FLAG_MULTI_EXTENT | FLAG_ASSOCIATED, 0, 0),
-            record_bytes(b"FILE.TXT;2", 19, 200, FLAG_MULTI_EXTENT, 0, 0),
+            record_bytes(b"F.BIN;1", 18, 2048, FLAG_MULTI_EXTENT, 0, 0),
+            record_bytes(b"F.BIN;1", 19, 2048, FLAG_MULTI_EXTENT, 0, 0),
+            record_bytes(b"F.BIN;1", 20, 1000, 0, 0, 0),
+            record_bytes(b"GHOST.TXT;1", 21, 7, FLAG_ASSOCIATED, 0, 0),
         ];
         put_directory(&mut device, 17, &root);
         let mut fs = FileSystem::new(device).expect("volume opens");
         let items = Engine::readdir(&mut fs, b"/").expect("lists");
-        assert_eq!(names_of(&items), vec![b"file.txt".as_slice()]);
-        let meta = Engine::lookup(&mut fs, b"/file.txt").expect("found");
-        assert_eq!(meta.size(), 200);
+        assert_eq!(names_of(&items), vec![b"f.bin".as_slice()]);
+        let meta = Engine::lookup(&mut fs, b"/f.bin").expect("found");
+        assert_eq!(meta.size(), 5096);
         assert!(matches!(
-            Engine::open(&mut fs, b"/file.txt"),
+            Engine::open(&mut fs, b"/f.bin"),
             Err(FsError::Unsupported)
         ));
     }
@@ -744,10 +786,11 @@ mod tests {
     fn extended_attribute_blocks_are_skipped_before_the_data() {
         let mut device = TestDevice::new(32);
         device.put(16, &descriptor_bytes(17, BLOCK_BYTES as u64));
-        let root = vec![record_bytes(b"ATTR.TXT;1", 18, 5, 0, 100, 0)];
+        let root = vec![record_bytes(b"ATTR.TXT;1", 18, 5, 0, 2, 0)];
         put_directory(&mut device, 17, &root);
-        device.put(18, &vec![b'j'; 200]);
-        device.put(19, b"hello");
+        device.put(18, &vec![b'j'; BLOCK_BYTES]);
+        device.put(19, &vec![b'k'; BLOCK_BYTES]);
+        device.put(20, b"hello");
         let mut fs = FileSystem::new(device).expect("volume opens");
         let handle = Engine::open(&mut fs, b"/attr.txt").expect("open");
         let mut buf = [0u8; 5];
@@ -835,6 +878,7 @@ mod tests {
         }
         let mut fs = FileSystem::new(device).expect("volume opens");
         let handle = Engine::open(&mut fs, b"/big.bin").expect("open");
+        fs.device.runs.clear();
         let mut buf = vec![0u8; 4 * BLOCK_BYTES + 100];
         let read = Engine::read(&mut fs, handle, 100, &mut buf).expect("read");
         assert_eq!(read, 4 * BLOCK_BYTES + 100);
@@ -843,9 +887,35 @@ mod tests {
             let expected = ((source / BLOCK_BYTES) as u64 * 37 + 11) as u8;
             assert_eq!(*byte, expected, "byte {index}");
         }
-        assert_eq!(fs.device.runs, vec![(19, 3)]);
+        assert_eq!(fs.device.runs, vec![(18, 1), (19, 3), (22, 1)]);
         assert_eq!(fs.device.writes, 0);
         assert_eq!(fs.device.flushes, 0);
+    }
+
+    #[test]
+    fn an_aligned_read_is_one_run_of_whole_blocks() {
+        let mut device = TestDevice::new(32);
+        device.put(16, &descriptor_bytes(17, BLOCK_BYTES as u64));
+        let root = vec![record_bytes(b"WIDE.BIN;1", 18, 6 * BLOCK_BYTES as u64, 0, 0, 0)];
+        put_directory(&mut device, 17, &root);
+        for index in 0..6u64 {
+            let at = (18 + index) as usize * BLOCK_BYTES;
+            let byte = (index * 37 + 11) as u8;
+            device.bytes[at..at + BLOCK_BYTES].fill(byte);
+        }
+        let mut fs = FileSystem::new(device).expect("volume opens");
+        let handle = Engine::open(&mut fs, b"/wide.bin").expect("open");
+        fs.device.runs.clear();
+        let mut buf = vec![0u8; 4 * BLOCK_BYTES];
+        assert_eq!(
+            Engine::read(&mut fs, handle, 0, &mut buf).expect("read"),
+            4 * BLOCK_BYTES
+        );
+        for (index, byte) in buf.iter().enumerate() {
+            let expected = ((index / BLOCK_BYTES) as u64 * 37 + 11) as u8;
+            assert_eq!(*byte, expected, "byte {index}");
+        }
+        assert_eq!(fs.device.runs, vec![(18, 4)]);
     }
 
     #[test]

@@ -199,5 +199,8 @@ eighth sightings, so by the rule above this is the live idle guest with
 the input path suspect, and the failure is this family's, not a trap.
 The x86_64 and x86_32 verify stages were fully green (the new `iso_flow`
 case included); the single-target rerun (`ctrl-c-rv64-rerun`) against
-the same kernel passed in 2.91 s, and per the `xtask-verify` rule the
-whole `verify` was not rerun for a first failure.
+the same kernel passed in 2.91 s, and per the `xtask-verify` rule only a
+second failure would be real — but the aborted run left the boot-test
+stage without a verdict and its own verdict FAIL, so the whole `verify`
+was rerun once on the clean tree at the final head (`verify-v2`, PASS at
+`a9d45a05`) and that run is the merge evidence.
