@@ -89,15 +89,15 @@ M1 landed as `0ee9e650`. M2 registers the twin port `x86_64-mmu`: the new crate 
 - `arch/x86/x86_64-generic/src/boot_info.rs:6` — `kernel::platform::bootinfo::initrd` is the only unsafe boot-info API; the reader moved verbatim from the port's `main.rs` (M1).
 - `arch/x86/x86_64-generic/src/boot_info.rs:15` — same for `bootinfo::usable_blocks`; moved verbatim (M1).
 - `arch/x86/x86_64-mmu/src/cpu.rs:30` — MSR writes (EFER/LSTAR/STAR/SFMA) are hardware access; copied verbatim from the port's `cpu.rs`.
-- `arch/x86/x86_64-mmu/src/cpu.rs:68` — interrupt enable/disable is CPU flag access; copied verbatim.
-- `arch/x86/x86_64-mmu/src/cpu.rs:117` — the stack-building unsafe block; copied verbatim.
-- `arch/x86/x86_64-mmu/src/cpu.rs:129` — `asm!` compiler barrier and the `swap_context` call; copied verbatim.
-- `arch/x86/x86_64-mmu/src/cpu.rs:138` — `asm!("hlt")`; copied verbatim.
-- `arch/x86/x86_64-mmu/src/cpu.rs:143` — `unsafe extern "C"` declaration of the assembly symbols; copied verbatim.
-- `arch/x86/x86_64-mmu/src/cpu.rs:144` — `#[unsafe(no_mangle)]` on `syscall_handler`, the ABI entry; copied verbatim.
-- `arch/x86/x86_64-mmu/src/interrupts.rs:81` — IDT installation writes hardware descriptor tables; copied verbatim.
-- `arch/x86/x86_64-mmu/src/interrupts.rs:104` — PIT port I/O; copied verbatim.
-- `arch/x86/x86_64-mmu/src/interrupts.rs:121` — PIC port I/O; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:68` — `initialize_stack`: raw-pointer writes building the first task's stack frame; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:117` — `swap_context`: the `asm!` compiler barrier and the `swap_context` assembly call; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:129` — `halt()`: `asm!("hlt")`; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:138` — `unsafe extern "C"` declarations of the assembly symbols (`swap_context`, `syscall_handler_entry`); copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:143` — `#[unsafe(no_mangle)]` on `syscall_handler`, the ABI entry; copied verbatim.
+- `arch/x86/x86_64-mmu/src/cpu.rs:144` — `unsafe extern "C" fn syscall_handler`; copied verbatim.
+- `arch/x86/x86_64-mmu/src/interrupts.rs:81` — installing the syscall-vector handler address into the IDT; copied verbatim.
+- `arch/x86/x86_64-mmu/src/interrupts.rs:104` — draining the PS/2 controller at keyboard init (port `0x60` read); copied verbatim.
+- `arch/x86/x86_64-mmu/src/interrupts.rs:121` — PIT port I/O (the 100 Hz frequency set); copied verbatim.
 - `arch/x86/x86_64-mmu/src/interrupts.rs:146` — keyboard scancode port read; copied verbatim.
 - `arch/x86/x86_64-mmu/src/main.rs:50` — `#[unsafe(no_mangle)]` on `kernel_main`, the loader's ABI entry; copied verbatim.
 - `arch/x86/x86_64-mmu/src/main.rs:88` — `unsafe extern "C"` declaration of the `kernel_phys_end` linker symbol; copied verbatim.
@@ -167,3 +167,4 @@ M1 | check-style attributed the new crate's 17 unsafe tokens to '.' because the 
 M2 | write overwrote docs/todo/x86-64-ports-share-one-rom-path.md, which the plan commit a29c7693 already carried; caught in the staged-diff review, restored with git checkout HEAD -- | UNGUARDED | 1 round
 M2 | quiet-host.sh's load check died on gawk again (M0 recurrence; todo file quiet-host-load-check-is-a-noop-on-gawk.md exists), suites proceeded unthrottled and passed | ENV-TRAP | 0 rounds
 M3 | first twin gate run failed rom_is_released_once_after_the_boot_plan: M3's own kernel growth (28 KiB measured) exceeded the 24 KiB slack against the M2 pin 127781; re-pinned to the measured 127753 in the same commit per the same-series rule | MISSING-FACT | 1 gate round
+M2 | the M2 unsafe bullets carried reasons written from the pre-strip layout: the line numbers were right but seven reasons named the wrong code (e.g. cpu.rs:68 called 'interrupt enable/disable', actually the stack builder); found while drafting the PR body, corrected in a follow-up commit | MISSING-FACT | PR-draft round
