@@ -18,6 +18,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1: "the data starts after the extended attribute blocks" is `DirRecord::data_extent`: the record's extent plus `ceil(ext_attr_length / 2048)` blocks; xorriso always writes 0 there, so mastered images are unaffected.
 - M1: with several visible records of one name, the first in block order wins (`resolve`'s `find`); associated records (`0x04`) are skipped everywhere, so a multi-extent chain resolves to its final record. xorriso produces neither shape; `a_multi_extent_chain_lists_once_and_open_is_unsupported` pins it.
 - M1: the engine's `BlockDevice` unit is 2048 bytes by contract; `vfsd`'s `RemoteWindow` (M3) is what makes a 512-byte disk present itself in 2048-byte units.
+- M2: the real-image test device answers `write_block` and `flush` with a panic — the read-only invariant in its strongest form against the committed image, so any future engine change that touches the device fails the test where it happened.
 
 ## Milestones
 
@@ -53,6 +54,17 @@ Gate:
 - `cargo test -p rxiso` → 38 passed, 0 failed. Proves every Design rule of the plan has a test that fails without it.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m1 cargo xtask check` → PASS, exit=0, head 5850377ccb30, 27 s (DIRTY-TREE: the milestone's own edits, uncommitted; warm cache from the preceding `cargo test -p rxiso`). Proves the style, arch, build and unit gates accept the new crate, that `rxiso` is in the workspace test surfaces (`Running unittests src/lib.rs (.../rxiso...)`, all stages green), and that check-arch accepts the `rxiso: fs-core` arrow.
 
+### M2 — the real images
+
+Edits:
+
+- `fs/iso9660/tests/standard_tools.rs` — mounts the committed image with `include_bytes!` over a read-only `BlockDevice` (write and flush panic); 5 tests: the root listing is exactly the nine names `generate.sh` wrote with `many`/`nested` the only directories; every file carries the size `generate.sh` wrote (20/12/0/11/28/7 700/10 240/10 bytes, case-insensitive lookup); `many` carries exactly the sixty fillers at 9/10 bytes; `data.bin` reads back the per-block pattern byte for byte whole, across a block end (offset 1 000, 5 000 bytes) and past the end (0 at 10 240, 5 at 10 235, 0 far past); the five text files read back their exact content, the empty file reads 0, and `readme.txt` opens with `readme line 001 `.
+
+Gate:
+
+- `cargo test -p rxiso --test standard_tools` → 5 passed, 0 failed. Proves the engine reads the image xorriso actually mastered — names, cut name, no-extension name, sizes, pattern and content — not only the synthetic shapes.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m2 cargo xtask check` → PASS, exit=0, head 70818e66acfb, 26 s (DIRTY-TREE: the milestone's own edits, uncommitted; warm cache). Proves the gate accepts the new test target (`Running tests/standard_tools.rs (.../rxiso...)`) and every stage stays green.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -64,3 +76,5 @@ M0 | the plan's date-pinning command does not work: xorriso 1.5.6 refuses --set_
 M0 | awk under a UTF-8 locale encoded the pattern bytes above 127 as two bytes and skewed data.bin from 10240 to 12288 bytes; caught only by comparing against the expected pattern | ENV-TRAP | one regeneration cycle
 M0 | both new files landed without a final newline; caught by a manual tail check before the gate | ENV-TRAP | minor
 M0 | the agent polled a running background suite instead of ending its turn; the user intervened twice to stop the polling loop | ENV-TRAP | user interruptions and wasted turns
+M1 | the file-writing tool stripped final newlines from four new files again (second occurrence); a manual tail check before the gate caught them | ENV-TRAP | minor
+M1 | Cargo.lock (the rxiso entry) was left out of the M1 commit; the amended commit needed a force-with-lease push; no gate complains about a dirty tree at commit time | UNGUARDED | one amend plus a forced push
