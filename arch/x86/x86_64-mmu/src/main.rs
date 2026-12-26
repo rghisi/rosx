@@ -16,6 +16,10 @@ use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
 use kernel::kprintln;
 use kernel::panic::handle_panic;
+use rosx_boot_common::pagetable::{fill_identity_map, ENTRIES_PER_TABLE, TABLES_PER_SET};
+use x86_64::registers::control::{Cr3, Cr3Flags};
+use x86_64::structures::paging::PhysFrame;
+use x86_64::PhysAddr;
 use x86_64_generic::boot_info::{boot_info_initrd, boot_info_memory};
 use x86_64_generic::elf_arch::X86_64ElfArch;
 use x86_generic::debug_console::QemuDebugConsole;
@@ -30,6 +34,27 @@ static OUTPUTS: &[&dyn kernel::platform::output::KernelOutput] = &[&VGA_OUTPUT, 
 static MULTIPLEXED_OUTPUT: MultiplexOutput = MultiplexOutput::new(OUTPUTS);
 
 const INIT_ARGV: &[u8] = b"init\0rom:init.cfg\0";
+
+const HIGHER_HALF_WINDOW: u64 = 0xFFFF_8000_0000_0000;
+
+#[repr(align(4096))]
+struct TableSet([[u64; ENTRIES_PER_TABLE]; TABLES_PER_SET]);
+
+static mut TABLES: TableSet = TableSet([[0; ENTRIES_PER_TABLE]; TABLES_PER_SET]);
+
+fn install_kernel_tables() -> u64 {
+    unsafe {
+        let tables = core::ptr::addr_of_mut!(TABLES);
+        let root = tables as usize as u64 - HIGHER_HALF_WINDOW;
+        fill_identity_map(&mut (*tables).0, root);
+        Cr3::write(
+            PhysFrame::containing_address(PhysAddr::new(root)),
+            Cr3Flags::empty(),
+        );
+        let (frame, _) = Cr3::read();
+        frame.start_address().as_u64()
+    }
+}
 
 struct X86_64Platform;
 
@@ -61,6 +86,8 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     };
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kprintln!("[KERNEL] Initializing");
+    let tables_root = install_kernel_tables();
+    kprintln!("[MMU] tables root={tables_root:#x}");
     let mut kernel = Kernel::new::<X86_64Platform>();
     kernel.setup();
     let initrd = boot_info_initrd(loader_info as usize);

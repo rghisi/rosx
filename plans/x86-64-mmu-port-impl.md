@@ -118,6 +118,39 @@ What it proves: the twin is a working port — it chain-boots its own disk to th
 
 **CI note** — the PR's `Integration Tests (riscv32)` job failed once at M1 head `0ee9e650` (run 51885898997): `boot_shell_and_exit_status_share_one_session` timed out after 10 s waiting for `usage: mmio` with the guest still echoing `mmio hel` — console-timing flake on the runner. M1 touches only x86, xtask and docs, so no riscv32 path changed; the failed job was re-run and went green. No action taken.
 
+### M3 — kernel-owned tables
+
+M2 landed as `cb15d265`. M3 makes the twin's tables its own: a page-aligned static set of the six tables in `.bss`, filled by `fill_identity_map` from `rosx-boot-common` — the same function the chain uses, so the mappings are equal to the loader's by construction — and loaded into CR3 before `Kernel::new` with interrupts off; the port reads CR3 back and prints `[MMU] tables root=<address>`. The integration test `the_twin_reports_its_tables_root_and_the_other_ports_skip` asserts the line on `x86_64-mmu` (root non-zero and page-aligned, and `[KERNEL] Starting` proves the swap held through to scheduler start) and skips elsewhere. Docs: `docs/architecture/memory-models.md` (status + shape line), the `AGENTS.md` platform list, `plans/mmu-roadmap.md` (R1 built).
+
+**Unsafe records** — the one added `unsafe` line of M3, per `record-unsafe-or-baseline-raise`:
+
+- `arch/x86/x86_64-mmu/src/main.rs:46` — `install_kernel_tables`: takes the mutable address of the static table set, writes CR3 through the `x86_64` crate and reads it back; hardware access, the plan's "static tables and the CR3 load". No recovery path by design — the plan states a fault points at the switch, and the integration test pins that the boot survives it.
+
+(The M2-recorded `main.rs:50`/`main.rs:88` lines shifted to `main.rs:75`/`main.rs:115` under the new code; they are the same copied `#[unsafe(no_mangle)]` and `unsafe extern "C"` lines.)
+
+The baseline raise (13 → 14) carries `docs/decisions/gate-baseline-unsafe-raised-2026-12-26-3.md`.
+
+**Decisions taken (M3)**
+
+- The tables are a `#[repr(align(4096))]` newtype around `[[u64; ENTRIES_PER_TABLE]; TABLES_PER_SET]`, zero-initialised so the linker places them in `.bss` with 4 KiB alignment; the physical base is the virtual address minus `0xFFFF_8000_0000_0000` (the linker window offset). The code lives in the port's `main.rs` because the tables are the port's; `kernel/` keeps knowing nothing of them (the `MemoryModel` trait is untouched — R1 is the flat model on kernel-owned tables, exactly the roadmap's wording).
+- `FlatMemory` never hands out the tables: they sit inside the kernel image (`.bss` below `kernel_phys_end`), and `boot_info_memory` clips the usable blocks at `kernel_end` — the same exclusion that already protects the kernel image.
+- The CR3 load sits after `[KERNEL] Initializing` and before `Kernel::new`, where IF is still 0 (boot.S's `cli`; nothing enables interrupts until `Cpu::setup` inside `kernel.setup()`), satisfying the interrupt invariant without touching it. The `[MMU]` line prints after the load and the read-back, so its presence proves the swap survived both.
+- The new dependency `rosx-boot-common` is a workspace crate and the plan names it ("The port depends on `rosx-boot-common` for `fill_identity_map`"); the twin's `arch-rules.txt` line gains the arrow in the same commit. No third-party dependency, so no stop-and-ask trigger fires.
+- The doc updates are exactly the three the plan names. `memory-models.md`'s shape line said "Memory = paged over the x86_64 page tables (design)" for the twin; M3 makes it "flat over kernel-owned identity tables (built, R1)" — the MemoryModel stays flat (R4 brings `memory/paged`), and the old line described that later target. The roadmap's status line gains "R1 is built (2026-12-26)"; the steps table needs no row change (the table marks no built step).
+- Design review (checklist §1, §4, §6, §7): the dependency arrow is plan-specified and check-arch-clean (§1); the unsafe block has no recovery path and the test pins survival (§4); the tables are one bucket — kernel image, never allocator-visible (§6); the kernel-size record below and the `[MMU]` line are the measurements (§7).
+
+**Twin kernel size at M3** — `target/rosx-mmu/release/rosx-x86_64-mmu`, md5 `217b7a78bffcdd95a16df8e0af57f6f1`, file 1444616 B. Sections vs M2: `.text` 265070 (+672), `.rodata` 11166 (+96), `.data` 8784 (+24), `.got` 1624 (+8), `.bss` 95432 (+25088 — the 24576-byte table set plus alignment), total 382076 (+25888). The measured tables root is `0x156000` (page-aligned, inside `.bss`), printed by the integration test.
+
+**Twin ROM re-pin** — M3's own growth (25888 B of sections plus jitter, 28 KiB measured) pushed the free count below the M2 pin minus the 24 KiB slack: the first M3 twin gate run failed `rom_is_released_once_after_the_boot_plan` with `free 127753 KiB` against the pin 127781. The same-series rule puts the re-pin in this commit: the twin's arm pins 127753 (measured, the M2 convention). The x86_64 (127775), x86_32 (128134) and riscv pins are untouched — those kernels did not change.
+
+**Gate**, all three through the `xtask-verify` suite script, verdicts read from `target/suite-logs/` (the first twin run failed on the stale pin — see the re-pin note above; these are the runs after the fix):
+
+- `cargo xtask check`: PASS, exit 0, head `cb15d2658d2f`, 27 s, log `target/suite-logs/m3-check.log`. DIRTY-TREE as expected: the tree carries the uncommitted M3 change; the pre-commit hook re-runs the gate on the staged content at commit.
+- `ROSX_ARCH=x86_64-mmu cargo xtask test`: PASS, exit 0, head `cb15d2658d2f`, 355 s, log `target/suite-logs/m3-test-twin.log`; 2837 passed, 0 failed across 49 test binaries — the twin boots on its own tables to the shell, `the_twin_reports_its_tables_root_and_the_other_ports_skip ... ok` and `rom_is_released_once_after_the_boot_plan ... ok` with the re-pinned 127753, boot-test 26 checkpoints 0 failures 2 skipped. DIRTY-TREE for the same reason.
+- `cargo xtask test`: PASS, exit 0, head `cb15d2658d2f`, 348 s, log `target/suite-logs/m3-test.log`; 2837 passed, 0 failed across 49 test binaries (the new test skips on x86_64), boot-test 26 checkpoints 0 failures 2 skipped. DIRTY-TREE for the same reason.
+
+What it proves: the twin's kernel replaces the loader's page tables with its own — built with the chain's `fill_identity_map`, loaded into CR3 with interrupts off — and the whole suite stays green on it; a fault in the switch would kill the boot before `[MMU]` or before `[KERNEL] Starting`, and the integration test pins both.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -131,3 +164,4 @@ M0 | first commit attempt failed in the pre-commit hook: the new todo file lacke
 M1 | check-style attributed the new crate's 17 unsafe tokens to '.' because the crate files were untracked (attribution scans git ls-files); git add fixed it and the rerun attributed correctly | ENV-TRAP | 1 round
 M2 | write overwrote docs/todo/x86-64-ports-share-one-rom-path.md, which the plan commit a29c7693 already carried; caught in the staged-diff review, restored with git checkout HEAD -- | UNGUARDED | 1 round
 M2 | quiet-host.sh's load check died on gawk again (M0 recurrence; todo file quiet-host-load-check-is-a-noop-on-gawk.md exists), suites proceeded unthrottled and passed | ENV-TRAP | 0 rounds
+M3 | first twin gate run failed rom_is_released_once_after_the_boot_plan: M3's own kernel growth (28 KiB measured) exceeded the 24 KiB slack against the M2 pin 127781; re-pinned to the measured 127753 in the same commit per the same-series rule | MISSING-FACT | 1 gate round

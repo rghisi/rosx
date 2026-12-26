@@ -7,6 +7,7 @@
 **RosX** is a learning/hobby OS in Rust (edition 2024, nightly, minimal assembly), aiming at diverse hardware and a multi-purpose OS that can eventually run network applications. Scope today: scheduling, interrupts, IPC, ELF user space, block/VFS/filesystem stack, an Ethernet/ARP/IP stack.
 
 - **x86_64** — bootstrap platform, complete.
+- **x86_64-mmu** — twin port on page tables its kernel owns (`arch/x86/x86_64-mmu/`); runs the same app binaries and the same integration suite as x86_64; roadmap step R1 (`plans/mmu-roadmap.md`).
 - **x86_32** — complete (custom BIOS chain on the unified boot disk, `arch/x86/x86_32/`); 486-class hardware is a maintained baseline.
 - **RISC-V** — `riscv64` boots on QEMU `virt` under OpenSBI to the shell: S-mode kernel, ramfs root unpacked from the ROM, UART input via `uartd`; no block device, no NIC. `riscv32` boots the same machine shape with the 32-bit mechanisms (two-word tick state, 128-byte trap frame, `DT_RELA` relocation). `arch/riscv/` holds `riscv-generic` (the family-shared crate: FDT, SBI, CSR, PLIC, ANSI input), `riscv-runner` and the `riscv64`/`riscv32` kernel crates; invariants — `docs/architecture/riscv64-virt.md`, `docs/architecture/riscv32-virt.md`.
 - **ARM, m68k** — future; no `arch/` directories yet.

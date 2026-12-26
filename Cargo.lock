@@ -599,6 +599,7 @@ dependencies = [
  "kernel",
  "memory-flat",
  "pic8259",
+ "rosx-boot-common",
  "spin",
  "system",
  "usrlib",

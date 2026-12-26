@@ -44,7 +44,7 @@ unsafe arch/x86/x86-generic 22
 unsafe arch/x86/x86_32 31
 unsafe arch/x86/x86_64 17
 unsafe arch/x86/x86_64-generic 19
-unsafe arch/x86/x86_64-mmu 13
+unsafe arch/x86/x86_64-mmu 14
 unsafe kernel 384
 unsafe memory/flat 8
 unsafe tests-integration 5

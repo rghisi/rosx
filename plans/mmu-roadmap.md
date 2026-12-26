@@ -1,6 +1,6 @@
 # MMU roadmap — from a flat address space to demand paging
 
-> **Status:** roadmap (2026-12-22). Written against `main@1f6812f`. P1, P2, P3 and R0 are built (2026-12-25). Each step gets its own plan when the step before it has landed. Design: `docs/architecture/memory-models.md`.
+> **Status:** roadmap (2026-12-22). Written against `main@1f6812f`. P1, P2, P3 and R0 are built (2026-12-25); R1 is built (2026-12-26). Each step gets its own plan when the step before it has landed. Design: `docs/architecture/memory-models.md`.
 
 ## Goal
 
