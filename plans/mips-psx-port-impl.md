@@ -555,7 +555,53 @@ Edits: `arch/mips/psx/src/trap.S` (prologue save, epilogue restore,
 
 #### Commit C3 — boot the packed ROM into a ramfs root and hand off to the shell
 
-_(filled per commit)_
+The kernel maps the runner-packed ROM zero-copy and boots `init` from it;
+`init.cfg` is the plan the kernel hands `init` as its only argument. The ROM
+is a `Held` block between two free pools (`boot_memory`), and `init` releases
+it as its final act. `Platform::IO_POOL` names the SIO1 window (`SIO1_IO` and
+`SIO1_LEN` in `virt.rs`) for the `sio1d` daemon. `psx::rom::exact_len` (new,
+`rom.rs`) is the pure walk that finds the ROM's exact length before the
+allocator exists, with six host tests cross-checked against
+`system::rom::encode`.
+
+Edits: `arch/mips/psx/src/main.rs` (the ROM window, the boot memory map, the
+`IO_POOL` entry, the init bootstrap); `arch/mips/psx/src/rom.rs` (new,
+`exact_len` + host tests); `arch/mips/psx/src/init.cfg` (the boot plan);
+`arch/mips/psx/src/virt.rs` (`SIO1_IO`/`SIO1_LEN`); `arch/mips/psx/src/lib.rs`
+(`+rom`); `system/src/boot_disk.rs` (the `PSX_APPS` roster).
+
+**The 8 MiB budget.** The first full-roster boot OOM'd at unpack copy #32:
+the held ROM (2.6 MiB) plus the ramfs files (4.0 MiB of Vec capacity — the
+64 KiB chunk protocol doubles each file's buffer) plus the resident daemons
+exceeded the ~5 MiB pool, and a 64 KiB request failed on fragmentation (240 KiB
+free, largest block 60,960). The plan's 3.0 MB stripped-roster estimate modelled
+neither the doubling nor the task memory. Two fixes, both inside the plan's
+delegated "roster without disk and NIC drivers":
+
+- Roster 36 → 34: drop `ipcprobe`, the only app that pulls in `ip-protocol`
+  and `tcp-protocol` — psx has no network stack, so it cannot run — and
+  `conway` (zero test references). Cutting an app shrinks the held ROM (the
+  pool grows) and the ramfs demand together.
+- Hand-off: `handoff /bin/shell` reads the whole shell into a 256 KiB Vec
+  (`read_from_vfs`), which OOM'd on the fragmented heap; the plan reorders to
+  `handoff rom:shell`, the zero-copy path that already launched the daemons.
+
+New `unsafe` tokens (2, recorded per `record-unsafe-or-baseline-raise`;
+baseline 25 → 27, decision record
+`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-6.md`):
+
+- `arch/mips/psx/src/main.rs:109` — the lenient ROM view: slices from the
+  `_rom_base` linker symbol to the top of RAM so the pure walk can find the
+  exact length before the allocator exists.
+- `arch/mips/psx/src/main.rs:112` — the exact ROM view: slices the validated
+  bytes from the same symbol; a slice from a linker address and a runtime
+  length has no safe Rust equivalent.
+
+- `cargo test -p psx --lib`: **19 passed, 0 failed** (got 8, llsc 5, rom 6).
+- Emulator boot (`-cli -testmode -interpreter -8mb`): all 34 copies complete,
+  `[INIT] handing over to rom:shell`, the `rose>` prompt, `[TICKS]` past
+  #4000, no panic and no OOM.
+- `cargo xtask check`: **PASS**.
 
 #### Commit C4 — the SIO1 console
 
@@ -604,3 +650,7 @@ M3 | psx's build.rs linked every target with the MIPS `-T linker.ld`, so the new
 M3 | the got fixture hardcoded the GOT offset while the layout moved with the entry count; the fixture now patches DT_PLTGOT to the real offset | TASK | 1 round
 M3 | the handle_llsc doc group ran 10 lines past the 6-line rationale cap (and the blank `///` counts); compressed to 6 | UNGUARDED | 2 rounds
 M3 | the kernel's own atomics compile to plain lw/addiu/sw on MIPS-I — zero ll/sc in the linked kernel — so M2 never trapped and the new arm's first executor is user code from C3 | MISSING-FACT | 0
+M3 | the plan's 3.0 MB stripped-roster estimate modelled neither the ramfs Vec doubling (+1.26 MB under the 64 KiB chunk protocol) nor the resident task memory, so the first full-roster boot OOM'd at unpack copy #32 | MISSING-FACT | 4 rounds
+M3 | handoff /bin/shell reads the whole shell into a 256 KiB Vec (read_from_vfs) and OOM'd on the fragmented heap; rom:shell is the zero-copy path the daemons already launch through | MISSING-FACT | 2 rounds
+M3 | a user-space allocation failure returns null and panics through the default alloc handler, bypassing the kernel OOM instrumentation, so the failing 128 KiB layout needed a temporary print in alloc_for_caller_group to see | MISSING-FACT | 2 rounds
+M3 | ping reads as a network app by name but is an IPC probe; ipcprobe is the only roster app pulling in ip-protocol/tcp-protocol and so cannot run on psx | MISSING-FACT | 1 round

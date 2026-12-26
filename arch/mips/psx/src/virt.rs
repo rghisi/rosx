@@ -1,5 +1,7 @@
 pub const RAM_SIZE_REG: usize = 0x1f80_1060;
 pub const DEBUG_PORT: usize = 0x1f80_2080;
+pub const SIO1_IO: usize = 0x1f80_1050;
+pub const SIO1_LEN: usize = 0x10;
 pub const RAM_BASE: usize = 0x8000_0000;
 pub const RAM_WINDOW: usize = 8 * 1024 * 1024;
 
