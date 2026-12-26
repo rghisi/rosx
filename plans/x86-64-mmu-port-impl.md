@@ -153,7 +153,9 @@ What it proves: the twin's kernel replaces the loader's page tables with its own
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`cargo xtask verify` through the `xtask-verify` suite script, on the final head `a4086393bd4a` (M3): PASS, exit 0, 1250 s, verdict log `target/suite-logs/verify.log`. Clean tree (no DIRTY-TREE marker). The run covers the gate, then build + integration for every registered arch — x86_64, x86_64-mmu, x86_32, riscv64, riscv32 — then boot-test: 14185 integration tests passed, 0 failed; the twin's section is 2837/0 including `the_twin_reports_its_tables_root_and_the_other_ports_skip ... ok`; boot-test 26 checkpoints, 0 failures, 0 skipped; the run's last line is `==> verify: gate, build, integration on every arch, and boot-test all green`.
+
+The milestone gates above (m0–m3, per-arch) are the intermediate evidence; verify on this head is the merge evidence.
 
 ## Friction log
 

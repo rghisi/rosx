@@ -1,6 +1,6 @@
 # The x86_64-mmu port (R1) — a twin of x86_64 on page tables the kernel owns
 
-> **Status:** planned (2026-12-25). Written against `main@2f3b246`. Nothing in this plan is built yet.
+> **Status:** built (2026-12-26). Written against `main@2f3b246`; M0, M1, M2, M3 and V executed on `claude/funny-babbage-0ufezs` in PR #253. Evidence log: `plans/x86-64-mmu-port-impl.md`.
 > **Origin:** roadmap step R1 (`plans/mmu-roadmap.md`). MMU work needs its own port, so that `x86_64` keeps its behaviour.
 > **Evidence base:** `arch/x86/x86_64/`, `arch/x86/x86-runner/src/{lib,main}.rs`, `arch/runner-registry/src/lib.rs`, `arch/runner-core/`, `xtask/src/{arch,main,boot_image,boot_disk}.rs`, `xtask/{arch-rules,style-baseline}.txt`, `tests-integration/`, `arch/x86/x86-bootloader/{common/src/pagetable.rs,stage2/src/}`, `.github/workflows/ci.yml`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md`, `docs/architecture/memory-models.md` and `docs/architecture/boot-media-and-harness.md` first.
