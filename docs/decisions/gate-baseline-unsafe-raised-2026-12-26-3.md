@@ -8,9 +8,9 @@ revisit-when: the raised counts can be driven back down
 Why was the `unsafe` baseline raised?
 
 ## Chosen
-M2's exception machinery crosses hardware edges with no safe spelling: CP0 Status reads/writes through asm helpers, the trap frame handed over by exc_handler, I_STAT/I_MASK/RCNT2 MMIO, and the asm extern declarations; the same pattern riscv32's cpu.rs uses. Approved by the plan's M2 scope.
+M3 of plans/x86-64-mmu-port.md: install_kernel_tables in arch/x86/x86_64-mmu/src/main.rs adds one unsafe block — it takes the mutable address of the static table set, loads CR3 through the x86_64 crate and reads it back; the mappings equal the loader's by construction (the same fill_identity_map the chain uses)
 
-- arch/mips/psx: 6 -> 20
+- arch/x86/x86_64-mmu: 13 -> 14
 
 ## Alternatives
 Fixing the cause so the baseline stays put.

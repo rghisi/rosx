@@ -45,7 +45,7 @@ fn ne2k_watch_receives_pushed_frame() {
 
     let transcript = session.run_command(
         "ne2k watch 1",
-        |delta| delta.contains("ne2k frame"),
+        |delta| delta.contains("ne2k frame 60 bytes"),
         INPUT_ATTEMPTS,
         COMMAND_BUDGET,
     );

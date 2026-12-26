@@ -202,6 +202,7 @@ fn chain_bins() -> (Vec<u8>, Vec<u8>) {
     let (stage_dir, stage2_name) = match crate::arch::current().facts().name {
         "x86_32" => ("boot32", "stage2-32.bin"),
         "x86_64" => ("boot64", "stage2-64.bin"),
+        "x86_64-mmu" => ("boot64", "stage2-64.bin"),
         other => panic!("no boot chain is staged for the arch '{other}'"),
     };
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))

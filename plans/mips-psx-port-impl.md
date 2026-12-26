@@ -12,7 +12,7 @@ Host: Linux x86_64 (Ubuntu 26.04.1), 4 cores. Toolchain: rustc 1.101.0-nightly (
 - **SIO1 Raw mode is selected only by the settings file, as an integer, and only outside safe mode.** Two independent facts: (1) `-safe`, `-testmode` and `-cli` all set safe mode (arguments.cc:62), and safe mode makes `UI::loadSettings` skip `pcsx.json` entirely — so a spike that needs SIO1 config must run `-no-ui` (headless TUI, no safe mode). (2) `SIO1Mode` deserializes from its **integer** (`Raw` = `1`); the string `"Raw"` throws in nlohmann `get<enum>` and the per-setting `try/catch{reset()}` falls it back to `Protobuf`. Working config: `{"emulator":{"Debug":{"SIO1Mode":1,"SIO1Server":true,"SIO1ServerPort":45761}}}`. Code that must keep this true: `spike/run_spikes.sh` (spike2 case) and the M3/M4 SIO1 driver + harness.
 - **The kernel's IF=0 invariant is what makes lowered atomics safe; the audit confirms no RMW atomic runs with interrupts on.** See the M0 audit below. Code that must keep this true: the psx port's `Cpu` and interrupt entry/exit asm (M2 obligation).
 - **I_STAT clear is write-1-to-KEEP, calibrated at runtime.** The interrupt status register at `0x1f801070` keeps a bit when 1 is written and clears it when 0 is written (the inverse of the usual write-1-to-clear); the spike calibrates `_istat_invert=1` rather than assuming. Root counter 2 ticks in mode `0x25A` (RcIrqRegenerate) at ~100 Hz. Code that must keep this true: the M2 interrupt controller.
-- **The M0 ELF test pins today's GOT behaviour and lives entirely in `#[cfg(test)]`.** The loader must not act on `DT_MIPS_LOCAL_GOTNO`/`DT_MIPS_GOTSYM` until M3, so those tags are test-module constants, not production ones (a production const would be dead code and fail `check-style`). The test's fixture builder mirrors `build_elf32_with_rel` and uses the existing `unsafe write_at` helper in one `unsafe` block; the `unsafe` ratchet rose 384→385 with a decision record (`docs/decisions/gate-baseline-unsafe-raised-2026-12-26.md`), per the 2026-12-25 precedent for the RELA-gap pin test. Code that must keep this true: `kernel/src/elf/mod.rs` tests; M3 flips the behaviour and the test with it.
+- **The M0 ELF test pins today's GOT behaviour and lives entirely in `#[cfg(test)]`.** The loader must not act on `DT_MIPS_LOCAL_GOTNO`/`DT_MIPS_GOTSYM` until M3, so those tags are test-module constants, not production ones (a production const would be dead code and fail `check-style`). The test's fixture builder mirrors `build_elf32_with_rel` and uses the existing `unsafe write_at` helper in one `unsafe` block; the `unsafe` ratchet rose 384→385 with a decision record (`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-9.md`), per the 2026-12-25 precedent for the RELA-gap pin test. Code that must keep this true: `kernel/src/elf/mod.rs` tests; M3 flips the behaviour and the test with it.
 - **No plain comments were added to `kernel/src/elf/mod.rs`.** The `comments` baseline ratchets down only; the explanation lives in assertion messages (strings) and here. Code that must keep this true: any future edit to the ELF tests.
 - **The delay-slot rule covers the whole producer family, not just loads (M2).** `mfhi`/`mflo`/`mfc0` commit their destination one instruction late on the pinned interpreter, exactly like `lw`; M0's rule ("every `lw`/load is followed by a `nop`") was too narrow and the first trap prologue stored stale values through it. Every consumer of a `mfhi`/`mflo`/`mfc0`/`lw` result now sits at least three instructions past its producer; ALU immediate pairs stay adjacent (they commit immediately, proven by boot.S and the spikes). Code that must keep this true: `arch/mips/psx/src/trap.S`, `arch/mips/psx/src/context_switching.S`, `exc_install`.
 - **The tick handler is the observer; no kernel task may busy-wait on time (M2).** Under the port's IF=0 kernel model the tick fires only while idle runs with IE=1, and `pick_next` reaches idle only when nothing is runnable — a busy-waiting kernel task starves idle and freezes scheduler time (measured: 30 s of pending tick with IE=0 after tick #1). `tick_proof` is gone; `tick_handler` prints the `[TICKS]` proof line every 500 ticks. Code that must keep this true: `arch/mips/psx/src/interrupts.rs` (`tick_handler`), the `rfe` epilogue in `trap.S`, `swap_context`'s IE+EXL clear.
@@ -128,7 +128,7 @@ No plan fact is invalidated by the merges; each is confirmed or refined above.
 #### Gate
 
 - `cargo test -p kernel -- --test-threads=1`: **856 passed, 0 failed** (the new ELF test included).
-- `cargo xtask check`: **PASS** (suite `m0-check`, exit 0). The `unsafe` ratchet rose 384→385 for the test fixture builder, recorded in `docs/decisions/gate-baseline-unsafe-raised-2026-12-26.md`.
+- `cargo xtask check`: **PASS** (suite `m0-check`, exit 0). The `unsafe` ratchet rose 384→385 for the test fixture builder, recorded in `docs/decisions/gate-baseline-unsafe-raised-2026-12-26-9.md`.
 
 New `unsafe` token (recorded per `record-unsafe-or-baseline-raise`):
 
@@ -161,7 +161,7 @@ New `unsafe` token (recorded per `record-unsafe-or-baseline-raise`):
 - `cargo xtask check-isa psx`: **kernel and 51 user ELFs are MIPS I-clean**.
 - `cargo xtask run psx`: banner `ROSX-PSX boot` + `RAM 8 MiB` from both the clean `target/tools` download path and with `ROSX_PCSX_REDUX` set to the extracted install root.
 - 2 MiB proof: the same kernel body packed without ROM, run without `-8mb`, prints `RAM 2 MiB` (proves both probe branches, per the rationale doc's claim).
-- `cargo xtask check`: **PASS** (suite `m1-check`, exit 0). The harness's pinned valid-values tests (`tests-integration/src/arch.rs`) flipped with the registry: the `ROSX_ARCH` name list is now `x86_64, x86_32, riscv64, riscv32, psx`. The `unsafe` ratchet rose for the psx kernel's MMIO probe/console and usrlib's syscall stub, recorded in `docs/decisions/gate-baseline-unsafe-raised-2026-12-26-2.md`.
+- `cargo xtask check`: **PASS** (suite `m1-check`, exit 0). The harness's pinned valid-values tests (`tests-integration/src/arch.rs`) flipped with the registry: the `ROSX_ARCH` name list is now `x86_64, x86_32, riscv64, riscv32, psx`. The `unsafe` ratchet rose for the psx kernel's MMIO probe/console and usrlib's syscall stub, recorded in `docs/decisions/gate-baseline-unsafe-raised-2026-12-26-10.md`.
 
 New `unsafe` token (recorded per `record-unsafe-or-baseline-raise`):
 
@@ -246,7 +246,7 @@ kpiped block on their futures, idle spins with IE=1, ticks advance.
 
 New `unsafe` tokens (18, recorded per `record-unsafe-or-baseline-raise`;
 baseline 6 → 20, decision record
-`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-3.md`):
+`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-11.md`):
 
 - `arch/mips/psx/src/cpu.rs:25` — `enable_interrupts`: read-modify-write of
   the CP0 Status register through the asm helpers; hardware edge.
@@ -308,7 +308,7 @@ were added to `xtask/arch-rules.txt` at M0/M1 and check-arch passes them).
    tick path allocates nothing, no handle exists yet.
 5. **`system`/`protocol/*` additions:** none. The unsafe baseline rose by
    the ratchet's approved mechanism (decision record
-   `gate-baseline-unsafe-raised-2026-12-26-3.md`).
+   `gate-baseline-unsafe-raised-2026-12-26-11.md`).
 6. **Stale numbers:** the rationale Evidence line (fixed here); the plan's
    M2 gate text is unchanged and still accurate. The PR body gains the M2
    section when the branch is next pushed/refreshed.

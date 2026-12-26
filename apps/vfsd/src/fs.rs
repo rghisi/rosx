@@ -12,6 +12,7 @@ use fs_core::error::FsError;
 use ramfs::volume::{FileSystem as RamFs, Handle as RamHandle, Stat as RamStat};
 use rxfat::boot::BootSector;
 use rxfat::{FatHandle, FatMetadata};
+use rxiso::{FileSystem as IsoFs, IsoHandle, IsoMetadata};
 use rxfs::spec::{BLOCK_BYTES, DEFAULT_BYTES_PER_INODE, FS_MAGIC, SUPERBLOCK_BLOCK};
 use rxfs::superblock::UUID_BYTES;
 use rxfs::volume::{FileSystem, FormatParams, Handle as RxfsHandle, Stat};
@@ -20,6 +21,8 @@ use vfs_protocol::wire::{self, EntityKind, VfsError};
 const DEVICE_VOLUME_UUID: [u8; UUID_BYTES] = *b"rosx-ata-vol-001";
 const DEVICE_VOLUME_NAME: &[u8] = b"rosx-hdd";
 const BOOT_SECTOR_BYTES: u64 = 512;
+const ISO_BLOCK_BYTES: u64 = 2048;
+const ISO_PVD_BLOCK: u64 = 16;
 pub const RAM_DEVICE: &str = "ram";
 
 pub type ActiveStore = VfsStore<RemoteWindow>;
@@ -28,6 +31,7 @@ pub type ActiveStore = VfsStore<RemoteWindow>;
 enum VolumeKind {
     Rxfs,
     Fat { unit_bytes: u64 },
+    Iso,
 }
 
 fn probe_volume(
@@ -62,6 +66,35 @@ fn probe_volume(
         Ok(boot) => Ok(VolumeKind::Fat {
             unit_bytes: u64::from(boot.bytes_per_sector),
         }),
+        Err(_) => probe_iso(client, device, geometry, device_block_bytes),
+    }
+}
+
+fn probe_iso(
+    client: &Manager,
+    device: &str,
+    geometry: &Geometry,
+    device_block_bytes: u64,
+) -> Result<VolumeKind, VfsError> {
+    let pvd_offset = ISO_PVD_BLOCK * ISO_BLOCK_BYTES;
+    if geometry
+        .block_count
+        .checked_mul(device_block_bytes)
+        .is_none_or(|bytes| bytes < pvd_offset + ISO_BLOCK_BYTES)
+    {
+        return Err(VfsError::NotFormatted);
+    }
+    if ISO_BLOCK_BYTES % device_block_bytes != 0 {
+        return Err(VfsError::NotFormatted);
+    }
+    let first_block = (pvd_offset / device_block_bytes) as u64;
+    let span = (ISO_BLOCK_BYTES / device_block_bytes) as usize;
+    let region = client
+        .read_blocks(device, first_block, span)
+        .map_err(error_map::block)?;
+    match rxiso::descriptor::parse(&region) {
+        Ok(_) => Ok(VolumeKind::Iso),
+        Err(FsError::Unsupported) => Err(VfsError::Unsupported),
         Err(_) => Err(VfsError::NotFormatted),
     }
 }
@@ -75,6 +108,7 @@ struct MountedVolume<D: BlockDevice> {
 enum MountedEngine<D: BlockDevice> {
     Rxfs(FileSystem<D>),
     Fat(rxfat::FileSystem<RemoteWindow>),
+    Iso(IsoFs<RemoteWindow>),
     Ram(RamFs),
 }
 
@@ -82,12 +116,14 @@ enum MountedEngine<D: BlockDevice> {
 enum MountHandle {
     Rxfs(RxfsHandle),
     Fat(FatHandle),
+    Iso(IsoHandle),
     Ram(RamHandle),
 }
 
 enum MountMetadata {
     Rxfs(Stat),
     Fat(FatMetadata),
+    Iso(IsoMetadata),
     Ram(RamStat),
 }
 
@@ -96,6 +132,7 @@ impl MetadataView for MountMetadata {
         match self {
             MountMetadata::Rxfs(stat) => stat.kind(),
             MountMetadata::Fat(stat) => stat.kind(),
+            MountMetadata::Iso(stat) => stat.kind(),
             MountMetadata::Ram(stat) => stat.kind(),
         }
     }
@@ -104,6 +141,7 @@ impl MetadataView for MountMetadata {
         match self {
             MountMetadata::Rxfs(stat) => stat.size(),
             MountMetadata::Fat(stat) => stat.size(),
+            MountMetadata::Iso(stat) => stat.size(),
             MountMetadata::Ram(stat) => stat.size(),
         }
     }
@@ -117,6 +155,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.lookup(path_bytes).map(MountMetadata::Rxfs),
             MountedEngine::Fat(fs) => fs.lookup(path_bytes).map(MountMetadata::Fat),
+            MountedEngine::Iso(fs) => fs.lookup(path_bytes).map(MountMetadata::Iso),
             MountedEngine::Ram(fs) => fs.lookup(path_bytes).map(MountMetadata::Ram),
         }
     }
@@ -125,6 +164,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.open(path_bytes).map(MountHandle::Rxfs),
             MountedEngine::Fat(fs) => fs.open(path_bytes).map(MountHandle::Fat),
+            MountedEngine::Iso(fs) => fs.open(path_bytes).map(MountHandle::Iso),
             MountedEngine::Ram(fs) => fs.open(path_bytes).map(MountHandle::Ram),
         }
     }
@@ -133,6 +173,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.create(path_bytes).map(MountHandle::Rxfs),
             MountedEngine::Fat(fs) => fs.create(path_bytes).map(MountHandle::Fat),
+            MountedEngine::Iso(fs) => fs.create(path_bytes).map(MountHandle::Iso),
             MountedEngine::Ram(fs) => fs.create(path_bytes).map(MountHandle::Ram),
         }
     }
@@ -141,6 +182,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.mkdir(path_bytes),
             MountedEngine::Fat(fs) => fs.mkdir(path_bytes),
+            MountedEngine::Iso(fs) => fs.mkdir(path_bytes),
             MountedEngine::Ram(fs) => fs.mkdir(path_bytes),
         }
     }
@@ -149,6 +191,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.rmdir(path_bytes),
             MountedEngine::Fat(fs) => fs.rmdir(path_bytes),
+            MountedEngine::Iso(fs) => fs.rmdir(path_bytes),
             MountedEngine::Ram(fs) => fs.rmdir(path_bytes),
         }
     }
@@ -159,6 +202,9 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
                 fs.read(engine_handle, offset, buf)
             }
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => {
+                fs.read(engine_handle, offset, buf)
+            }
+            (MountedEngine::Iso(fs), MountHandle::Iso(engine_handle)) => {
                 fs.read(engine_handle, offset, buf)
             }
             (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => {
@@ -181,6 +227,9 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => {
                 fs.write(engine_handle, offset, data)
             }
+            (MountedEngine::Iso(fs), MountHandle::Iso(engine_handle)) => {
+                fs.write(engine_handle, offset, data)
+            }
             (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => {
                 fs.write(engine_handle, offset, data)
             }
@@ -196,6 +245,9 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => {
                 fs.stat(engine_handle).map(MountMetadata::Fat)
             }
+            (MountedEngine::Iso(fs), MountHandle::Iso(engine_handle)) => {
+                fs.stat(engine_handle).map(MountMetadata::Iso)
+            }
             (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => {
                 fs.stat(engine_handle).map(MountMetadata::Ram)
             }
@@ -207,6 +259,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match (self, handle) {
             (MountedEngine::Rxfs(fs), MountHandle::Rxfs(engine_handle)) => fs.close(engine_handle),
             (MountedEngine::Fat(fs), MountHandle::Fat(engine_handle)) => fs.close(engine_handle),
+            (MountedEngine::Iso(fs), MountHandle::Iso(engine_handle)) => fs.close(engine_handle),
             (MountedEngine::Ram(fs), MountHandle::Ram(engine_handle)) => fs.close(engine_handle),
             _ => Err(FsError::BadHandle),
         }
@@ -216,6 +269,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.remove(path_bytes),
             MountedEngine::Fat(fs) => fs.remove(path_bytes),
+            MountedEngine::Iso(fs) => fs.remove(path_bytes),
             MountedEngine::Ram(fs) => fs.remove(path_bytes),
         }
     }
@@ -224,6 +278,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.readdir(path_bytes),
             MountedEngine::Fat(fs) => fs.readdir(path_bytes),
+            MountedEngine::Iso(fs) => fs.readdir(path_bytes),
             MountedEngine::Ram(fs) => fs.readdir(path_bytes),
         }
     }
@@ -232,6 +287,7 @@ impl<D: BlockDevice> Engine for MountedEngine<D> {
         match self {
             MountedEngine::Rxfs(fs) => fs.sync(),
             MountedEngine::Fat(fs) => fs.sync(),
+            MountedEngine::Iso(fs) => fs.sync(),
             MountedEngine::Ram(fs) => fs.sync(),
         }
     }
@@ -370,6 +426,7 @@ impl VfsStore<RemoteWindow> {
         let unit_bytes = match kind {
             VolumeKind::Rxfs => BLOCK_BYTES as u64,
             VolumeKind::Fat { unit_bytes } => unit_bytes,
+            VolumeKind::Iso => ISO_BLOCK_BYTES,
         };
         let disk = match RemoteWindow::new(client, device, &geometry, unit_bytes) {
             Ok(disk) => disk,
@@ -382,6 +439,9 @@ impl VfsStore<RemoteWindow> {
             VolumeKind::Rxfs => MountedEngine::Rxfs(FileSystem::mount(disk).map_err(error_map::mount)?),
             VolumeKind::Fat { .. } => {
                 MountedEngine::Fat(rxfat::FileSystem::new(disk).map_err(error_map::mount)?)
+            }
+            VolumeKind::Iso => {
+                MountedEngine::Iso(IsoFs::new(disk).map_err(error_map::mount)?)
             }
         };
         self.mounts.push(MountedVolume {

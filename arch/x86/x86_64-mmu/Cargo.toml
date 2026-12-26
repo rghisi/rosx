@@ -1,0 +1,28 @@
+[package]
+name = "rosx-x86_64-mmu"
+version = "0.1.0"
+edition.workspace = true
+build = "build.rs"
+
+[dependencies]
+system = { path = "../../../system" }
+kernel = { path = "../../../kernel" }
+memory-flat = { path = "../../../memory/flat" }
+x86-generic = { path = "../x86-generic" }
+x86_64-generic = { path = "../x86_64-generic" }
+rosx-boot-common = { path = "../x86-bootloader/common" }
+usrlib = { path = "../../../usrlib" }
+input-protocol = { path = "../../../protocol/input" }
+
+volatile = "0.2.6"
+spin = "0.10.0"
+x86_64 = "0.15"
+pic8259 = "0.11"
+
+[[bin]]
+name = "rosx-x86_64-mmu"
+bench = false
+test = false
+
+[lints]
+workspace = true

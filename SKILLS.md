@@ -64,7 +64,7 @@ Ten skills turn the repeated procedures of this repository into short, loadable 
 - `scripts/suite.sh <name> cargo xtask verify` waits for a quiet host, runs the suite and prints the verdict. Add `--no-quiet` for `cargo xtask check`.
 - The verdict is `PASS`, `FAIL`, `INCOMPLETE` or `NEVER-RAN`, with `STALE-HEAD` and `DIRTY-TREE` notes. The exit code carries it.
 - `scripts/verdict.sh <name>` reads an earlier verdict. `scripts/quiet-host.sh` checks the host alone.
-- `scripts/rerun-failed.sh <name> --arch <x86_64|x86_32>` reruns the one failed test target once. Only a second failure is real.
+- `scripts/rerun-failed.sh <name> --arch <x86_64|x86_64-mmu|x86_32>` reruns the one failed test target once. Only a second failure is real.
 
 ## `qemu-integration-debugging`
 

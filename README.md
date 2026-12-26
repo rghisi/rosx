@@ -14,6 +14,7 @@ RosX is a hobby operating system written in Rust, with minimal assembly. It star
 | Area | State |
 | --- | --- |
 | x86_64 | Complete; the bootstrap platform |
+| x86_64-mmu | Complete; the twin port on kernel-owned page tables (roadmap step R1) |
 | x86_32 | Complete; the 486 is a maintained baseline |
 | RISC-V | `riscv64` boots to the shell on QEMU `virt` under OpenSBI (ramfs root, no block driver); in progress under `plans/riscv64-virt-port.md` |
 | ARM, m68k, PlayStation 1, Mega Drive | Future; no `arch/` directories yet |

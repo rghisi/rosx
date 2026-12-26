@@ -1,0 +1,148 @@
+use crate::interrupts::SYSTEM_TIME_MS;
+use core::arch::asm;
+use core::sync::atomic::Ordering::Relaxed;
+use kernel::kernel::kernel;
+use kernel::platform::cpu::Cpu;
+use x86_64::registers::model_specific::{Efer, EferFlags, LStar, SFMask, Star};
+use x86_64::structures::gdt::SegmentSelector;
+use x86_64::VirtAddr;
+
+pub struct X86_64 {}
+
+impl Default for X86_64 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl X86_64 {
+    pub const fn new() -> Self {
+        X86_64 {}
+    }
+}
+
+impl Cpu for X86_64 {
+    fn setup(&self) {
+        crate::interrupts::init();
+        crate::interrupts::enable_timer();
+        crate::interrupts::enable_keyboard();
+
+        unsafe {
+            Efer::update(|flags| {
+                flags.insert(EferFlags::SYSTEM_CALL_EXTENSIONS);
+            });
+
+            LStar::write(VirtAddr::new(syscall_handler_entry as *const () as u64));
+
+            Star::write(
+                SegmentSelector::new(4, x86_64::PrivilegeLevel::Ring3),
+                SegmentSelector::new(3, x86_64::PrivilegeLevel::Ring3),
+                SegmentSelector::new(1, x86_64::PrivilegeLevel::Ring0),
+                SegmentSelector::new(2, x86_64::PrivilegeLevel::Ring0),
+            )
+            .unwrap();
+
+            SFMask::write(x86_64::registers::rflags::RFlags::INTERRUPT_FLAG);
+        }
+    }
+
+    fn enable_interrupts(&self) {
+        x86_64::instructions::interrupts::enable();
+    }
+
+    fn disable_interrupts(&self) {
+        x86_64::instructions::interrupts::disable();
+    }
+
+    fn are_interrupts_enabled(&self) -> bool {
+        x86_64::registers::rflags::read().contains(x86_64::registers::rflags::RFlags::INTERRUPT_FLAG)
+    }
+
+    fn initialize_stack(
+        &self,
+        stack_pointer: usize,
+        entry_point: usize,
+        param1: usize,
+        param2: usize,
+    ) -> usize {
+        unsafe {
+            let mut sp = stack_pointer as *mut usize;
+            let sp_val = sp as usize;
+            sp = (sp_val & !0xF) as *mut usize;
+
+            sp = sp.sub(1);
+            *sp = entry_point;
+            sp = sp.sub(1);
+            *sp = 0x15;
+            sp = sp.sub(1);
+            *sp = 0x14;
+            sp = sp.sub(1);
+            *sp = 0x13;
+            sp = sp.sub(1);
+            *sp = 0x12;
+            sp = sp.sub(1);
+            *sp = 0x11;
+            sp = sp.sub(1);
+            *sp = 0x10;
+            sp = sp.sub(1);
+            *sp = 0x09;
+            sp = sp.sub(1);
+            *sp = 0x08;
+            sp = sp.sub(1);
+            *sp = param1;
+            sp = sp.sub(1);
+            *sp = param2;
+            sp = sp.sub(1);
+            *sp = 0x0b;
+            sp = sp.sub(1);
+            *sp = 0x0c;
+            sp = sp.sub(1);
+            *sp = 0x0d;
+            sp = sp.sub(1);
+            *sp = 0x0e;
+            sp = sp.sub(1);
+            *sp = 0x0f;
+
+            sp as usize
+        }
+    }
+
+    #[inline(always)]
+    fn swap_context(
+        &self,
+        state: *mut usize,
+        stack_pointer_to_store: *mut usize,
+        stack_pointer_to_load: usize,
+    ) {
+        unsafe {
+            asm!("/* {0} */", in(reg) state, options(nomem, nostack, preserves_flags));
+            swap_context(stack_pointer_to_store, stack_pointer_to_load);
+        }
+    }
+
+    #[inline(always)]
+    fn get_system_time(&self) -> u64 {
+        SYSTEM_TIME_MS.load(Relaxed)
+    }
+
+    fn halt(&self) {
+        unsafe {
+            asm!("hlt");
+        }
+    }
+}
+
+core::arch::global_asm!(include_str!("context_switching.S"));
+core::arch::global_asm!(include_str!("syscall.S"));
+
+unsafe extern "C" {
+    pub fn swap_context(stack_pointer_to_store: *mut usize, stack_pointer_to_load: usize);
+    pub fn syscall_handler_entry();
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn syscall_handler(num: usize, arg1: usize, arg2: usize, arg3: usize, arg4: usize) -> usize {
+    let result = kernel::syscall::handle_syscall(num, arg1, arg2, arg3, arg4);
+    kernel().maybe_resched();
+    result
+}
