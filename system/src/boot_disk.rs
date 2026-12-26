@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 51] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 52] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -69,6 +69,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 51] = [
     ("inputd", Directory::Srv),
     ("ps2d", Directory::Srv),
     ("uartd", Directory::Srv),
+    ("sio1d", Directory::Srv),
     ("stress", Directory::Stress),
     ("bench", Directory::Bench),
     ("fsbench", Directory::Bench),
@@ -112,6 +113,8 @@ pub fn directory_of(app: &str) -> Option<Directory> {
 
 pub const RISCV64_APPS: [&str; 36] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ipcprobe", "ted", "exiter", "spinner", "mmio"];
 
+pub const PSX_APPS: [&str; 36] = ["mount", "vfsd", "inputd", "sio1d", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ipcprobe", "ted", "exiter", "spinner", "mmio"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,8 +127,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_fifty_one_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 51);
+    fn table_carries_fifty_two_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 52);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -243,8 +246,8 @@ mod tests {
         assert_eq!(
             apps_in(Directory::Srv).collect::<Vec<&str>>(),
             [
-                "randomd", "echo", "pong", "vfsd", "inputd", "ps2d", "uartd", "atad", "blockd",
-                "pcid", "ne2kd", "ipd", "tcpd",
+                "randomd", "echo", "pong", "vfsd", "inputd", "ps2d", "uartd", "sio1d", "atad",
+                "blockd", "pcid", "ne2kd", "ipd", "tcpd",
             ]
         );
     }
@@ -275,5 +278,35 @@ mod tests {
     fn riscv64_roster_carries_uartd_and_mmio() {
         assert!(RISCV64_APPS.contains(&"uartd"));
         assert!(RISCV64_APPS.contains(&"mmio"));
+    }
+
+    #[test]
+    fn psx_roster_carries_thirty_six_unique_apps() {
+        assert_eq!(PSX_APPS.len(), 36);
+        for name in PSX_APPS {
+            assert_eq!(
+                PSX_APPS.iter().filter(|other| **other == name).count(),
+                1,
+                "duplicate app in the roster: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn psx_roster_resolves_every_name_in_the_directory_table() {
+        for name in PSX_APPS {
+            assert!(
+                directory_of(name).is_some(),
+                "roster app has no directory entry: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn psx_roster_swaps_uartd_for_sio1d() {
+        assert!(PSX_APPS.contains(&"sio1d"));
+        assert!(!PSX_APPS.contains(&"uartd"));
+        assert!(RISCV64_APPS.contains(&"uartd"));
+        assert!(!RISCV64_APPS.contains(&"sio1d"));
     }
 }

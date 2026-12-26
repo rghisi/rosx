@@ -42,6 +42,7 @@ protocol/net/*	network-and-ip.md	5
 protocol/tcp/*	network-and-ip.md	5
 protocol/pci/*	network-and-ip.md	5
 protocol/input/*	input.md	5
+ansi-input/*	input.md	1
 fs/*	vfs.md,fs-engines.md	1,2
 apps/vfsd/*	vfs.md	1,2
 apps/vfs/*	vfs.md	1
@@ -60,6 +61,7 @@ apps/arp/*	network-and-ip.md	1
 apps/pcid/*	network-and-ip.md	1
 apps/inputd/*	input.md	1,2
 apps/ps2d/*	input.md	1
+apps/sio1d/*	input.md	1
 apps/uartd/*	input.md	1
 apps/shell/*	shell.md	1
 apps/ted/*	text-editor.md	1

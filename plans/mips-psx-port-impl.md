@@ -16,6 +16,17 @@ Host: Linux x86_64 (Ubuntu 26.04.1), 4 cores. Toolchain: rustc 1.101.0-nightly (
 - **No plain comments were added to `kernel/src/elf/mod.rs`.** The `comments` baseline ratchets down only; the explanation lives in assertion messages (strings) and here. Code that must keep this true: any future edit to the ELF tests.
 - **The delay-slot rule covers the whole producer family, not just loads (M2).** `mfhi`/`mflo`/`mfc0` commit their destination one instruction late on the pinned interpreter, exactly like `lw`; M0's rule ("every `lw`/load is followed by a `nop`") was too narrow and the first trap prologue stored stale values through it. Every consumer of a `mfhi`/`mflo`/`mfc0`/`lw` result now sits at least three instructions past its producer; ALU immediate pairs stay adjacent (they commit immediately, proven by boot.S and the spikes). Code that must keep this true: `arch/mips/psx/src/trap.S`, `arch/mips/psx/src/context_switching.S`, `exc_install`.
 - **The tick handler is the observer; no kernel task may busy-wait on time (M2).** Under the port's IF=0 kernel model the tick fires only while idle runs with IE=1, and `pick_next` reaches idle only when nothing is runnable — a busy-waiting kernel task starves idle and freezes scheduler time (measured: 30 s of pending tick with IE=0 after tick #1). `tick_proof` is gone; `tick_handler` prints the `[TICKS]` proof line every 500 ticks. Code that must keep this true: `arch/mips/psx/src/interrupts.rs` (`tick_handler`), the `rfe` epilogue in `trap.S`, `swap_context`'s IE+EXL clear.
+- **The production ll/sc decoder uses the encodings LLVM actually emits — `ll` = opcode 0x30, `sc` = opcode 0x38 — not the spikes' hand-written 0x31/0x39 (M3).** `target/rosx-psx-user/release/threads` disassembles `ll $1, 0x0($21)` = `0xC2A10000` and `sc $2, 0x0($21)` = `0xE2A20000`; the opcode is bits 31-26. The emulator's opcode table (psxinterpreter.cc:1469-1471) routes 0x30-0x3F to `psxLSCz` = `copUsable((code>>26)&3)`; LLVM's pair is z=0, so SR.CU0 (bit 28) is the gate. Spike5's observed boot Status `0x40000000` has bit 28 clear and nothing on this port ever sets bits 28-31 (boot.S never touches Status; exc_install, swap_context and the interrupt helpers touch only bits 0-1, 10 and IE), so both instructions trap with ExcCode 11 and EPC points at the instruction itself (copUsable rewinds PC by 4 before raising). The spikes' 0x31/0x39 trap through CU1 — also clear — which is why they worked, but they are not what user code executes. Code that must keep this true: the psx ll/sc decode, and every Status write in the port.
+- **One link flag, cleared on every exception return except the ll's own, and on every context switch (M3).** `sc` always consumes it; a tick or syscall between ll and sc invalidates the reservation (sc fails, user code retries). That is the software approximation of the hardware guarantee that any store to the watched word clears the reservation — the emulator provides none. The clear lives in `exc_dispatch` (every arm except the cop-unusable ll path) and in `swap_context` (asm, before the switch). Code that must keep this true: `arch/mips/psx/src/interrupts.rs`, `arch/mips/psx/src/context_switching.S`.
+- **The loader's GOT hook is one new `ElfArch` method with a no-op default (M3).** `fixup_dynamic(image, base, dynamic_offset, dynamic_size) -> Result<(), ElfError>`, called from `apply_relocations32` after the REL/RELA passes; the arch parses its own MIPS tags, so production `kernel/` still names no `DT_MIPS_*`. Global GOT (`DT_MIPS_SYMTABNO` above `DT_MIPS_GOTSYM`) is rejected through a new `ElfError::UnsupportedGlobalGot`. `R_MIPS_REL32` (type 3) goes through the existing REL path: the kernel passes the implicit addend (the word's current value), the arch writes `addend + base`. The M0 pin test flips to pin that the loader hands PT_DYNAMIC's bounds and the base to the arch; the rebase itself is pinned by host tests in the psx lib. Code that must keep this true: `kernel/src/platform/elf.rs`, `kernel/src/elf/mod.rs`, `arch/mips/psx/src/elf_arch.rs`.
+- **The ROM length is derived structurally; the runner keeps its `_rom_base` contract (M3).** The kernel takes `_rom_base` (the linker symbol 4 KiB past `kernel_end`), slices leniently to the top of RAM, parses with `system::rom::RomImage::parse` (it tolerates trailing bytes; the region past the ROM is zero), takes `max(offset + len)` over the entries as the exact length, and re-slices. The block is `Held` from boot until `RomRelease`, as on riscv64; the free pool is `[align16(kernel_end), _rom_base)` plus `[rom_end, top)`. No runner patching, no new linker contract. Code that must keep this true: `arch/mips/psx/src/main.rs`.
+- **The ANSI decoder moves to a new first-party crate `ansi-input` (M3).** The checklist keeps mechanism out of `system` and `protocol/*`, and `riscv-generic` cannot compile for the psx user target, so the decoder can stay where it is nor be shared app-to-app. `ansi-input` depends only on `input-protocol` (the key constants it produces); `uartd`, `tests-integration` (dev) and the new `sio1d` consume it, and the decoder's host tests move with it. This is a design change — a new crate and new dependency edges — recorded in the PR description per the checklist's layer rule. Code that must keep this true: the `xtask/arch-rules.txt` rows.
+- **`sio1d` polls SIO1; IRQ 8 stays kernel-owned (M3).** `system::irq::is_subscribable` excludes 8 and a `system` change needs maintainer approval, so the daemon reads `SR.RXRDY`/`DATA` through an `IoWindow` over the new psx `IO_POOL` entry, on uartd's 10 ms cadence. The lone-escape window walks in counted sleep slices and drains between them: a byte that resolves the sequence cancels the wait — uartd's IRQ semantics without the IRQ. The kernel owns SIO1 bring-up (reset, MODE/BAUD, TXEN|DTR|RXEN|RTS); the daemon never writes a register. Code that must keep this true: `apps/sio1d/`, the psx `IO_POOL` and `sio::init`.
+- **The console switches from the debug port to SIO1 polling writes at boot (M3).** Early output (the RAM probe) stays on `0x1f802080`; after `sio::init()` the default output is the SIO1 console, so `[KERNEL]`, ticks, init and the shell all ride the serial port the harness connects to. TX waits on `SR_TXRDY` with a bounded spin and drops the byte on exhaustion — a serial hiccup must not wedge an IF=0 kernel. Code that must keep this true: `arch/mips/psx/src/sio.rs`.
+- **The interactive run leaves safe mode: `-no-ui` plus a portable config directory (M3).** `-cli` and `-testmode` both imply safe mode, which skips `pcsx.json`, so SIO1Mode would stay Protobuf; the runner writes `pcsx.json` (`SIO1Mode: 1`, `SIO1Server: true`, `SIO1ServerPort: 45761` — the spike2-proven port) into a `-portable` directory under `target/`, and the interactive command drops `-testmode` (the emulator runs until the session ends; the M4 harness decides its own exit strategy). Code that must keep this true: `arch/mips/psx-runner/src/lib.rs` (`psx_command`).
+- **The `$t9` entry convention needs no trampoline: the kernel's indirect calls already load the target into `$25` (M3, resolved).** Disassembly of the M2 kernel: `elf_task_wrapper` loads `program.entry` into `$25` with an `lwl`/`lwr` pair and calls `jalr $25`; `user_thread_wrapper` does `move $25, ...; jalr $25`. The o32 PIC callee computes `$gp` from `$t9`, so the app entry arrives with the right `$t9` and the plan's "keep abicalls" branch holds. Code that must keep this true: nothing — a future codegen that stops setting `$t9` breaks user space loudly at the first PIC `$gp` use.
+- **The psx roster is `RISCV64_APPS` with `uartd` swapped for `sio1d`; `spec_of` picks it by arch name (M3).** The riscv64 roster carries no disk or NIC drivers, so the plan's "roster without disk and NIC drivers" is that set minus `uartd` plus `sio1d` — 36 apps. `xtask::spec_of` matches `facts.name == "psx"` (the `strip_apps` precedent); `USER_APPS` and `APP_DIRECTORIES` grow to 52 with `sio1d` in `Directory::Srv`. Code that must keep this true: `system/src/boot_disk.rs`, `xtask/src/arch.rs`.
+- **The psx package grows a `[lib]` target for its host-tested pure logic (M3).** The local-GOT rebase and the ll/sc decode live in `arch/mips/psx/src/lib.rs` with no dependencies (the rebase works over byte slices; the decode is one word in, fields out), mirroring `uartd`'s lib+bin shape; the bin reaches the lib by package name. `cargo test --workspace` then covers both on the host, as the plan requires. Code that must keep this true: `arch/mips/psx/Cargo.toml`.
 
 ## Milestones
 
@@ -309,6 +320,93 @@ check` (all stages), `cargo test -p kernel -- --test-threads=1`,
 architecture doc owns it yet — `docs/architecture/psx.md` is M5's
 post-approval deliverable; the map line lands in that same commit.
 
+### M3 — user space, the shell on SIO1
+
+#### Commit A — the `ansi-input` crate, the `sio1d` daemon, the psx roster
+
+The decoder moves out of `riscv-generic` (which cannot compile for the psx
+user target) into a new first-party workspace crate `ansi-input`, and the new
+`sio1d` app mirrors `uartd` minus the IRQ: SIO1 has no subscribable interrupt
+(`system::irq::is_subscribable` excludes 8; a `system` change needs approval),
+so the daemon polls `SR.RXRDY` at `IDLE_DELAY_MS = 10` over an `IoWindow` on
+`0x1f801050..0x1f801060`. The lone-escape window walks in counted sleep
+slices (`Syscall::now()` is scheduler time in ms — `timer_start` adds `millis`
+to it directly), draining between slices; an arriving byte resolves the
+pending escape inside the decoder, which ends the window early, and a quiet
+50 ms resolves it to `KEY_ESCAPE`. No future is allocated in the poll path.
+The kernel owns SIO1 bring-up; the daemon never writes a register. The roster
+is `RISCV64_APPS` with `uartd` swapped for `sio1d` (`PSX_APPS`, 36 apps),
+`spec_of` picks it on `facts.name == "psx"`, and `APP_DIRECTORIES`/`USER_APPS`
+grow to 52. The psx `IO_POOL` entry for the SIO1 window lands with commit C,
+where the kernel side that serves it appears.
+
+Edits: `Cargo.toml` (members `+ansi-input`, `+apps/sio1d`);
+`ansi-input/{Cargo.toml,src/lib.rs}` (`git mv` from
+`arch/riscv/riscv-generic/src/ansi_input.rs`, one `#![cfg_attr(not(test),
+no_std)]` line added, tests move with it); `riscv-generic` (module and
+`input-protocol` dep out); `apps/uartd` (import + dep swap);
+`tests-integration` (dev-dep swap, test import); `apps/sio1d` (new: lib
+`sio.rs` with `SioInput` + 4 host tests, bin polling daemon with the `help`
+spec); `system/src/boot_disk.rs` (`PSX_APPS`, table 52, srv taxonomy, 3 new
+roster tests, table-count test renamed); `xtask/src/arch.rs` (`USER_APPS` 52,
+`spec_of` psx branch, `psx_spec_carries_the_psx_roster_and_not_uartd`);
+`xtask/arch-rules.txt` (`+ansi-input: input-protocol`, `riscv-generic:`
+emptied, `+sio1d: ansi-input input-protocol usrlib`, `uartd` `+ansi-input`,
+`tests-integration` riscv-generic → ansi-input); `docs/architecture/input.md`
+(the decoder-home invariant now names `ansi-input` and carries `sio1d`);
+`docs/architecture/boot-media-and-harness.md` (the pin reference and the
+per-arch roster sentence); `.claude/skills/design-review/references/subsystem-map.tsv`
+(`ansi-input/*`, `apps/sio1d/*` → `input.md`).
+
+#### Design review (M3 commit A)
+
+Applicable checklist sections: 1, 2, 4, 5, 6, 7. Stop-and-ask triggers: the
+changed `Cargo.toml`s add no third-party dependency; the new crates are
+first-party and their arrows pass check-arch; no `system`/`protocol/*` wire
+or ABI change (`PSX_APPS` is a new constant beside `RISCV64_APPS`, nothing
+existing changes shape).
+
+1. **Document claims vs code:** `input.md`'s decoder-home invariant and
+   `boot-media-and-harness.md`'s pin reference and roster sentence went false
+   with the move; all three corrected in this commit.
+2. **Lower-layer types:** `ansi-input` depends only on `input-protocol`
+   (numbers and layouts only, the shared treaty); `sio1d`'s lib is pure
+   (`ansi-input` + test-only `input-protocol`), its bin speaks `usrlib`'s
+   public faces (`IoWindow`, `EventSource`, `Connection`, `Syscall`). No
+   kernel internals are named by either.
+3. **Wrong routes:** the daemon binds a locally-defined probe name
+   (`sio/sio1d0`, a plain IPC path string — probe names ride `init.cfg`, no
+   protocol constant), pushes only through `inputd`'s existing `encode_push`
+   wire, and never writes an SIO1 register; a refused window degrades to
+   "no input" with the reason printed, the uartd pattern.
+4. **Create/release cost:** one `IoWindow` grant held for the boot's life
+   (the riscv64 UART0 pattern); no future is allocated in the poll path —
+   the escape window sleeps, it does not arm.
+5. **`system`/`protocol/*` additions:** `PSX_APPS` in `system::boot_disk` —
+   a new constant, no existing shape changes; `protocol/*` untouched (the
+   probe name is not a wire constant, it is an `init.cfg` argument).
+6. **Stale numbers:** the impl log's commit list and this review; the plan's
+   M3 text is unchanged and still accurate. The PR body gains the M3 section
+   when the branch is next refreshed.
+7. **x86_32 cost:** none — the gate rebuilt and re-audited x86_32
+   (486-clean); the shared-code change is the decoder's new home, which
+   x86_32 never referenced.
+
+**Not run:** the QEMU integration suites and `cargo xtask verify` (V
+milestone). **Run:** `cargo xtask check` (all stages), `cargo test -p sio1d
+-p ansi-input`.
+
+- `cargo xtask check`: **PASS** — all stages green, after two in-round fixes:
+  the `spec_of` match needed `&` on every array arm (the if/else coerced
+  silently), and check-arch caught `uartd`'s missing `ansi-input` arrow.
+- `cargo test -p sio1d -p ansi-input`: **13 passed, 0 failed** (ansi-input 9,
+  sio1d 4).
+- `target/rosx-psx-user/release/sio1d`: built by the gate's user roster.
+
+#### Commits B–C
+
+_(filled per commit)_
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict. _(filled at V)_
@@ -345,3 +443,6 @@ M1 | ROSX_PCSX_REDUX names the extracted install root, not the binary; my first 
 M2 | mfhi/mflo/mfc0 share the one-instruction commit latency of lw; the trap prologue's sw sat in their delay slots and stored stale values (frame Cause slot held $t0, EPC slot held Cause), so the panic's "AdEL at 0x400" was frame garbage | MISSING-FACT | 3 rounds
 M2 | the busy-waiting kernel task tick_proof starved idle: pick_next falls back to idle only when nothing is runnable, and the tick fires only with IE=1 (idle/user), so scheduler time froze after tick #1; the tick handler now observes the ticks itself | MISSING-FACT | 2 rounds
 M2 | "and" with an immediate is a pseudo-instruction needing $at; the trap and switch code carries .set noat and uses the andi form instead | MISSING-FACT | 0
+M3 | the first draft of sio1d's lib was written from memory and invented APIs (`last_rx`, `IoWindow` under `usrlib::ipc`, an IRQ import); reading uartd's real source before the rewrite cost one round and the draft never shipped | UNGUARDED | 1 round
+M3 | the `spec_of` if/else coerced the roster arrays; the match form needed an explicit `&` on every arm, caught by rustc in the first gate round | TASK | 0
+M3 | check-arch caught `uartd`'s missing `ansi-input` arrow on the first gate pass; the gate worked as designed | UNGUARDED | 0

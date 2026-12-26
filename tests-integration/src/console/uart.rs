@@ -86,7 +86,7 @@ mod tests {
     use super::OutputChannel;
     use crate::control::QemuControl;
     use crate::output::SharedOutput;
-    use riscv_generic::ansi_input::AnsiInput;
+    use ansi_input::AnsiInput;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::thread;

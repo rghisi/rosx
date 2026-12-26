@@ -1,3 +1,4 @@
+ansi-input: input-protocol
 arp: net-protocol usrlib
 ata: ata-protocol system usrlib
 ata-protocol: system usrlib
@@ -48,7 +49,7 @@ psx: kernel memory-flat system
 psx-runner: runner-core tempfile
 ramfs: fs-core
 randomd: system usrlib
-riscv-generic: input-protocol
+riscv-generic:
 riscv-runner: runner-core tempfile
 riscv32: input-protocol kernel memory-flat riscv-generic system vfs-protocol
 riscv64: input-protocol kernel memory-flat riscv-generic system vfs-protocol
@@ -64,6 +65,7 @@ rxfat: fs-core
 rxfs: fs-core
 rxpart:
 shell: input-protocol system usrlib vfs-protocol
+sio1d: ansi-input input-protocol usrlib
 snake: system usrlib
 spinner: system usrlib
 stress: system usrlib
@@ -72,10 +74,10 @@ tcp: tcp-protocol usrlib
 tcp-protocol: usrlib
 tcpd: ip-protocol net-protocol tcp-protocol system usrlib
 ted: input-protocol usrlib vfs-protocol
-tests-integration: input-protocol libc riscv-generic rxpart runner-core runner-registry system tempfile
+tests-integration: ansi-input input-protocol libc rxpart runner-core runner-registry system tempfile
 tetris: system usrlib
 threads: system usrlib
-uartd: input-protocol riscv-generic system usrlib
+uartd: ansi-input input-protocol riscv-generic system usrlib
 usrlib: input-protocol system
 vfs: system usrlib vfs-protocol
 vfs-protocol: system usrlib

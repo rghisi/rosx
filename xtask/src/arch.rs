@@ -3,11 +3,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use runner_core::{PlatformFacts, PlatformRunner};
-use system::boot_disk::RISCV64_APPS;
+use system::boot_disk::{PSX_APPS, RISCV64_APPS};
 
 use crate::workspace_root;
 
-pub const USER_APPS: [&str; 51] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "waitset", "inputd", "ps2d", "uartd", "stress", "bench", "fsbench", "atad", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "leaky", "ipcprobe", "ted", "init", "shell", "exiter", "spinner", "mmio"];
+pub const USER_APPS: [&str; 52] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "waitset", "inputd", "ps2d", "uartd", "sio1d", "stress", "bench", "fsbench", "atad", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "leaky", "ipcprobe", "ted", "init", "shell", "exiter", "spinner", "mmio"];
 
 pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfsd", "inputd", "ps2d", "shell", "init"];
 pub struct ArchSpec {
@@ -28,10 +28,10 @@ static ALL_SPECS: OnceLock<Vec<ArchSpec>> = OnceLock::new();
 fn spec_of(runner: &'static dyn PlatformRunner) -> ArchSpec {
     let facts = runner.facts();
     ArchSpec {
-        rom_apps: if runner.flow_support().boot_disk {
-            &BOOTSTRAP_APPS
-        } else {
-            &RISCV64_APPS
+        rom_apps: match (runner.flow_support().boot_disk, facts.name) {
+            (true, _) => &BOOTSTRAP_APPS,
+            (false, "psx") => &PSX_APPS,
+            (false, _) => &RISCV64_APPS,
         },
         facts,
     }
@@ -157,5 +157,13 @@ mod tests {
         for name in &registered {
             assert!(find(name).is_some());
         }
+    }
+
+    #[test]
+    fn psx_spec_carries_the_psx_roster_and_not_uartd() {
+        let psx = find("psx").expect("psx is a registered arch");
+        assert_eq!(psx.rom_apps, system::boot_disk::PSX_APPS);
+        assert!(psx.rom_apps.contains(&"sio1d"));
+        assert!(!psx.rom_apps.contains(&"uartd"));
     }
 }
