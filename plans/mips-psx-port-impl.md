@@ -28,6 +28,7 @@ Host: Linux x86_64 (Ubuntu 26.04.1), 4 cores. Toolchain: rustc 1.101.0-nightly (
 - **The `$t9` entry convention needs no trampoline: the kernel's indirect calls already load the target into `$25` (M3, resolved).** Disassembly of the M2 kernel: `elf_task_wrapper` loads `program.entry` into `$25` with an `lwl`/`lwr` pair and calls `jalr $25`; `user_thread_wrapper` does `move $25, ...; jalr $25`. The o32 PIC callee computes `$gp` from `$t9`, so the app entry arrives with the right `$t9` and the plan's "keep abicalls" branch holds. Code that must keep this true: nothing — a future codegen that stops setting `$t9` breaks user space loudly at the first PIC `$gp` use.
 - **The psx roster is `RISCV64_APPS` with `uartd` swapped for `sio1d`; `spec_of` picks it by arch name (M3).** The riscv64 roster carries no disk or NIC drivers, so the plan's "roster without disk and NIC drivers" is that set minus `uartd` plus `sio1d` — 36 apps. `xtask::spec_of` matches `facts.name == "psx"` (the `strip_apps` precedent); `USER_APPS` and `APP_DIRECTORIES` grow to 52 with `sio1d` in `Directory::Srv`. Code that must keep this true: `system/src/boot_disk.rs`, `xtask/src/arch.rs`.
 - **The psx package grows a `[lib]` target for its host-tested pure logic (M3).** The local-GOT rebase and the ll/sc decode live in `arch/mips/psx/src/lib.rs` with no dependencies (the rebase works over byte slices; the decode is one word in, fields out), mirroring `uartd`'s lib+bin shape; the bin reaches the lib by package name. `cargo test --workspace` then covers both on the host, as the plan requires. Code that must keep this true: `arch/mips/psx/Cargo.toml`.
+- **The harness gives each psx session its own SIO1 port through `ROSX_PCSX_SIO1_PORT`; the runner's default stays 45761 (M4).** The pinned emulator's SIO1 server binds one TCP port from `pcsx.json`; a fixed port would collide with a by-hand `cargo xtask run psx` session and across back-to-back harness sessions. The harness binds `127.0.0.1:0`, takes the OS-assigned port and releases it before `emulator_command` writes the config; the runner reads the env var and falls back to the pinned 45761 when it is unset. An unparseable or out-of-range value is refused by name, never guessed. Code that must keep this true: `arch/mips/psx-runner/src/lib.rs` (`sio_port`, `emulator_command`), `tests-integration/src/qemu.rs` (the per-session port pick).
 
 ## Milestones
 
@@ -786,6 +787,64 @@ MMIO), no `arch-rules.txt` change, no 486 floor widening.
 **Not run:** the QEMU integration suites and `cargo xtask verify` (V milestone).
 **Run:** `cargo xtask check` (all stages), `cargo test -p psx --lib`,
 `cargo test -p psx-runner --lib`, and the M3 gate run above.
+
+### M4 — harness and CI
+
+#### Design decisions (M4, design review run before the first edit)
+
+Applicable docs (the `docs-for.sh` run): `boot-media-and-harness.md` owns
+`tests-integration/*` and every runner; the checklist sections are 1, 2 and 7.
+The `arch/mips/psx-runner/*` map line was missing — M4-A adds it (the owner is
+`boot-media-and-harness.md`, like the x86 and riscv runner lines).
+
+Invariants the M4 code must keep true:
+
+- "Harness console I/O crosses two seams only — an `OutputChannel` (guest text
+  → `SharedOutput`) and a `KeyInjector` (keystroke → guest) — selected per arch
+  by `Console::for_arch`" (`boot-media-and-harness.md`). The psx pair in
+  `tests-integration/src/console/sio.rs` implements exactly those two traits;
+  no third seam appears.
+- "The QEMU monitor connection has the single owner `QemuControl`." A psx
+  session has no monitor: the psx arm of `spawn_capturing` adds no `-monitor`
+  flag, and the psx arm of `quit_qemu` kills the child directly instead of
+  routing a quit through `QemuControl`.
+- The runner treaty (`runner-core`) is unchanged: the port override travels
+  through the environment, not `SessionSpec`; no `system`/`protocol/*` wire
+  change, no new third-party dependency (the console pair is std TCP).
+- The M3 lesson carries in: the SIO1 output reader blocks — no read timeout.
+  The guest's quiet spans run ≥ 5 s (the tick log cadence), so a timed reader
+  would die mid-boot exactly like the verification client did.
+
+Stop-and-ask triggers: none fire — no `system`/`protocol/*` change, no
+`Cargo.toml` dependency addition (tests-integration gains no dependency), no
+`arch-rules.txt` change.
+
+#### Commit M4-A — the runner's SIO1 port override
+
+The SIO1 server port becomes a resolved value instead of a bare constant:
+`sio_port(Option<&OsStr>)` returns the pinned 45761 when
+`ROSX_PCSX_SIO1_PORT` is unset and otherwise parses the override; an
+unparseable or out-of-range value is refused by name as an
+`UnsupportedRequest`. `sio_config_json`/`write_sio_config` take the port, and
+`emulator_command` resolves it after the binary check. The M4 harness gives
+each session its own free port (M4-B); `cargo xtask run psx` keeps the pinned
+port because it sets no env var.
+
+Edits: `arch/mips/psx-runner/src/lib.rs` (the resolver, the parameterized
+config writer, the `emulator_command` call, one new test);
+`.claude/skills/design-review/references/subsystem-map.tsv` (the
+`arch/mips/psx-runner/*` line).
+
+**Design review (M4-A):** (1) doc claims — the runner's rationale bullet on
+the config stays true (the default is unchanged); `boot-media-and-harness.md`
+names no port. (2) lower-layer types — the resolver takes `&OsStr`, a std
+type. (3) wrong routes — one caller (`emulator_command`). (4) create/release
+cost — none. (5) `system`/`protocol/*` — nothing. (6) stale numbers — the
+runner test count rises 8 → 9 (the PR body refreshes at V). (7) x86_32 cost —
+none, psx-runner only.
+
+- `cargo test -p psx-runner --lib`: **9 passed, 0 failed** (was 8; the new
+  `the_sio_port_resolver_defaults_to_the_pinned_value_and_honours_the_override`).
 
 ## V — merge evidence
 

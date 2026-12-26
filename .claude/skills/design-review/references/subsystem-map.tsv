@@ -76,6 +76,7 @@ arch/riscv/riscv-generic/*	riscv64-virt.md,riscv32-virt.md,design-review-checkli
 arch/riscv/riscv-runner/*	boot-media-and-harness.md	7
 arch/riscv/riscv32/*	riscv32-virt.md,boot-media-and-harness.md,boot-plan.md	4,7
 arch/riscv/riscv64/*	riscv64-virt.md,boot-media-and-harness.md,boot-plan.md	4,7
+arch/mips/psx-runner/*	boot-media-and-harness.md	7
 arch/runner-core/*	boot-media-and-harness.md	1,7
 arch/runner-registry/*	boot-media-and-harness.md	1,7
 tests-integration/*	boot-media-and-harness.md	7

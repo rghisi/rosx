@@ -95,14 +95,26 @@ fn sio_portable_dir() -> PathBuf {
     tools_root().join("pcsx-portable")
 }
 
-fn sio_config_json() -> String {
-    r#"{"emulator":{"Debug":{"SIO1Mode":1,"SIO1Server":true,"SIO1ServerPort":__PORT__,"FirstChanceException":0}}}"#
-        .replace("__PORT__", &SIO1_SERVER_PORT.to_string())
+fn sio_port(value: Option<&std::ffi::OsStr>) -> Result<u16, String> {
+    match value {
+        None => Ok(SIO1_SERVER_PORT),
+        Some(value) => value.to_string_lossy().parse::<u16>().map_err(|err| {
+            format!(
+                "ROSX_PCSX_SIO1_PORT is set to {:?}, which is not a port number: {err}",
+                value
+            )
+        }),
+    }
 }
 
-fn write_sio_config(dir: &Path) -> std::io::Result<()> {
+fn sio_config_json(port: u16) -> String {
+    r#"{"emulator":{"Debug":{"SIO1Mode":1,"SIO1Server":true,"SIO1ServerPort":__PORT__,"FirstChanceException":0}}}"#
+        .replace("__PORT__", &port.to_string())
+}
+
+fn write_sio_config(dir: &Path, port: u16) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join("pcsx.json"), sio_config_json())
+    std::fs::write(dir.join("pcsx.json"), sio_config_json(port))
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -384,7 +396,9 @@ impl PlatformRunner for PsxRunner {
             )));
         }
         let portable_dir = sio_portable_dir();
-        write_sio_config(&portable_dir).map_err(|err| {
+        let port = sio_port(std::env::var_os("ROSX_PCSX_SIO1_PORT").as_deref())
+            .map_err(UnsupportedRequest::new)?;
+        write_sio_config(&portable_dir, port).map_err(|err| {
             UnsupportedRequest::new(format!(
                 "cannot write the psx SIO1 config into {}: {err}",
                 portable_dir.display()
@@ -559,9 +573,20 @@ mod tests {
     #[test]
     fn the_sio1_config_selects_raw_mode_and_parks_first_chance_exceptions() {
         assert_eq!(
-            sio_config_json(),
+            sio_config_json(SIO1_SERVER_PORT),
             r#"{"emulator":{"Debug":{"SIO1Mode":1,"SIO1Server":true,"SIO1ServerPort":45761,"FirstChanceException":0}}}"#
         );
+    }
+
+    #[test]
+    fn the_sio_port_resolver_defaults_to_the_pinned_value_and_honours_the_override() {
+        use std::ffi::OsStr;
+        assert_eq!(sio_port(None), Ok(SIO1_SERVER_PORT));
+        assert_eq!(sio_port(Some(OsStr::new("45762"))), Ok(45762));
+        let bad = sio_port(Some(OsStr::new("nope"))).unwrap_err();
+        assert!(bad.contains("ROSX_PCSX_SIO1_PORT"), "{bad}");
+        let out_of_range = sio_port(Some(OsStr::new("70000"))).unwrap_err();
+        assert!(out_of_range.contains("ROSX_PCSX_SIO1_PORT"), "{out_of_range}");
     }
 
     #[test]
