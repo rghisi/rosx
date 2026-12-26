@@ -821,6 +821,7 @@ dependencies = [
  "ramfs",
  "rxfat",
  "rxfs",
+ "rxiso",
  "usrlib",
  "vfs-protocol",
 ]

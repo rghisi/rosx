@@ -19,6 +19,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1: with several visible records of one name, the first in block order wins (`resolve`'s `find`); associated records (`0x04`) are skipped everywhere, so a multi-extent chain resolves to its final record. xorriso produces neither shape; `a_multi_extent_chain_lists_once_and_open_is_unsupported` pins it.
 - M1: the engine's `BlockDevice` unit is 2048 bytes by contract; `vfsd`'s `RemoteWindow` (M3) is what makes a 512-byte disk present itself in 2048-byte units.
 - M2: the real-image test device answers `write_block` and `flush` with a panic — the read-only invariant in its strongest form against the committed image, so any future engine change that touches the device fails the test where it happened.
+- M3: detection order — ISO is probed only after the rxfs magic and the FAT boot sector both refuse, so today's volumes detect exactly as before; `probe_volume` reaches `probe_iso` only on a `BootSector::parse` error.
+- M3: `probe_iso` reads the 2048 bytes at offset 32 768 (block 16) only when the device holds at least 17×2048 bytes and 2048 is a multiple of the device block size; otherwise `NotFormatted` without touching the device. `rxiso::descriptor::parse` is the single source of the verdict — a PVD that names another block size answers `Unsupported`, not `NotFormatted`.
+- M3: the ISO mount's engine unit is 2048 bytes; `RemoteWindow` maps it onto the device's blocks (four 512-byte blocks on the test disk), so the engine never sees the device's sector size.
 
 ## Milestones
 
@@ -65,6 +68,22 @@ Gate:
 - `cargo test -p rxiso --test standard_tools` → 5 passed, 0 failed. Proves the engine reads the image xorriso actually mastered — names, cut name, no-extension name, sizes, pattern and content — not only the synthetic shapes.
 - `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m2 cargo xtask check` → PASS, exit=0, head 70818e66acfb, 26 s (DIRTY-TREE: the milestone's own edits, uncommitted; warm cache). Proves the gate accepts the new test target (`Running tests/standard_tools.rs (.../rxiso...)`) and every stage stays green.
 
+### M3 — `vfsd` mounts it
+
+Edits:
+
+- `apps/vfsd/Cargo.toml` — the `rxiso` dependency (first-party, workspace path).
+- `apps/vfsd/src/fs.rs` — `VolumeKind::Iso`, `MountedEngine::Iso(IsoFs<RemoteWindow>)`, `MountHandle::Iso`, `MountMetadata::Iso` and every dispatch arm; `probe_iso` after rxfs and FAT refuse; the ISO mount at a 2048-byte unit.
+- `xtask/arch-rules.txt` — `rxiso` added to the `vfsd` row.
+- `tests-integration/tests/iso_flow.rs` — the M0 case becomes a mounted flow: `mount ata0d1 /cd` answers `mount ok`, `ls /cd` lists all nine root names, `ls /cd/nested` lists `deep.txt`, `cat` reads `hello.txt` and `init.cfg` back, `mkdir /cd/x` and `rm /cd/hello.txt` answer `Vfs(Unsupported)` and the file stays.
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet check-m3 cargo xtask check` → PASS, exit=0, head 0bad5c02daf7, 33 s (DIRTY-TREE: the milestone's own edits, uncommitted). Proves the gate accepts the `rxiso` arrow in the `vfsd` row, the rebuilt user ELFs on both arches and the 75 vfsd lib tests.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh test-64-m3 cargo xtask test` → PASS, exit=0, head 0bad5c02daf7, 362 s (DIRTY-TREE); `the_mastered_iso_mounts_lists_and_reads_through_the_shell ... ok`. Proves the probe detects the mastered image, the mount serves `ls`/`cat` through the VFS wire and refuses every write.
+- `ROSX_ARCH=x86_32 bash .claude/skills/xtask-verify/scripts/suite.sh test-32-m3 cargo xtask test` → PASS, exit=0, head 0bad5c02daf7, 362 s (DIRTY-TREE); the same case `... ok`, zero failures. The same facts on the 486-baseline port.
+- `vfsd` ELF size, before → after: x86_64 252 624 → 265 000 bytes (+12 376); x86_32 251 344 → 267 048 bytes (+15 704). Both readings are the `cargo xtask test` build artifacts of the head each suite ran on.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -78,3 +97,4 @@ M0 | both new files landed without a final newline; caught by a manual tail chec
 M0 | the agent polled a running background suite instead of ending its turn; the user intervened twice to stop the polling loop | ENV-TRAP | user interruptions and wasted turns
 M1 | the file-writing tool stripped final newlines from four new files again (second occurrence); a manual tail check before the gate caught them | ENV-TRAP | minor
 M1 | Cargo.lock (the rxiso entry) was left out of the M1 commit; the amended commit needed a force-with-lease push; no gate complains about a dirty tree at commit time | UNGUARDED | one amend plus a forced push
+M2 | the file-writing tool stripped the final newline from standard_tools.rs (second occurrence in this plan); the tail check before the gate caught it | ENV-TRAP | none, caught before the gate

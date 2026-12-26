@@ -20,9 +20,9 @@ fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
 }
 
 #[test]
-fn the_mastered_iso_lists_whole_and_refuses_mount_until_an_engine_reads_it() {
+fn the_mastered_iso_mounts_lists_and_reads_through_the_shell() {
     if !tests_integration::arch::requires_boot_disk(
-        "the_mastered_iso_lists_whole_and_refuses_mount_until_an_engine_reads_it",
+        "the_mastered_iso_mounts_lists_and_reads_through_the_shell",
     ) {
         return;
     }
@@ -50,13 +50,58 @@ fn the_mastered_iso_lists_whole_and_refuses_mount_until_an_engine_reads_it() {
     );
 
     run(&mut session, "mkdir /cd", "mkdir ok /cd");
-    let reply = run(
+    run(
         &mut session,
         "mount ata0d1 /cd",
-        "mount failed: Vfs(NotFormatted)",
+        "mount ok device=ata0d1 dir=/cd",
     );
+
+    let listing = run(&mut session, "ls /cd", "rose>");
+    for name in [
+        "data.bin",
+        "empty.txt",
+        "hello.txt",
+        "init.cfg",
+        "longer_n.tex",
+        "many",
+        "nested",
+        "readme.txt",
+        "shell",
+    ] {
+        assert!(listing.contains(name), "the root must list {name}: {listing}");
+    }
+
+    let listing = run(&mut session, "ls /cd/nested", "rose>");
     assert!(
-        reply.contains("NotFormatted"),
-        "today's probe must refuse the iso honestly: {reply}"
+        listing.contains("deep.txt"),
+        "the nested directory must list its file: {listing}"
+    );
+
+    let content = run(&mut session, "cat /cd/hello.txt", "hello from the disc");
+    assert!(
+        content.contains("hello from the disc"),
+        "the text file must read back through the mount: {content}"
+    );
+    let content = run(&mut session, "cat /cd/init.cfg", "init config");
+    assert!(
+        content.contains("init config"),
+        "the second text file must read back too: {content}"
+    );
+
+    run(
+        &mut session,
+        "mkdir /cd/x",
+        "mkdir failed: Vfs(Unsupported)",
+    );
+    run(
+        &mut session,
+        "rm /cd/hello.txt",
+        "rm failed: Vfs(Unsupported)",
+    );
+
+    let listing = run(&mut session, "ls /cd", "rose>");
+    assert!(
+        listing.contains("hello.txt"),
+        "the refused removal must leave the file in place: {listing}"
     );
 }
