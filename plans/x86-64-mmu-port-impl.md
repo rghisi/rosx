@@ -205,6 +205,10 @@ Both edits are docs-only; the code under the round-2 `verify` (`ee775641`) is un
 
 No required findings; the review confirms rounds 1–3 resolved and the tree consistent with the evidence. One note, with no changed line needed for merge: the last friction line wrote `arch/x86_64-mmu` for the twin's directory. Fixed to `arch/x86/x86_64-mmu` in the commit that carries this section (docs-only).
 
+## Review round 5 (PR #253 review of `376b0257`)
+
+One required finding: the M0 todo file `docs/todo/quiet-host-load-check-is-a-noop-on-gawk.md` describes a bug `main` no longer has — `6422a0f0` (#255) renamed the awk variable to `load1` and deleted two todo files for the same bug; the merge stays clean only because this file's name differs. Fixed as instructed: the file is deleted, and the part its proposed fix leaves open is rewritten as a new todo, `docs/todo/quiet-host-reads-an-awk-failure-as-quiet.md` — `quiet-host.sh` still reads an awk failure (any non-zero exit) as "not busy", so a broken load check silently degrades to the `pgrep` process checks alone; the fix is to treat an awk exit other than 0/1 as busy, or report it. Docs-only; the code under the `verify` on `ee775641` is unchanged.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -225,3 +229,4 @@ review | the V entry called a4086393 the final head after ee775641 changed the t
 review | M2/M3 entries counted only integration-directory binaries (48/49 for totals spanning 134/135) and called five ordinary tests/ files build-script-generated | MISSING-FACT | 1 review round
 review | the rationale's Evidence section claimed a boot to [KERNEL] Starting proves the mappings work; it proves only the mappings used before that line — later ranges could fault | MISSING-FACT | 1 review round
 review | the AGENTS.md toolchain notes enumerate the custom-target directories but the R1 commits did not add arch/x86/x86_64-mmu's rosx-mmu.json to the list | MISSING-FACT | 1 review round
+review | the M0 todo quiet-host-load-check-is-a-noop-on-gawk.md outlived main's #255 fix (which deleted two same-bug todos); the merge kept ours only because the filename differed — the open awk-failure part now lives in quiet-host-reads-an-awk-failure-as-quiet.md | MISSING-FACT | 1 review round
