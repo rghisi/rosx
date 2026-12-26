@@ -472,6 +472,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "psx"
+version = "0.1.0"
+
+[[package]]
+name = "psx-runner"
+version = "0.1.0"
+dependencies = [
+ "runner-core",
+ "tempfile",
+]
+
+[[package]]
 name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -598,6 +610,7 @@ version = "0.1.0"
 name = "runner-registry"
 version = "0.1.0"
 dependencies = [
+ "psx-runner",
  "riscv-runner",
  "runner-core",
  "x86-runner",

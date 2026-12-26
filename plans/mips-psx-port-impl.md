@@ -116,6 +116,45 @@ New `unsafe` token (recorded per `record-unsafe-or-baseline-raise`):
 
 - `kernel/src/elf/mod.rs:1099` — the M0 `DT_MIPS_LOCAL_GOTNO` pin test's fixture builder writes the synthetic ELF32 header, program headers, dynamic table and GOT words through the loader's existing `unsafe write_at` helper inside one `unsafe` block in `#[cfg(test)]` code, mirroring `build_elf32_with_rel`. Test code gets no exemption from the unsafe rule.
 
+### M1 — the port boots to a banner
+
+#### Trait layer
+
+- `qemu_command` renamed `emulator_command` in `runner-core` and every implementer/caller (xtask launch, riscv-runner, x86-runner, tests-integration/qemu.rs). The x86-internal QEMU helper keeps its name.
+- `prepare()` added to the runner trait as a default no-op; xtask `launch()` and the harness's `headless_command`/`kernel_command` call it before commanding the emulator.
+- `psx-runner` implements `prepare()`: `ROSX_PCSX_REDUX` names an extracted install root (a directory whose `usr/bin/pcsx-redux` exists — not the binary path), else the pin downloads to `target/tools/pcsx-redux/b9df8e0d`: curl → sha256 verify → unpack (unzip, or a python3 `zipfile` fallback — this host has no unzip) → `chmod 755` the AppImage → `--appimage-extract` in a staging tempdir → rename into place, tolerating a parallel run's winner.
+- The PS-EXE packer writes the pinned 2048-byte header (magic @0, pc @0x10, gp @0x14=0, addr @0x18=0x80010000, size @0x1C, sp @0x30=0, region 'A' @0x71) and the kernel+ROM body; `llvm-nm` reads `_rom_base` so the ROM append point is a fact, not a constant.
+
+#### Toolchain and audit facts (discovered, not assumed)
+
+- Target JSONs are the spike-proven fields minus `exe-suffix` (`pack_rom` reads bare app names); `.cargo/config.toml` keys are the JSON file stems, `[target.rosx-psx]` carries `passes=lower-atomic` and delay-filler-off, `[target.rosx-psx-user]` adds `-Tlinker.ld --pie -zmax-page-size=4096`.
+- The kernel emits an `abicalls` link warning against `compiler_builtins` (non-abicalls); the spike ran with it, the ELF's ABIF flags are absent and every symbol is correct — recorded, not fixed.
+- MIPS asm constraints take **numeric** registers only (`inlateout("$2")`); `"$v0"`/`"$a0"` are rejected by rustc as unknown registers.
+- `llvm-objdump -d -z` prints MIPS as `addr: bytes\tmnemonic\toperands` (tab after the byte column, not x86's layout), and annotates branches and zero words with ` <symbol+0xN>` inside the mnemonic/operand fields — the parser strips annotations.
+- `b` and `bal` are legal MIPS I aliases (`beq $zero,$zero` / `bgezal $zero`) that the disassembler prints as their own mnemonics; the allowlist is **69** entries, not the plan's 67.
+- `dret` (`.word 0x42000010`) disassembles as `<unknown>` with bytes `10 00 00 42`; the audit admits that exact encoding plus the mnemonic `dret` (M2 needs it).
+- The audit's register table normalizes `$v0`-style names to numbers (objdump is inconsistent); CP0 operands print numeric and are never GPR flags; `lwl`/`lwr` same-register pairs are legal; HI/LO is not producer nor checked (record in `docs/decisions/mips-psx-hilo-hazard-accepted.md`); `ll`/`sc` pass only in user ELFs.
+- RAM size is probed by aliasing at 0x80000000 after writing `RAM_SIZE_REG` (0x1f801060) = 0xF00 (8 MiB window); a full-ROM PS-EXE above 2 MiB aliases its own tail over kernel text, so the 2 MiB probe branch is proven with a ROM-less image.
+
+#### Gate
+
+- `cargo test -p psx-runner -p runner-registry -p xtask`: all pass (psx-runner 7, MIPS audit tests in xtask).
+- `cargo xtask build psx`: 51 user ELFs built, stripped, ROM packed, kernel built, PS-EXE packed (`psx-runner` unit tests pin the header layout byte-for-byte).
+- `cargo xtask check-isa psx`: **kernel and 51 user ELFs are MIPS I-clean**.
+- `cargo xtask run psx`: banner `ROSX-PSX boot` + `RAM 8 MiB` from both the clean `target/tools` download path and with `ROSX_PCSX_REDUX` set to the extracted install root.
+- 2 MiB proof: the same kernel body packed without ROM, run without `-8mb`, prints `RAM 2 MiB` (proves both probe branches, per the rationale doc's claim).
+- `cargo xtask check`: **PASS** (suite `m1-check`, exit 0). The harness's pinned valid-values tests (`tests-integration/src/arch.rs`) flipped with the registry: the `ROSX_ARCH` name list is now `x86_64, x86_32, riscv64, riscv32, psx`. The `unsafe` ratchet rose for the psx kernel's MMIO probe/console and usrlib's syscall stub, recorded in `docs/decisions/gate-baseline-unsafe-raised-2026-12-26-2.md`.
+
+New `unsafe` token (recorded per `record-unsafe-or-baseline-raise`):
+
+- `arch/mips/psx/src/main.rs:26` — `#[unsafe(no_mangle)]` on `kernel_main`: the PS-EXE entry symbol must keep its name through codegen; the 2024-edition attribute form of the unsafe-no_mangle lint rule.
+- `arch/mips/psx/src/main.rs:44` — `probe_ram`'s body: volatile reads/writes of the emulator's `RAM_SIZE_REG` (0x1f801060) and the physical-RAM aliasing probe at 0x80000000; hardware edges, no safe Rust spelling.
+- `arch/mips/psx/src/main.rs:71` — `unsafe fn put_byte` signature: the debug-port writer is unsafe by contract; the doc comment links the rationale.
+- `arch/mips/psx/src/main.rs:72` — `put_byte`'s volatile byte write to the emulator debug port 0x1f802080.
+- `arch/mips/psx/src/main.rs:79` — `put_str` calling the unsafe `put_byte` in a block.
+- `arch/mips/psx/src/main.rs:99` — `exit`'s volatile halfword write to the exit port 0x1f802082.
+- `usrlib/src/arch/mips.rs:3` — `raw_syscall`'s `unsafe { asm!("syscall") }`: the syscall instruction is the arch's only user/kernel boundary; numeric registers per the constraint fact above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict. _(filled at V)_
@@ -140,3 +179,12 @@ M0 | suite.sh needs --no-quiet before the suite name, not after; after it lands 
 M0 | first draft of the ELF test added plain // comments; the comments baseline ratchets down only, so they had to go (explanation moved to assertion messages) | UNGUARDED | 1 round
 M0 | new ELF fixture builder added one unsafe token (write_at), tripping the unsafe ratchet 384->385; raised with a decision record per the 2026-12-25 precedent | TASK | 0
 M0 | the impl log written by the write tool lacked the final newline; check-style caught it at the pre-commit gate (known recurring trap, 15 plans in recurrence.sh, ledger rule since 2026-12-16 — the gate worked as designed, no new lesson) | ENV-TRAP | one gate round-trip
+M1 | the host has no unzip; psx-runner's prepare carries a python3 zipfile fallback (deviation recorded in the impl file) | ENV-TRAP | 0
+M1 | a full-ROM PS-EXE above 2 MiB aliases its own tail over kernel text, so the 2 MiB probe branch needs a ROM-less image to prove | MISSING-FACT | 1 round
+M1 | MIPS asm constraints reject symbolic register names ($v0, $a0); only $2/$4.. are valid | MISSING-FACT | 1 round
+M1 | llvm-objdump prints MIPS as addr: bytes TAB mnemonic with <symbol+0xN> annotations inside the fields; the first parser assumed the x86 layout and read zero instructions | ENV-TRAP | 2 rounds
+M1 | b and bal are legal MIPS I aliases the disassembler prints as own mnemonics; the plan's 67-entry allowlist was really 69 | MISSING-FACT | 1 round
+M1 | an unsafe fn body still needs an inner unsafe block (unsafe_op_in_unsafe_fn denied); the write_volatile call failed until wrapped | TASK | 1 round
+M1 | check-style sees only git-tracked files: the new rationale link looked orphaned until git add; the skill names this, the gate confirmed it | ENV-TRAP | 1 round
+M1 | the M1 write-tool files again lacked final newlines (12 files); check-style caught them in one pass (known recurring trap, same as M0's) | ENV-TRAP | one gate round-trip
+M1 | ROSX_PCSX_REDUX names the extracted install root, not the binary; my first env-path test passed the binary and got a clear error | TASK | 1 round

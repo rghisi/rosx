@@ -378,19 +378,22 @@ fn boot_master(dir: &Path) -> PathBuf {
 }
 
 fn headless_command(boot_disk: PathBuf, data_disks: Vec<PathBuf>, nic: Option<Nic>) -> Command {
+    let runner = crate::arch::current();
+    runner.prepare().expect("the runner prepares its emulator");
     let session = SessionSpec {
         mode: LaunchMode::Headless,
         boot: BootMedium::Disk(boot_disk),
         data_disks,
         nic,
     };
-    crate::arch::current()
-        .qemu_command(&session)
+    runner
+        .emulator_command(&session)
         .expect("the headless session is supported")
 }
 
 fn kernel_command() -> Command {
     let runner = crate::arch::current();
+    runner.prepare().expect("the runner prepares its emulator");
     let boot = runner
         .resolve_boot_medium(&kernel_build::kernel_elf())
         .unwrap_or_else(|err| {
@@ -402,7 +405,7 @@ fn kernel_command() -> Command {
         data_disks: Vec::new(),
         nic: None,
     };
-    runner.qemu_command(&session).expect("the headless session is supported")
+    runner.emulator_command(&session).expect("the headless session is supported")
 }
 
 fn stamp_mbr_entry(image: &mut [u8], slot: usize, type_id: u8, start_lba: u32, sector_count: u32) {

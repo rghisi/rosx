@@ -97,7 +97,7 @@ impl PlatformRunner for RiscvRunner {
         FlowSupport { boot_disk: false }
     }
 
-    fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
+    fn emulator_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest> {
         let name = self.facts().name;
         let (elf, initrd) = match &spec.boot {
             BootMedium::Kernel { elf, initrd } => (elf, initrd),
@@ -223,7 +223,7 @@ mod tests {
     fn the_pinned_command_vector_matches_the_plan_exactly() {
         let spec = kernel_spec("/tmp/pin-kernel.elf", "/tmp/pin-rom.img");
         let command = RISCV64
-            .qemu_command(&spec)
+            .emulator_command(&spec)
             .expect("the kernel boot is the supported medium");
         assert_eq!(command.get_program(), "qemu-system-riscv64");
         assert_eq!(
@@ -256,7 +256,7 @@ mod tests {
     fn the_riscv32_command_vector_differs_only_in_machine_and_cpu() {
         let spec = kernel_spec("/tmp/pin-kernel.elf", "/tmp/pin-rom.img");
         let command = RISCV32
-            .qemu_command(&spec)
+            .emulator_command(&spec)
             .expect("the kernel boot is the supported medium");
         assert_eq!(command.get_program(), "qemu-system-riscv32");
         assert_eq!(
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn the_command_never_claims_nographic_or_an_extra_serial() {
         let spec = kernel_spec("/tmp/pin-kernel.elf", "/tmp/pin-rom.img");
-        let args = args_of(&RISCV64.qemu_command(&spec).expect("supported"));
+        let args = args_of(&RISCV64.emulator_command(&spec).expect("supported"));
         assert!(!args.iter().any(|arg| arg == "-nographic"));
         assert_eq!(args.iter().filter(|arg| *arg == "-serial").count(), 1);
     }
@@ -302,7 +302,7 @@ mod tests {
             nic: None,
         };
         let err = RISCV64
-            .qemu_command(&spec)
+            .emulator_command(&spec)
             .expect_err("a disk boot is refused on riscv64");
         let message = err.to_string();
         assert!(
@@ -316,7 +316,7 @@ mod tests {
         let mut spec = kernel_spec("/tmp/pin-kernel.elf", "/tmp/pin-rom.img");
         spec.data_disks = vec![PathBuf::from("/tmp/pin-hdd.img")];
         let err = RISCV64
-            .qemu_command(&spec)
+            .emulator_command(&spec)
             .expect_err("a data disk is refused");
         assert!(
             err.to_string().contains("/tmp/pin-hdd.img"),
@@ -326,7 +326,7 @@ mod tests {
         let mut spec = kernel_spec("/tmp/pin-kernel.elf", "/tmp/pin-rom.img");
         spec.nic = Some(Nic::Ne2kPci);
         let err = RISCV64
-            .qemu_command(&spec)
+            .emulator_command(&spec)
             .expect_err("a NIC is refused");
         assert!(
             err.to_string().contains("NE2000"),

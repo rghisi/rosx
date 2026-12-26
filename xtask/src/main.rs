@@ -75,6 +75,10 @@ fn build_kernel(debug: bool, spec: &ArchSpec) {
 
 fn launch(boot: BootMedium, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
+    runner.prepare().unwrap_or_else(|err| {
+        eprintln!("error: {}: {err}", spec.name);
+        process::exit(1);
+    });
     let session = SessionSpec {
         mode: LaunchMode::Interactive,
         boot,
@@ -84,9 +88,9 @@ fn launch(boot: BootMedium, spec: &ArchSpec) {
             .then_some(Nic::Ne2kPci),
     };
     let mut cmd = runner
-        .qemu_command(&session)
+        .emulator_command(&session)
         .expect("the interactive session is supported");
-    run(&mut cmd, &format!("boot {} in qemu", spec.name));
+    run(&mut cmd, &format!("boot {} in the emulator", spec.name));
 }
 
 fn build_platform(debug: bool, spec: &ArchSpec) {
@@ -135,7 +139,39 @@ fn collect_rom_files(
 }
 
 fn pack_rom(spec: &ArchSpec) {
+    strip_apps(spec);
     pack_rom_with(spec.rom_apps, spec);
+}
+
+fn strip_apps(spec: &ArchSpec) {
+    if spec.name != "psx" {
+        return;
+    }
+    let strip = match check_isa::llvm_tool("llvm-strip") {
+        Ok(path) => path,
+        Err(message) => {
+            eprintln!("error: {message}");
+            process::exit(1);
+        }
+    };
+    let release_dir = spec.user_release_dir();
+    let mut stripped = 0;
+    for app in USER_APPS {
+        let elf = release_dir.join(app);
+        if !elf.is_file() {
+            continue;
+        }
+        let status = Command::new(&strip).arg(&elf).status().unwrap_or_else(|err| {
+            eprintln!("failed to spawn {}: {err}", strip.display());
+            process::exit(1);
+        });
+        if !status.success() {
+            eprintln!("{} failed to strip {}", strip.display(), elf.display());
+            process::exit(status.code().unwrap_or(1));
+        }
+        stripped += 1;
+    }
+    println!("==> stripped {stripped} psx user ELFs");
 }
 
 fn pack_rom_with(roster: &[&'static str], spec: &ArchSpec) {
@@ -349,6 +385,10 @@ fn gate_stages() {
     build_apps(spec);
     build_kernel(false, spec);
     check_isa_command(spec);
+    let psx = arch::find("psx").expect("psx is a registered arch");
+    build_apps(psx);
+    build_kernel(false, psx);
+    check_isa_command(psx);
 }
 
 fn check_raw_surface_command() {
@@ -487,10 +527,19 @@ fn verify_command() {
 }
 
 fn check_isa_command(spec: &ArchSpec) {
-    if spec.name != "x86_32" {
-        eprintln!("check-isa audits the x86_32 486 baseline; {} carries no such pin", spec.name);
-        process::exit(2);
+    match spec.name {
+        "x86_32" => check_486_isa(spec),
+        "psx" => check_mips1_isa(spec),
+        name => {
+            eprintln!(
+                "check-isa audits the x86_32 486 baseline and the psx MIPS I baseline; {name} carries no such pin"
+            );
+            process::exit(2);
+        }
     }
+}
+
+fn check_486_isa(spec: &ArchSpec) {
     let elfs: Vec<&str> = USER_APPS.to_vec();
     match check_isa::run_check_isa(spec, &elfs) {
         Err(message) => {
@@ -503,6 +552,27 @@ fn check_isa_command(spec: &ArchSpec) {
                 return;
             }
             eprintln!("non-486 mnemonics found:");
+            for failure in &failures {
+                eprintln!("  {failure}");
+            }
+            process::exit(1);
+        }
+    }
+}
+
+fn check_mips1_isa(spec: &ArchSpec) {
+    let elfs: Vec<&str> = USER_APPS.to_vec();
+    match check_isa::run_check_isa_mips(spec, &elfs) {
+        Err(message) => {
+            eprintln!("error: {message}");
+            process::exit(1);
+        }
+        Ok(failures) => {
+            if failures.is_empty() {
+                println!("==> check-isa {}: kernel and {} user ELFs are MIPS I-clean", spec.name, elfs.len());
+                return;
+            }
+            eprintln!("MIPS I violations found:");
             for failure in &failures {
                 eprintln!("  {failure}");
             }
@@ -536,7 +606,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_32|riscv64|riscv32] [--debug] | run [x86_64|x86_32|riscv64|riscv32] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32] | rom [x86_64|x86_32] | check-isa x86_32 | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_32|riscv64|riscv32|psx] [--debug] | run [x86_64|x86_32|riscv64|riscv32|psx] [--debug] | image [x86_64|x86_32] [--debug] | apps [x86_64|x86_32|riscv64|riscv32|psx] | rom [x86_64|x86_32|riscv64|riscv32|psx] | check-isa [x86_32|psx] | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
