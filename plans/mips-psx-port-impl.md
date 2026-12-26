@@ -1097,8 +1097,9 @@ Post-merge evidence:
   `test-psx-integration`): `Build Kernel (psx)` **success** — the new job
   and the emulator download path work on CI — and every other job green
   (including the mmu twin's integration suite); `Integration Tests (psx)`
-  **failure** for the same boot regression. A rerun after the trim is the
-  M4 gate's CI evidence.
+  **failure** for the same boot regression. The rerun after the trim
+  (run `52018652016`, head `a736bd69`): **every job green**, including
+  `Integration Tests (psx)` — the M4 gate's CI evidence.
 
 #### Commit M4-D2 — the roster trim that restores the boot
 
@@ -1164,7 +1165,47 @@ unchanged: the same 15 files run, the same files skip.
   `mmu_tables_root`, which skip psx through their own guards.
 - Gate: `cargo xtask check` green (the pre-commit hook ran it).
 
-## V — merge evidence
+#### Commit M5 — the psx architecture doc
+
+`docs/architecture/psx.md` — the port's invariants and design, in the
+shape of the riscv docs: the PS-EXE pack at `0x8001_0000` with the ROM
+behind `.bss` and the aliasing RAM probe; **build flags are correctness
+flags** (the JSON fields and the `.cargo/config.toml` rustflags, each
+carrying meaning on this ISA); kernel atomics lowered and correct only
+with IF=0 while user `ll`/`sc` are emulated through the cop2-usable
+exception (the opcode-only dispatch and the spike's first wrong
+encodings); the RCNT2 tick (IRQ 6, 10 ms) and the high/low `AtomicU32`
+system time; the `syscall` edge (cause 8, `v0`/`a0..a3`) and the 37-word
+`$k0`-based trap frame; the SIO1 console both ways (kernel output,
+`sio1d` polling `SR.RXRDY`, the harness's TCP server on 45761); no
+disk/NIC and the ramfs root from the ROM; the 8 MiB ceiling and the
+roster trim; emulator-only claims; the `IO_POOL` SIO1 window; the machine
+seams and the one-instruction-late commit; the platform treaty and the
+emulator pin update procedure (four constants, CI parses them, the cache
+keys on the sha256, the BIOS ships in the same package); harness and CI.
+
+**Edits:**
+
+- `docs/architecture/psx.md`: new.
+- `AGENTS.md`: the invariant-index line linking the doc — the
+  gate-enforced fragment (`check-style` requires every
+  `docs/architecture/` file linked from the index in the same commit;
+  AGENTS' own rule: a gate does not wait for a post-approval proposal).
+  The plan's broader platform-status paragraph stays a proposal, below.
+
+**Proposal awaiting approval (its own commit, not applied here):** the
+Purpose section's platform list gains
+
+> - **MIPS (PSX)** — the PlayStation port on the pinned PCSX-Redux
+>   emulator (`arch/mips/`): boots to the shell over SIO1 with 8 MiB of
+>   dev memory; no block device, no NIC; every claim is an emulator
+>   claim. Invariants — `docs/architecture/psx.md`.
+
+**Evidence:**
+
+- Gate: `cargo xtask check` green (the pre-commit hook runs it again).
+- The M4 gate's CI evidence stands at run `52018652016` (head
+  `a736bd69`): every job green, `Integration Tests (psx)` included.## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict. _(filled at V)_
 
@@ -1214,3 +1255,5 @@ M3 | ping reads as a network app by name but is an IPC probe; ipcprobe is the on
 M3 | the pinned emulator's default FirstChanceException mask (0x1cf0) includes bit 11 (CoprocessorUnusable) and pauses a headless run before the guest vector on the first user ll/sc; the psx runner parks the mask at 0 | ENV-TRAP | 2 rounds
 M3 | the SIO1 verification client's reader thread used a 5s socket timeout while the guest's tick log lands only every ~5s, so the reader died just before each log and every run looked frozen after boot; a debug-port heartbeat (ticking to #7000) and a TX-drop counter (0) proved the guest alive, a blocking socket fixed it | ENV-TRAP | 4 rounds
 M3 | a user task dispatched after swap_context runs with IE=0 and is never preemptible — the tick is gated on IE and only tick_handler advances scheduler time — so the threads app's pure-spin S2 phase livelocked (25M+ spins, the task that would stop it never woke); the EXC_SYSCALL arm now ORs IE back into the carried Status | MISSING-FACT | 2 rounds
+M4-D2 | the merge with main broke the psx boot: vfsd's +40 KB (ISO9660 engine) ate the ~40-110 KB shell-hand-off margin; the design was on a knife edge and real peak consumption (~4.9 MB) ran ~1.4 MB above naive file-size math — only measurable with temporary kernel instrumentation at the allocate site | MISSING-FACT | root-cause rounds + the maintainer decision round + one suite rerun
+M4-D2 | the trim's first edit set missed the stale games needle in boot_and_exit_status; the first trimmed suite run failed at 16.99 s on it, the fixed file (games -> bin) passed in 29.12 s | TASK | one suite round
