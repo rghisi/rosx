@@ -201,6 +201,10 @@ No required findings; two notes. Both fixed in the commit that carries this sect
 
 Both edits are docs-only; the code under the round-2 `verify` (`ee775641`) is unchanged, and the pre-commit hook gates this commit.
 
+## Review round 4 (PR #253 review of `ea00589e`)
+
+No required findings; the review confirms rounds 1–3 resolved and the tree consistent with the evidence. One note, with no changed line needed for merge: the last friction line wrote `arch/x86_64-mmu` for the twin's directory. Fixed to `arch/x86/x86_64-mmu` in the commit that carries this section (docs-only).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -220,4 +224,4 @@ review | the rationale doc claimed the read-back assertion reports a wrong root 
 review | the V entry called a4086393 the final head after ee775641 changed the twin kernel; step V requires verify on the final head and the post-fix gates omitted it | MISSING-FACT | 1 review round
 review | M2/M3 entries counted only integration-directory binaries (48/49 for totals spanning 134/135) and called five ordinary tests/ files build-script-generated | MISSING-FACT | 1 review round
 review | the rationale's Evidence section claimed a boot to [KERNEL] Starting proves the mappings work; it proves only the mappings used before that line — later ranges could fault | MISSING-FACT | 1 review round
-review | the AGENTS.md toolchain notes enumerate the custom-target directories but the R1 commits did not add arch/x86_64-mmu's rosx-mmu.json to the list | MISSING-FACT | 1 review round
+review | the AGENTS.md toolchain notes enumerate the custom-target directories but the R1 commits did not add arch/x86/x86_64-mmu's rosx-mmu.json to the list | MISSING-FACT | 1 review round
