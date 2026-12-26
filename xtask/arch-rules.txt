@@ -52,7 +52,7 @@ riscv32: input-protocol kernel memory-flat riscv-generic system vfs-protocol
 riscv64: input-protocol kernel memory-flat riscv-generic system vfs-protocol
 rm: usrlib vfs-protocol
 rmdir: usrlib vfs-protocol
-rosx: ata-protocol block-protocol bootloader_api input-protocol kernel memory-flat pci-protocol pic8259 spin system usrlib vfs-protocol volatile x86-generic x86_64
+rosx: ata-protocol block-protocol bootloader_api input-protocol kernel memory-flat pci-protocol pic8259 spin system usrlib vfs-protocol volatile x86-generic x86_64 x86_64-generic
 rosx-boot-common: system
 rosx-stage2: fs-core rosx-boot-common rxfat rxpart system
 rosx-x86_32: ata-protocol block-protocol input-protocol kernel memory-flat pci-protocol spin system vfs-protocol volatile x86-generic
@@ -82,4 +82,5 @@ waitset: system usrlib
 wc: usrlib vfs-protocol
 x86-generic: kernel spin volatile
 x86-runner: runner-core rxpart tempfile
+x86_64-generic: kernel pic8259 spin system x86_64
 xtask: libc rxpart runner-core runner-registry system

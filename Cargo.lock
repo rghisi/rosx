@@ -557,6 +557,7 @@ dependencies = [
  "volatile 0.2.7",
  "x86-generic",
  "x86_64",
+ "x86_64-generic",
 ]
 
 [[package]]
@@ -890,6 +891,17 @@ dependencies = [
  "const_fn",
  "rustversion",
  "volatile 0.4.6",
+]
+
+[[package]]
+name = "x86_64-generic"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+ "pic8259",
+ "spin",
+ "system",
+ "x86_64",
 ]
 
 [[package]]

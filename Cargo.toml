@@ -13,6 +13,7 @@ members = [
     "arch/x86/x86_64",
     "arch/x86/x86_32",
     "arch/x86/x86-generic",
+    "arch/x86/x86_64-generic",
     "arch/runner-core",
     "arch/runner-registry",
     "arch/x86/x86-runner",

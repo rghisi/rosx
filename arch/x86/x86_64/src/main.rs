@@ -3,20 +3,15 @@
 #![feature(abi_x86_interrupt)]
 
 extern crate alloc;
-mod apic;
 mod cpu;
-mod elf_arch;
+mod interrupts;
 #[expect(dead_code, reason = "kept detached for the VESA framebuffer successor plan (plans/x86_64-carrier-swap.md D1)")]
 mod framebuffer;
-mod interrupt_controller;
-mod interrupts;
 #[expect(dead_code, reason = "glyph source for the detached framebuffer")]
 mod terminal_fonts;
 
 use crate::cpu::X86_64;
-use crate::elf_arch::X86_64ElfArch;
 use core::panic::PanicInfo;
-use kernel::memory::{MemoryBlock, MemoryBlocks};
 use kernel::platform::output::MultiplexOutput;
 use kernel::Platform;
 use kernel::platform::io::IoRange;
@@ -25,6 +20,8 @@ use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
 use kernel::kprintln;
 use kernel::panic::handle_panic;
+use x86_64_generic::boot_info::{boot_info_initrd, boot_info_memory};
+use x86_64_generic::elf_arch::X86_64ElfArch;
 use x86_generic::debug_console::QemuDebugConsole;
 use x86_generic::port::X86PortIo;
 
@@ -59,7 +56,10 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     x86_generic::vga_buffer::init(0);
     kernel::platform::output::setup_default_output(&MULTIPLEXED_OUTPUT);
     let memory_blocks = if loader_magic == u64::from(system::boot_info::BOOT_INFO_MAGIC) {
-        boot_info_memory(loader_info as usize)
+        boot_info_memory(
+            loader_info as usize,
+            core::ptr::addr_of!(kernel_phys_end) as usize,
+        )
     } else {
         panic!("unknown boot magic: {loader_magic:#x}: the only supported loader is the RosX stage chain");
     };
@@ -91,49 +91,4 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
 
 unsafe extern "C" {
     static kernel_phys_end: u8;
-}
-
-fn boot_info_initrd(address: usize) -> &'static [u8] {
-    match unsafe {
-        kernel::platform::bootinfo::initrd(address, system::boot_info::BootArch::X86_64)
-    } {
-        Ok(Some(slice)) => slice,
-        Ok(None) => panic!("no initrd (INITRD.BIN missing on the boot volume)"),
-        Err(error) => panic!("initrd refused: {error:?}"),
-    }
-}
-
-fn boot_info_memory(address: usize) -> MemoryBlocks {
-    let safe_start = core::ptr::addr_of!(kernel_phys_end) as usize;
-    let mut blocks = empty_blocks();
-    match unsafe {
-        kernel::platform::bootinfo::usable_blocks(
-            address,
-            system::boot_info::BootArch::X86_64,
-            safe_start,
-            &mut blocks,
-        )
-    } {
-        Ok(facts) => {
-            kprintln!(
-                "[BOOTINFO] regions={} usable={:#x} blocks={} held={} clipped={} dropped={}",
-                facts.regions, facts.usable_bytes, facts.accepted, facts.held, facts.clipped, facts.dropped
-            );
-            if facts.dropped > 0 {
-                kprintln!(
-                    "[BOOTINFO] warning: {} usable regions dropped for addressability or the {}-block cap",
-                    facts.dropped, kernel::memory::MAX_MEMORY_BLOCKS
-                );
-            }
-        }
-        Err(error) => panic!("boot info at {address:#x} refused: {error:?}"),
-    }
-    blocks
-}
-
-fn empty_blocks() -> MemoryBlocks {
-    MemoryBlocks {
-        blocks: core::array::from_fn(|_| MemoryBlock::free(0, 0)),
-        count: 0,
-    }
 }

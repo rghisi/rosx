@@ -5,7 +5,6 @@ comments arch/x86/x86-bootloader/common/src/bios.rs 4
 comments arch/x86/x86_32/src/elf_arch.rs 1
 comments arch/x86/x86_32/src/interrupts.rs 24
 comments arch/x86/x86_64/src/cpu.rs 32
-comments arch/x86/x86_64/src/elf_arch.rs 2
 comments arch/x86/x86_64/src/framebuffer.rs 1
 comments arch/x86/x86_64/src/terminal_fonts.rs 380
 comments fs/partition/src/lib.rs 21
@@ -43,7 +42,8 @@ unsafe arch/x86/x86-bootloader/fake-kernel-64 8
 unsafe arch/x86/x86-bootloader/stage2 34
 unsafe arch/x86/x86-generic 22
 unsafe arch/x86/x86_32 31
-unsafe arch/x86/x86_64 36
+unsafe arch/x86/x86_64 17
+unsafe arch/x86/x86_64-generic 19
 unsafe kernel 384
 unsafe memory/flat 8
 unsafe tests-integration 5
