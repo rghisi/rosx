@@ -4,8 +4,9 @@
 
 `install_kernel_tables` swaps the running CPU's page-table root: it writes
 CR3 while the kernel executes from the very addresses the new tables must
-keep valid. A wrong root or a stale mapping faults the kernel with no
-recovery, and the read-back is the only proof the write took.
+keep valid. A wrong root or a stale mapping faults the kernel in place,
+with no recovery; a dropped write is caught by the read-back, because CR3
+then still holds the loader's root.
 
 ## Invariants relied on
 
@@ -24,16 +25,21 @@ recovery, and the read-back is the only proof the write took.
 
 A root that is not the table set's physical address, or a table set that is
 not page-aligned, makes every instruction fetch fault the moment the write
-lands. The read-back assertion turns a silent bad swap into a panic naming
-both addresses.
+lands — before the comparison runs and before the IDT is loaded (the port
+installs its IDT in `Cpu::setup`, after this function). Such a fault has no
+handler and resets the machine before `[MMU]` appears. The read-back
+assertion reports only the failures that leave the kernel running: a CR3
+value that differs from `root`, for example a write that did not occur —
+then it panics naming both addresses.
 
 ## Evidence
 
-`the_twin_reports_its_tables_root_and_the_other_ports_skip` boots the twin
-and requires `[MMU] tables root=` plus `[KERNEL] Starting`; the kernel's
-own read-back assertion fails the boot if CR3 does not hold the loaded
-root. The full twin integration suite runs on these tables in CI and
-locally.
+A twin boot that reaches `[KERNEL] Starting` is the evidence the mappings
+work: a fault from a wrong root or wrong table content resets the machine
+long before that line. `the_twin_reports_its_tables_root_and_the_other_ports_skip`
+requires `[MMU] tables root=` plus `[KERNEL] Starting`, and the read-back
+assertion turns a dropped or skipped write into a panic. The full twin
+integration suite runs on these tables in CI and locally.
 
 ## Status
 
