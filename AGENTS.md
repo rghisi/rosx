@@ -110,7 +110,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 ## Toolchain notes
 
-- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`), `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`) and `arch/riscv/` (`riscv64/rosx-riscv64.json`, `riscv64/rosx-riscv64-user.json`, `riscv32/rosx-riscv32.json`, `riscv32/rosx-riscv32-user.json`).
+- `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`), `arch/x86/x86_64-mmu/` (`rosx-mmu.json`; the user target is x86_64's `rosx-user.json`), `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`) and `arch/riscv/` (`riscv64/rosx-riscv64.json`, `riscv64/rosx-riscv64-user.json`, `riscv32/rosx-riscv32.json`, `riscv32/rosx-riscv32-user.json`).
 - No bootimage and no carrier: the x86 arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`; the riscv ports chain-boot nothing — QEMU's `virt` machine loads OpenSBI itself and the runner hands the kernel ELF over as `-kernel` with the ROM as `-initrd`.
 - `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
 - A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.

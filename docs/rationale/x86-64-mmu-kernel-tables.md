@@ -34,12 +34,15 @@ then it panics naming both addresses.
 
 ## Evidence
 
-A twin boot that reaches `[KERNEL] Starting` is the evidence the mappings
-work: a fault from a wrong root or wrong table content resets the machine
-long before that line. `the_twin_reports_its_tables_root_and_the_other_ports_skip`
-requires `[MMU] tables root=` plus `[KERNEL] Starting`, and the read-back
-assertion turns a dropped or skipped write into a panic. The full twin
-integration suite runs on these tables in CI and locally.
+A twin boot that reaches `[KERNEL] Starting` proves the mappings this
+port uses before that line: a wrong root faults the machine long before
+it. Wrong table content for a range not touched before that line would
+fault later — the boot alone does not rule that out; the full twin
+integration suite, running on these tables, and the shared
+`fill_identity_map` cover the practical risk.
+`the_twin_reports_its_tables_root_and_the_other_ports_skip` requires
+`[MMU] tables root=` plus `[KERNEL] Starting`, and the read-back
+assertion turns a dropped or skipped write into a panic.
 
 ## Status
 

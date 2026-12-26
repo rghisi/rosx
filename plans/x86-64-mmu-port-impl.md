@@ -191,6 +191,16 @@ Three comments: two required findings and one note. All fixed in the commit that
 
 **Note — the M2/M3 binary counts and the "build-script-generated" description do not agree with the tree.** The M2/M3 entries' "48/49 test binaries" counted only the integration-directory binaries; the same totals span 134/135 binaries. And the five targets outside `tests-integration` are ordinary `tests/` files — `fs/fat/tests/host_images.rs`, `fs/partition/tests/encode_round_trip.rs`, `fs/partition/tests/standard_tools.rs`, `usrlib/tests/handle_kind_guards.rs`, `usrlib/tests/thread_guards.rs` — not build-script output; they run only under `cargo test --workspace`, which is why the `-p tests-integration` CI job skips them. Corrected: the M1/M2/M3 entries now give the total with the split (M1 134 = 86 + 48; M2 134 = 86 + 48; M3 135 = 86 + 49 — M1 carried the same flaw the review did not name, fixed in the same series), the V section drops "build-script-generated", and the CI figure is precise: the job's 46 test-result lines are `tests-integration`'s 44 files (67 tests), the lib (118) and a Doc-tests line with 0 tests. The PR body carried the same two statements; it carries the correction.
 
+## Review round 3 (PR #253 review of `33ec6c42`)
+
+No required findings; two notes. Both fixed in the commit that carries this section.
+
+**Note — the rationale's Evidence section claimed more than the boot proves.** A twin boot reaching `[KERNEL] Starting` proves only the mappings the kernel uses before that line; wrong table content for a range not touched before it could fault later. The sentence is now limited to the mappings the boot uses, and names what covers the rest: the full twin integration suite (running on these tables) and the shared `fill_identity_map`. (The reviewer noted their own round-2 comment used the same wide wording.)
+
+**Note — the AGENTS.md toolchain notes do not name the twin's target spec.** The list of custom-target directories missed `arch/x86/x86_64-mmu/`. It now names `rosx-mmu.json`, and records that the twin's user target is x86_64's `rosx-user.json` (from `X86_64_MMU_FACTS` in `x86-runner`).
+
+Both edits are docs-only; the code under the round-2 `verify` (`ee775641`) is unchanged, and the pre-commit hook gates this commit.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -209,3 +219,5 @@ review | install_kernel_tables shipped without the rationale doc comment checkli
 review | the rationale doc claimed the read-back assertion reports a wrong root or table content; those faults reset the machine before the comparison runs and before the IDT exists — the assertion only catches a dropped write | MISSING-FACT | 1 review round
 review | the V entry called a4086393 the final head after ee775641 changed the twin kernel; step V requires verify on the final head and the post-fix gates omitted it | MISSING-FACT | 1 review round
 review | M2/M3 entries counted only integration-directory binaries (48/49 for totals spanning 134/135) and called five ordinary tests/ files build-script-generated | MISSING-FACT | 1 review round
+review | the rationale's Evidence section claimed a boot to [KERNEL] Starting proves the mappings work; it proves only the mappings used before that line — later ranges could fault | MISSING-FACT | 1 review round
+review | the AGENTS.md toolchain notes enumerate the custom-target directories but the R1 commits did not add arch/x86_64-mmu's rosx-mmu.json to the list | MISSING-FACT | 1 review round
