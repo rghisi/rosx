@@ -81,6 +81,14 @@ aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
   freezes at the first `ll` of the first loaded app. Zeroing the whole mask,
   not just bit 11, also turns a genuine fault (AdEL/AdES/Inst) into a visible
   kernel panic through the console instead of a silent pause nobody can see.
+- The harness console pair shares the one TCP connection with the SIO1 server:
+  `SioStdio` reads it with a blocking reader — no read timeout, because the
+  guest's quiet spans run ≥ 5 s (the tick-log cadence) and a timed reader dies
+  mid-boot the way the first verification client did — and `SioKeys` writes the
+  encoded keystrokes. Each session picks its own free port into
+  `ROSX_PCSX_SIO1_PORT` before the runner writes `pcsx.json`; the runner's
+  default stays 45761 for interactive runs, so a session never collides with a
+  by-hand `xtask run psx`.
 
 ## What breaks if changed
 Reading the size from RAM_SIZE instead of probing reports 2 MiB as 8 MiB (or the

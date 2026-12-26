@@ -846,6 +846,66 @@ none, psx-runner only.
 - `cargo test -p psx-runner --lib`: **9 passed, 0 failed** (was 8; the new
   `the_sio_port_resolver_defaults_to_the_pinned_value_and_honours_the_override`).
 
+#### Commit M4-B — the SIO1 console pair and the per-arch session arms
+
+The harness gains psx through the two console seams `boot-media-and-harness.md`
+names: `SioStdio` (OutputChannel) connects to the emulator's SIO1 TCP server and
+feeds a **blocking** reader into `SharedOutput` — no read timeout, because the
+guest's quiet spans run ≥ 5 s (the M3 lesson, kept structurally) — and
+`SioKeys` (KeyInjector) writes the encoded keystrokes to the same socket through
+a link shared as `Arc<Mutex<Option<TcpStream>>>`. `wants_stdout()` is false for
+the psx pair, so the emulator's stdout becomes `Stdio::null()` instead of an
+unread pipe that could clog at 64 KiB; stderr stays piped for diagnostics.
+
+The port is free per session: `set_psx_session_port()` binds `127.0.0.1:0`,
+takes the OS-assigned port and exports it as `ROSX_PCSX_SIO1_PORT` before
+`emulator_command` writes `pcsx.json` (the runner's M4-A resolver); the console
+reads the same variable. The x86/riscv paths are untouched: the `-monitor`
+flag, the accel/icount knobs and the monitor `quit` all stay on the non-psx
+side of the arms. The psx arms: no `-monitor` argument; the QEMU accel knobs
+panic by name under psx; `quit_qemu` kills the child directly (no 5 s monitor
+connect plus 5 s reap wait per session); `diagnostic_registers` returns a
+static note.
+
+The keystroke encoding moves from `UartKeys::encode` to the shared
+`keys::encode_input_char` (the uart round-trip test moves with it, still pinned
+against `ansi_input::AnsiInput`); `SioKeys` reuses it, so both serial consoles
+send the bytes the guest decoder is tested against. Two new `InjectError`
+variants (`SocketMissing`, `SocketWrite`) name the SIO1 link.
+
+New `unsafe` token (1; baseline 5 → 6, record
+`docs/decisions/gate-baseline-unsafe-raised-2026-12-26-8.md`):
+
+- `tests-integration/src/qemu.rs:443` — `set_psx_session_port` sets
+  `ROSX_PCSX_SIO1_PORT` through `std::env::set_var`, whose only edition-2024
+  form is unsafe; the call site runs before the session spawns (single-threaded)
+  and the psx runner reads the value in the same process.
+
+Edits: `tests-integration/src/console/sio.rs` (new); `console/mod.rs` (the psx
+`for_arch` arm, the `wants_stdout` default); `console/keys.rs` (the shared
+encoder, the two error variants, the moved round-trip test); `console/uart.rs`
+(delegates to the shared encoder); `qemu.rs` (the port pick, the per-arch
+arms); `xtask/style-baseline.txt` + the decision record;
+`docs/rationale/mips-psx-machine-seams.md` + `docs/architecture/boot-media-
+and-harness.md` (the harness-side seam facts).
+
+**Design review (M4-B):** (1) doc claims — the line-11 invariant holds (two
+seams, `Console::for_arch`, `QemuControl` still solely owns the QEMU monitor; a
+psx session has no monitor and never routes a quit through it); the harness
+doc's console paragraph gains the psx pair in this commit. (2) lower-layer
+types — the pair names only std TCP and the existing traits. (3) wrong routes
+— `SioKeys` writes only the link slot `SioStdio::start` fills; an inject
+before connect fails by name (`SocketMissing`, unit-tested). (4) create/release
+cost — one TCP connection per session, no per-byte allocation beyond the
+encoded key vector. (5) `system`/`protocol/*` — none. (6) stale numbers —
+the tests-integration lib count 118 → 121. (7) x86_32 cost — none; the
+non-psx side of every arm is byte-identical to the pre-M4 code.
+
+- `cargo test -p tests-integration --lib`: **121 passed, 0 failed** (was 118;
+  +3 sio tests, the round-trip test moved with the encoder).
+- **Not run:** the psx integration suites (M4-C runs them file by file) and
+  `cargo xtask check` (the commit hook runs it).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict. _(filled at V)_

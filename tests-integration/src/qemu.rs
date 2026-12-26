@@ -158,33 +158,45 @@ impl QemuSession {
         temp_dir: tempfile::TempDir,
         mut console: Console,
     ) -> QemuSession {
+        let psx = is_psx();
         let requested = accel::requested();
-        if requested == Some(accel::Accel::Kvm) && !accel::kvm_usable() {
-            panic!(
-                "{}=kvm was requested but /dev/kvm is not usable; the run aborts instead of falling back to another accelerator",
-                accel::ACCEL_ENV
-            );
-        }
-        if let Some(value) = requested {
-            command.arg("-accel").arg(value.as_str());
-        }
-        if accel::icount_requested() {
-            if requested != Some(accel::Accel::Tcg) {
+        if psx {
+            if requested.is_some() || accel::icount_requested() {
                 panic!(
-                    "{} is set but {} is not tcg; icount is a TCG execution mode and the run refuses to guess",
-                    accel::ICOUNT_ENV,
+                    "{} and {} are QEMU knobs; the psx port has no such switch",
+                    accel::ACCEL_ENV, accel::ICOUNT_ENV
+                );
+            }
+        } else {
+            if requested == Some(accel::Accel::Kvm) && !accel::kvm_usable() {
+                panic!(
+                    "{}=kvm was requested but /dev/kvm is not usable; the run aborts instead of falling back to another accelerator",
                     accel::ACCEL_ENV
                 );
             }
-            command.arg(accel::ICOUNT_ARGS[0]).arg(accel::ICOUNT_ARGS[1]);
+            if let Some(value) = requested {
+                command.arg("-accel").arg(value.as_str());
+            }
+            if accel::icount_requested() {
+                if requested != Some(accel::Accel::Tcg) {
+                    panic!(
+                        "{} is set but {} is not tcg; icount is a TCG execution mode and the run refuses to guess",
+                        accel::ICOUNT_ENV,
+                        accel::ACCEL_ENV
+                    );
+                }
+                command.arg(accel::ICOUNT_ARGS[0]).arg(accel::ICOUNT_ARGS[1]);
+            }
         }
         let monitor_socket = temp_dir.path().join("monitor.sock");
-        command
-            .arg("-monitor")
-            .arg(format!(
-                "unix:{},server=on,wait=off",
-                monitor_socket.display()
-            ));
+        if !psx {
+            command
+                .arg("-monitor")
+                .arg(format!(
+                    "unix:{},server=on,wait=off",
+                    monitor_socket.display()
+                ));
+        }
         for arg in console.output().qemu_args() {
             command.arg(arg);
         }
@@ -193,13 +205,18 @@ impl QemuSession {
         }
         let program = command.get_program().to_string_lossy().into_owned();
         let wants_stdin = console.keys().wants_stdin();
+        let wants_stdout = console.output().wants_stdout();
         let mut child = command
             .stdin(if wants_stdin {
                 Stdio::piped()
             } else {
                 Stdio::null()
             })
-            .stdout(Stdio::piped())
+            .stdout(if wants_stdout {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stderr(Stdio::piped())
             .spawn()
             .unwrap_or_else(|err| {
@@ -325,6 +342,10 @@ impl QemuSession {
     }
 
     fn diagnostic_registers(&self) -> String {
+        if is_psx() {
+            return "the psx port has no QEMU monitor; the session output above is the diagnostic"
+                .to_string();
+        }
         let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
         control.register_snapshot()
     }
@@ -386,6 +407,7 @@ fn headless_command(boot_disk: PathBuf, data_disks: Vec<PathBuf>, nic: Option<Ni
         data_disks,
         nic,
     };
+    set_psx_session_port();
     runner
         .emulator_command(&session)
         .expect("the headless session is supported")
@@ -405,7 +427,22 @@ fn kernel_command() -> Command {
         data_disks: Vec::new(),
         nic: None,
     };
+    set_psx_session_port();
     runner.emulator_command(&session).expect("the headless session is supported")
+}
+
+fn is_psx() -> bool {
+    crate::arch::current().facts().name == "psx"
+}
+
+fn set_psx_session_port() {
+    if !is_psx() {
+        return;
+    }
+    let port = crate::console::sio::free_port().to_string();
+    unsafe {
+        std::env::set_var(crate::console::sio::PORT_ENV, port);
+    }
 }
 
 fn stamp_mbr_entry(image: &mut [u8], slot: usize, type_id: u8, start_lba: u32, sector_count: u32) {
@@ -429,6 +466,11 @@ impl Drop for QemuSession {
 
 impl QemuSession {
     fn quit_qemu(&mut self) {
+        if is_psx() {
+            let mut child = self.child.lock().unwrap_or_else(|err| err.into_inner());
+            let _ = child.kill();
+            return;
+        }
         let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
         control.quit();
     }

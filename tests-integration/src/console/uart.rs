@@ -6,7 +6,7 @@ use crate::control::QemuControl;
 use crate::output::{self, SharedOutput};
 
 use super::OutputChannel;
-use super::keys::{Delivery, InjectError, KeyInjector};
+use super::keys::{self, Delivery, InjectError, KeyInjector};
 
 pub struct UartStdio;
 
@@ -30,18 +30,6 @@ impl UartKeys {
     pub fn new() -> UartKeys {
         UartKeys { stdin: None }
     }
-
-    fn encode(c: char) -> Option<Vec<u8>> {
-        match c {
-            input_protocol::wire::KEY_ESCAPE => Some(vec![0x1b]),
-            input_protocol::wire::KEY_ARROW_UP => Some(vec![0x1b, b'[', b'A']),
-            input_protocol::wire::KEY_ARROW_DOWN => Some(vec![0x1b, b'[', b'B']),
-            input_protocol::wire::KEY_ARROW_RIGHT => Some(vec![0x1b, b'[', b'C']),
-            input_protocol::wire::KEY_ARROW_LEFT => Some(vec![0x1b, b'[', b'D']),
-            c if c < '\x7f' => Some(vec![c as u8]),
-            _ => None,
-        }
-    }
 }
 
 impl Default for UartKeys {
@@ -64,7 +52,7 @@ impl KeyInjector for UartKeys {
     }
 
     fn inject(&mut self, _control: &mut QemuControl, c: char) -> Result<(), InjectError> {
-        let bytes = UartKeys::encode(c).ok_or(InjectError::Unmappable { c })?;
+        let bytes = keys::encode_input_char(c).ok_or(InjectError::Unmappable { c })?;
         let stdin = self
             .stdin
             .as_mut()
@@ -86,7 +74,6 @@ mod tests {
     use super::OutputChannel;
     use crate::control::QemuControl;
     use crate::output::SharedOutput;
-    use ansi_input::AnsiInput;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::thread;
@@ -123,33 +110,6 @@ mod tests {
         assert!(matches!(err, InjectError::StdinMissing { c: 'a' }));
         let message = err.to_string();
         assert!(message.contains("stdin"), "{message}");
-    }
-
-    #[test]
-    fn every_encoding_round_trips_through_the_guest_decoder() {
-        let chars = [
-            'a', 'Z', '0', ' ', '~', '\n', '\x08', '\x03', '\x1b',
-            input_protocol::wire::KEY_ARROW_UP,
-            input_protocol::wire::KEY_ARROW_DOWN,
-            input_protocol::wire::KEY_ARROW_RIGHT,
-            input_protocol::wire::KEY_ARROW_LEFT,
-        ];
-        for c in chars {
-            let bytes = UartKeys::encode(c).unwrap_or_else(|| panic!("{c:?} must encode"));
-            let mut decoder = AnsiInput::new();
-            let mut decoded = Vec::new();
-            for byte in &bytes {
-                if let Some(char) = decoder.push(*byte) {
-                    decoded.push(char);
-                }
-            }
-            if c == '\x1b' {
-                assert!(decoded.is_empty(), "a lone ESC stays pending: {decoded:?}");
-                assert_eq!(decoder.take_pending_escape(), Some(c));
-            } else {
-                assert_eq!(decoded, vec![c], "encoding of {c:?} decoded to {decoded:?}");
-            }
-        }
     }
 
     #[test]
