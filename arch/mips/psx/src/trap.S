@@ -23,17 +23,14 @@
  * immediately and may stay adjacent, as boot.S and the M0 spikes prove.
  *
  * The epilogue restores HI/LO and every GPR except $0, puts the interrupted
- * context's Status bits back from the frame, then rfe (0x42000010 — this
- * assembler rejects the mnemonic) with a nop delay slot, then jumps to the
- * EPC slot, which exc_dispatch may have advanced. The rfe-before-jump
- * ordering leaves a real-MIPS-I window: a pending interrupt taken between
- * the two overwrites $k1 in the nested epilogue with the address of this
- * very jump, and the outer jump loops onto itself. The fix that closes the
- * window — rfe in the jump's delay slot — hangs the pinned emulator (boot
- * times out), and no other carrier survives the nested epilogue, because
- * that is the same code. The order the emulator proves stays; the window is
- * recorded in docs/todo/mips-psx-real-hardware.md. The Status restore is
- * not optional: Status is per-machine, so a context switch inside
+ * context's Status bits back from the frame, then jumps to the EPC slot,
+ * which exc_dispatch may have advanced, with rfe (0x42000010 — this
+ * assembler rejects the mnemonic) in the jump's delay slot. The `.set
+ * noreorder` keeps the rfe in that slot: the branch and its delay slot
+ * commit as one, so a pending interrupt taken at the jump enters the nested
+ * epilogue with the jump target as its EPC instead of overwriting $k1 with
+ * the address of this very jump and looping onto itself. The Status restore
+ * is not optional: Status is per-machine, so a context switch inside
  * exc_dispatch lets the next task's entry overwrite the saved IE, and the
  * resumed task's rfe would hand back the wrong IE — idle once came back
  * with IE=0 and the tick line never fired again. With the restore, the
@@ -171,10 +168,10 @@ exc_handler:
     lw $t0, 32($sp)
     lw $k1, F_EPC($sp)
     addiu $sp, $sp, FRAME_BYTES
-    .word 0x42000010
-    nop
+    .set noreorder
     jr $k1
-    nop
+    .word 0x42000010
+    .set reorder
 
 /* Status register access: the helpers keep the CP0 window out of inline
    asm, where register constraints are not expressible. $a0 in, $v0 out. */
