@@ -440,46 +440,6 @@ fn strip_symbol_annotation(text: &str) -> String {
     }
 }
 
-fn label_target_of(line: &str) -> Option<(u64, String)> {
-    let line = line.trim();
-    let line = line.strip_suffix(':')?;
-    let (address, symbol) = line.split_once(' ')?;
-    if address.is_empty() || !address.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let symbol = symbol.strip_prefix('<')?.strip_suffix('>')?;
-    if symbol.is_empty() {
-        return None;
-    }
-    Some((u64::from_str_radix(address, 16).ok()?, symbol.to_string()))
-}
-
-fn symbol_labels(text: &str) -> BTreeMap<String, u64> {
-    let mut labels = BTreeMap::new();
-    for line in text.lines() {
-        if let Some((addr, symbol)) = label_target_of(line) {
-            labels.insert(symbol, addr);
-        }
-    }
-    labels
-}
-
-fn target_annotation(operands: &str) -> Option<&str> {
-    let rest = &operands[operands.find(" <")? + 2..];
-    let end = rest.rfind('>')?;
-    Some(&rest[..end])
-}
-
-fn parse_symbol_annotation(annotation: &str) -> Option<(String, u64)> {
-    match annotation.split_once('+') {
-        Some((name, addend)) => {
-            let digits = addend.strip_prefix("0x").unwrap_or(addend);
-            Some((name.to_string(), u64::from_str_radix(digits, 16).ok()?))
-        }
-        None => Some((annotation.to_string(), 0)),
-    }
-}
-
 fn mips_instruction_of(line: &str) -> Option<(u64, String, String, String)> {
     let mut fields = line.split('\t');
     let head = fields.next()?.trim();
@@ -564,11 +524,7 @@ fn load_delay_between(
     })
 }
 
-fn branch_target(
-    mnemonic: &str,
-    operands: &str,
-    labels: &BTreeMap<String, u64>,
-) -> Option<u64> {
+fn branch_target(mnemonic: &str, operands: &str, addr: u64) -> Option<u64> {
     if !matches!(
         mnemonic,
         "b" | "bal" | "beq" | "bne" | "beqz" | "bnez" | "blez" | "bgtz" | "bltz" | "bgez"
@@ -576,19 +532,18 @@ fn branch_target(
     ) {
         return None;
     }
-    if let Some((name, addend)) = target_annotation(operands).and_then(parse_symbol_annotation)
-        && let Some(&addr) = labels.get(&name)
-    {
-        return Some(addr + addend);
-    }
     let last = strip_symbol_annotation(operands);
     let last = last.rsplit(',').next()?.trim();
     let digits = last.strip_prefix("0x").unwrap_or(last);
-    u64::from_str_radix(digits, 16).ok()
+    let printed = u64::from_str_radix(digits, 16).ok()?;
+    if matches!(mnemonic, "j" | "jal") {
+        Some(printed + ((addr + 4) & 0xf000_0000))
+    } else {
+        Some(printed)
+    }
 }
 
 pub fn audit_mips1_disassembly(text: &str, allow_llsc: bool) -> MipsAudit {
-    let labels = symbol_labels(text);
     let mut forbidden: BTreeMap<String, usize> = BTreeMap::new();
     let mut load_delay = Vec::new();
     let mut prev: Option<(u64, String, Vec<u8>)> = None;
@@ -619,7 +574,7 @@ pub fn audit_mips1_disassembly(text: &str, allow_llsc: bool) -> MipsAudit {
             load_delay.push(hazard);
         }
         prev = Some((addr, mnemonic.clone(), tokens.clone()));
-        let target = branch_target(&mnemonic, &operands, &labels);
+        let target = branch_target(&mnemonic, &operands, addr);
         instructions.push((addr, mnemonic, tokens, target));
     }
     let mut by_addr: BTreeMap<u64, usize> = BTreeMap::new();
@@ -1212,10 +1167,9 @@ mod tests {
     }
 
     #[test]
-    fn a_jump_with_a_symbol_offset_annotation_is_resolved_through_the_label() {
+    fn a_jump_target_is_the_printed_address_plus_the_delay_slots_upper_bits() {
         let lines = vec![
             String::from("Disassembly of section .text:"),
-            String::from("80010000 <_start>:"),
             mips_instr(0x8001_0020, "sw\t$2, 0x0($8)"),
             mips_line(0x8001_0038, "08 40 00 08", "j\t0x10020 <_start+0x20>"),
             mips_instr(0x8001_003c, "lw\t$2, 0x0($6)"),
@@ -1224,6 +1178,25 @@ mod tests {
         assert_eq!(audit.load_delay.len(), 1);
         assert_eq!(audit.load_delay[0].prev_addr, 0x8001_003c);
         assert_eq!(audit.load_delay[0].cur_addr, 0x8001_0020);
+    }
+
+    #[test]
+    fn a_conditional_branch_follows_its_printed_address_not_a_repeated_label() {
+        let lines = vec![
+            String::from("Disassembly of section .text:"),
+            String::from("80010000 <dup>:"),
+            mips_instr(0x8001_0000, "addu\t$3, $2, $7"),
+            mips_instr(0x8001_0004, "nop"),
+            mips_instr(0x8001_0008, "nop"),
+            mips_instr(0x8001_000c, "beqz\t$4, 0x80010000 <dup>"),
+            mips_instr(0x8001_0010, "lw\t$2, 0x0($6)"),
+            String::from("80010020 <dup>:"),
+            mips_instr(0x8001_0020, "addu\t$3, $7, $8"),
+        ];
+        let audit = audit_mips(&lines, false);
+        assert_eq!(audit.load_delay.len(), 1);
+        assert_eq!(audit.load_delay[0].prev_addr, 0x8001_0010);
+        assert_eq!(audit.load_delay[0].cur_addr, 0x8001_0000);
     }
 
     #[test]
