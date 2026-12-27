@@ -183,6 +183,12 @@ Doc accuracy checked against the code: the invariant and decision lines claim th
 
 Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-check cargo xtask check`: `PASS m5-check exit=0 head=280517d03c2b seconds=45 DIRTY-TREE` — the dirty tree is the M5 edits themselves, all staged.
 
+Commit: `bc44f1c2` (pushed). The pre-commit hook ran the full `cargo xtask check` on it: all stages green.
+
+Retro (step end): signals show no reverts; the two fix-shaped hits are the M3 commits already recorded as false positives. Friction: one event — the `write` tool's dropped final newlines on the three new doc files, caught by the pre-commit `tail -c` habit before the gate ever saw them (an untracked file is invisible to check-style, so a green gate on an un-staged tree proves nothing about new files).
+
+Lesson: stage new files before trusting a green gate — check-style surveys `git ls-files`, and the first gate run of M5 passed precisely because the three new docs were still untracked.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
