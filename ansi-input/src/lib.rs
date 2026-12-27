@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), no_std)]
+
 use input_protocol::wire::{KEY_ARROW_DOWN, KEY_ARROW_LEFT, KEY_ARROW_RIGHT, KEY_ARROW_UP, KEY_ESCAPE};
 
 const BYTE_CR: u8 = b'\r';

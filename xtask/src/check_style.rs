@@ -7,7 +7,7 @@ use crate::rust_scan::{self, Comment, CommentKind};
 
 const RATIONALE_LINK_MARKER: &str = "docs/rationale/";
 const MAX_RATIONALE_COMMENT_LINES: usize = 6;
-const HAZARD_ROOTS: [&str; 6] = ["kernel/", "usrlib/", "apps/", "arch/x86/x86_32/", "arch/x86/x86-generic/", "arch/riscv/riscv32/"];
+const HAZARD_ROOTS: [&str; 7] = ["kernel/", "usrlib/", "apps/", "arch/x86/x86_32/", "arch/x86/x86-generic/", "arch/riscv/riscv32/", "arch/mips/psx/"];
 const HAZARD_TOKENS: [&str; 4] = ["f32", "f64", "AtomicU64", "AtomicI64"];
 const BASELINE_PATH: &str = "xtask/style-baseline.txt";
 const BINARY_SNIFF_BYTES: usize = 8000;
