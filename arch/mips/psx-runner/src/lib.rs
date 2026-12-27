@@ -507,6 +507,13 @@ impl PlatformRunner for PsxRunner {
     fn flow_support(&self) -> FlowSupport {
         FlowSupport { boot_disk: false }
     }
+
+    fn session_ended(&self) {
+        let Ok(port) = sio_port(std::env::var_os("ROSX_PCSX_SIO1_PORT").as_deref()) else {
+            return;
+        };
+        let _ = std::fs::remove_dir_all(sio_portable_dir(port));
+    }
 }
 
 #[cfg(test)]

@@ -460,6 +460,7 @@ impl Drop for QemuSession {
     fn drop(&mut self) {
         self.quit_qemu();
         self.reap_child();
+        crate::arch::current().session_ended();
         self.release_temp_dir();
     }
 }

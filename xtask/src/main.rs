@@ -91,6 +91,7 @@ fn launch(boot: BootMedium, spec: &ArchSpec) {
         .emulator_command(&session)
         .expect("the interactive session is supported");
     run(&mut cmd, &format!("boot {} in the emulator", spec.name));
+    runner.session_ended();
 }
 
 fn build_platform(debug: bool, spec: &ArchSpec) {

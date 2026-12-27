@@ -98,6 +98,7 @@ pub trait PlatformRunner: Sync {
     fn interactive_data_disks(&self) -> Vec<PathBuf>;
     fn supports(&self, capability: Capability) -> bool;
     fn flow_support(&self) -> FlowSupport;
+    fn session_ended(&self) {}
 }
 
 #[cfg(test)]
