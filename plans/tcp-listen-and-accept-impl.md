@@ -28,6 +28,11 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M3: `accept` waits with `receive_timeout(10 s)` and resends `Accept` on each timeout. The resend is the lease heartbeat while the client lives; a client killed in `accept` stops resending and its listener expires 30 s later — goal C ("a port held by a dead program frees itself") rides on this.
 - M3: a stale pending `Accept` no longer answers `Busy` forever. Found while writing the client's retry loop: a listener whose lease expired in the core tick left the owner's parked `Accept` pointing at a dead id, and the owner's next `Accept` — even for a freshly re-listened port — answered `Busy`. `on_accept` now drops a parked `Accept` whose listener no longer resolves to the owner, pinned by `a_stale_pending_accept_does_not_block_a_new_listener`.
 - M3: `tcp listen <port>` binds, accepts one connection, echoes one arrival (a single read written back), closes the stream and the listener and exits — goal B. The connect form is unchanged; `Arguments` became an enum (`Connect`/`Listen`) so the listen form cannot smuggle a text argument.
+- M4 design review: `docs-for.sh` lists `docs/architecture/boot-media-and-harness.md`, `docs/architecture/network-and-ip.md`, checklist sections 1, 2, 5 and 7, and the stop-and-ask trigger on `system/` or `protocol/` — that trigger is the M2 wire change against the base, already covered by the plan-header approval; M4 itself changes no wire and no protocol crate. §5 is vacuous for M4; §7: the integration test asserts behaviour (an echo crossing the wire), not a measurement.
+- M4: the forward's host port is chosen by the test — bind `127.0.0.1:0`, read the port, drop the listener, hand the port to `hostfwd` — the standard free-port race, accepted because QEMU binds it at spawn and nothing else on the host knows it.
+- M4: the dead-program proof rides the lease: Ctrl+C (the same `\x03` the shared-session reset sends) kills a waiting `tcp listen`; an immediate re-listen must answer `PortInUse`, and after a 32 s sleep (the 30 s lease plus margin) a third run must bind and echo. The sleep is the only way to outwait a timer the guest owns.
+- M4: `Nic::Ne2kPciForward { host_port, guest_port }` joins the `Nic` enum in `runner-core`; only the x86 runner implements it (the `hostfwd=tcp:127.0.0.1:<host>-:<guest>` on the `user` netdev), and the riscv runner refuses it by the existing "any NIC" refusal, its test now naming the variant.
+- M4: `tcp listen` prints `tcp listening on <port>` once bound — the integration test's needle, and the same observability the connect form gets from the server's answers. The first `Listen` after `ip config` can race ipd's status push to tcpd and answer `NotConfigured` (the server sends `AskStatus` and self-heals); the test rides the same `run_command` resend that `tcp_slirp`'s connect flow already rides for the same race — the client does not retry, matching `TcpStream::connect`'s today-answer.
 
 ## Milestones
 
@@ -142,6 +147,28 @@ Friction: two gate reruns, both recorded above with their cause classes.
 
 Lesson: none beyond the friction log — the gate caught both, and `cargo test -p <pkg>` never compiles a bin with `test = false`, so a gate run is the only host-side proof a bin change compiles.
 
+### M4 — QEMU proof
+
+Edits. `arch/runner-core/src/lib.rs`: `Nic::Ne2kPciForward { host_port, guest_port }`. `arch/x86/x86-runner/src/lib.rs`: `attach_ne2k_pci_forward` puts `hostfwd=tcp:127.0.0.1:<host>-<guest>` on the `user` netdev and pins the args in `the_forward_nic_pins_its_hostfwd_line`. `arch/riscv/riscv-runner/src/lib.rs`: the existing any-NIC refusal test now also names the forward variant. `tests-integration/src/qemu.rs`: `QemuSession::spawn_ne2k_pci_forward`. `tests-integration/tests/tcp_listen.rs`: the new case — boot with the forward, `ip config`, then three runs of `tcp listen 8080`: the first echoes the host line back across the wire, the second on the same port proves the port freed when the first exited, and the third — after Ctrl+C on a waiting listener, an immediate `PortInUse` answer, and a 32 s lease wait — binds and echoes again.
+
+Host units: `cargo test -p x86-runner -p riscv-runner -p runner-core`: x86-runner 39, riscv-runner 13, runner-core 1 — all passed, 0 failed.
+
+Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check cargo xtask check`: `PASS m4-check exit=0 head=184878b9675e seconds=45 DIRTY-TREE` — the dirty tree is the M4 edits themselves.
+
+Builds: `cargo xtask build x86_64`, `cargo xtask build x86_64-mmu`, `cargo xtask build x86_32` — all green, boot disks and stage chains included.
+
+QEMU runs (verdicts from `target/suite-logs/`):
+
+- x86_64 `tcp_listen` (`tcp-listen-x86_64`, head `184878b9`, dirty tree = the M4 edits): run 1 `FAIL exit=101 seconds=250` — QEMU refused the hostfwd line (`Missing guest address`); the format was fixed to the plan's `-:<guest>`. Run 2 `FAIL exit=101 seconds=4` — the host connect raced the guest's bind and the guest reset the first connection. Run 3 `FAIL exit=101 seconds=33` — the first `tcp listen` answered `tcp not configured` (the ipd-status race, see Decisions taken). Run 4: `PASS exit=0 head=184878b9675e seconds=86` — the log shows `test result: ok. 1 passed`: the first listener echoed `hello-listen`, the second run on the same port echoed `second-listen`, the Ctrl+C'd listener's port answered `PortInUse` immediately and freed itself after the 32 s lease wait for `third-listen`.
+- x86_64-mmu `tcp_listen` (`tcp-listen-x86_64-mmu`, head `184878b9`, dirty tree = the M4 edits): run 1 `FAIL exit=101 seconds=0` — my kernel-ELF path was wrong (`target/rosx-x86_64-mmu/...` does not exist; the dir is `rosx-mmu`), the harness said so at once. Run 2: `PASS exit=0 head=184878b9675e seconds=85` — `test result: ok. 1 passed` in 85.22 s, the same three exchanges.
+- x86_32 `tcp_listen` (`tcp-listen-x86_32`, head `184878b9`, dirty tree = the M4 edits): `PASS exit=0 head=184878b9675e seconds=86` — `test result: ok. 1 passed` in 85.29 s, the same three exchanges on the 486 baseline.
+- `tcp_slirp` on x86_64 (`tcp-slirp-x86_64-m4`, head `184878b9`, dirty tree = the M4 edits): `PASS exit=0 head=184878b9675e seconds=43` — `test result: ok. 1 passed` in 42.12 s; the connect flow is unchanged by M4 and still crosses slirp.
+- `tcp_slirp` on x86_32 (`tcp-slirp-x86_32-m4`, head `184878b9`, dirty tree = the M4 edits): `PASS exit=0 head=184878b9675e seconds=42` — `test result: ok. 1 passed` in 41.96 s.
+
+What it proves: the whole feature crosses the wire on all three x86 ports — a guest `tcp listen` takes a forwarded connection, echoes it back, and exits; the port frees when the listener exits; and a listener whose program was killed holds its port until the 30 s lease expires, then frees. The connect flow still crosses slirp unchanged.
+
+Commit: pending.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -152,3 +179,6 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 
 M3 | a wholesale `write` of two app files dropped their final newlines; check-style failed run 1 | ENV-TRAP | one gate rerun (1 s)
 M3 | `cargo test -p tcp` does not compile the bin (`test = false`), so a no_std bin-only compile error reached the gate; run 2 failed | ENV-TRAP | one gate rerun (3 s)
+M4 | the hostfwd line was written `-<guest>` instead of the plan's `-:<guest>`; the arg-pinning test mirrored the typo and only the real QEMU refused it (`Missing guest address`); the first x86_64 run burned its 240 s boot budget | TASK | one QEMU rerun (~4 min)
+M4 | the first `tcp listen` after `ip config` can race ipd's status push and answer `NotConfigured` — the same race `tcp_slirp`'s connect flow already absorbs by resending; the test now rides `run_command`'s resend for every listen run | TASK | one QEMU rerun (~1 min)
+M4 | the mmu kernel ELF lives under `target/rosx-mmu/`, not a `rosx-x86_64-mmu` dir; the wrong path failed the run in 0 s with the harness naming it | ENV-TRAP | one QEMU rerun (0 s)

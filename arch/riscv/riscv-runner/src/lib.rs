@@ -332,6 +332,19 @@ mod tests {
             err.to_string().contains("NE2000"),
             "the refusal must name the card: {err}"
         );
+
+        let mut spec = kernel_spec("/tmp/pin-kernel.elf", "/tmp/pin-rom.img");
+        spec.nic = Some(Nic::Ne2kPciForward {
+            host_port: 1_8080,
+            guest_port: 8080,
+        });
+        let err = RISCV64
+            .emulator_command(&spec)
+            .expect_err("a forwarding NIC is refused");
+        assert!(
+            err.to_string().contains("NE2000"),
+            "the refusal must name the card: {err}"
+        );
     }
 
     #[test]

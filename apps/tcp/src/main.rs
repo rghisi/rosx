@@ -53,6 +53,7 @@ fn listen(port: u16) {
             return;
         }
     };
+    println!("tcp listening on {port}");
     let (stream, _address, _peer_port) = match listener.accept() {
         Ok(accepted) => accepted,
         Err(error) => {
