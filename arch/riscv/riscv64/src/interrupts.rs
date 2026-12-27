@@ -1,6 +1,5 @@
 use riscv_generic_kernel::interrupt_controller::PlicController;
 use riscv_generic_kernel::virt::{PLIC, S_CONTEXT};
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use kernel::kernel::{kernel, request_resched};
 use kernel::platform::interrupt;
 use kernel::syscall::handle_syscall;
@@ -9,54 +8,35 @@ use riscv_generic::csr::{
     SIE_STIE,
 };
 use riscv_generic::plic::Plic;
+use riscv_generic_kernel::clock::Clock;
 
-const TICK_RATE_HZ: u64 = 100;
 const MS_PER_TICK: u64 = 10;
 const TIMER_IRQ: u32 = 0;
 const CAUSE_EBREAK: usize = 3;
 const CAUSE_S_TIMER: usize = 0x8000_0000_0000_0005;
 const CAUSE_S_EXTERNAL: usize = 0x8000_0000_0000_0009;
 
-pub(crate) static SYSTEM_TIME_MS: AtomicU64 = AtomicU64::new(0);
-static TIMEBASE_HZ: AtomicU64 = AtomicU64::new(0);
-static NEXT_DEADLINE: AtomicU64 = AtomicU64::new(0);
+pub static CLOCK: Clock = Clock::new();
 
 pub fn init(timebase_hz: u64) {
-    TIMEBASE_HZ.store(timebase_hz, Relaxed);
+    CLOCK.init(timebase_hz as usize);
     interrupt::install::<PlicController>();
     let _ = interrupt::register_handler(TIMER_IRQ, timer_handler);
 }
 
 pub fn enable_timer() {
     write_sie(read_sie() | SIE_STIE | SIE_SEIE);
-    let deadline = read_time().wrapping_add(tick_delta());
-    NEXT_DEADLINE.store(deadline, Relaxed);
+    let deadline = CLOCK.begin(read_time());
     let _ = riscv_generic::sbi::set_timer(deadline);
 }
 
-fn tick_delta() -> u64 {
-    let timebase = TIMEBASE_HZ.load(Relaxed);
-    let delta = timebase / TICK_RATE_HZ;
-    if delta == 0 {
-        panic!("the FDT timebase {timebase} is too small for a {TICK_RATE_HZ} Hz tick");
-    }
-    delta
-}
-
 fn arm_timer() {
-    let now = read_time();
-    let next = NEXT_DEADLINE.load(Relaxed).wrapping_add(tick_delta());
-    let deadline = if next <= now {
-        now.wrapping_add(tick_delta())
-    } else {
-        next
-    };
-    NEXT_DEADLINE.store(deadline, Relaxed);
+    let deadline = CLOCK.rearm(read_time());
     let _ = riscv_generic::sbi::set_timer(deadline);
 }
 
 fn timer_handler(_irq: u32) {
-    SYSTEM_TIME_MS.fetch_add(MS_PER_TICK, Relaxed);
+    CLOCK.add_system_time_ms(MS_PER_TICK);
     request_resched();
 }
 

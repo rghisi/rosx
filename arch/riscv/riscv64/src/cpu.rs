@@ -1,5 +1,4 @@
-use crate::interrupts::SYSTEM_TIME_MS;
-use core::sync::atomic::Ordering::Relaxed;
+use crate::interrupts::CLOCK;
 use kernel::platform::cpu::Cpu;
 use riscv_generic::csr::{read_sstatus, write_sstatus, SSTATUS_SIE};
 
@@ -65,7 +64,7 @@ impl Cpu for Riscv64 {
 
     #[inline(always)]
     fn get_system_time(&self) -> u64 {
-        SYSTEM_TIME_MS.load(Relaxed)
+        CLOCK.system_time_ms()
     }
 
     fn halt(&self) {

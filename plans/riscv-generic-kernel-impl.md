@@ -8,6 +8,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
 - M1: the shared `elf_arch` patches a `usize` and names the type `RiscvElfArch`, as the plan's Design table says; `fence.i` is gated `#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]` so the crate builds for the host. The plan expected a decision record per step that moves `unsafe`; `new-unsafe.sh --block main` reports 0 added / 3 removed lines — a pure move plus the dedup of the two port copies — so the record `docs/decisions/gate-baseline-unsafe-raised-2026-12-27.md` says "move, not a raise" (the new crate's path key reads as 0 -> 3 only because the ratchet is path-keyed; the ports drop 18 -> 15 each and the three-crate total falls 45 -> 42).
+- M2: each port keeps its `Clock` instance as a port-owned `pub static CLOCK` in `interrupts.rs`; the shared crate holds the type and the arithmetic, not the instance. Reason: the port owns its clock's lifetime (it is initialised from the FDT at boot), and this continues the tick pattern "the port holds the state, the shared crate holds the math". M3 may need the instance reachable from the shared `cpu` module; if so, the static moves into the crate and this decision is revisited there.
 
 ## Milestones
 
@@ -52,6 +53,28 @@ Gate (RISC-V gate on the tree this commit captures):
 What it proves: the shared code links and boots on both widths from one copy — the `usize` patch width and the `fence.i` cfg gate behave per target — and no integration case moved against M0.
 
 Not run: the x86 and psx suites (the change touches no x86 or psx code path; `cargo xtask check` covers their host surfaces).
+
+### M2 — move the clock
+
+M1's commit is `daedef79`.
+
+Edits:
+
+- New module `clock` in `riscv-generic-kernel`: `Clock` holds the system time as two `AtomicU32` words, the timebase as an `AtomicUsize` (each port keeps its current width: 64-bit on riscv64, 32-bit on riscv32) and the next deadline as two `AtomicU32` words. The read is the high-low-high retry; the arithmetic is `riscv_generic::tick` (`wrapping_add`, `le`), as the plan's Clock section says. Methods: `init`, `system_time_ms`, `add_system_time_ms`, `tick_delta`, `begin` (first deadline: now + one tick), `rearm` (deadline + one tick, resync to now + one tick when the deadline has passed), private `store_deadline`. `TICK_RATE_HZ` (100) moved here; `MS_PER_TICK` (10) stays with each port's timer handler.
+- **This changes riscv64**, which used `AtomicU64` for `SYSTEM_TIME_MS`, `TIMEBASE_HZ` and `NEXT_DEADLINE` and a plain `fetch_add`/`<=` path. Both widths now run the two-word mechanism the plan chose; the read is sound on one hart because the timer handler is the only writer and runs with SIE=0 (`docs/decisions/riscv-single-hart-no-smp.md`), the same argument riscv32 already carried.
+- Each port keeps its `Clock` instance as `pub static CLOCK` in `interrupts.rs` (the port owns the instance; the shared crate holds the mechanism, the continuation of "the port holds the state, the shared crate holds the math", `docs/decisions/riscv-tick-is-the-sbi-timer.md`). The timer path stays in each port: `init`, `enable_timer`, `arm_timer`, `timer_handler` remain, now delegating to `CLOCK.begin`/`CLOCK.rearm`/`CLOCK.add_system_time_ms`. `cpu.rs` reads `CLOCK.system_time_ms()`; the port-local `tick_delta`, `store_deadline`, `system_time_ms` and the `AtomicU64`/`AtomicU32` statics are gone.
+- Host tests (`cargo test -p riscv-generic-kernel`): carry across the high word (`2^32 - 10 + 10 == 2^32`), a deadline behind the clock resyncs to now + one tick and a future deadline advances by one tick, and a timebase too small for the tick panics. 3 passed / 0 failed.
+
+Gate (RISC-V gate):
+
+1. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` — **PASS**, exit=0, head `daedef796185`, 38 s, DIRTY-TREE (the gate ran on the working tree this commit captures; the commit's pre-commit hook re-ran the full gate green on the committed content).
+2. `cargo xtask build riscv64` and `cargo xtask build riscv32` — both built clean.
+3. `ROSX_ARCH=riscv64 ROSX_KERNEL_ELF=$PWD/target/rosx-riscv64/release/riscv64 cargo test -p tests-integration -- --test-threads=1` — **190 passed / 0 failed / 6 ignored**, identical to M0/M1.
+4. `ROSX_ARCH=riscv32 ROSX_KERNEL_ELF=$PWD/target/rosx-riscv32/release/riscv32 cargo test -p tests-integration -- --test-threads=1` — **190 passed / 0 failed / 6 ignored**, identical to M0/M1.
+
+What it proves: the 64-bit clock state now lives as two 32-bit words on riscv64 too, the carry and the resync arithmetic is host-tested, and no integration case moved against the M0 baseline. The `mem`-based cases (kstats_mem, boot_and_exit_status, stress) exercise `get_system_time` on both widths.
+
+Not run: the x86 and psx suites (no x86 or psx code path touched).
 
 ## V — merge evidence
 
