@@ -33,6 +33,7 @@ Host: Linux x86_64 (Ubuntu 26.04.1), 4 cores. Toolchain: rustc 1.101.0-nightly (
 - **Three psx-timing-sensitive assertions are skipped with a reason and a todo, not weakened (M4-C).** `ipc_wake_latency` asserts the woken pong prints inside the producer's burst; `wake_tasks` marks ready without forcing a switch, so the ordering is emergent tick alignment — on psx the pong runs when the producer blocks and still answers correctly (`docs/todo/psx-wake-ordering.md`). `kstats_mem::repeated_mem_runs_report_stable_used_bytes` caught a transient +64 KiB used-bytes spike in its second of five psx snapshots (returned by the third — not erosion; `docs/todo/psx-kstats-transient.md`). `shell_background`'s launch-line case expects the immediately-exiting job's report to miss the pre-prompt reap; on psx the SIO1 write latency gives it a scheduling slot and the report batches in — flaky across runs (`docs/todo/psx-background-launch-window.md`). Every guard prints its reason and names the todo; the sibling tests keep running. Code that must keep this true: the three guard functions and their todo files.
 - **The CI psx jobs cache the emulator by the pinned digest parsed from the runner source (M4).** `build-psx` and `test-psx-integration` mirror the riscv jobs; the integration job resolves `PINNED_SHA256`/`PINNED_URL`/`APPIMAGE_MEMBER` from `arch/mips/psx-runner/src/lib.rs` (no duplicated pin in YAML), caches the extracted install under a `<os>-pcsx-redux-<sha256>` key, and points `ROSX_PCSX_REDUX` at it — `prepare()` short-circuits on an existing binary, so a hit skips the download and a new pin is a new key. Code that must keep this true: `.github/workflows/ci.yml`.
 - **The psx roster drops five apps for the 8 MiB budget (M4-D2, maintainer's choice).** The merge with main grew `vfsd` by ~40 KB and the shell hand-off — the peak, ROM still held — OOM'd at 289 KB free / 109 KB largest block against a 137058-byte 4 KiB-aligned request. PCSX-Redux tops out at `-8mb`, so the budget cannot be raised; the maintainer chose the roster trim (`snake`, `tetris`, `stress`, `bench`, `fsbench` — no live psx test uses them) over the recommended release-ROM-before-handoff boot-flow fix. `docs/decisions/psx-roster-capacity-trim.md` records both with the measurements. Code that must keep this true: `PSX_APPS` and its pin test, the harness doc's roster sentence.
+- **The session-end cleanup is a default-no-op `session_ended` hook on the `PlatformRunner` treaty; the psx runner overrides it to remove its portable directory (round 2 review).** Each harness session gave the runner a free SIO1 port and a `-portable` directory under `target/tools`, and nothing removed it, so sessions accumulated directories — 20 of 264 KB each after one suite run and three single runs. The hook sits on the treaty (`arch/runner-core`) with an empty body, so every other runner and every test double keeps compiling unchanged: the checklist's "shared logic in default methods, the layer named by a trait" rule, and no new dependency arrow (`psx-runner` already depends on `runner-core`). The psx override re-derives the port from `ROSX_PCSX_SIO1_PORT` exactly as `emulator_command` does — one source of truth — and removes that session's directory; the harness never overlaps psx sessions (the two-spawn tests run sequentially), so a no-argument, env-reading hook cannot delete a live session's directory. `QemuSession::drop` and xtask's `launch` call it once the emulator has exited. Measured: a full suite from a clean `target/tools` leaves 0 portable directories. Code that must keep this true: `arch/runner-core/src/lib.rs` (`PlatformRunner::session_ended`), `arch/mips/psx-runner/src/lib.rs` (the override), `tests-integration/src/qemu.rs` and `xtask/src/main.rs` (the two session-end call sites).
 
 ## Milestones
 
@@ -1322,24 +1323,14 @@ review is right about the mechanism: the epilogue ran `rfe` before
 epilogue loaded its own EPC — the address of the outer `jr $k1` — into
 `$k1`, and the outer code then jumped to itself and looped. The pinned
 emulator delivers interrupts only at branch boundaries, which hid it.
-The prescribed fix (`jr $k1` first, `.word 0x42000010` — the assembler
-rejects the `rfe` mnemonic — in its delay slot) was applied and the full
-psx suite run: the first boot test hung — a 90 s timeout with the guest
-stuck right after `[IPC Server] VFS`. An A/B on the same tree with only
-`trap.S` reverted: the committed order boots in 29 s. The pinned emulator
-cannot run `rfe` in a branch delay slot, so the prescribed order cannot
-run on the one platform this port claims, and the suite is merge
-evidence — it failed. No alternative closes the window: the nested
-epilogue is the same code, so any register or frame slot the epilogue
-writes is overwritten by the nested one (a `$k0` carrier copy dies this
-way; after the `addiu` the nested frame overlaps the outer one, so a
-parked EPC in a slot the prologue skips still dies to the nested
-epilogue's store), and a shared static save area is ruled out by the
-frame-rides-stack rule (a context switch inside `exc_dispatch`). The
-committed order stays — emulator-proven across every suite round — with
-a header comment recording the window and why the order cannot change;
-the window joins `docs/todo/mips-psx-real-hardware.md` as the third
-real-hardware-only case, and the review reply carries the evidence.
+Round 1 applied the prescribed swap, the boot test hung, and Round 1 read
+the hang as the pinned emulator being unable to run `rfe` in a branch
+delay slot — so it kept the committed order and recorded the window in
+`docs/todo/mips-psx-real-hardware.md`. That reading was wrong: the Round 2
+review proved the hang was the assembler's (the default `.set reorder`
+assembled the swap to `jr $k1; nop; rfe`, so `rfe` never ran) and landed
+the `.set noreorder` form, which closes the window (the Round 2 item
+below).
 
 **Required — the audit must follow branch targets (`check_isa.rs`).** The
 plan's Hazard-audit rule refuses a load whose result the instruction
@@ -1388,10 +1379,9 @@ as a normal event, so the 100 Hz tick could panic the kernel; the
 emulator's branch-boundary delivery hid it. The panic is now limited to
 non-interrupt codes (the rationale's rule is fault-scoped), so the tick is
 serviced instead of panicking. The remaining real-hardware subtlety —
-returning from a `BD` interrupt re-executes the branch and its delay slot,
-so a user delay slot doing an MMIO write would run twice — joins
-`docs/todo/mips-psx-real-hardware.md` with the IE-window note below;
-neither is testable without hardware.
+returning from a `BD` interrupt re-executes the branch and its delay slot —
+joins `docs/todo/mips-psx-real-hardware.md`; it is not testable without
+hardware.
 
 **Note — the shared portable directory (`psx-runner`).** Every session and
 every by-hand run wrote the same `target/tools/pcsx-portable/pcsx.json`, so
@@ -1422,8 +1412,8 @@ trim record — and is now also named in the PR body.
 **Edits:**
 
 - `arch/mips/psx/src/trap.S`: header comment recording the rfe-to-jump
-  window and why the committed order stays; no code change — the
-  prescribed order hangs the pinned emulator (evidence above).
+  window; no code change in Round 1 — the Round 2 review lands the
+  epilogue change (the Round 2 item below).
 - `xtask/src/check_isa.rs`: branch-target following in the load-delay
   audit (`load_delay_between`, `branch_target`, the target pass) and five
   new unit tests.
@@ -1445,12 +1435,136 @@ trim record — and is now also named in the PR body.
   check-isa ran the new branch-target audit over the real x86_32 and psx
   kernels and 52 user ELFs — clean.
 - `cargo test -p xtask check_isa`: 33 passed (28 existing + 5 new).
-- A/B on the trap epilogue, same tree with only `trap.S` differing: the
-  prescribed order hangs `boot_shell_and_exit_status_share_one_session`
+- A/B on the trap epilogue, same tree with only `trap.S` differing:
+  Round 1's swap hung `boot_shell_and_exit_status_share_one_session`
   (90 s timeout, the guest stuck after `[IPC Server] VFS`); the
-  committed order passes it in 29 s.
+  committed order passed it in 29 s. Round 2 traced the hang to the
+  assembler's default `.set reorder` (a `nop` after the `jr`, so the
+  `rfe` never ran); the `.set noreorder` swap passes — the Round 2 item.
 - Full psx suite (literal gate command) on the final tree: **190 passed,
   0 failed, 6 ignored** across 47 test binaries.
+
+#### Commit — the PR review round 2: two required fixes, four notes
+
+The maintainer's review (via Claude Code) left six comments on PR #252:
+two **Required** and four **Note**. All six are addressed here; the
+gate is green on the final tree and the full psx suite re-ran on it.
+
+**Required — the `rfe`-in-delay-slot hang was the assembler's, not the
+emulator's (`trap.S`).** Round 1 applied the prescribed swap
+(`jr $k1`, then `.word 0x42000010`) with no `.set noreorder`; no `.S`
+in the crate sets it, so the assembler's default `.set reorder`
+assembled the swap to `jr $k1; nop; rfe` — the `jr` jumped away and the
+`rfe` never ran. Round 1 read the resulting boot hang as the pinned
+emulator being unable to run `rfe` in a delay slot. The fix is the
+explicit form the review prescribed: `.set noreorder`, `jr $k1`,
+`.word 0x42000010`, `.set reorder`. `llvm-objdump` shows `rfe` sitting
+in the jump's delay slot — `800102d0: 08 00 60 03 jr $27` then
+`800102d4: 10 00 00 42`, adjacent, no inserted `nop` — so the branch
+and its delay slot commit as one and the `$k1` window Round 1 recorded
+closes. The header comment loses the hang story, the todo's
+epilogue-window entry goes, and this log's Round 1 entry and friction
+rows are corrected to name the assembler. Verified on the pinned
+emulator: the full psx suite gives **190 passed, 0 failed, 6 ignored**
+across 47 test binaries (the reviewer's independent run of the same
+form matched).
+
+**Required — the ISA audit never followed a `j`/`jal` target
+(`check_isa.rs`).** `llvm-objdump` prints `j`/`jal` targets without the
+upper address bits — `jal 0x117c0 <kernel_main>` for `0x800117c0` — so
+the audit's `by_addr.get(target)` found nothing and silently skipped
+every one of the psx kernel's 3902 `j`/`jal` instructions, and the
+delay-slot test used `jal 0x80010010`, a full form the real tool never
+prints. The audit now resolves each target through the disassembly's
+own `<sym+addend>` annotations: a pre-pass collects the
+`<addr> <sym>:` label lines, and `branch_target` looks the annotation's
+symbol up (falling back to the raw hex for the conditional branches,
+which print absolute VMAs). No hardcoded bias, no second tool. The
+flagged test now prints the short form with annotation the real
+disassembler prints — `jal 0x117cc <kernel_main>` (bytes
+`f3 45 00 0c`) with its `800117cc <kernel_main>:` label line — and a
+new test pins a symbol-offset annotation, `j 0x10020 <_start+0x20>`.
+Over the real kernel's disassembly every one of the 8856 annotated
+branches — all 3902 of them `j`/`jal` — resolves through a label,
+0 unresolvable; `cargo xtask check-isa psx` audits the kernel and 52
+user ELFs clean.
+
+**Note — the IE=0 window is not real-hardware-only (`todo`).** It
+occurs on the emulator too — the M3 `threads` livelock is the same
+window — so it moves to its own todo,
+`docs/todo/mips-psx-ie0-before-first-syscall.md`, and the
+real-hardware file keeps only the `BD` re-execution case. The MMIO
+double-write claim goes with it: MIPS I exceptions are precise, so an
+interrupted delay-slot instruction does not complete before the return
+and the write does not run twice. The epilogue-window entry leaves the
+file entirely now that the `trap.S` fix lands.
+
+**Note — the rationale's tick sentence
+(`mips-psx-machine-seams.md`).** "Root counter 2 fires only while idle
+spins with IE=1" contradicted the same file's syscall hand-back (user
+code runs with IE=1 after its first syscall). Corrected: the
+`lower-atomic` safety argument needs only that kernel code runs with
+IF=0; the tick fires in every IF=1 context — idle and user code — but
+none of those is a kernel context.
+
+**Note — the per-port portable directory leaked (`psx-runner`).** Each
+harness session left a `target/tools/pcsx-portable-<port>` directory
+behind — 20 directories of 264 KB after one suite run and three single
+runs. The `PlatformRunner` trait gains a default-no-op `session_ended`
+hook; the psx runner overrides it to remove its portable directory,
+re-deriving the port from `ROSX_PCSX_SIO1_PORT` exactly as
+`emulator_command` does. `QemuSession::drop` and `xtask`'s `launch`
+call it once the emulator has exited. Verified: a full suite run from a
+clean `target/tools` leaves **0** portable directories.
+
+**Note — the ledger row cited a nonexistent M3 retro
+(`rules-ledger.md`).** The 2026-12-27 row's third citation pointed at
+an `M3` retro in `plans/mips-psx-port-impl.md` the file does not
+contain; its only related row is `M1`, an orphaned rationale link, not
+a count drop. The M3 count-drop never happened — the gate correctly
+reported a real raise — so the citation goes, and the two real rows
+(`memory-model-seam` M1, `elf-load-at-syscall` M2+M3) carry the
+recurrence.
+
+**Edits:**
+
+- `arch/mips/psx/src/trap.S`: the `.set noreorder` epilogue
+  (`jr $k1`, `.word 0x42000010` in its delay slot); the header loses
+  the hang story.
+- `xtask/src/check_isa.rs`: annotation-first target resolution
+  (`symbol_labels`, `target_annotation`, `parse_symbol_annotation`,
+  `label_target_of`); the flagged test and the new test print
+  short-form annotated lines.
+- `docs/todo/mips-psx-real-hardware.md`: the `BD` case only; the IE=0
+  window moves out, the MMIO double-write claim goes, the epilogue
+  entry is removed.
+- `docs/todo/mips-psx-ie0-before-first-syscall.md`: new — the IE=0
+  window as an emulator-observable case.
+- `docs/rationale/mips-psx-machine-seams.md`: the tick/IF=0 sentence.
+- `arch/runner-core/src/lib.rs`: the `session_ended` hook.
+- `arch/mips/psx-runner/src/lib.rs`: the psx `session_ended` override.
+- `tests-integration/src/qemu.rs`, `xtask/src/main.rs`: call
+  `session_ended` at session end.
+- `docs/rules-ledger.md`: the corrected evidence citation.
+- This entry and the Round 1 corrections above.
+
+**Evidence:**
+
+- `cargo xtask check`: **all stages green** on the final tree —
+  check-style, check-arch, check-modes, check-skills, check-help,
+  skill-smoke, check-raw-surface, the usrlib surface, check-isa
+  (x86_32 486-clean; psx MIPS I-clean over the kernel and 52 user
+  ELFs), the tests and the tests-integration unit tests.
+- `cargo test -p xtask check_isa`: **34 passed** (the two annotated-line
+  tests among them).
+- Branch resolution over the real psx kernel disassembly: **8856 of
+  8856** annotated branches resolve through a label — all 3902
+  `j`/`jal` included — 0 unresolvable.
+- Full psx suite (literal gate command) on the final tree: **190
+  passed, 0 failed, 6 ignored** across 47 test binaries — the
+  `.set noreorder` epilogue boots and runs the whole roster.
+- Leak check: a full suite run from a clean `target/tools` leaves **0**
+  `pcsx-portable-*` directories.
 
 ## Friction log
 
@@ -1502,4 +1616,5 @@ M4-D2 | the merge with main broke the psx boot: vfsd's +40 KB (ISO9660 engine) a
 M4-D2 | the trim's first edit set missed the stale games needle in boot_and_exit_status; the first trimmed suite run failed at 16.99 s on it, the fixed file (games -> bin) passed in 29.12 s | TASK | one suite round
 M5 | the psx.md written by the write tool again lacked the final newline; check-style caught it at the pre-commit gate (known recurring trap, same as M0's and M1's — the gate worked as designed, no new lesson) | ENV-TRAP | one gate round-trip
 post-plan | the approved -C opt-level=s size flag shrank the ROM 351 KB and freed ~800 KiB at the prompt, but introduced a deterministic persistent +64 KiB retention after the load-run-kill cycles (absent on O2, persistent past a 15 s settle); reverted with the measurement recorded — the repo lacked the fact that this flag changes the kstats transient's return behaviour | MISSING-FACT | probe + adoption + 3 suite runs + 2 diagnostic rebuilds
-review | the prescribed trap-epilogue order (rfe in the branch delay slot) hangs the pinned emulator — the platform cannot run that order and no plan fact recorded it; the window fix is real-hardware-only and stays open behind a todo | MISSING-FACT | one suite run + one A/B test
+review | the prescribed trap.S epilogue swap (jr $k1, then .word 0x42000010) hung the boot test; Round 1 read the hang as the pinned emulator being unable to run rfe in a branch delay slot and left the window open behind a real-hardware todo | MISSING-FACT | one suite run + one A/B test
+review | Round 2 traced the trap.S hang to the assembler, not the emulator: the crate sets no .set noreorder, so the default .set reorder assembles the swap to jr $k1; nop; rfe and the rfe never ran; the explicit .set noreorder form keeps rfe in the jump's delay slot, closes the window, drops the todo entry, and the full psx suite passes | ENV-TRAP | one review round
