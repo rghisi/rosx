@@ -4,13 +4,18 @@ extern crate alloc;
 
 use alloc::string::String;
 
-pub const USAGE: &str = "usage: tcp <ip> <port> [text]";
+pub const USAGE: &str = "usage: tcp <ip> <port> [text] | tcp listen <port>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Arguments {
-    pub address: [u8; 4],
-    pub port: u16,
-    pub text: Option<String>,
+pub enum Arguments {
+    Connect {
+        address: [u8; 4],
+        port: u16,
+        text: Option<String>,
+    },
+    Listen {
+        port: u16,
+    },
 }
 
 fn parse_address(text: &str) -> Option<[u8; 4]> {
@@ -35,6 +40,13 @@ fn parse_address(text: &str) -> Option<[u8; 4]> {
 }
 
 pub fn parse_arguments(requested: &[&str]) -> Option<Arguments> {
+    if requested.len() == 2 && requested[0] == "listen" {
+        let port: u16 = requested[1].parse().ok()?;
+        if port == 0 {
+            return None;
+        }
+        return Some(Arguments::Listen { port });
+    }
     if requested.len() < 2 || requested.len() > 3 {
         return None;
     }
@@ -44,7 +56,7 @@ pub fn parse_arguments(requested: &[&str]) -> Option<Arguments> {
         return None;
     }
     let text = requested.get(2).map(|text| String::from(*text));
-    Some(Arguments { address, port, text })
+    Some(Arguments::Connect { address, port, text })
 }
 
 #[cfg(test)]
@@ -54,13 +66,35 @@ mod tests {
     #[test]
     fn arguments_parse_with_and_without_text() {
         let parsed = parse_arguments(&["10.0.2.2", "80", "hello"]).expect("parses");
-        assert_eq!(parsed.address, [10, 0, 2, 2]);
-        assert_eq!(parsed.port, 80);
-        assert_eq!(parsed.text.as_deref(), Some("hello"));
+        assert_eq!(
+            parsed,
+            Arguments::Connect {
+                address: [10, 0, 2, 2],
+                port: 80,
+                text: Some(String::from("hello")),
+            }
+        );
         let parsed = parse_arguments(&["0.0.0.0", "65535"]).expect("parses");
-        assert_eq!(parsed.address, [0, 0, 0, 0]);
-        assert_eq!(parsed.port, 65535);
-        assert_eq!(parsed.text, None);
+        assert_eq!(
+            parsed,
+            Arguments::Connect {
+                address: [0, 0, 0, 0],
+                port: 65535,
+                text: None,
+            }
+        );
+    }
+
+    #[test]
+    fn the_listen_form_parses_its_port() {
+        assert_eq!(
+            parse_arguments(&["listen", "8080"]),
+            Some(Arguments::Listen { port: 8_080 })
+        );
+        assert_eq!(parse_arguments(&["listen", "0"]), None);
+        assert_eq!(parse_arguments(&["listen", "8x"]), None);
+        assert_eq!(parse_arguments(&["listen"]), None);
+        assert_eq!(parse_arguments(&["listen", "80", "extra"]), None);
     }
 
     #[test]
@@ -93,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn usage_line_names_the_form() {
-        assert_eq!(USAGE, "usage: tcp <ip> <port> [text]");
+    fn usage_line_names_the_forms() {
+        assert_eq!(USAGE, "usage: tcp <ip> <port> [text] | tcp listen <port>");
     }
 }

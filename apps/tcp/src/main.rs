@@ -2,8 +2,8 @@
 
 extern crate alloc;
 
-use tcp::parse_arguments;
-use tcp_protocol::client::{TcpClientError, TcpStream};
+use tcp::{Arguments, parse_arguments};
+use tcp_protocol::client::{TcpClientError, TcpListener, TcpStream};
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::println;
@@ -14,10 +14,10 @@ const LINE_END: &str = "\r\n";
 
 const SPEC: Spec = Spec {
     name: "tcp",
-    summary: "connect to a TCP server, send one optional line and print the reply",
-    usage: &["tcp <ip> <port> [text]"],
+    summary: "connect to a TCP server, send one optional line and print the reply; or listen on a port, echo one arrival and exit",
+    usage: &["tcp <ip> <port> [text]", "tcp listen <port>"],
     commands: &[],
-    examples: &["tcp 10.0.2.2 7 echo hello"],
+    examples: &["tcp 10.0.2.2 7 echo hello", "tcp listen 8080"],
 };
 
 fn report(error: &TcpClientError) {
@@ -29,6 +29,39 @@ fn report(error: &TcpClientError) {
         TcpClientError::Unreachable => println!("tcp unreachable"),
         other => println!("tcp failed: {other:?}"),
     }
+}
+
+fn echo_one_arrival(mut stream: TcpStream<'_>) {
+    let mut buffer = [0u8; READ_CHUNK_BYTES];
+    match stream.read(&mut buffer) {
+        Ok(0) => {}
+        Ok(count) => {
+            if let Err(error) = stream.write(&buffer[..count]) {
+                report(&error);
+            }
+        }
+        Err(error) => report(&error),
+    }
+    let _ = stream.close();
+}
+
+fn listen(port: u16) {
+    let mut listener = match TcpListener::bind(port) {
+        Ok(listener) => listener,
+        Err(error) => {
+            report(&error);
+            return;
+        }
+    };
+    let (stream, _address, _peer_port) = match listener.accept() {
+        Ok(accepted) => accepted,
+        Err(error) => {
+            report(&error);
+            return;
+        }
+    };
+    echo_one_arrival(stream);
+    let _ = listener.close();
 }
 
 fn main() {
@@ -50,17 +83,29 @@ fn main() {
         println!("{}", tcp::USAGE);
         return;
     };
-    let mut stream = match TcpStream::connect(parsed.address, parsed.port) {
+    match parsed {
+        Arguments::Listen { port } => listen(port),
+        Arguments::Connect {
+            address,
+            port,
+            text,
+        } => connect(address, port, text.as_deref()),
+    }
+}
+
+fn connect(address: [u8; 4], port: u16, text: Option<&str>) {
+    let mut stream = match TcpStream::connect(address, port) {
         Ok(stream) => stream,
         Err(error) => {
             report(&error);
             return;
         }
     };
-    if let Some(text) = &parsed.text {
-        let mut payload = text.clone();
-        payload.push_str(LINE_END);
-        match stream.write(payload.as_bytes()) {
+    if let Some(text) = text {
+        let mut payload = alloc::vec::Vec::with_capacity(text.len() + LINE_END.len());
+        payload.extend_from_slice(text.as_bytes());
+        payload.extend_from_slice(LINE_END.as_bytes());
+        match stream.write(&payload) {
             Ok(_) => {}
             Err(error) => {
                 report(&error);

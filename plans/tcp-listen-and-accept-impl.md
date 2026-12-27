@@ -23,6 +23,11 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2: the server maps the core's `TooManyListeners` to `ErrCode::TooManyConnections` — the plan's wire table adds only `PortInUse`, so listener exhaustion reuses an existing code rather than adding a seventh one.
 - M2: `Reply::Accepted` reports the peer's address and source port — the four-tuple the listening socket would return — read from the accepted connection at accept time.
 - M2: the deferred pending-`Accept` wake landed as `Notice::Enqueued`: when a final ACK queues a connection, the server answers a parked `Accept` for that listener at once with `Accepted`; with no parked `Accept` the notice does nothing and the connection waits in the queue.
+- M3 design review: `docs-for.sh` lists `docs/architecture/network-and-ip.md`, checklist sections 1, 2 and 5, and the stop-and-ask trigger on `protocol/`. M3 adds no wire content — `TcpListener` sends only the M2 table's `Listen`, `Accept` and `Close` frames — so the plan-header approval covers it unchanged.
+- M3: the accepted stream borrows the listener (`TcpSource::Borrowed`), as the plan's client section words it: `Channel` is not `Clone`, and the borrow is the enforcement — while an accepted stream lives, the listener cannot be used again, so one connection at a time is a compile-time fact, not a convention.
+- M3: `accept` waits with `receive_timeout(10 s)` and resends `Accept` on each timeout. The resend is the lease heartbeat while the client lives; a client killed in `accept` stops resending and its listener expires 30 s later — goal C ("a port held by a dead program frees itself") rides on this.
+- M3: a stale pending `Accept` no longer answers `Busy` forever. Found while writing the client's retry loop: a listener whose lease expired in the core tick left the owner's parked `Accept` pointing at a dead id, and the owner's next `Accept` — even for a freshly re-listened port — answered `Busy`. `on_accept` now drops a parked `Accept` whose listener no longer resolves to the owner, pinned by `a_stale_pending_accept_does_not_block_a_new_listener`.
+- M3: `tcp listen <port>` binds, accepts one connection, echoes one arrival (a single read written back), closes the stream and the listener and exits — goal B. The connect form is unchanged; `Arguments` became an enum (`Connect`/`Listen`) so the listen form cannot smuggle a text argument.
 
 ## Milestones
 
@@ -109,6 +114,28 @@ Friction: none.
 
 Lesson: none.
 
+### M3 — client library and `tcp listen`
+
+Edits. `protocol/tcp/src/client.rs`: `TcpStream` gains a lifetime and a `TcpSource` (`Owned` for `connect`, `Borrowed(&Tcp)` for accepts); `TcpListener` with `bind(port)` (send `Listen`, answer `Listening` or the error), `accept()` (send `Accept`, wait `receive_timeout(10 s)`, resend on each timeout — the resend renews the server's lease — and answer `Accepted` as `(TcpStream<'_>, address, port)`) and `close()` (send `Close` with the listener id, tolerate `BadConnection` as already-closed, as `TcpStream::finish` does).
+
+`apps/tcpd/src/server.rs`: `on_accept` drops a parked `Accept` whose listener no longer resolves to the owner before the `Busy` check (the stale-pending fix, see Decisions taken).
+
+`apps/tcp/src/lib.rs`: `Arguments` becomes an enum — `Connect { address, port, text }` and `Listen { port }`; `parse_arguments` answers `Listen` only for the exact two-word form `listen <port>` with a nonzero port. `apps/tcp/src/main.rs`: `tcp listen <port>` binds, accepts one connection, echoes one arrival (a single read written back), closes the stream and the listener and exits; the connect form is unchanged, split into `connect()`; the `Spec` names both forms in usage and examples.
+
+Tests: `tcp` 6 (the listen form parses its port and rejects `listen`, `listen 0`, `listen 8x`, `listen 80 extra`; the usage line names both forms), `tcpd` 79 (the new `a_stale_pending_accept_does_not_block_a_new_listener`), `tcp-protocol` 18 unchanged.
+
+Gate, on head `eaf600aa` with the M3 edits in the tree — three runs:
+
+- Run 1: `FAIL m3-check exit=1 seconds=1` — check-style: the two files rewritten wholesale (`apps/tcp/src/lib.rs`, `apps/tcp/src/main.rs`) were missing their final newline.
+- Run 2: `FAIL m3-check exit=101 seconds=3` — `to_string` on `&str` in `apps/tcp/src/main.rs` needs `alloc::string::ToString` in scope under `no_std`. `cargo test -p tcp` never caught it because the bin target sets `test = false`; only the gate's user-ELF build compiles the bin. Fixed by building the payload from bytes instead.
+- Run 3: `PASS m3-check exit=0 head=eaf600aa9c61 seconds=42 DIRTY-TREE` — the dirty tree is the M3 edits themselves.
+
+What it proves: the client surface a guest program rides exists — bind, a blocking accept that renews its lease while it waits, an accepted stream that borrows the listener so one-connection-at-a-time is enforced by the borrow checker, and a `tcp listen <port>` that echoes one arrival and exits. Goal B is implementable end to end; the QEMU proof is M4.
+
+Not run at M3: any QEMU suite — the gate is `cargo xtask check`, and the plan moves the QEMU proof to M4.
+
+Commit: pending.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -116,3 +143,6 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+
+M3 | a wholesale `write` of two app files dropped their final newlines; check-style failed run 1 | ENV-TRAP | one gate rerun (1 s)
+M3 | `cargo test -p tcp` does not compile the bin (`test = false`), so a no_std bin-only compile error reached the gate; run 2 failed | ENV-TRAP | one gate rerun (3 s)

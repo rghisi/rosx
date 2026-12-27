@@ -131,10 +131,113 @@ impl Tcp {
     }
 }
 
-pub struct TcpStream {
+const ACCEPT_WAIT_MS: u64 = 10_000;
+
+pub struct TcpListener {
     tcp: Tcp,
+    listener: u32,
+}
+
+impl TcpListener {
+    pub fn bind(port: u16) -> Result<TcpListener, TcpClientError> {
+        let tcp = Tcp::connect_service()?;
+        let frame = Request::Listen { port }
+            .encode()
+            .map_err(|_| TcpClientError::Protocol)?;
+        tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        let message = tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+        if !message.has_connection() {
+            return Err(TcpClientError::Transport);
+        }
+        let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
+        match reply {
+            Reply::Listening { listener } => Ok(TcpListener { tcp, listener }),
+            Reply::Err { code, .. } => Err(code.into()),
+            _ => Err(TcpClientError::Protocol),
+        }
+    }
+
+    pub fn accept(&mut self) -> Result<(TcpStream<'_>, [u8; 4], u16), TcpClientError> {
+        loop {
+            let frame = Request::Accept {
+                listener: self.listener,
+            }
+            .encode()
+            .map_err(|_| TcpClientError::Protocol)?;
+            self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+            let message = match self
+                .tcp
+                .channel
+                .receive_timeout(Duration::from_millis(ACCEPT_WAIT_MS))
+            {
+                Ok(Some(message)) => message,
+                Ok(None) => continue,
+                Err(_) => self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?,
+            };
+            if !message.has_connection() {
+                return Err(TcpClientError::Transport);
+            }
+            let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
+            return match reply {
+                Reply::Accepted {
+                    conn,
+                    address,
+                    port,
+                } => Ok((
+                    TcpStream {
+                        source: TcpSource::Borrowed(&self.tcp),
+                        conn,
+                        read: ReadState::Idle,
+                    },
+                    address,
+                    port,
+                )),
+                Reply::Err { code, .. } => Err(code.into()),
+                _ => Err(TcpClientError::Protocol),
+            };
+        }
+    }
+
+    pub fn close(&mut self) -> Result<(), TcpClientError> {
+        let frame = Request::Close {
+            conn: self.listener,
+        }
+        .encode()
+        .map_err(|_| TcpClientError::Protocol)?;
+        self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        loop {
+            let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+            if !message.has_connection() {
+                return Err(TcpClientError::Transport);
+            }
+            let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
+            match outcome(reply) {
+                Outcome::Ack => return Ok(()),
+                Outcome::Failed(TcpClientError::BadConnection) => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+}
+
+pub struct TcpStream<'a> {
+    source: TcpSource<'a>,
     conn: u32,
     read: ReadState,
+}
+
+enum TcpSource<'a> {
+    Owned(Tcp),
+    Borrowed(&'a Tcp),
+}
+
+impl TcpSource<'_> {
+    fn channel(&self) -> &Channel {
+        match self {
+            TcpSource::Owned(tcp) => &tcp.channel,
+            TcpSource::Borrowed(tcp) => &tcp.channel,
+        }
+    }
 }
 
 #[derive(Copy, Clone)]
@@ -174,8 +277,8 @@ fn send_step(reply: Reply) -> SendStep {
     }
 }
 
-impl TcpStream {
-    pub fn connect(address: [u8; 4], port: u16) -> Result<TcpStream, TcpClientError> {
+impl TcpStream<'_> {
+    pub fn connect(address: [u8; 4], port: u16) -> Result<TcpStream<'static>, TcpClientError> {
         let tcp = Tcp::connect_service()?;
         let frame = Request::Connect { address, port }
             .encode()
@@ -188,7 +291,7 @@ impl TcpStream {
         let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
         match outcome(reply) {
             Outcome::Connected(conn) => Ok(TcpStream {
-                tcp,
+                source: TcpSource::Owned(tcp),
                 conn,
                 read: ReadState::Idle,
             }),
@@ -209,7 +312,7 @@ impl TcpStream {
             return Ok(self.reply_outcome(reply, out)?.unwrap_or(0));
         }
         self.ensure_arm(out.len())?;
-        let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+        let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
         Ok(self.decode_message(message, out)?.unwrap_or(0))
     }
 
@@ -225,13 +328,13 @@ impl TcpStream {
             return Ok(self.reply_outcome(reply, out)?.map_or(Some(0), Some));
         }
         self.ensure_arm(out.len())?;
-        match self.tcp.channel.receive_timeout(Duration::from_millis(ms)) {
+        match self.source.channel().receive_timeout(Duration::from_millis(ms)) {
             Ok(Some(message)) => {
                 Ok(self.decode_message(message, out)?.map_or(Some(0), Some))
             }
             Ok(None) => Ok(None),
             Err(_) => {
-                let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+                let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
                 Ok(self.decode_message(message, out)?.map_or(Some(0), Some))
             }
         }
@@ -253,8 +356,8 @@ impl TcpStream {
             }
             .encode()
             .map_err(|_| TcpClientError::Protocol)?;
-            self.tcp
-                .channel
+            self.source
+                .channel()
                 .send(&frame)
                 .map_err(|_| TcpClientError::Transport)?;
             self.read = ReadState::Armed;
@@ -264,8 +367,8 @@ impl TcpStream {
 
     fn send_chunk(&mut self, chunk: &[u8]) -> Result<usize, TcpClientError> {
         let object = self
-            .tcp
-            .channel
+            .source
+            .channel()
             .attach(chunk)
             .map_err(|_| TcpClientError::Transport)?;
         let frame = Request::Send {
@@ -275,10 +378,10 @@ impl TcpStream {
         }
         .encode()
         .map_err(|_| TcpClientError::Protocol)?;
-        self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        self.source.channel().send(&frame).map_err(|_| TcpClientError::Transport)?;
         let mut object = Some(object);
         loop {
-            let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+            let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
             if !message.has_connection() {
                 return Err(TcpClientError::Transport);
             }
@@ -353,7 +456,7 @@ impl TcpStream {
         let frame = request
             .encode()
             .map_err(|_| TcpClientError::Protocol)?;
-        self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        self.source.channel().send(&frame).map_err(|_| TcpClientError::Transport)?;
         if let ReadState::Arrived(reply) = self.read {
             self.read = ReadState::Idle;
             if let Outcome::Data { token, .. } = outcome(reply) {
@@ -361,7 +464,7 @@ impl TcpStream {
             }
         }
         loop {
-            let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+            let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
             if !message.has_connection() {
                 return Err(TcpClientError::Transport);
             }

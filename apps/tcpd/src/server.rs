@@ -148,7 +148,10 @@ impl Server {
             return vec![err_reply(owner, ErrCode::BadConnection)];
         }
         if let Some(pending) = self.owner_state(owner).accept {
-            if pending != listener {
+            let pending_id = ListenerId::from_bits(pending & !LISTENER_BIT);
+            if self.core.owner_of_listener(pending_id) != Some(owner) {
+                self.owner_state(owner).accept = None;
+            } else if pending != listener {
                 return vec![err_reply(owner, ErrCode::Busy)];
             }
         }
@@ -1280,6 +1283,17 @@ mod tests {
         assert_eq!(fixture.server.on_accept(1, listener, 400), vec![bad(1)]);
         let reopened = fixture.listen(1, LISTEN_PORT, 500);
         assert!(fixture.server.on_accept(1, reopened, 600).is_empty());
+    }
+
+    #[test]
+    fn a_stale_pending_accept_does_not_block_a_new_listener() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        assert!(fixture.server.on_accept(1, listener, 200).is_empty());
+        fixture.server.on_timer(30_300);
+        let reopened = fixture.listen(1, LISTEN_PORT, 40_000);
+        assert_ne!(reopened, listener);
+        assert!(fixture.server.on_accept(1, reopened, 40_100).is_empty());
     }
 
     #[test]
