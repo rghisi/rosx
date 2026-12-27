@@ -66,6 +66,14 @@ What it proves: the core now completes a passive open on the host — SYN in, SY
 
 Not run at M1: any QEMU suite — the gate is `cargo xtask check`, and the plan moves the QEMU proof to M4.
 
+Commit: `ddd3f16c` (pushed). The pre-commit hook ran the full `cargo xtask check` on it: all stages green.
+
+Retro (step end): signals show no reverts, no fix-shaped commits and no first-run gate failures.
+
+Friction: none.
+
+Lesson: none.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
