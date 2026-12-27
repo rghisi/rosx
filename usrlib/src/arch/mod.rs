@@ -14,4 +14,8 @@ mod implementation;
 #[path = "riscv32.rs"]
 mod implementation;
 
+#[cfg(target_arch = "mips")]
+#[path = "mips.rs"]
+mod implementation;
+
 pub use implementation::raw_syscall;

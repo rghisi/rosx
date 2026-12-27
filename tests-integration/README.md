@@ -14,6 +14,9 @@ cargo test -p tests-integration
 Requirements:
 
 - `qemu-system-x86_64` on the `PATH` (`qemu-system-i386` when `ROSX_ARCH=x86_32`)
+- for `ROSX_ARCH=psx`: `ROSX_KERNEL_ELF` must name the built psx kernel
+  (`target/rosx-psx/release/psx` after `cargo xtask build psx`); the runner packs the boot PS-EXE from it
+  and the port's ROM, and downloads the pinned PCSX-Redux on first use
 - nightly toolchain with the `rust-src` component (pinned by `rust-toolchain.toml`; the kernel is
   built with `-Z build-std` against the port's target spec, `arch/x86/x86_64/rosx.json` or
   `arch/x86/x86_32/rosx-i486.json`)
@@ -102,3 +105,9 @@ own VMs: they are the measurements a reset would contaminate.
   + monitor socket) and private QEMU child; on drop the session sends monitor `quit`, reaps the child, and
   deletes the temp dir unless `ROSX_QEMU_KEEP_TMP` is set. Run the suite with `--no-fail-fast` to see every
   group's verdict in one pass.
+- The two bullets above describe the x86 shape (debugcon on stdout, monitor `sendkey`). The serial ports
+  swap both channels: on riscv the UART is wired to the child's stdio (output is read from the child's
+  stdout pipe, keystrokes are written to its stdin), and on psx the console is the emulator's SIO1 TCP
+  server — `SioStdio` reads it with a blocking reader and `SioKeys` writes the encoded keys to the same
+  socket, on a per-session port the harness picks into `ROSX_PCSX_SIO1_PORT`. A psx session has no
+  monitor: `quit` kills the child directly.

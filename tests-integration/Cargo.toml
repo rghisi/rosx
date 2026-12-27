@@ -13,7 +13,7 @@ tempfile = "3"
 libc = "0.2"
 
 [dev-dependencies]
-riscv-generic = { path = "../arch/riscv/riscv-generic" }
+ansi-input = { path = "../ansi-input" }
 
 [lints]
 workspace = true

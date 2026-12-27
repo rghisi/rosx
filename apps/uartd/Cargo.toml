@@ -15,6 +15,7 @@ bench = false
 test = false
 
 [dependencies]
+ansi-input = { path = "../../ansi-input" }
 input-protocol = { path = "../../protocol/input" }
 riscv-generic = { path = "../../arch/riscv/riscv-generic" }
 system = { path = "../../system" }

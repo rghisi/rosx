@@ -7,14 +7,19 @@ use crate::output::{self, SharedOutput};
 
 use io::ConsoleIo;
 use keys::{KeyInjector, MonitorSendkey};
+use sio::{SioKeys, SioStdio};
 use uart::{UartKeys, UartStdio};
 
 pub mod io;
 pub mod keys;
+pub mod sio;
 pub mod uart;
 
 pub trait OutputChannel {
     fn qemu_args(&self) -> Vec<OsString>;
+    fn wants_stdout(&self) -> bool {
+        true
+    }
     fn start(&self, child: &mut Child, sink: SharedOutput);
 }
 
@@ -52,6 +57,14 @@ impl Console {
                 Box::new(MonitorSendkey),
             ),
             "riscv64" | "riscv32" => Console::new(Box::new(UartStdio), Box::new(UartKeys::new())),
+            "psx" => {
+                let port = sio::port_from_env();
+                let link = Arc::new(Mutex::new(None));
+                Console::new(
+                    Box::new(SioStdio::new(port, link.clone())),
+                    Box::new(SioKeys::new(link)),
+                )
+            }
             other => panic!("no test console is registered for '{other}'"),
         }
     }

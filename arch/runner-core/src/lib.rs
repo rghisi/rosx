@@ -90,11 +90,15 @@ pub struct SessionSpec {
 
 pub trait PlatformRunner: Sync {
     fn facts(&self) -> &PlatformFacts;
-    fn qemu_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest>;
+    fn prepare(&self) -> Result<(), ImageError> {
+        Ok(())
+    }
+    fn emulator_command(&self, spec: &SessionSpec) -> Result<Command, UnsupportedRequest>;
     fn resolve_boot_medium(&self, kernel_elf: &Path) -> Result<BootMedium, ImageError>;
     fn interactive_data_disks(&self) -> Vec<PathBuf>;
     fn supports(&self, capability: Capability) -> bool;
     fn flow_support(&self) -> FlowSupport;
+    fn session_ended(&self) {}
 }
 
 #[cfg(test)]
