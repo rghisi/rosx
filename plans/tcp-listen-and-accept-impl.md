@@ -16,6 +16,13 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1: `reset_slot` emits the RST with `sequence = send_nxt` and `acknowledgement = rcv_nxt`. These numbers are pinned by the host tests; M4's real host is where they must still hold.
 - M1: a `SynReceived` slot freed by the retransmit cap emits no RST — the same answer a `SynSent` timeout gives today. Only close and expiry (and `abort_owner` through them) send RST, as the plan words it.
 - M1: `ListenerId` is a core-only handle, `(generation << 2) | slot`. The plan's wire listener id ("a bit that no connection id sets") stays an M2 question; the core representation does not settle it.
+- M2 design review: `docs-for.sh` lists `docs/architecture/network-and-ip.md`, checklist sections 1, 2 and 5, and the stop-and-ask trigger "system/ or protocol/ changed: an ABI or wire change needs the maintainer's approval first". The approval is the plan's own header — "The maintainer approved the additions to protocol/tcp and one-connection-at-a-time serving" — and the frames implemented are exactly the plan's M2 design table (`Listen` 0x06, `Accept` 0x07, `Listening` 0x16, `Accepted` 0x17, `ErrCode::PortInUse` 6); nothing beyond the table is added.
+- M2 settled the plan's Unverified claim: the free bit is the top one, `LISTENER_BIT = 0x8000_0000`. A `ConnId` packs a 28-bit generation (masked by `CONN_GENERATION_MASK` in `from_parts`) left-shifted 3 over a 3-bit slot, so no connection id can ever set it; a `ListenerId` packs a 29-bit generation (masked by `LISTENER_GENERATION_MASK`) left-shifted 2 over a 2-bit slot, likewise clear before the server ORs the bit in. Pinned by `no_connection_id_sets_the_listener_bit` and `no_listener_id_sets_the_listener_bit_before_the_server_adds_it`.
+- M2: `Close` and `Abort` with a listener id close the listener, as the plan's wire section words it. Both answer `Ack` echoing the listener id; a foreign or unknown id answers `BadConnection`; a pending `Accept` parked on a closed listener is dropped, so the next `Accept` for that id answers `BadConnection`.
+- M2: a repeated `Accept` from the same owner for the same listener renews the lease and is not `Busy` (the plan's lease rule — it is how a blocked `accept` keeps a dead-owner listener alive for its lease); an `Accept` for a *different* listener while one is parked answers `Busy`, the same rule `connect`, `send` and `recv` already follow.
+- M2: the server maps the core's `TooManyListeners` to `ErrCode::TooManyConnections` — the plan's wire table adds only `PortInUse`, so listener exhaustion reuses an existing code rather than adding a seventh one.
+- M2: `Reply::Accepted` reports the peer's address and source port — the four-tuple the listening socket would return — read from the accepted connection at accept time.
+- M2: the deferred pending-`Accept` wake landed as `Notice::Enqueued`: when a final ACK queues a connection, the server answers a parked `Accept` for that listener at once with `Accepted`; with no parked `Accept` the notice does nothing and the connection waits in the queue.
 
 ## Milestones
 
@@ -73,6 +80,28 @@ Retro (step end): signals show no reverts, no fix-shaped commits and no first-ru
 Friction: none.
 
 Lesson: none.
+
+### M2 — wire and server
+
+Edits. `protocol/tcp/src/wire.rs`: the plan's five additions, exactly the design table — `Request::Listen` (0x06, `port: u16`), `Request::Accept` (0x07, `listener: u32`), `Reply::Listening` (0x16), `Reply::Accepted` (0x17, `conn`, `address`, `port`), `ErrCode::PortInUse` (code 6) — plus `LISTENER_BIT = 0x8000_0000`. The pinned tests move with the wire: tag disjointness, code totality, round trips, field offsets and zero tails, and `decode_refuses_dirty_tails_unknown_tags_and_bad_ranges` now treats 0x06/0x16 as known and keeps 0x08/0x0f/0x18/0xff unknown. `protocol/tcp/src/client.rs`: `TcpClientError::PortInUse` and the two exhaustive-match arms (`outcome`, `send_step` answer `Protocol` to a stray `Listening`/`Accepted`).
+
+`apps/tcpd/src/core.rs`: `ConnId::from_parts` masks its generation with `CONN_GENERATION_MASK` (28 bits) and `ListenerId` with `LISTENER_GENERATION_MASK` (29 bits), so the top bit stays free for the listener on both id kinds; `ListenerId` gains `bits()`/`from_bits()` for the wire; a new `Notice::Enqueued { listener, id }` fires when a final ACK queues a connection; `Core::peer_of` and `Core::owner_of_listener` expose what the server needs.
+
+`apps/tcpd/src/server.rs`: `OwnerState` gains `accept: Option<u32>`. `on_listen` answers `Listening` (bit set), `NotConfigured` + `AskStatus`, `PortInUse` or `TooManyConnections`. `on_accept` checks the bit and ownership, answers `Busy` to a different parked listener, renews and stays parked for the same one (no reply — the client's `receive_timeout` resend is the renewal heartbeat), and answers `Accepted { conn, address, port }` when a connection is queued. `on_close`/`on_abort` route a listener id to `on_close_listener`, which closes the listener, drops a parked `Accept` for it and answers `Ack`. `apply` wakes a parked `Accept` on `Notice::Enqueued`. `apps/tcpd/src/main.rs` dispatches `Listen` and `Accept`.
+
+Tests: 10 new host tests — two pinning the bit (`no_connection_id_sets_the_listener_bit`, `no_listener_id_sets_the_listener_bit_before_the_server_adds_it`) and eight in `server.rs` (listen answers and renews, `PortInUse` against a second owner, `NotConfigured` + status, accept parks / same-listener renewal is not `Busy` / a different listener is `Busy`, the wake on the queued connection answers `Accepted` and the connection then serves data, missing and foreign listener ids answer `BadConnection`, `Close` with a listener id RSTs its pending slot and frees the port, `Abort` likewise, a pending `Accept` forgotten on close, the fifth listener answering `TooManyConnections`).
+
+Gate, on head `2dc5cf5e` with the M2 edits in the tree:
+
+- `cargo test -p tcpd`: 78 passed, 0 failed (68 before M2, plus the 10 above).
+- `cargo test -p tcp-protocol`: 18 passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check`: `PASS m2-check exit=0 head=2dc5cf5eba9a seconds=43 DIRTY-TREE` — the dirty tree is the M2 edits themselves.
+
+What it proves: the listen/accept capability now crosses the wire — a peer can `Listen`, park an `Accept`, and be answered `Listening`/`Accepted` with the connection's four-tuple, the listener id carries a bit no connection id can ever set, and `Close`/`Abort` with a listener id release it. The wire stays additive: every today-frame round-trips unchanged and unknown tags still answer `Protocol`.
+
+Not run at M2: any QEMU suite — the gate is `cargo xtask check`, and the plan moves the QEMU proof to M4.
+
+Commit: pending.
 
 ## V — merge evidence
 

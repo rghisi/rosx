@@ -13,9 +13,11 @@ use crate::connection::{
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ConnId(u32);
 
+const CONN_GENERATION_MASK: u32 = 0x0FFF_FFFF;
+
 impl ConnId {
     fn from_parts(generation: u32, slot: usize) -> ConnId {
-        ConnId((generation << 3) | slot as u32)
+        ConnId(((generation & CONN_GENERATION_MASK) << 3) | slot as u32)
     }
 
     pub fn bits(self) -> u32 {
@@ -38,9 +40,19 @@ impl ConnId {
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ListenerId(u32);
 
+const LISTENER_GENERATION_MASK: u32 = 0x1FFF_FFFF;
+
 impl ListenerId {
     fn from_parts(generation: u32, slot: usize) -> ListenerId {
-        ListenerId((generation << 2) | slot as u32)
+        ListenerId(((generation & LISTENER_GENERATION_MASK) << 2) | slot as u32)
+    }
+
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub fn from_bits(bits: u32) -> ListenerId {
+        ListenerId(bits)
     }
 
     fn slot(self) -> usize {
@@ -85,6 +97,7 @@ pub enum Notice {
     Readable(ConnId),
     Writable(ConnId),
     Closed { id: ConnId, reason: CloseReason },
+    Enqueued { listener: ListenerId, id: ConnId },
 }
 
 pub struct Core {
@@ -363,6 +376,20 @@ impl Core {
         Some(connection.owner)
     }
 
+    pub fn peer_of(&self, id: ConnId) -> Option<([u8; 4], u16)> {
+        let slot = id.slot();
+        let connection = self.slots.get(slot)?.as_ref()?;
+        if connection.detached || self.generations[slot] != id.generation() {
+            return None;
+        }
+        Some((connection.destination, connection.destination_port))
+    }
+
+    pub fn owner_of_listener(&self, id: ListenerId) -> Option<u32> {
+        let slot = self.resolve_listener(id)?;
+        Some(self.listeners[slot].as_ref().expect("resolved").owner)
+    }
+
     pub fn reseed(&mut self, rng: Pcg32) {
         self.rng = rng;
     }
@@ -607,6 +634,7 @@ impl Core {
         slot: usize,
         id: ConnId,
         segment: &tcp::Segment<'_>,
+        notices: &mut Vec<Notice>,
     ) -> bool {
         if segment.acknowledgement != self.send_una(slot).wrapping_add(1) {
             return false;
@@ -622,11 +650,14 @@ impl Core {
         }
         let port = self.source_port(slot);
         if let Some(listener_slot) = self.find_listener(port) {
+            let listener =
+                ListenerId::from_parts(self.listener_generations[listener_slot], listener_slot);
             self.listeners[listener_slot]
                 .as_mut()
                 .expect("enqueuing")
                 .queue
                 .push(id);
+            notices.push(Notice::Enqueued { listener, id });
         }
         true
     }
@@ -732,7 +763,7 @@ impl Core {
             return notices;
         }
         if self.state_of(slot) == State::SynReceived
-            && !self.complete_syn_received(slot, id, segment)
+            && !self.complete_syn_received(slot, id, segment, &mut notices)
         {
             return notices;
         }
@@ -2083,9 +2114,14 @@ mod tests {
         let final_ack =
             harness.listen_peer(1_234, Flags::ACK, 5_001, our_isn.wrapping_add(1), PEER_WINDOW, None, &[]);
         let notices = harness.core.on_segment(PEER, &final_ack, 20);
-        assert!(notices.is_empty());
+        let id = match notices.as_slice() {
+            [Notice::Enqueued {
+                listener: queued, id,
+            }] if *queued == listener => *id,
+            other => panic!("unexpected notices: {other:?}"),
+        };
         assert!(harness.received().is_empty());
-        let id = harness.core.accept(listener, 20).expect("accepted");
+        assert_eq!(harness.core.accept(listener, 20), Some(id));
         assert_eq!(harness.core.recv(id, 64), Some(Recv::Empty));
         assert_eq!(harness.core.accept(listener, 25), None);
         assert_eq!(harness.core.send(id, b"hi", 30), Some(2));
@@ -2114,8 +2150,12 @@ mod tests {
         );
         let notices = harness.core.on_segment(PEER, &final_ack, 20);
         let id = match notices.as_slice() {
-            [Notice::Readable(id)] => *id,
-            other => panic!("unexpected notices: {other:?}"),
+            [Notice::Enqueued { id: queued, .. }, Notice::Readable(readable)]
+                if queued == readable =>
+            {
+                *readable
+            }
+            _ => panic!("unexpected notices: {notices:?}"),
         };
         assert_eq!(harness.core.accept(listener, 20), Some(id));
         match harness.core.recv(id, 64) {
@@ -2253,7 +2293,8 @@ mod tests {
             None,
             &[],
         );
-        assert!(harness.core.on_segment(PEER, &final_ack, 20).is_empty());
+        let notices = harness.core.on_segment(PEER, &final_ack, 20);
+        assert!(matches!(notices.as_slice(), [Notice::Enqueued { .. }]));
         harness.core.output();
         let notices = harness.core.abort_owner(1);
         assert!(notices.is_empty());
@@ -2439,6 +2480,38 @@ mod tests {
         assert_eq!(segments[0].sequence, our_isn.wrapping_add(1));
         assert_eq!(segments[0].acknowledgement, 5_001);
         assert!(!harness.core.close_listener(listener));
+    }
+
+    #[test]
+    fn no_connection_id_sets_the_listener_bit() {
+        use tcp_protocol::wire::LISTENER_BIT;
+        for generation in [0, 1, 2, 1_000, CONN_GENERATION_MASK] {
+            for slot in 0..MAX_CONNECTIONS {
+                let id = ConnId::from_parts(generation, slot);
+                assert_eq!(id.bits() & LISTENER_BIT, 0);
+                let back = ConnId::from_bits(id.bits());
+                assert_eq!(back.slot(), slot);
+                assert_eq!(back.generation(), generation & CONN_GENERATION_MASK);
+            }
+        }
+        assert_eq!(
+            ConnId::from_parts(CONN_GENERATION_MASK + 1, 0).bits(),
+            ConnId::from_parts(0, 0).bits()
+        );
+    }
+
+    #[test]
+    fn no_listener_id_sets_the_listener_bit_before_the_server_adds_it() {
+        use tcp_protocol::wire::LISTENER_BIT;
+        for generation in [0, 1, 2, 1_000, LISTENER_GENERATION_MASK] {
+            for slot in 0..MAX_LISTENERS {
+                let id = ListenerId::from_parts(generation, slot);
+                assert_eq!(id.bits() & LISTENER_BIT, 0);
+                let back = ListenerId::from_bits(id.bits());
+                assert_eq!(back.slot(), slot);
+                assert_eq!(back.generation(), generation & LISTENER_GENERATION_MASK);
+            }
+        }
     }
 
     #[test]

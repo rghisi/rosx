@@ -21,6 +21,7 @@ pub enum TcpClientError {
     Busy,
     Oversize,
     Protocol,
+    PortInUse,
     Transport,
     Local,
     Reset,
@@ -50,6 +51,7 @@ impl From<ErrCode> for TcpClientError {
             ErrCode::Busy => TcpClientError::Busy,
             ErrCode::Oversize => TcpClientError::Oversize,
             ErrCode::Protocol => TcpClientError::Protocol,
+            ErrCode::PortInUse => TcpClientError::PortInUse,
         }
     }
 }
@@ -89,6 +91,9 @@ fn outcome(reply: Reply) -> Outcome {
         Reply::Closed { reason, .. } => Outcome::Failed(reason.into()),
         Reply::Ack { .. } => Outcome::Ack,
         Reply::Err { code, .. } => Outcome::Failed(code.into()),
+        Reply::Listening { .. } | Reply::Accepted { .. } => {
+            Outcome::Failed(TcpClientError::Protocol)
+        }
     }
 }
 
@@ -162,7 +167,10 @@ fn send_step(reply: Reply) -> SendStep {
             error: reason.into(),
         },
         Reply::Err { code, .. } => SendStep::Failed(code.into()),
-        Reply::Ack { .. } | Reply::Connected { .. } => SendStep::Failed(TcpClientError::Protocol),
+        Reply::Ack { .. }
+        | Reply::Connected { .. }
+        | Reply::Listening { .. }
+        | Reply::Accepted { .. } => SendStep::Failed(TcpClientError::Protocol),
     }
 }
 
@@ -404,6 +412,10 @@ mod tests {
             TcpClientError::NotConfigured
         );
         assert_eq!(
+            TcpClientError::from(ErrCode::PortInUse),
+            TcpClientError::PortInUse
+        );
+        assert_eq!(
             TcpClientError::from(IpcError::ServiceNotFound),
             TcpClientError::NoService
         );
@@ -457,6 +469,20 @@ mod tests {
                 conn: 0
             }),
             Outcome::Failed(TcpClientError::TooManyConnections)
+        );
+        assert_eq!(
+            outcome(Reply::Listening {
+                listener: 0x8000_0001
+            }),
+            Outcome::Failed(TcpClientError::Protocol)
+        );
+        assert_eq!(
+            outcome(Reply::Accepted {
+                conn: 7,
+                address: [10, 0, 2, 2],
+                port: 80
+            }),
+            Outcome::Failed(TcpClientError::Protocol)
         );
     }
 
@@ -559,13 +585,27 @@ mod tests {
     }
 
     #[test]
-    fn a_stray_ack_or_connected_reply_is_a_protocol_error() {
+    fn a_stray_ack_connected_listening_or_accepted_reply_is_a_protocol_error() {
         assert!(matches!(
             send_step(Reply::Ack { conn: 7 }),
             SendStep::Failed(TcpClientError::Protocol)
         ));
         assert!(matches!(
             send_step(Reply::Connected { conn: 7 }),
+            SendStep::Failed(TcpClientError::Protocol)
+        ));
+        assert!(matches!(
+            send_step(Reply::Listening {
+                listener: 0x8000_0001
+            }),
+            SendStep::Failed(TcpClientError::Protocol)
+        ));
+        assert!(matches!(
+            send_step(Reply::Accepted {
+                conn: 7,
+                address: [10, 0, 2, 2],
+                port: 80
+            }),
             SendStep::Failed(TcpClientError::Protocol)
         ));
     }

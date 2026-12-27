@@ -179,6 +179,8 @@ impl Daemon {
             TcpRequest::Recv { conn, max } => self.server.on_recv(owner, conn, max, now_ms),
             TcpRequest::Close { conn } => self.server.on_close(owner, conn, now_ms),
             TcpRequest::Abort { conn } => self.server.on_abort(owner, conn, now_ms),
+            TcpRequest::Listen { port } => self.server.on_listen(owner, port, now_ms),
+            TcpRequest::Accept { listener } => self.server.on_accept(owner, listener, now_ms),
         }
     }
 
