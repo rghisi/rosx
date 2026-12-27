@@ -4,13 +4,10 @@
 extern crate alloc;
 
 mod cpu;
-mod elf_arch;
-mod interrupt_controller;
 mod interrupts;
-mod virt;
 
 use crate::cpu::Riscv32;
-use crate::elf_arch::Riscv32ElfArch;
+use riscv_generic_kernel::elf_arch::RiscvElfArch;
 use core::panic::PanicInfo;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
@@ -29,12 +26,16 @@ struct Riscv32Platform;
 
 impl Platform for Riscv32Platform {
     type Cpu = Riscv32;
-    type ElfArch = Riscv32ElfArch;
+    type ElfArch = RiscvElfArch;
     type PortIo = NoPortIo;
     type Algorithm = MlfqStrategy;
     type Memory = memory_flat::FlatMemory;
     const IO_POOL: &'static [IoRange] =
-        &[IoRange::new(IoSpace::Memory, virt::UART0, virt::UART0_LEN)];
+        &[IoRange::new(
+            IoSpace::Memory,
+            riscv_generic_kernel::virt::UART0,
+            riscv_generic_kernel::virt::UART0_LEN,
+        )];
 }
 
 struct SbiConsole;

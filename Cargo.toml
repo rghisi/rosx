@@ -21,6 +21,7 @@ members = [
     "arch/runner-registry",
     "arch/x86/x86-runner",
     "arch/riscv/riscv-generic",
+    "arch/riscv/riscv-generic-kernel",
     "arch/riscv/riscv-runner",
     "arch/riscv/riscv64",
     "arch/riscv/riscv32",

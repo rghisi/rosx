@@ -1,5 +1,5 @@
-use crate::interrupt_controller::PlicController;
-use crate::virt::{PLIC, S_CONTEXT};
+use riscv_generic_kernel::interrupt_controller::PlicController;
+use riscv_generic_kernel::virt::{PLIC, S_CONTEXT};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use kernel::kernel::{kernel, request_resched};
 use kernel::platform::interrupt;

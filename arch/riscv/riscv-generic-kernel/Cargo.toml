@@ -1,0 +1,11 @@
+[package]
+name = "riscv-generic-kernel"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+kernel = { path = "../../../kernel" }
+riscv-generic = { path = "../riscv-generic" }
+
+[lints]
+workspace = true
