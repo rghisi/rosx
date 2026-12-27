@@ -32,6 +32,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M4: the forward's host port is chosen by the test — bind `127.0.0.1:0`, read the port, drop the listener, hand the port to `hostfwd` — the standard free-port race, accepted because QEMU binds it at spawn and nothing else on the host knows it.
 - M4: the dead-program proof rides the lease: Ctrl+C (the same `\x03` the shared-session reset sends) kills a waiting `tcp listen`; an immediate re-listen must answer `PortInUse`, and after a 32 s sleep (the 30 s lease plus margin) a third run must bind and echo. The sleep is the only way to outwait a timer the guest owns.
 - M4: `Nic::Ne2kPciForward { host_port, guest_port }` joins the `Nic` enum in `runner-core`; only the x86 runner implements it (the `hostfwd=tcp:127.0.0.1:<host>-:<guest>` on the `user` netdev), and the riscv runner refuses it by the existing "any NIC" refusal, its test now naming the variant.
+- M5 design review: same doc list as M4 plus `design-review-checklist.md`; the stop-and-ask trigger is still the M2 wire change against the base, covered by the plan-header approval — M5 changes docs only. §7 applies in its literal sense: every number the new prose states (30 s lease, four listeners, four backlog slots, the 85–86 s test durations) is pinned by a named check — the core tests and the `target/suite-logs/` verdicts recorded above.
+- M5: the lease decision record is `status: decided`, not `open` — the mechanism shipped and is proven by `tcp_listen`; the `revisit-when` names the two events that would reopen it (a kernel IPC teardown notice, or a listener that must outlive a renewing-but-not-serving client).
 - M4: `tcp listen` prints `tcp listening on <port>` once bound — the integration test's needle, and the same observability the connect form gets from the server's answers. The first `Listen` after `ip config` can race ipd's status push to tcpd and answer `NotConfigured` (the server sends `AskStatus` and self-heals); the test rides the same `run_command` resend that `tcp_slirp`'s connect flow already rides for the same race — the client does not retry, matching `TcpStream::connect`'s today-answer.
 
 ## Milestones
@@ -173,6 +175,14 @@ Retro (step end): signals show no reverts; the two fix-shaped hits are the M3 co
 
 Lesson: none beyond the friction log.
 
+### M5 — docs and records
+
+Edits. `docs/architecture/network-and-ip.md`: one new invariant line (the listener lease, linking the decision record) and the TCP paragraph rewritten to cover passive open — the listen handshake, the four-entry listener table with bit-31 ids, the new wire requests and replies, `tcp listen`, and both QEMU proofs. `docs/decisions/tcpd-listeners-hold-a-lease.md`: the lease decision — chosen over freeing on peer death (no teardown notice exists), keeping the listener forever, and probing the owner (nothing local to probe). `docs/todo/tcpd-serve-connections-concurrently.md` and `docs/todo/tcpd-simultaneous-open.md`: the two out-of-scope pieces, each with its trigger. `docs/todo/tcp-listen-and-accept.md`: deleted — its trigger (a use case needing inbound TCP) arrived and is served.
+
+Doc accuracy checked against the code: the invariant and decision lines claim the tick RSTs a closed listener's pending and queued slots — `close_listener` does exactly that (queued slots via `reset_slot`, plus every `SynReceived` slot on the port); the simultaneous-open todo names `a_syn_ack_to_a_listening_port_still_draws_a_rst`, which exists in `core.rs`. `cargo xtask decisions` lists both new todos and no longer the deleted one.
+
+Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m5-check cargo xtask check`: `PASS m5-check exit=0 head=280517d03c2b seconds=45 DIRTY-TREE` — the dirty tree is the M5 edits themselves, all staged.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -186,3 +196,4 @@ M3 | `cargo test -p tcp` does not compile the bin (`test = false`), so a no_std 
 M4 | the hostfwd line was written `-<guest>` instead of the plan's `-:<guest>`; the arg-pinning test mirrored the typo and only the real QEMU refused it (`Missing guest address`); the first x86_64 run burned its 240 s boot budget | TASK | one QEMU rerun (~4 min)
 M4 | the first `tcp listen` after `ip config` can race ipd's status push and answer `NotConfigured` — the same race `tcp_slirp`'s connect flow already absorbs by resending; the test now rides `run_command`'s resend for every listen run | TASK | one QEMU rerun (~1 min)
 M4 | the mmu kernel ELF lives under `target/rosx-mmu/`, not a `rosx-x86_64-mmu` dir; the wrong path failed the run in 0 s with the harness naming it | ENV-TRAP | one QEMU rerun (0 s)
+M5 | the `write` tool dropped the final newline on all three new doc files; caught by the pre-commit `tail -c` habit, not the gate (the first gate run predates staging, and check-style cannot see untracked files) | ENV-TRAP | zero reruns
