@@ -1201,6 +1201,8 @@ Purpose section's platform list gains
 >   dev memory; no block device, no NIC; every claim is an emulator
 >   claim. Invariants — `docs/architecture/psx.md`.
 
+**Update 2026-12-27:** approved and applied in `5f62d874`.
+
 **Evidence:**
 
 - Gate: `cargo xtask check` green (the pre-commit hook runs it again).
@@ -1232,6 +1234,78 @@ included.
 
 Every psx claim above is an emulator claim: PCSX-Redux `b9df8e0d` (the
 pinned digest), open BIOS, `-8mb`. No real hardware was touched.
+
+#### Commit — the psx size flag: tried, measured, reverted (approved follow-up 2)
+
+Follow-up 2 of the two proposals recorded at M5, approved by the
+maintainer on 2026-12-26 (follow-up 1 — the AGENTS platform-status
+bullet — applied in `5f62d874`). The question: can the images be trimmed
+further at build time, and by how much?
+
+**The probe (2026-12-26, isolated target dir).** Stripping was already
+active (psx-only `llvm-strip` at pack time). `-C opt-level=s` over the
+release profile's O2, measured on the four largest roster apps, stripped:
+vfsd -17.9% (334236 -> 274480), shell -16.0% (141848 -> 119128), ted
+-14.8% (109032 -> 92856), init -14.1% (102732 -> 88236). Two findings
+shaped the attempt: the kernel grows +22% under `opt-level=s` (535240 ->
+654312), so it stays at O2 — the kernel and the user apps are separate
+rustflag targets, a clean psx-local split; and fat LTO is unreachable
+(`-C lto=fat` fails to compile the build-std `core` for this target).
+
+**The adoption.** `-C opt-level=s` into `[target.rosx-psx-user]`, with a
+decision record and the psx.md invariant. The rebuild confirmed the
+probe: the ROM shrank 2322191 -> 1962931 bytes (-351 KB), the packed
+apps matched the probe within a few bytes of layout jitter, and the boot
+gained headroom — prompt at 5.81 s with 4104-4168 KiB free (up from
+3305).
+
+**The failure and the diagnosis.** The full psx suite failed
+`kstats_mem::load_run_kill_cycles_do_not_erode_used_memory`: before
+3638, after 3702 KiB — the same +64 KiB quantum as the documented
+transient (`docs/todo/psx-kstats-transient.md`), whose sibling carries a
+psx skip guard while this case did not. The test was hardened to the
+settle-then-compare shape the todo names — erosion is memory that does
+not come back, and the re-sample only fires on the delta, so every port
+keeps the coverage. That did not fix it: the delta was deterministic on
+the s tree (3/3 runs) and **persistent** — still 3702 after a 15 s
+settle. The control experiment: the same test on an O2 rebuild passed 2/2
+(and the O2 tree had the full suite plus two CI runs green). The
+retention is `opt-level=s`-specific, persistent and unexplained.
+
+**The revert.** The flag is optional headroom the roster trim already
+made unnecessary; a gate failure is fixed at its cause, and the cause
+goes. `.cargo/config.toml` and `docs/architecture/psx.md` are back to
+their pre-attempt state; the decision record is
+`docs/decisions/psx-user-apps-stay-at-opt-level-2.md` (the final
+position with the whole measurement story); the todo records the
+persistent-delta finding — naming that 64 KiB allocation is now the
+prerequisite for revisiting any psx size flag. The hardened test shape
+stays: it is strictly more robust and the todo endorsed it.
+
+**Edits:**
+
+- `tests-integration/tests/kstats_mem.rs`: settle-then-compare in
+  `load_run_kill_cycles_do_not_erode_used_memory` (the re-sample fires
+  only when the delta crosses the threshold).
+- `docs/decisions/psx-user-apps-stay-at-opt-level-2.md`: the decision —
+  the user apps stay at `opt-level = 2`.
+- `docs/todo/psx-kstats-transient.md`: the persistent-delta finding and
+  the hunt's two questions.
+- `.cargo/config.toml`, `docs/architecture/psx.md`: unchanged from
+  before the attempt (the attempt's edits were reverted in this commit).
+- This entry.
+
+**Evidence:**
+
+- The s tree: ROM 1962931 bytes (-351 KB); boot free 4104-4168 KiB;
+  the suite failure 3/3 (deterministic +64 KiB, persistent past a 15 s
+  settle).
+- The O2 control: `kstats_mem` 2/2; the prior full-suite evidence stands
+  (190 passed / 0 failed / 6 ignored at `a736bd69`; CI green at
+  `a736bd69`, `6f830f04` and `194473df`).
+- Final-tree full psx suite (literal gate command, O2 + the hardened
+  test): **190 passed, 0 failed, 6 ignored** (`/home/ghisi/tmp/opencode/psx-suite-revert.log`)
+- Gate: `cargo xtask check` green (the pre-commit hook ran it).
 
 ## Friction log
 
@@ -1282,3 +1356,4 @@ M3 | a user task dispatched after swap_context runs with IE=0 and is never preem
 M4-D2 | the merge with main broke the psx boot: vfsd's +40 KB (ISO9660 engine) ate the ~40-110 KB shell-hand-off margin; the design was on a knife edge and real peak consumption (~4.9 MB) ran ~1.4 MB above naive file-size math — only measurable with temporary kernel instrumentation at the allocate site | MISSING-FACT | root-cause rounds + the maintainer decision round + one suite rerun
 M4-D2 | the trim's first edit set missed the stale games needle in boot_and_exit_status; the first trimmed suite run failed at 16.99 s on it, the fixed file (games -> bin) passed in 29.12 s | TASK | one suite round
 M5 | the psx.md written by the write tool again lacked the final newline; check-style caught it at the pre-commit gate (known recurring trap, same as M0's and M1's — the gate worked as designed, no new lesson) | ENV-TRAP | one gate round-trip
+post-plan | the approved -C opt-level=s size flag shrank the ROM 351 KB and freed ~800 KiB at the prompt, but introduced a deterministic persistent +64 KiB retention after the load-run-kill cycles (absent on O2, persistent past a 15 s settle); reverted with the measurement recorded — the repo lacked the fact that this flag changes the kstats transient's return behaviour | MISSING-FACT | probe + adoption + 3 suite runs + 2 diagnostic rebuilds
