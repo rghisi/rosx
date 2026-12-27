@@ -149,6 +149,20 @@ What it proves: the shared boot path initialises both widths — the FDT intake,
 
 Not run: the x86 and psx suites (no x86 or psx code path touched); `cargo xtask check` covers their host surfaces.
 
+### M5 — docs and records
+
+M4's commit is `31ec5e7d`.
+
+Edits (docs only; no code, no unsafe change):
+
+- `AGENTS.md`: the platform status line now lists `riscv-generic-kernel` (the shared kernel crate both ports link) beside `riscv-generic`; the crate-convention paragraph carries the documented exception — RISC-V holds two shared crates split by who may link them, pointing at the new decision record.
+- `docs/architecture/riscv64-virt.md`: the PLIC layout reference moves to `arch/riscv/riscv-generic-kernel/src/virt.rs`; the memory invariant names the shared `memory_blocks(tree, image_end)` (host-tested over the committed fixtures, `ram_top` clamp inert on riscv64) and the port passing `addr_of!(kernel_phys_end)` as a number; the tick invariant names the shared `Clock` (two `AtomicU32` words on both widths, the crate owns the one `CLOCK` instance); the boot chain describes the thin `main.rs` delegating to `boot::kernel_main::<Riscv64Platform>`; the machine-seams paragraph adds the kernel-side seams in `riscv-generic-kernel`.
+- `docs/architecture/riscv32-virt.md`: the same five updates for this port — the hazard-root entry now names both `arch/riscv/riscv32/` and `arch/riscv/riscv-generic-kernel/`; the 64-bit state is the shared `Clock` (the port keeps no state of its own); the trap-frame invariant names the shared `TrapFrame` (32 `usize` slots) and `trap_dispatch`, with `FRAME_BYTES = 15 * size_of::<usize>()`; `Riscv32ElfArch` becomes the shared `RiscvElfArch` patching a `usize`; the baselines in the machine-seams paragraph are refreshed to riscv-generic-kernel 16, riscv32 2, riscv64 2.
+- `docs/rationale/riscv-machine-seams.md`: retitled to the RISC-V machine seams (both widths); a new paragraph covers the kernel-side seams (trap-frame pointer from `trap.S`, the `sepc` instruction read, the `no_mangle` ABI names `trap_dispatch`/`kernel_main`, the `swap_context` extern + barrier, `wfi`); the invariants, what-breaks and evidence sections gain the matching entries, the evidence naming the `nm` proof and the 190/0/6 suite runs.
+- Decision records: new `docs/decisions/riscv-generic-kernel-is-the-shared-kernel-crate.md` (the crate, the two-crate split, the alternatives, the consequences; `supersedes:` the copy-then-extract record — the gate parses that key as exactly one existing filename, so the body names the second superseded record too); `riscv32-copies-riscv64-before-extracting.md` and `riscv32-time-is-per-port-32-bit-atomics.md` set to `status: superseded` with their revisit-when pointing at the new record. `docs/todo/riscv-generic-extraction-after-riscv32.md` deleted — the commit that completes the work removes it.
+
+Gate: `cargo xtask check` via `suite.sh m5-check` — **PASS**, exit=0, head `31ec5e7d6593`, 37 s, DIRTY-TREE (the gate ran on the working tree this commit captures; the commit's pre-commit hook re-ran the full gate green on the committed content). The first attempt failed at 0 s: the gate's record validator parses `supersedes:` as exactly one existing filename, and the record named two comma-separated — fixed before the commit by pointing the key at one record and naming both in the body.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
