@@ -10,6 +10,13 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M0: the plan's one **Unverified:** claim (which bit of `ConnId` is free for a listener id) is explicitly assigned to M2 by the plan, which settles it from `ConnId::from_parts` and pins it with a test; M0's work does not touch it, so M0 settles nothing and changes no claim.
 - M0 design review: `docs-for.sh` lists only `docs/architecture/network-and-ip.md`; none of its invariants change — the change is two host tests, and `apps/tcpd/src/core.rs`'s tests must keep the three pinned answers true (bare SYN to an unknown four-tuple → `RST|ACK` sequence 0; SYN-ACK to an unknown four-tuple → `RST` echoing its acknowledgement; repeated SYN-ACK to an established connection → ignored). No stop-and-ask path fires.
 
+- M1 design review: `docs-for.sh` lists `docs/architecture/network-and-ip.md`, checklist sections 1 and 2. §1: no new lower-layer type is named — the change stays inside `apps/tcpd` and every clock reading still enters as `now_ms`, so frame transcripts stay provable on the host. §2: the listener create path (`listen`) and every release path (`close_listener`, tick expiry, `abort_owner`) route through the one `close_listener`/`reset_slot` route, keyed by the same port and owner predicates; a failed validation (`answer_listen` at a full backlog or with no free slot) logs nothing and keeps the listener — it answers nothing and lets the peer retry. No stop-and-ask path fires; no wire change yet, per the plan.
+- M1: simultaneous open stays out of scope (the plan names `docs/todo/tcpd-simultaneous-open.md`): a SYN-ACK to a listened port is not a connection request and keeps drawing today's RST, pinned by `a_syn_ack_to_a_listening_port_still_draws_a_rst`. Only a bare SYN (SYN without ACK) takes the listen path.
+- M1: the backlog cap counts `SynReceived` plus queued slots together per listener (the plan's "at most 4 slots per listener are SynReceived or queued"), and is judged when the SYN arrives; a final ACK only moves its own slot, so the count never grows there.
+- M1: `reset_slot` emits the RST with `sequence = send_nxt` and `acknowledgement = rcv_nxt`. These numbers are pinned by the host tests; M4's real host is where they must still hold.
+- M1: a `SynReceived` slot freed by the retransmit cap emits no RST — the same answer a `SynSent` timeout gives today. Only close and expiry (and `abort_owner` through them) send RST, as the plan words it.
+- M1: `ListenerId` is a core-only handle, `(generation << 2) | slot`. The plan's wire listener id ("a bit that no connection id sets") stays an M2 question; the core representation does not settle it.
+
 ## Milestones
 
 ### M0 — pin the behaviour
@@ -34,6 +41,30 @@ Retro (step end): signals show no reverts, no fix-shaped commits and no first-ru
 Friction: none.
 
 Lesson: none.
+
+### M1 — listen and the handshake in the core
+
+Edits. `apps/tcpd/src/connection.rs`: the `SynReceived` state and the three constants the plan names — `MAX_LISTENERS` (4), `MAX_BACKLOG` (4), `LISTENER_LEASE_MS` (30 s). `apps/tcpd/src/core.rs`:
+
+- `ListenerId` (a core-only `(generation << 2) | slot` handle), `ListenError` (`NotConfigured`, `PortInUse`, `TooManyListeners`) and the private `Listener` (port, owner, `expires_at`, a queue of accepted `ConnId`s).
+- `Core::listen`: a repeated listen from the same owner on the same port renews the lease and answers the same id; a port held by a connection source port or another listener answers `PortInUse`; a fifth listener answers `TooManyListeners`.
+- `Core::accept`: renews the lease, pops the first queued connection that still resolves and skips stale entries.
+- `Core::close_listener`: removes the listener and `reset_slot`s its queued and `SynReceived` slots — each emits an RST (`sequence = send_nxt`, `acknowledgement = rcv_nxt`) before the slot frees.
+- `on_segment` routes a bare SYN for a listened port to `answer_listen`: a free slot becomes `SynReceived` and a SYN-ACK goes out; a full backlog (4 `SynReceived` plus queued for that listener) or no free slot answers nothing, so the peer retries. A SYN-ACK or any other segment for a listened port keeps today's RST answer.
+- `handle_known`: a repeated SYN on a `SynReceived` four-tuple resends the SYN-ACK without taking a second slot; the final ACK (`acknowledgement == send_una + 1`) moves the slot to `Established`, queues it on the listener and lets the existing `deliver` path deliver the ACK's data.
+- `fire_retransmit` retransmits the SYN-ACK in `SynReceived` (`Kind::SynAck`); the existing tick logic frees the slot after the fifth retransmit.
+- `tick` closes expired listeners; `next_deadline` includes the expiry; `port_in_use` counts listener ports; `abort_owner` closes the owner's listeners before it aborts the owner's connections.
+
+Tests: 16 new host tests in `core.rs` — the happy path with accept, data on the final ACK, the lost SYN-ACK backoff to the freed slot, RST during the handshake, the fifth pending SYN, no free slot, `abort_owner` resetting pending and queued slots, lease expiry with its RST, accept renewing the lease, port-in-use, same-owner renewal against a second owner, the fifth listener, `NotConfigured`, the repeated SYN, the SYN-ACK to a listened port still drawing RST, and `close_listener` with its failed second close.
+
+Gate, on head `39bc93c8` with the M1 edits in the tree:
+
+- `cargo test -p tcpd`: 68 passed, 0 failed (52 before M1, plus the 16 above).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check`: `PASS m1-check exit=0 head=39bc93c88fa9 seconds=43 DIRTY-TREE` — the dirty tree is the M1 edits themselves.
+
+What it proves: the core now completes a passive open on the host — SYN in, SYN-ACK out, final ACK queues the connection, accept hands it over with its data — and every slot a listener holds is released with an RST when the listener closes, expires or its owner dies, while the three answers M0 pinned still hold for every four-tuple that is not a listened port.
+
+Not run at M1: any QEMU suite — the gate is `cargo xtask check`, and the plan moves the QEMU proof to M4.
 
 ## V — merge evidence
 
