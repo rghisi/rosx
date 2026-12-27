@@ -86,6 +86,9 @@ fn bring_up_tcpd(session: &mut QemuSession) {
 
 #[test]
 fn ipcprobe_answers_help() {
+    if !tests_integration::arch::requires_roster_app("ipcprobe", "ipcprobe_answers_help") {
+        return;
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
@@ -97,6 +100,12 @@ fn ipcprobe_answers_help() {
 
 #[test]
 fn a3_five_idle_connections_keep_their_read_replies_freed() {
+    if !tests_integration::arch::requires_roster_app(
+        "ipcprobe",
+        "a3_five_idle_connections_keep_their_read_replies_freed",
+    ) {
+        return;
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
@@ -188,6 +197,12 @@ fn b1_two_writes_keep_the_first_echo_across_the_chunked_write() {
 
 #[test]
 fn b2_read_char_from_a_spawned_task_gets_its_key() {
+    if !tests_integration::arch::requires_roster_app(
+        "ipcprobe",
+        "b2_read_char_from_a_spawned_task_gets_its_key",
+    ) {
+        return;
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
@@ -206,6 +221,12 @@ fn b2_read_char_from_a_spawned_task_gets_its_key() {
 
 #[test]
 fn b2_bench_completes_a_thousand_nowait_reads() {
+    if !tests_integration::arch::requires_roster_app(
+        "ipcprobe",
+        "b2_bench_completes_a_thousand_nowait_reads",
+    ) {
+        return;
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
@@ -226,6 +247,12 @@ fn b2_bench_completes_a_thousand_nowait_reads() {
 
 #[test]
 fn b3_a_spawned_task_prints_into_the_pipe() {
+    if !tests_integration::arch::requires_roster_app(
+        "ipcprobe",
+        "b3_a_spawned_task_prints_into_the_pipe",
+    ) {
+        return;
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
@@ -245,6 +272,12 @@ fn b3_a_spawned_task_prints_into_the_pipe() {
 
 #[test]
 fn b4_two_tasks_writing_one_pipe_lose_nothing() {
+    if !tests_integration::arch::requires_roster_app(
+        "ipcprobe",
+        "b4_two_tasks_writing_one_pipe_lose_nothing",
+    ) {
+        return;
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();
@@ -260,6 +293,12 @@ fn b4_two_tasks_writing_one_pipe_lose_nothing() {
 
 #[test]
 fn b3_bench_completes_its_piped_lines() {
+    if !tests_integration::arch::requires_roster_app(
+        "ipcprobe",
+        "b3_bench_completes_its_piped_lines",
+    ) {
+        return;
+    }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", READY_TIMEOUT);
     let mark = session.mark();

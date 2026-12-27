@@ -340,6 +340,101 @@ jobs:
       - name: Integration suite on riscv32
         run: ROSX_ARCH=riscv32 ROSX_KERNEL_ELF=$GITHUB_WORKSPACE/target/rosx-riscv32/release/riscv32 cargo test --no-fail-fast -p tests-integration -- --test-threads=1
 
+  build-psx:
+    name: Build Kernel (psx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/
+          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-
+
+      - name: Build
+        run: cargo xtask build psx
+
+      - name: Upload kernel ELF and ROM image
+        # The kernel and the ROM are the whole boot medium on this port: the
+        # runner packs the boot PS-EXE from them on demand, and the emulator
+        # is a pinned download, not a repository artifact.
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rosx-psx
+          path: |
+            target/rosx-psx/release/psx
+            target/rosx-psx-user/rom.img
+          if-no-files-found: error
+
+  test-psx-integration:
+    name: Integration Tests (psx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/
+          key: ${{ runner.os }}-cargo-build-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-
+
+      - name: Resolve the pinned PCSX-Redux facts from the runner source
+        id: pin
+        run: |
+          sha=$(grep 'const PINNED_SHA256' arch/mips/psx-runner/src/lib.rs | grep -oE '[0-9a-f]{64}')
+          test -n "$sha"
+          url=$(grep 'const PINNED_URL' arch/mips/psx-runner/src/lib.rs | sed -E 's/.*"(https[^"]+)".*/\1/')
+          member=$(grep 'const APPIMAGE_MEMBER' arch/mips/psx-runner/src/lib.rs | sed -E 's/.*"([^"]+)".*/\1/')
+          test -n "$url" && test -n "$member"
+          {
+            echo "sha256=$sha"
+            echo "url=$url"
+            echo "member=$member"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pinned PCSX-Redux install
+        # Keyed by the pinned digest alone: a new pin is a new cache entry,
+        # and a hit is always the exact artifact the runner would verify.
+        id: cache-pcsx
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.pcsx-cache/pcsx-redux
+          key: ${{ runner.os }}-pcsx-redux-${{ steps.pin.outputs.sha256 }}
+
+      - name: Download, verify and extract the pinned PCSX-Redux
+        if: steps.cache-pcsx.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          staging=$(mktemp -d)
+          curl --fail --location --output "$staging/pcsx-redux.zip" "${{ steps.pin.outputs.url }}"
+          echo "${{ steps.pin.outputs.sha256 }}  $staging/pcsx-redux.zip" | sha256sum -c -
+          unzip -q "$staging/pcsx-redux.zip" -d "$staging"
+          chmod +x "$staging/${{ steps.pin.outputs.member }}"
+          (cd "$staging" && "./${{ steps.pin.outputs.member }}" --appimage-extract)
+          mkdir -p "${{ github.workspace }}/.pcsx-cache"
+          rm -rf "${{ github.workspace }}/.pcsx-cache/pcsx-redux"
+          mv "$staging/squashfs-root" "${{ github.workspace }}/.pcsx-cache/pcsx-redux"
+
+      - name: Build apps, ROM and kernel for psx
+        run: cargo xtask build psx
+
+      - name: Integration suite on psx
+        env:
+          ROSX_PCSX_REDUX: ${{ github.workspace }}/.pcsx-cache/pcsx-redux
+        run: ROSX_ARCH=psx ROSX_KERNEL_ELF=$GITHUB_WORKSPACE/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1
+
   bootloader:
     name: Custom BIOS Bootloader
     runs-on: ubuntu-latest

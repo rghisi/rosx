@@ -69,9 +69,11 @@ fn shell_random_capability_ipc_roundtrip() {
     let mark = session.mark();
     session.send_line("random");
 
-    if let Err(output_tail) =
-        session.wait_until_since(mark, |delta| delta.contains("rose>"), SWEEP_TIMEOUT)
-    {
+    if let Err(output_tail) = session.wait_until_since(
+        mark,
+        |delta| delta.contains(FRESH_VALUE_PREFIX),
+        SWEEP_TIMEOUT,
+    ) {
         panic!(
             "timed out after {SWEEP_TIMEOUT:?} waiting for the random sweep to complete; output tail:\n{output_tail}"
         );
