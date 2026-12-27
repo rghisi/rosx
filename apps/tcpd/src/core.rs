@@ -1638,6 +1638,41 @@ mod tests {
     }
 
     #[test]
+    fn a_syn_ack_for_an_unknown_four_tuple_draws_a_rst() {
+        let mut harness = Harness::new();
+        let bytes =
+            harness.from_peer(1_234, Flags::SYN | Flags::ACK, 500, 777, PEER_WINDOW, None, &[]);
+        let notices = harness.core.on_segment(PEER, &bytes, 10);
+        assert!(notices.is_empty());
+        let outputs = harness.core.output();
+        let rst = tcp::decode(LOCAL, PEER, &outputs[0].1).expect("rst");
+        assert_eq!(rst.flags, Flags::RST);
+        assert_eq!(rst.sequence, 777);
+        assert_eq!(rst.destination_port, 1_234);
+        assert_eq!(rst.acknowledgement, 501);
+        assert!(rst.payload.is_empty());
+    }
+
+    #[test]
+    fn a_repeated_syn_ack_after_the_handshake_is_ignored() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.output();
+        let syn_ack = harness.peer(
+            Flags::SYN | Flags::ACK,
+            PEER_ISN,
+            harness.isn.wrapping_add(1),
+            PEER_WINDOW,
+            Some(MSS),
+            &[],
+        );
+        let notices = harness.core.on_segment(PEER, &syn_ack, 10);
+        assert!(notices.is_empty());
+        assert!(harness.received().is_empty());
+        assert_eq!(harness.core.send(id, b"still here", 20), Some(10));
+    }
+
+    #[test]
     fn the_ninth_connect_answers_too_many_connections() {
         let mut core = Core::new(Pcg32::new(42, 54));
         assert_eq!(
