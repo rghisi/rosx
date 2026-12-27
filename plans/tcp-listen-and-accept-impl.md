@@ -101,7 +101,13 @@ What it proves: the listen/accept capability now crosses the wire — a peer can
 
 Not run at M2: any QEMU suite — the gate is `cargo xtask check`, and the plan moves the QEMU proof to M4.
 
-Commit: pending.
+Commit: `73729ace` (pushed). The pre-commit hook ran the full `cargo xtask check` on it: all stages green.
+
+Retro (step end): signals show no reverts, no fix-shaped commits and no first-run gate failures.
+
+Friction: none.
+
+Lesson: none.
 
 ## V — merge evidence
 
