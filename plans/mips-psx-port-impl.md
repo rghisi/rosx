@@ -1566,6 +1566,126 @@ recurrence.
 - Leak check: a full suite run from a clean `target/tools` leaves **0**
   `pcsx-portable-*` directories.
 
+#### Commit — the PR review round 3: three required fixes, three notes
+
+The maintainer's review (via Claude Code) left three **Required**
+findings and three **Note**s on PR #252 at head `2479119a`; it also
+confirms the round-2 fixes all match the code. All six are addressed
+here. The gate is green on the final head and `cargo xtask verify`
+re-ran on it (the last verdict, `6f830f04`, predates the review
+rounds' code changes, and a commit that touches `xtask/` or the kernel
+invalidates an earlier verdict).
+
+**Required — the label lookup misdirected 8 branches (`check_isa.rs`,
+comment 5066459905).** Round 2's annotation-first resolution had a real
+bug: three symbol names occur twice in the kernel disassembly and
+`symbol_labels` kept only the last address, so exactly 8 branches were
+sent to the wrong address — the reviewer's example, `bnez $3,
+0x80010fb8` at `0x80010f94`, resolved to `0x8004e67c` instead of the
+printed `0x80010fb8`, and the audit checked the wrong instruction and
+reported nothing. The fix is the prescribed one: the label machinery
+(`symbol_labels`, `label_target_of`, `target_annotation`,
+`parse_symbol_annotation`) is removed and `branch_target` takes the
+instruction's own address. Conditional branches follow the printed
+address — `llvm-objdump` prints the full absolute VMA for them. `j` and
+`jal` print only the 28-bit target field, so they add the delay slot's
+upper four bits: `printed + ((addr + 4) & 0xf000_0000)`. (`b`/`bal`
+print absolute addresses like the conditionals — all 669 distinct
+printed targets in `shell` land on real instructions — so they take the
+printed-address path.) A new test pins the repeated-label case: two
+equal `<dup>` labels, where the old code resolved both to the last
+address and found 0 hazards and the new code follows the printed
+addresses and finds the one load-delay hazard; the annotation test is
+renamed `a_jump_target_is_the_printed_address_plus_the_delay_slots_upper_bits`.
+
+**Required — the PR body listed the `unsafe` tokens without reasons.**
+The body claimed each new token was listed with its reason but gave only
+file:line and code. `AGENTS.md` requires the reason. The body now groups
+all 32 tokens — the 29 in `arch/mips/psx` (the new crate's whole
+baseline) plus one each in `kernel`, `usrlib` and `tests-integration`
+(each raise recorded with a decision record) — by the machine seam that
+forces them: the CP0 Status register, hand-written assembly, MMIO, the
+trap frame and the emulated `ll`/`sc`, the loader and boot-time image
+views, and test scaffolding. Each reason is the one the token's
+milestone recorded in this log. The token count was re-checked against
+the gate's baseline (`unsafe arch/mips/psx 29`): the per-file counts
+match exactly (cpu 6, elf_arch 1, interrupt_controller 2, interrupts
+11, main 7, sio 2), and the `sio.rs` doc-comment line that mentions
+"unsafe" in prose is not a token.
+
+**Required — the runner treaty doc named the old method
+(`boot-media-and-harness.md:17`).** The `PlatformRunner` description
+named `qemu_command` — which this PR renames to `emulator_command` —
+and omitted the new `prepare` and `session_ended` hooks (and
+`flow_support`, which predates the PR). The method list now matches the
+trait in `arch/runner-core/src/lib.rs`; the `Capability` gating sentence
+in the same paragraph and the release-run-sh drift todo's reference
+follow the rename. The x86-runner's private `qemu_command` helper is a
+distinct function, not the trait method, and keeps its name.
+
+**Note — the PR body's `Out of scope` still called the `AGENTS.md`
+platform paragraph a proposal.** Commit `5f62d874` applied it; the body
+now states the platform-status paragraph and the psx invariants entry
+ship in this diff.
+
+**Note — the PR body did not state the 2 MiB requirement is unmet.**
+The body now says the plan's "the same image must boot or fail with a
+message on 2 MiB" requirement is not met by this diff — the image boots
+at the emulator's 8 MiB setting — and names the fit-in-2-mib todo.
+
+**Note — the plan requires `cargo xtask verify` on the final head.**
+The last verdict (`6f830f04`, ~26 min, all six arches) predates the
+review rounds' code changes (`trap.S`, `interrupts.rs`, the shared
+`runner-core`, the harness, `check_isa`), so it is not merge evidence
+for this head. `cargo xtask verify` re-ran on the final head through
+the `xtask-verify` skill; the verdict is below. The round-3 commits
+themselves change no kernel or user binary — `check_isa` is the audit
+tool and the rest are docs — so the psx runtime is the tree round 2
+verified (190 passed / 0 failed / 6 ignored), and the verify run's psx
+stage re-confirms it.
+
+**Edits:**
+
+- `xtask/src/check_isa.rs`: the label machinery removed;
+  `branch_target(mnemonic, operands, addr)` — conditional branches take
+  the printed address, `j`/`jal` add the delay slot's upper bits; the
+  annotation test renamed and the repeated-label test added.
+- `docs/architecture/boot-media-and-harness.md`: the `PlatformRunner`
+  method list and the `Capability` gating sentence.
+- `docs/todo/release-run-sh-drifts-from-the-riscv-runner.md`: the
+  renamed `emulator_command` reference.
+- The PR body (posted, not committed): the `unsafe` reasons grouped by
+  seam, the `Out of scope` wording, the 2 MiB statement, the round-3
+  commit rows and the verify verdict.
+- This entry.
+
+**Evidence:**
+
+- `cargo xtask check`: **all stages green** on both round-3 commits —
+  the pre-commit hook ran the gate; check-isa audits the kernel and the
+  52 user ELFs clean over the new branch resolution.
+- `cargo test -p xtask check_isa`: **35 passed** (round 2's 34 plus the
+  new repeated-label test).
+- Branch resolution over the real disassemblies (replicating the old
+  and the new): the kernel **8856/8856** branches resolve onto real
+  instructions — exactly **8 changed**, the **3 duplicate symbol
+  names** the reviewer found; `shell` 3619/3619 (5 changed), `vfsd`
+  8342/8342 (29 changed), `init` 2592/2592 (0 changed). Zero
+  unresolved anywhere.
+- `cargo xtask verify` on the final head (`62f428f4`), through the
+  `xtask-verify` skill: **PASS verify-round3 exit=0 head=62f428f49d51
+  seconds=1444**, tree clean. The log totals **17670 passed, 0 failed,
+  36 ignored** (882 `test result: ok` lines, no FAILED, no stray
+  panic); all six arches' build + integration stages and the boot test
+  (26 checkpoints) green; check-isa clean on x86_32 (486) and psx
+  (MIPS I) over the kernel and 52 user ELFs. The psx stage runs
+  `cargo test --workspace` under `ROSX_ARCH=psx` (147 binaries, 2945
+  passed / 0 failed / 6 ignored); its tests-integration portion is
+  **190 passed / 0 failed / 6 ignored** across 46 binaries — identical
+  to round 2's standalone run, with the emulator boots at real timings
+  (`boot_and_exit_status` 29 s, `pipes` 116 s, `ctrl_c`, `kstats_mem`,
+  `mmio_probe`, `rom_release`, the `ipc_*` and `shell_*` boots).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
