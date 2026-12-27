@@ -86,9 +86,10 @@ aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
   guest's quiet spans run ≥ 5 s (the tick-log cadence) and a timed reader dies
   mid-boot the way the first verification client did — and `SioKeys` writes the
   encoded keystrokes. Each session picks its own free port into
-  `ROSX_PCSX_SIO1_PORT` before the runner writes `pcsx.json`; the runner's
-  default stays 45761 for interactive runs, so a session never collides with a
-  by-hand `xtask run psx`.
+  `ROSX_PCSX_SIO1_PORT` before the runner writes the config, and the runner
+  gives each port its own portable directory (`pcsx-portable-<port>`), so
+  `pcsx.json` is never shared: a by-hand `xtask run psx` (default 45761)
+  and a concurrent session's emulator each read their own file.
 
 ## What breaks if changed
 Reading the size from RAM_SIZE instead of probing reports 2 MiB as 8 MiB (or the

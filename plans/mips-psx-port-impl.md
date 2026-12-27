@@ -1307,6 +1307,151 @@ stays: it is strictly more robust and the todo endorsed it.
   test): **190 passed, 0 failed, 6 ignored** (`/home/ghisi/tmp/opencode/psx-suite-revert.log`)
 - Gate: `cargo xtask check` green (the pre-commit hook ran it).
 
+#### Commit — the PR review round: six required fixes, two notes, two answers
+
+The maintainer's review (via Claude Code) left ten comments on PR #252:
+six **Required**, two **Note**, two **Question**. All ten are addressed
+here; the two Questions are answered in their review replies and recorded
+below. The gate ran green before and after, and the full psx suite re-ran
+on the final tree.
+
+**Required — the trap epilogue's `rfe`/`jr $k1` window (`trap.S`).** The
+review is right about the mechanism: the epilogue ran `rfe` before
+`jr $k1`, so on a real MIPS I CPU a pending interrupt could enter
+`exc_handler` between the two: `rfe` had already restored IE, the nested
+epilogue loaded its own EPC — the address of the outer `jr $k1` — into
+`$k1`, and the outer code then jumped to itself and looped. The pinned
+emulator delivers interrupts only at branch boundaries, which hid it.
+The prescribed fix (`jr $k1` first, `.word 0x42000010` — the assembler
+rejects the `rfe` mnemonic — in its delay slot) was applied and the full
+psx suite run: the first boot test hung — a 90 s timeout with the guest
+stuck right after `[IPC Server] VFS`. An A/B on the same tree with only
+`trap.S` reverted: the committed order boots in 29 s. The pinned emulator
+cannot run `rfe` in a branch delay slot, so the prescribed order cannot
+run on the one platform this port claims, and the suite is merge
+evidence — it failed. No alternative closes the window: the nested
+epilogue is the same code, so any register or frame slot the epilogue
+writes is overwritten by the nested one (a `$k0` carrier copy dies this
+way; after the `addiu` the nested frame overlaps the outer one, so a
+parked EPC in a slot the prologue skips still dies to the nested
+epilogue's store), and a shared static save area is ruled out by the
+frame-rides-stack rule (a context switch inside `exc_dispatch`). The
+committed order stays — emulator-proven across every suite round — with
+a header comment recording the window and why the order cannot change;
+the window joins `docs/todo/mips-psx-real-hardware.md` as the third
+real-hardware-only case, and the review reply carries the evidence.
+
+**Required — the audit must follow branch targets (`check_isa.rs`).** The
+plan's Hazard-audit rule refuses a load whose result the instruction
+executed immediately after it reads, "following branch targets and
+fall-through", but the audit only checked address-adjacent pairs: a load
+in a branch's delay slot that feeds the first instruction at the target
+passed. `audit_mips1_disassembly` now collects every instruction with its
+resolved branch target, and for each branch checks the pair
+(delay slot, instruction at the target) — the two instructions that are
+execution-adjacent across a taken branch — reusing the same hazard
+predicate (producer set, `lwl`/`lwr` exemption, register read). Register
+targets (`jr`/`jalr`) and targets outside the disassembly are not followed
+(they are not static targets). Five new unit tests pin the target case,
+the clean case, the `jal` callee-entry case, the fall-through dedup, and
+the unresolved/register-target no-op; the existing 28 still pass. The
+gate's check-isa ran the new audit over the real x86_32 and psx kernels
+and 52 user ELFs: clean.
+
+**Required — four false claims in `docs/architecture/psx.md` (and one in
+`AGENTS.md`).** (1) The prologue does not build the frame base in `$k0`:
+it touches only `$sp` and the saved registers (`addiu $sp, $sp,
+-148`, stores through `$sp`) — corrected, and the PR body's same claim
+under "Where reality differed from the plan" corrected with it. (2) The
+`ll`/`sc` encodings are opcodes `0x30`/`0x38` (the words LLVM emits are
+`0xc2a10000`/`0xe2a20000`); the spike's hand-written `0xc4880000`/
+`0xe4880000` are not what user code executes and the classifier test pins
+them as `Neither`. (3) The trap is the coprocessor-unusable exception
+taken when `CE` is 0 — not a "cop2-usable" exception; corrected here and
+in the `AGENTS.md` invariant line (the rationale already said
+CoprocessorUnusable, ExcCode 11). (4) The roster is not "the riscv64 set
+minus five": `PSX_APPS` is 29, seven apps off the 36-app riscv64 set —
+the five capacity trims plus `ipcprobe` (the only app pulling in
+`ip-protocol`/`tcp-protocol`, and psx has no network stack) and `conway`
+(zero test references); all seven named in `psx.md` and in
+`boot-media-and-harness.md`.
+
+**Required — the audit sentence (`psx.md`).** "There is no MIPS ISA audit
+yet" was false the moment the PR added `run_check_isa_mips`; replaced with
+the audit's actual rules (mnemonic refusal with the kernel/user `ll`/`sc`
+split, the one-instruction-late load/mfc0 hazard following branch targets
+and fall-through, the `lwl`/`lwr` exemption, HI/LO unchecked).
+
+**Note — the `Cause.BD` panic covered interrupts too (`interrupts.rs`).**
+On a real MIPS I CPU an interrupt landing in a branch delay slot sets `BD`
+as a normal event, so the 100 Hz tick could panic the kernel; the
+emulator's branch-boundary delivery hid it. The panic is now limited to
+non-interrupt codes (the rationale's rule is fault-scoped), so the tick is
+serviced instead of panicking. The remaining real-hardware subtlety —
+returning from a `BD` interrupt re-executes the branch and its delay slot,
+so a user delay slot doing an MMIO write would run twice — joins
+`docs/todo/mips-psx-real-hardware.md` with the IE-window note below;
+neither is testable without hardware.
+
+**Note — the shared portable directory (`psx-runner`).** Every session and
+every by-hand run wrote the same `target/tools/pcsx-portable/pcsx.json`, so
+a manual `xtask run psx` could overwrite a session's SIO1 port before the
+suite emulator read it. The runner now gives each port its own portable
+directory (`pcsx-portable-<port>`), so the config file is never shared; the
+rationale bullet is corrected to say so.
+
+**Question — IE=0 until the first syscall (`cpu.rs`).** Answered in the
+review reply: intended and already a recorded fix. `swap_context` clears
+IE/EXL on the way in, and the `EXC_SYSCALL` arm ORs IE back into the
+carried Status — the M3 fix for the threads app's pure-spin livelock (the
+friction log's M3 row). A task that spins before its first syscall is
+still unpreemptible in that window; every roster app syscalls at entry or
+within its first loop iteration, so the suite never meets it. The residual
+window joins the real-hardware todo.
+
+**Question — the `system` change (`boot_disk.rs`).** Answered in the review
+reply: `PSX_APPS` and the `sio1d` row live in `system/src/boot_disk.rs`
+because that module owns every port's roster and app-directory table
+(`RISCV64_APPS` sits beside it); the plan's "system does not change"
+covered wire formats and ABI, and a new constant beside `RISCV64_APPS`
+changes no existing shape. The addition was recorded as it landed — the
+M3 design-review item 5 ("`PSX_APPS` in `system::boot_disk` — a new
+constant, no existing shape changes"), the M3 edits list, and the M4-D2
+trim record — and is now also named in the PR body.
+
+**Edits:**
+
+- `arch/mips/psx/src/trap.S`: header comment recording the rfe-to-jump
+  window and why the committed order stays; no code change — the
+  prescribed order hangs the pinned emulator (evidence above).
+- `xtask/src/check_isa.rs`: branch-target following in the load-delay
+  audit (`load_delay_between`, `branch_target`, the target pass) and five
+  new unit tests.
+- `arch/mips/psx/src/interrupts.rs`: the `Cause.BD` panic limited to
+  non-interrupt codes.
+- `arch/mips/psx-runner/src/lib.rs`: per-port portable directory.
+- `docs/architecture/psx.md`: the four corrected claims and the audit
+  sentence.
+- `AGENTS.md`: the `ll`/`sc` exception is the coprocessor-unusable one.
+- `docs/architecture/boot-media-and-harness.md`: the seven removed apps.
+- `docs/rationale/mips-psx-machine-seams.md`: the per-port portable dir.
+- `docs/todo/mips-psx-real-hardware.md`: the `BD`-interrupt re-execution
+  and the IE-window notes.
+- This entry.
+
+**Evidence:**
+
+- `cargo xtask check` green before the edits and after them; the gate's
+  check-isa ran the new branch-target audit over the real x86_32 and psx
+  kernels and 52 user ELFs — clean.
+- `cargo test -p xtask check_isa`: 33 passed (28 existing + 5 new).
+- A/B on the trap epilogue, same tree with only `trap.S` differing: the
+  prescribed order hangs `boot_shell_and_exit_status_share_one_session`
+  (90 s timeout, the guest stuck after `[IPC Server] VFS`); the
+  committed order passes it in 29 s.
+- Full psx suite (literal gate command) on the final tree: **190 passed,
+  0 failed, 6 ignored** across 47 test binaries.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -1357,3 +1502,4 @@ M4-D2 | the merge with main broke the psx boot: vfsd's +40 KB (ISO9660 engine) a
 M4-D2 | the trim's first edit set missed the stale games needle in boot_and_exit_status; the first trimmed suite run failed at 16.99 s on it, the fixed file (games -> bin) passed in 29.12 s | TASK | one suite round
 M5 | the psx.md written by the write tool again lacked the final newline; check-style caught it at the pre-commit gate (known recurring trap, same as M0's and M1's — the gate worked as designed, no new lesson) | ENV-TRAP | one gate round-trip
 post-plan | the approved -C opt-level=s size flag shrank the ROM 351 KB and freed ~800 KiB at the prompt, but introduced a deterministic persistent +64 KiB retention after the load-run-kill cycles (absent on O2, persistent past a 15 s settle); reverted with the measurement recorded — the repo lacked the fact that this flag changes the kstats transient's return behaviour | MISSING-FACT | probe + adoption + 3 suite runs + 2 diagnostic rebuilds
+review | the prescribed trap-epilogue order (rfe in the branch delay slot) hangs the pinned emulator — the platform cannot run that order and no plan fact recorded it; the window fix is real-hardware-only and stays open behind a todo | MISSING-FACT | one suite run + one A/B test

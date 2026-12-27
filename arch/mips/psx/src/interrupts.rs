@@ -37,11 +37,11 @@ pub(crate) fn system_time_ms() -> u64 {
 extern "C" fn exc_dispatch(frame: *mut TrapFrame) {
     let frame = unsafe { &mut *frame };
     let cause = frame.get(TrapFrame::CAUSE);
-    if cause & CAUSE_BD as usize != 0 {
-        panic!("psx: fault in a branch delay slot, cause={cause:#x}");
-    }
     let cause_word = cause as u32;
     let exc = (cause_word >> 2) & 0x1f;
+    if cause & CAUSE_BD as usize != 0 && exc != EXC_INTERRUPT {
+        panic!("psx: fault in a branch delay slot, cause={cause:#x}");
+    }
     let ce = (cause_word >> 28) & 0xf;
     if exc != EXC_COP_USABLE || ce != 0 {
         LLSC_LINK.store(usize::MAX, Relaxed);

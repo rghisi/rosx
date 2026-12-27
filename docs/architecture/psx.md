@@ -35,11 +35,14 @@ lives in `plans/mips-psx-port-impl.md`.
   IF=0, which is why every kernel read-modify-write lives inside the
   interrupt-off discipline (`docs/architecture/scheduling-and-interrupts.md`).
   User ELFs keep real `ll`/`sc` and the trap handler emulates them through
-  the cop2-usable exception and the `LLSC_LINK` word. The pinned emulator
-  dispatches `ll`/`sc` by the opcode field alone (`psxLSCz` is
-  `copUsable((code>>26)&3)`), so the encodings are `0xc4880000`/`0xe4880000`
-  and the handler's funct checks were removed — a spike's first encodings
-  put the funct where the offset field goes and never matched.
+  the coprocessor-unusable exception (the handler takes it only when the
+  `CE` field is 0) and the `LLSC_LINK` word. The pinned emulator dispatches
+  `ll`/`sc` by the opcode field alone (`psxLSCz` is
+  `copUsable((code>>26)&3)`, cop 0 for both opcodes), so `llsc::classify`
+  keys on opcodes `0x30`/`0x38` — the words LLVM emits are
+  `0xc2a10000`/`0xe2a20000`. The spike's hand-written words
+  `0xc4880000`/`0xe4880000` are not what user code executes; the
+  classifier test pins them (and the other cop-Z opcodes) as `Neither`.
 - The tick is root counter 2 (`RCNT2` at `0x1f80_1124`/`0x1f80_1128`,
   one-shot and regenerate modes, period 42336) delivering IRQ line 6 every
   10 ms; system time is a high/low `AtomicU32` pair read with a
@@ -49,9 +52,11 @@ lives in `plans/mips-psx-port-impl.md`.
   the number rides `v0`, the arguments `a0..a3`, the result returns in
   `v0`, `EPC` advances by 4 and IE is restored — `handle_syscall` only
   routes (`docs/architecture/syscall-edge.md`). The trap frame is 37 words
-  (148 bytes) on the interrupted task's stack, and the prologue builds the
-  frame base in `$k0` — never a live register, or the base stores over a
-  register whose slot has not recorded it yet. `exc_install` parks a
+  (148 bytes) on the interrupted task's stack; the prologue touches only
+  `$sp` and the saved registers — `addiu $sp, $sp, -FRAME_BYTES`, stores
+  through `$sp` — because building the frame base into any other register
+  first would clobber that register's live value before its slot records
+  it. `exc_install` parks a
   two-word trampoline at `0x8000_0080` (the BEV=0 general vector) with
   Status IM2 and IE/EXL clear; IE rises only at `Kernel::start`.
 - Console output is the kernel writing SIO1 (`0x1f80_1050`, Raw mode at
@@ -68,8 +73,11 @@ lives in `plans/mips-psx-port-impl.md`.
   ROM is a `Held` block the allocator can never hand out, and `RomMap`
   assumes the flat address space — there is no MMU here either. The roster
   is `PSX_APPS`: the riscv64 set with `uartd` swapped for `sio1d`, minus
-  the five capacity trims the 8 MiB budget cannot host
-  (`docs/decisions/psx-roster-capacity-trim.md`).
+  seven apps — the five capacity trims the 8 MiB budget cannot host
+  (`snake`, `tetris`, `stress`, `bench`, `fsbench`;
+  `docs/decisions/psx-roster-capacity-trim.md`) plus `ipcprobe` (the only
+  app pulling in `ip-protocol`/`tcp-protocol`, and psx has no network
+  stack) and `conway` (zero test references).
 - The 8 MiB dev memory is both the emulator's ceiling (PCSX-Redux offers
   only `-8mb` and `-2mb`) and the port's chosen setting
   (`docs/decisions/mips-psx-develops-with-8-mib.md`); fitting the 2 MiB
@@ -81,8 +89,14 @@ lives in `plans/mips-psx-port-impl.md`.
 - Real hardware is untested: the HI/LO one-instruction-late commit hazard
   is accepted (`docs/decisions/mips-psx-hilo-hazard-accepted.md`), and
   CD-ROM, controllers, graphics and sound are out of scope
-  (`docs/todo/mips-psx-devices.md`). There is no MIPS ISA audit yet; the
-  486 feature floor and the x86 ISA audits do not apply.
+  (`docs/todo/mips-psx-devices.md`). The MIPS I audit (`run_check_isa_mips`
+  in `xtask/src/check_isa.rs`, run by the gate) disassembles the kernel and
+  the user ELFs with `llvm-objdump -d -z`, refuses mnemonics outside MIPS I
+  (`ll`/`sc` refused in the kernel, allowed in user ELFs), and refuses a
+  load or `mfc0`/`mfc2` whose result the instruction executed immediately
+  after it reads — the one-instruction-late commit — following branch
+  targets and fall-through; `lwl`/`lwr` pairs are legal and HI/LO is not
+  checked. The 486 feature floor and the x86 ISA audits do not apply.
 
 ## Design
 

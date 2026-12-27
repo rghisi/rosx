@@ -505,10 +505,48 @@ fn lwl_lwr_pair(prev: &str, cur: &str, prev_tokens: &[u8], cur_tokens: &[u8]) ->
         && prev_tokens.first() == cur_tokens.first()
 }
 
+fn load_delay_between(
+    prev_addr: u64,
+    prev_mnemonic: &str,
+    prev_tokens: &[u8],
+    cur_addr: u64,
+    cur_mnemonic: &str,
+    cur_tokens: &[u8],
+) -> Option<LoadDelay> {
+    if !DELAY_PRODUCERS.contains(&prev_mnemonic) {
+        return None;
+    }
+    let reg = *prev_tokens.first()?;
+    if lwl_lwr_pair(prev_mnemonic, cur_mnemonic, prev_tokens, cur_tokens) {
+        return None;
+    }
+    reads_register(cur_mnemonic, cur_tokens, reg).then(|| LoadDelay {
+        prev_addr,
+        cur_addr,
+        reg,
+        prev_mnemonic: prev_mnemonic.to_string(),
+        cur_mnemonic: cur_mnemonic.to_string(),
+    })
+}
+
+fn branch_target(mnemonic: &str, operands: &str) -> Option<u64> {
+    if !matches!(
+        mnemonic,
+        "b" | "bal" | "beq" | "bne" | "beqz" | "bnez" | "blez" | "bgtz" | "bltz" | "bgez"
+            | "bltzal" | "bgezal" | "j" | "jal"
+    ) {
+        return None;
+    }
+    let last = operands.rsplit(',').next()?.trim();
+    let digits = last.strip_prefix("0x").unwrap_or(last);
+    u64::from_str_radix(digits, 16).ok()
+}
+
 pub fn audit_mips1_disassembly(text: &str, allow_llsc: bool) -> MipsAudit {
     let mut forbidden: BTreeMap<String, usize> = BTreeMap::new();
     let mut load_delay = Vec::new();
     let mut prev: Option<(u64, String, Vec<u8>)> = None;
+    let mut instructions: Vec<(u64, String, Vec<u8>, Option<u64>)> = Vec::new();
     for line in text.lines() {
         if line.starts_with("Disassembly of section ") {
             prev = None;
@@ -521,23 +559,53 @@ pub fn audit_mips1_disassembly(text: &str, allow_llsc: bool) -> MipsAudit {
             *forbidden.entry(mnemonic.clone()).or_insert(0) += 1;
         }
         let tokens = reg_tokens(&operands);
-        if let Some((prev_addr, prev_mnemonic, prev_tokens)) = prev.as_ref() {
-            if *prev_addr + 4 == addr
-                && DELAY_PRODUCERS.contains(&prev_mnemonic.as_str())
-                && let Some(reg) = prev_tokens.first()
-                && !lwl_lwr_pair(prev_mnemonic, &mnemonic, prev_tokens, &tokens)
-                && reads_register(&mnemonic, &tokens, *reg)
-            {
-                load_delay.push(LoadDelay {
-                    prev_addr: *prev_addr,
-                    cur_addr: addr,
-                    reg: *reg,
-                    prev_mnemonic: prev_mnemonic.clone(),
-                    cur_mnemonic: mnemonic.clone(),
-                });
-            }
+        if let Some((prev_addr, prev_mnemonic, prev_tokens)) = prev.as_ref()
+            && *prev_addr + 4 == addr
+            && let Some(hazard) = load_delay_between(
+                *prev_addr,
+                prev_mnemonic,
+                prev_tokens,
+                addr,
+                &mnemonic,
+                &tokens,
+            )
+        {
+            load_delay.push(hazard);
         }
-        prev = Some((addr, mnemonic, tokens));
+        prev = Some((addr, mnemonic.clone(), tokens.clone()));
+        let target = branch_target(&mnemonic, &operands);
+        instructions.push((addr, mnemonic, tokens, target));
+    }
+    let mut by_addr: BTreeMap<u64, usize> = BTreeMap::new();
+    for (index, (addr, _, _, _)) in instructions.iter().enumerate() {
+        by_addr.insert(*addr, index);
+    }
+    for (index, (addr, _, _, target)) in instructions.iter().enumerate() {
+        let Some(target) = target else { continue };
+        let Some((delay_addr, delay_mnemonic, delay_tokens, _)) = instructions.get(index + 1)
+        else {
+            continue;
+        };
+        if *delay_addr != addr + 4 {
+            continue;
+        }
+        let Some(&target_index) = by_addr.get(target) else {
+            continue;
+        };
+        let (target_addr, target_mnemonic, target_tokens, _) = &instructions[target_index];
+        if *target_addr == delay_addr + 4 {
+            continue;
+        }
+        if let Some(hazard) = load_delay_between(
+            *delay_addr,
+            delay_mnemonic,
+            delay_tokens,
+            *target_addr,
+            target_mnemonic,
+            target_tokens,
+        ) {
+            load_delay.push(hazard);
+        }
     }
     MipsAudit {
         forbidden: forbidden
@@ -1043,5 +1111,77 @@ mod tests {
             mips_instr(0x8001_0004, "addu\t$3, $2, $5"),
         ];
         assert_eq!(audit_mips(&lines, false).load_delay.len(), 1);
+    }
+
+    #[test]
+    fn a_load_in_a_delay_slot_that_feeds_the_branch_target_is_a_violation() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "beq\t$4, $5, 0x80010010"),
+            mips_instr(0x8001_0004, "lw\t$2, 0x0($6)"),
+            mips_instr(0x8001_0008, "nop"),
+            mips_instr(0x8001_000c, "nop"),
+            mips_instr(0x8001_0010, "addu\t$3, $2, $7"),
+        ];
+        let audit = audit_mips(&lines, false);
+        assert!(audit.forbidden.is_empty());
+        assert_eq!(
+            audit.load_delay,
+            vec![LoadDelay {
+                prev_addr: 0x8001_0004,
+                cur_addr: 0x8001_0010,
+                reg: 2,
+                prev_mnemonic: "lw".to_string(),
+                cur_mnemonic: "addu".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_load_in_a_delay_slot_whose_target_does_not_read_it_is_clean() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "beq\t$4, $5, 0x80010010"),
+            mips_instr(0x8001_0004, "lw\t$2, 0x0($6)"),
+            mips_instr(0x8001_0008, "nop"),
+            mips_instr(0x8001_000c, "nop"),
+            mips_instr(0x8001_0010, "addu\t$3, $7, $8"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay, vec![]);
+    }
+
+    #[test]
+    fn a_call_delay_slot_feeding_the_callee_entry_is_a_violation() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "jal\t0x80010010"),
+            mips_instr(0x8001_0004, "lw\t$2, 0x0($6)"),
+            mips_instr(0x8001_0008, "nop"),
+            mips_instr(0x8001_000c, "nop"),
+            mips_instr(0x8001_0010, "sw\t$2, 0x0($8)"),
+        ];
+        let audit = audit_mips(&lines, false);
+        assert_eq!(audit.load_delay.len(), 1);
+        assert_eq!(audit.load_delay[0].prev_addr, 0x8001_0004);
+        assert_eq!(audit.load_delay[0].cur_addr, 0x8001_0010);
+    }
+
+    #[test]
+    fn a_target_that_is_the_fall_through_is_reported_once() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "beq\t$4, $5, 0x80010008"),
+            mips_instr(0x8001_0004, "lw\t$2, 0x0($6)"),
+            mips_instr(0x8001_0008, "addu\t$3, $2, $7"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay.len(), 1);
+    }
+
+    #[test]
+    fn an_unresolved_target_or_a_register_target_is_not_followed() {
+        let lines = vec![
+            mips_instr(0x8001_0000, "j\t0x90000000"),
+            mips_instr(0x8001_0004, "lw\t$2, 0x0($6)"),
+            mips_instr(0x8001_0008, "nop"),
+            mips_instr(0x8001_000c, "jr\t$31"),
+            mips_instr(0x8001_0010, "nop"),
+        ];
+        assert_eq!(audit_mips(&lines, false).load_delay, vec![]);
     }
 }

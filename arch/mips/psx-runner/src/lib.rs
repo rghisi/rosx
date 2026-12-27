@@ -91,8 +91,8 @@ fn psx_command(binary: &Path, psexe: &Path, portable_dir: &Path) -> Command {
     command
 }
 
-fn sio_portable_dir() -> PathBuf {
-    tools_root().join("pcsx-portable")
+fn sio_portable_dir(port: u16) -> PathBuf {
+    tools_root().join(format!("pcsx-portable-{port}"))
 }
 
 fn sio_port(value: Option<&std::ffi::OsStr>) -> Result<u16, String> {
@@ -395,9 +395,9 @@ impl PlatformRunner for PsxRunner {
                 install.display()
             )));
         }
-        let portable_dir = sio_portable_dir();
         let port = sio_port(std::env::var_os("ROSX_PCSX_SIO1_PORT").as_deref())
             .map_err(UnsupportedRequest::new)?;
+        let portable_dir = sio_portable_dir(port);
         write_sio_config(&portable_dir, port).map_err(|err| {
             UnsupportedRequest::new(format!(
                 "cannot write the psx SIO1 config into {}: {err}",

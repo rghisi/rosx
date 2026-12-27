@@ -25,7 +25,14 @@
  * The epilogue restores HI/LO and every GPR except $0, puts the interrupted
  * context's Status bits back from the frame, then rfe (0x42000010 — this
  * assembler rejects the mnemonic) with a nop delay slot, then jumps to the
- * EPC slot, which exc_dispatch may have advanced. The Status restore is
+ * EPC slot, which exc_dispatch may have advanced. The rfe-before-jump
+ * ordering leaves a real-MIPS-I window: a pending interrupt taken between
+ * the two overwrites $k1 in the nested epilogue with the address of this
+ * very jump, and the outer jump loops onto itself. The fix that closes the
+ * window — rfe in the jump's delay slot — hangs the pinned emulator (boot
+ * times out), and no other carrier survives the nested epilogue, because
+ * that is the same code. The order the emulator proves stays; the window is
+ * recorded in docs/todo/mips-psx-real-hardware.md. The Status restore is
  * not optional: Status is per-machine, so a context switch inside
  * exc_dispatch lets the next task's entry overwrite the saved IE, and the
  * resumed task's rfe would hand back the wrong IE — idle once came back
