@@ -59,9 +59,12 @@ aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
   which one the running machine implements with a one-shot root-counter probe
   at boot, before any interrupt is enabled, and the controller's `eoi` writes
   under the settled policy.
-- Kernel code runs with IF=0 (the port-wide invariant): root counter 2 fires
-  only while idle spins with IE=1, so no kernel read-modify-write atomic runs
-  with interrupts on and `-C passes=lower-atomic` stays safe. Corollary: a
+- Kernel code runs with IF=0 (the port-wide invariant): no kernel
+  read-modify-write atomic ever runs with interrupts on, and
+  `-C passes=lower-atomic` stays safe. The tick (root counter 2) is not
+  confined to idle's spin — user code runs with IE=1 after its first syscall
+  too — but those are not kernel contexts; a kernel atomic's safety needs only
+  that kernel code runs with IF=0. Corollary: a
   busy-waiting kernel task is always runnable, starves idle (`pick_next` falls
   back to idle only when nothing is runnable) and freezes scheduler time after
   the first tick — tick evidence must not busy-wait; the tick handler itself
