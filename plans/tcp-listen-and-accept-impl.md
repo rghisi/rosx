@@ -25,6 +25,16 @@ Gate, on head `406bbef0` with the M0 edits in the tree:
 
 What it proves: the three answers the listen feature reroutes are now pinned on the host — a bare SYN to an unknown four-tuple draws `RST|ACK` with sequence 0, a SYN-ACK to an unknown four-tuple draws `RST` echoing its acknowledgement, and a repeated SYN-ACK to an established connection is ignored. M1 changes only the listened-port case and must keep these three for every other four-tuple.
 
+Commit: `bd3bc9d3` (pushed). The pre-commit hook ran the full `cargo xtask check` on it: all stages green.
+
+Not run at M0: the full integration suites and `cargo xtask verify` — only the `tcp_slirp` target on x86_64 and x86_32, as the gate names.
+
+Retro (step end): signals show no reverts, no fix-shaped commits and no first-run gate failures.
+
+Friction: none.
+
+Lesson: none.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
