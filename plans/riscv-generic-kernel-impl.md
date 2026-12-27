@@ -10,6 +10,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1: the shared `elf_arch` patches a `usize` and names the type `RiscvElfArch`, as the plan's Design table says; `fence.i` is gated `#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]` so the crate builds for the host. The plan expected a decision record per step that moves `unsafe`; `new-unsafe.sh --block main` reports 0 added / 3 removed lines — a pure move plus the dedup of the two port copies — so the record `docs/decisions/gate-baseline-unsafe-raised-2026-12-27.md` says "move, not a raise" (the new crate's path key reads as 0 -> 3 only because the ratchet is path-keyed; the ports drop 18 -> 15 each and the three-crate total falls 45 -> 42).
 - M2: each port keeps its `Clock` instance as a port-owned `pub static CLOCK` in `interrupts.rs`; the shared crate holds the type and the arithmetic, not the instance. Reason: the port owns its clock's lifetime (it is initialised from the FDT at boot), and this continues the tick pattern "the port holds the state, the shared crate holds the math". M3 may need the instance reachable from the shared `cpu` module; if so, the static moves into the crate and this decision is revisited there.
 - M3: revisited as anticipated — the `CLOCK` static now lives in the crate's `clock` module. The shared `cpu` module (`get_system_time`) and the shared timer arm must read the one instance, and a library cannot name a binary's static; each linked kernel still gets exactly one instance, initialised from its FDT at boot.
+- M4: the shared `memory_blocks` takes the RAM top via `ram_top` on both widths instead of riscv64's plain sum; the overflow case saturates rather than wraps, which is strictly safer and unreachable on virt's flat maps. The port's interrupt init crosses into the shared `kernel_main` as a `fn(u64)` parameter — the plan keeps the port's `interrupts.rs` (init + timer_handler) port-owned, and a function pointer is the narrowest seam.
 
 ## Milestones
 
@@ -112,6 +113,42 @@ What it proves: the shared `cpu` and `trap` modules boot both widths — the `#[
 
 Not run: the x86 and psx suites (no x86 or psx code path touched); `cargo xtask check` covers their host surfaces.
 
+### M4 — move the boot sequence
+
+M3's commit is `9185ebaf`.
+
+Edits:
+
+- New module `boot` in `riscv-generic-kernel`:
+  - `memory_blocks(tree, image_end)` — host-testable (no cfg gate): the RAM top comes from `riscv_generic::memmap::ram_top` on both widths. That is identical to riscv32's current computation and identical to riscv64's plain `start + size` sum for every FDT value that does not overflow; on overflow it saturates instead of wrapping — the only behaviour delta, unreachable on virt's flat maps. `image_end` is a `usize` parameter so the host tests pin the layout without a linker symbol; each port passes `addr_of!(kernel_phys_end)`.
+  - `kernel_main<P: Platform>(init_interrupts: fn(u64), image_end, hartid, fdt_ptr) -> !` — RISC-V-only via the crate's cfg gate: the old port `kernel_main` body verbatim, with `Kernel::new::<P>()` and the port's `interrupts::init` passed in as a function pointer. `SbiConsole`, `INIT_ARGV`, `boot_input`, `fdt_blob` and `window_at` move here unchanged from the ports.
+  - Three host tests over the committed FDT fixtures (`riscv-generic/tests/fixtures/virt-128M.dtb` and `virt-128M-initrd.dtb`): a kernel end inside RAM yields one free span up to the RAM top; the initrd becomes a Held block between two free spans; a kernel end below RAM starts the free span at the RAM start.
+- Each port's `main.rs` shrinks to: the `Platform` impl, the three `global_asm!` lines (`boot.S`, `context_switching.S`, `trap.S`), the panic handler, and a `kernel_main` that takes `addr_of!(kernel_phys_end)` as `image_end` and calls `boot::kernel_main::<Port>(interrupts::init, ...)`. The `unsafe extern "C" { static kernel_phys_end }` declaration stays in each port — the linker script owns the symbol.
+- The crate gains `extern crate alloc`: the shared `kernel_main` uses `INIT_ARGV.to_vec()` (the host tests linked std either way).
+
+Unsafe record (`new-unsafe.sh --block main`, whole-plan diff: added 11, removed 27; the four `trap.rs` lines were recorded under M3):
+
+- `arch/riscv/riscv-generic-kernel/src/boot.rs:125` — the initrd ROM window: firmware-held RAM dereferenced as a slice after validation; the firmware never reclaims it.
+- `arch/riscv/riscv-generic-kernel/src/boot.rs:171` — the `unsafe fn window_at` declaration: the safety contract (callers take start/len from the FDT) lives on the fn.
+- `arch/riscv/riscv-generic-kernel/src/boot.rs:172` — the raw slice construction over firmware-held RAM; the only way to read what the firmware placed.
+- `arch/riscv/riscv-generic-kernel/src/boot.rs:177` — the FDT header read (8 bytes) to get the declared total size before reading the blob.
+- `arch/riscv/riscv-generic-kernel/src/boot.rs:180` — the FDT blob read at the size the header declared.
+- `arch/riscv/riscv64/src/main.rs:44` and `arch/riscv/riscv32/src/main.rs:44` — `#[unsafe(no_mangle)]` on `kernel_main`: the ABI name `boot.S` branches to; moved verbatim from the ports (their old copies count in the removed side).
+
+The ratchet: shared 11 -> 16, riscv32 7 -> 2, riscv64 7 -> 2; the three-crate total falls 25 -> 20 (dedup of the two port copies). Each port keeps exactly two unsafe tokens: the `kernel_phys_end` extern declaration and the `no_mangle` export. `cargo xtask check-style --update-baseline --allow-increase "<reason>"` recorded `docs/decisions/gate-baseline-unsafe-raised-2026-12-27-3.md`.
+
+Gate (RISC-V gate):
+
+1. `cargo test -p riscv-generic-kernel` — 6 host tests (3 clock + 3 boot), all green.
+2. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check cargo xtask check` — **PASS**, exit=0, head `9185ebafe019`, 38 s, DIRTY-TREE (the gate ran on the working tree this commit captures; the commit's pre-commit hook re-ran the full gate green on the committed content).
+3. First riscv64 run: every target passed except `mmio_probe::the_pooled_range_held_by_a_driver_answers_busy_on_x86`, which timed out after 60 s waiting for the pool-refusal needle; the captured tail showed only a partial echo of the sent `mmio 0x1f0 0x8` line and the harness's QEMU register dump showed a healthy S-mode kernel serving a timer interrupt (`scause 0x80000005`). Single-target rerun of the same kernel: **3 passed, 1.95 s**. The chain stopped there (`set -e`), so both suites ran a second time: results below.
+4. Second riscv64 run (the `set -e` chain had stopped at the failed target): **190 passed / 0 failed / 6 ignored**, identical to the M0 baseline, `mmio_probe` included.
+5. `ROSX_ARCH=riscv32 ROSX_KERNEL_ELF=$PWD/target/rosx-riscv32/release/riscv32 cargo test -p tests-integration -- --test-threads=1` — **190 passed / 0 failed / 6 ignored**, first run, no flake.
+
+What it proves: the shared boot path initialises both widths — the FDT intake, the `memory_blocks` layout (pinned on the host against the committed fixtures and on the target by every case that boots), the ROM registration and the `kernel_main` sequence — and the slimmer port `main.rs` files still hand the linker's `kernel_phys_end` to the shared code as a number. No integration case moved against the M0 baseline. The mmio_probe failure is the first-boot-after-rebuild shape catalogued in the `xtask-verify` skill: the kernel was healthy (the harness's own register dump shows it serving timer interrupts), the echo of the typed command had stalled, and the rerun passed in 1.95 s.
+
+Not run: the x86 and psx suites (no x86 or psx code path touched); `cargo xtask check` covers their host surfaces.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -122,3 +159,4 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | riscv64 kstats_mem slow-first-boot flake failed the first integration run; single-target rerun passed and the full-suite second run was clean | ENV-TRAP | one target rerun plus one full-suite rerun because the set -e chain stopped at the failed target
 M1 | three new files were written without final newlines; check-style caught them on the first run | ENV-TRAP | one extra check-style iteration (seconds)
 M3 | riscv64 waitset_timer_order timed out on the first run after the rebuild; the single-target rerun passed in 0.97 s and both full runs were clean | ENV-TRAP | one target rerun plus one full-suite rerun (the set -e chain stopped at the failed target)
+M4 | riscv64 mmio_probe (the_pooled_range_held_by_a_driver_answers_busy_on_x86) timed out on the first run after the rebuild; the single-target rerun passed 3/3 in 1.95 s and the full rerun was clean | ENV-TRAP | one target rerun plus one full-suite rerun (the set -e chain stopped at the failed target)
