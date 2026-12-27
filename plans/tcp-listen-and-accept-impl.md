@@ -167,7 +167,11 @@ QEMU runs (verdicts from `target/suite-logs/`):
 
 What it proves: the whole feature crosses the wire on all three x86 ports — a guest `tcp listen` takes a forwarded connection, echoes it back, and exits; the port frees when the listener exits; and a listener whose program was killed holds its port until the 30 s lease expires, then frees. The connect flow still crosses slirp unchanged.
 
-Commit: pending.
+Commit: `2afacae8` (pushed). The pre-commit hook ran the full `cargo xtask check` on it: all stages green.
+
+Retro (step end): signals show no reverts; the two fix-shaped hits are the M3 commits already recorded as false positives. Friction: four events, all in the friction log — the hostfwd format typo (the plan's format was right; my arg-pinning test mirrored my typo, and only the real QEMU caught it), the bind race, the ipd-status race, and the hand-built mmu kernel path (`by-hand-env.sh` already knows the right one — I should have used it).
+
+Lesson: none beyond the friction log.
 
 ## V — merge evidence
 
