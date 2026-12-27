@@ -165,6 +165,8 @@ Gate: `cargo xtask check` via `suite.sh m5-check` — **PASS**, exit=0, head `31
 
 ## V — merge evidence
 
+PASS verify exit=0 head=7c0609ec4570 seconds=1568
+
 `bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify` on head `7c0609ec4570` (the M5 commit — no code changed after it): **PASS**, exit=0, 1568 s, clean tree, log `target/suite-logs/verify.log`. The verdict is read from the suite files (`verdict.sh verify`), not the command output.
 
 What the run covered, per the log's stage lines: the gate, then build + integration for x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx, then the boot test — "boot-test: 26 checkpoints, 0 failures, 0 skipped" and "verify: gate, build, integration on every arch, and boot-test all green". The riscv64 and riscv32 stages each ran the workspace unit tests plus the integration suite: **2951 passed / 0 failed / 6 ignored** per arch, zero `FAILED` lines; the riscv64 stage includes `a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order` and `pipes_cases_share_one_session` green.
