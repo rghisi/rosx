@@ -3,10 +3,9 @@
 
 extern crate alloc;
 
-mod cpu;
 mod interrupts;
 
-use crate::cpu::Riscv64;
+use riscv_generic_kernel::cpu::RiscvCpu;
 use riscv_generic_kernel::elf_arch::RiscvElfArch;
 use core::panic::PanicInfo;
 use kernel::future::FutureOwner;
@@ -21,11 +20,13 @@ use kernel::Platform;
 use riscv_generic::fdt::{self, MemoryRegion};
 
 core::arch::global_asm!(include_str!("boot.S"));
+core::arch::global_asm!(include_str!("context_switching.S"));
+core::arch::global_asm!(include_str!("trap.S"));
 
 struct Riscv64Platform;
 
 impl Platform for Riscv64Platform {
-    type Cpu = Riscv64;
+    type Cpu = RiscvCpu;
     type ElfArch = RiscvElfArch;
     type PortIo = NoPortIo;
     type Algorithm = MlfqStrategy;

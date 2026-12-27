@@ -35,9 +35,9 @@ unsafe apps/stress 4
 unsafe apps/threads 1
 unsafe arch/mips/psx 29
 unsafe arch/riscv/riscv-generic 9
-unsafe arch/riscv/riscv-generic-kernel 3
-unsafe arch/riscv/riscv32 15
-unsafe arch/riscv/riscv64 15
+unsafe arch/riscv/riscv-generic-kernel 11
+unsafe arch/riscv/riscv32 7
+unsafe arch/riscv/riscv64 7
 unsafe arch/x86/x86-bootloader/common 9
 unsafe arch/x86/x86-bootloader/fake-kernel-32 6
 unsafe arch/x86/x86-bootloader/fake-kernel-64 8

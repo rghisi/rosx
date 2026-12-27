@@ -9,6 +9,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - Each choice the plan left open, and each deviation from the plan, with the reason.
 - M1: the shared `elf_arch` patches a `usize` and names the type `RiscvElfArch`, as the plan's Design table says; `fence.i` is gated `#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]` so the crate builds for the host. The plan expected a decision record per step that moves `unsafe`; `new-unsafe.sh --block main` reports 0 added / 3 removed lines — a pure move plus the dedup of the two port copies — so the record `docs/decisions/gate-baseline-unsafe-raised-2026-12-27.md` says "move, not a raise" (the new crate's path key reads as 0 -> 3 only because the ratchet is path-keyed; the ports drop 18 -> 15 each and the three-crate total falls 45 -> 42).
 - M2: each port keeps its `Clock` instance as a port-owned `pub static CLOCK` in `interrupts.rs`; the shared crate holds the type and the arithmetic, not the instance. Reason: the port owns its clock's lifetime (it is initialised from the FDT at boot), and this continues the tick pattern "the port holds the state, the shared crate holds the math". M3 may need the instance reachable from the shared `cpu` module; if so, the static moves into the crate and this decision is revisited there.
+- M3: revisited as anticipated — the `CLOCK` static now lives in the crate's `clock` module. The shared `cpu` module (`get_system_time`) and the shared timer arm must read the one instance, and a library cannot name a binary's static; each linked kernel still gets exactly one instance, initialised from its FDT at boot.
 
 ## Milestones
 
@@ -76,6 +77,41 @@ What it proves: the 64-bit clock state now lives as two 32-bit words on riscv64 
 
 Not run: the x86 and psx suites (no x86 or psx code path touched).
 
+### M3 — move the CPU and trap code
+
+M2's commit is `aaac6310`.
+
+Edits:
+
+- New module `cpu` in `riscv-generic-kernel` (RISC-V-only via `#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]` in `lib.rs`; the host build skips it, as the plan's table says): `RiscvCpu` implements the whole `Cpu` trait. `FRAME_BYTES` is `15 * size_of::<usize>()` (120 on riscv64, 60 on riscv32 — the two port values), `FRAME_SLOTS` derives from it. `setup()` arms the first deadline (`CLOCK.begin`) after setting SIE/STIE/SEIE — the old `enable_timer` body. The `swap_context` extern declaration lives here; the definition stays in each port's `context_switching.S` via `global_asm!`.
+- New module `trap` (same cfg gate): `TrapFrame` (32 `usize` slots — 256 bytes on riscv64, 128 on riscv32, matching each `trap.S`), the slot constants, and `trap_dispatch` with all four arms. The interrupt bit is `(1 << (usize::BITS - 1))` as the plan's Causes section says, replacing the two hand-written 64-bit/32-bit constants. The timer arm is shared outright: `dispatch_irq(TIMER_IRQ)`, `CLOCK.rearm(read_time())`, `set_timer` — the two ports' `arm_timer` bodies were already identical after M2. `TIMER_IRQ` is `pub` here; the ports import it.
+- The `CLOCK` static moved from each port into the crate's `clock` module (revising the M2 decision as that entry anticipated): the shared `cpu` module's `get_system_time` and the shared timer arm must reach the one instance, and a library cannot name a binary's static. Each linked kernel still gets exactly one instance.
+- Each port keeps its assembly: `main.rs` now carries the `global_asm!` lines for `boot.S`, `context_switching.S` and `trap.S`; the port `cpu.rs` files are deleted. Each port's `interrupts.rs` keeps only `init` (clock init, `PlicController` install, timer-handler registration) and `timer_handler`.
+- `main.rs` names `riscv_generic_kernel::cpu::RiscvCpu` as `Platform::Cpu` on both ports.
+
+Unsafe record (`new-unsafe.sh --block main`: added 4, removed 15 — the move plus the dedup of the two port copies):
+
+- `arch/riscv/riscv-generic-kernel/src/trap.rs:34` — `#[unsafe(no_mangle)]` exports `trap_dispatch` so the port's `trap.S` can `call` it; the name is the ABI between the assembly and the crate.
+- `arch/riscv/riscv-generic-kernel/src/trap.rs:36` — the frame pointer comes from `trap.S` (`mv a0, sp`); the dereference is the only way to read the trapped registers.
+- `arch/riscv/riscv-generic-kernel/src/trap.rs:43` — reads the trapped instruction at `sepc` to size the `ebreak` advance (4 or 2 bytes); the address is user memory the kernel may not trust, hence the unaligned read.
+- `arch/riscv/riscv-generic-kernel/src/trap.rs:55` — the PLIC register frame at the fixed MMIO address `PLIC`; hardware access, no safe Rust alternative.
+
+The `cpu.rs` unsafe lines (the frame slice write, the `swap_context` barrier asm, `wfi`, the extern block) are byte-identical to the port lines they replace, so the script counts them as moves, not additions. `new-unsafe.sh --check plans/riscv-generic-kernel-impl.md main` — see below.
+
+The ratchet: shared 3 -> 11, riscv32 15 -> 7, riscv64 15 -> 7; the three-crate total falls 33 -> 25 (dedup of the two port copies). `cargo xtask check-style --update-baseline --allow-increase "<reason>"` recorded `docs/decisions/gate-baseline-unsafe-raised-2026-12-27-2.md`.
+
+Unverified claim settled — build half: `nm target/rosx-riscv64/release/riscv64` shows `trap_dispatch` as a global text symbol (`T`) in the linked binary, provided by the library crate and referenced from the port's `trap.S`; `swap_context` and `trap_vector` are the port's `global_asm!` symbols. The boot half is settled by the integration suites below.
+
+Gate (RISC-V gate):
+
+1. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` — **PASS**, exit=0, head `aaac63105ebe`, 39 s, DIRTY-TREE (the gate ran on the working tree this commit captures; the commit's pre-commit hook re-ran the full gate green on the committed content).
+2. First riscv64 run: every target passed except the last, `waitset_timer_order`, which timed out after 60 s waiting for `waitset complete: 3 rounds ok` (the boot itself reached the prompt; the output tail showed a partial echo). Single-target rerun of the same kernel: **1 passed, 0.97 s**. The chain stopped there (`set -e`), so the full riscv64 suite ran a second time: **190 passed / 0 failed / 6 ignored**, identical to the M0 baseline.
+3. `ROSX_ARCH=riscv32 ROSX_KERNEL_ELF=$PWD/target/rosx-riscv32/release/riscv32 cargo test -p tests-integration -- --test-threads=1` — **190 passed / 0 failed / 6 ignored**, first run, no flake.
+
+What it proves: the shared `cpu` and `trap` modules boot both widths — the `#[unsafe(no_mangle)]` `trap_dispatch` in the library links against each port's `trap.S` and dispatches every trap class the suites exercise (ebreak syscalls, the timer arm, PLIC external interrupts), the shared `setup()` arms the tick, and the `usize`-wide context frame matches each `context_switching.S`. No integration case moved against the M0 baseline. The waitset flake is the first-boot-after-rebuild shape catalogued in the `xtask-verify` skill; the timer path it exercises passed on the rerun and in both full runs.
+
+Not run: the x86 and psx suites (no x86 or psx code path touched); `cargo xtask check` covers their host surfaces.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -85,3 +121,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M0 | riscv64 kstats_mem slow-first-boot flake failed the first integration run; single-target rerun passed and the full-suite second run was clean | ENV-TRAP | one target rerun plus one full-suite rerun because the set -e chain stopped at the failed target
 M1 | three new files were written without final newlines; check-style caught them on the first run | ENV-TRAP | one extra check-style iteration (seconds)
+M3 | riscv64 waitset_timer_order timed out on the first run after the rebuild; the single-target rerun passed in 0.97 s and both full runs were clean | ENV-TRAP | one target rerun plus one full-suite rerun (the set -e chain stopped at the failed target)

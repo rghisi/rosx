@@ -3,6 +3,8 @@ use riscv_generic::tick;
 
 pub const TICK_RATE_HZ: u64 = 100;
 
+pub static CLOCK: Clock = Clock::new();
+
 pub struct Clock {
     time_high: AtomicU32,
     time_low: AtomicU32,
