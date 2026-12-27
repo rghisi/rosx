@@ -134,7 +134,13 @@ What it proves: the client surface a guest program rides exists — bind, a bloc
 
 Not run at M3: any QEMU suite — the gate is `cargo xtask check`, and the plan moves the QEMU proof to M4.
 
-Commit: pending.
+Commit: `0786e479` (pushed). The pre-commit hook ran the full `cargo xtask check` on it: all stages green.
+
+Retro (step end): signals show no reverts. `0786e479` trips the fix-shaped heuristic — a false positive: the subject is the milestone name and the body merely records the stale-pending fix it carries; the commit is the M3 feature, not a fixup. Two first-run gate failures happened (final newlines; the no_std bin-only compile error) and are in the friction log.
+
+Friction: two gate reruns, both recorded above with their cause classes.
+
+Lesson: none beyond the friction log — the gate caught both, and `cargo test -p <pkg>` never compiles a bin with `test = false`, so a gate run is the only host-side proof a bin change compiles.
 
 ## V — merge evidence
 
