@@ -264,3 +264,18 @@ tail does not argue against input loss: on the riscv ports the harness writes
 `m`, `e`, `m` and Enter without waiting for any echo, so the guest can lose any
 of them. The cause is not confirmed, and a passing rerun does not remove the
 trigger.
+
+The fourteenth arrived the same day in CI, again not in a local suite run, and
+is a riscv64 one: attempt 1 of run `52368425037` on PR #257's head `b469007d`
+failed in job `161978010038` (`Integration Tests (riscv64)`) at
+`ipc_vfs::shell_vfs_filesystem_roundtrip`, timing out after 180 s waiting for
+`vfs done`. The boot had finished and the prompt appeared; the test sent `vfs`
+as the first command and the transcript ended at `rose> vf` — the shell echoed
+`v` and `f`, then nothing. This is the family's original signature: the same
+tail as the x86-era sighting that opened this file. Under the no-echo-wait
+harness model it is direct evidence of input loss — the harness wrote `v`, `f`,
+`s` and Enter without waiting for any echo, and the guest's echo stops after
+`f`, so either `s` was lost on the way in or its echo was lost on the way back.
+The head changes only `docs/` and `plans/` and the same job passed at
+`2181e12b`, so the trigger applies. The rerun of the failed job (attempt 2)
+passed on the same head: the failure is intermittent.

@@ -224,6 +224,10 @@ No code change in these rounds either: docs and plans only, so the `dd7dbea6` ve
 
 Docs and plans only again: the `dd7dbea6` verify verdict stands for the code; the pre-commit hook re-runs the gate on the committed content.
 
+### CI sighting during round five (2026-12-28, on `b469007d`)
+
+CI at `b469007d` failed on its first attempt: `Integration Tests (riscv64)` (run `52368425037`, job `161978010038`) timed out after 180 s at `ipc_vfs::shell_vfs_filesystem_roundtrip` waiting for `vfs done`; the transcript ended at `rose> vf` — the family's original signature, the same tail as the x86-era sighting that opened the todo, and under the no-echo-wait harness model direct evidence of input loss (the harness wrote `v`, `f`, `s` and Enter without waiting; the guest's echo stops after `f`). The head changes only docs and plans, and the rerun of the failed job passed on the same head. Recorded as sighting fourteen in the todo; both attempts are named in the PR body's `Verification`.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -232,3 +236,4 @@ M1 | three new files were written without final newlines; check-style caught the
 M3 | riscv64 waitset_timer_order timed out on the first run after the rebuild; the single-target rerun passed in 0.97 s and both full runs were clean | ENV-TRAP | one target rerun plus one full-suite rerun (the set -e chain stopped at the failed target)
 M4 | riscv64 mmio_probe (the_pooled_range_held_by_a_driver_answers_busy_on_x86) timed out on the first run after the rebuild; the single-target rerun passed 3/3 in 1.95 s and the full rerun was clean | ENV-TRAP | one target rerun plus one full-suite rerun (the set -e chain stopped at the failed target)
 Review R3 | CI riscv32 repeated_mem_runs_report_stable_used_bytes timed out on attempt 1 of run 52333906537 at head 25b7b82d (input-stall family, sighting thirteen in docs/todo/riscv-input-stall-flake.md — the first riscv32 sighting); attempt 2 passed on the same head | ENV-TRAP | one CI attempt rerun; the failure stayed unattributed between the input path and the harness races
+Review R5 | CI riscv64 shell_vfs_filesystem_roundtrip timed out on attempt 1 of run 52368425037 at head b469007d (input-stall family, sighting fourteen — the original "rose> vf" tail, on CI); the rerun of the failed job passed on the same head | ENV-TRAP | one CI rerun; the cause stays unconfirmed
