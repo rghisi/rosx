@@ -463,6 +463,10 @@ impl TcpStream<'_> {
                 read_data(token)?;
             }
         }
+        let armed = matches!(self.read, ReadState::Armed);
+        self.read = ReadState::Idle;
+        let mut answered = false;
+        let mut saw_ack = false;
         loop {
             let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
             if !message.has_connection() {
@@ -470,12 +474,25 @@ impl TcpStream<'_> {
             }
             let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
             match outcome(reply) {
-                Outcome::Ack => return Ok(()),
+                Outcome::Ack => {
+                    saw_ack = true;
+                    if armed && !answered {
+                        continue;
+                    }
+                    return Ok(());
+                }
                 Outcome::Failed(TcpClientError::BadConnection) => return Ok(()),
                 Outcome::Data { token, .. } => {
                     read_data(token)?;
+                    answered = true;
                 }
-                Outcome::Connected(_) | Outcome::Sent(_) | Outcome::Eof | Outcome::Failed(_) => {}
+                Outcome::Eof | Outcome::Failed(_) => {
+                    answered = true;
+                    if saw_ack {
+                        return Ok(());
+                    }
+                }
+                Outcome::Connected(_) | Outcome::Sent(_) => {}
             }
         }
     }
