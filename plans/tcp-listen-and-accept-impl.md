@@ -265,7 +265,7 @@ The maintainer's fourth review carries two Required findings against the round-3
 - Each finding's reproduction, run against the unfixed tree through a compilable neuter before the fix landed: the neutered `held_origin` fails both new lease tests on the expiry assertion (the round-2 close test unaffected); the neutered `Drain` `Ack` branch fails `close_consumes_the_closed_that_answers_an_armed_recv`. All green against the fixed tree.
 - `r4-tcp-listen-x86_64` (head `b2fba5ad`, dirty tree = the restore): `PASS exit=0 seconds=53` — the restored one-shot app passes the original three `tcp_listen` cases.
 - `r4-tcp-slirp-x86_64` (same head, same dirty tree): `PASS exit=0 seconds=42` — the `Drain` extraction leaves the connect flow's close path intact.
-- VERIFY4-PENDING
+- `review4-verify` (`cargo xtask verify`, head `428dd7e8f291`): **PASS exit=0 seconds=1599** — the gate, every registered arch's build and integration (`x86_64`, `x86_64-mmu`, `x86_32`, `riscv64`, `riscv32`, `psx`) and the boot-test, zero `FAILED` lines in the whole log; `tcp_listen` (the restored one-shot app) and `tcp_crosses_slirp` ok on the three x86 stages, riscv and psx skipping `tcp_listen` through `requires_ne2k`.
 
 ## Friction log
 
