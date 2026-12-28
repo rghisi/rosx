@@ -10,12 +10,11 @@ use usrlib::println;
 
 const READ_CHUNK_BYTES: usize = 1024;
 const EOF_WAIT_MS: u64 = 2_000;
-const SILENT_PEER_MS: u64 = 2_000;
 const LINE_END: &str = "\r\n";
 
 const SPEC: Spec = Spec {
     name: "tcp",
-    summary: "connect to a TCP server, send one optional line and print the reply; or listen on a port, echo the first arrival and exit, skipping peers that stay silent",
+    summary: "connect to a TCP server, send one optional line and print the reply; or listen on a port, echo one arrival and exit",
     usage: &["tcp <ip> <port> [text]", "tcp listen <port>"],
     commands: &[],
     examples: &["tcp 10.0.2.2 7 echo hello", "tcp listen 8080"],
@@ -32,6 +31,20 @@ fn report(error: &TcpClientError) {
     }
 }
 
+fn echo_one_arrival(mut stream: TcpStream<'_>) {
+    let mut buffer = [0u8; READ_CHUNK_BYTES];
+    match stream.read(&mut buffer) {
+        Ok(0) => {}
+        Ok(count) => {
+            if let Err(error) = stream.write(&buffer[..count]) {
+                report(&error);
+            }
+        }
+        Err(error) => report(&error),
+    }
+    let _ = stream.close();
+}
+
 fn listen(port: u16) {
     let mut listener = match TcpListener::bind(port) {
         Ok(listener) => listener,
@@ -41,37 +54,14 @@ fn listen(port: u16) {
         }
     };
     println!("tcp listening on {port}");
-    loop {
-        let (mut stream, _address, _peer_port) = match listener.accept() {
-            Ok(accepted) => accepted,
-            Err(error) => {
-                report(&error);
-                return;
-            }
-        };
-        let mut buffer = [0u8; READ_CHUNK_BYTES];
-        match stream.read_timeout(&mut buffer, SILENT_PEER_MS) {
-            Ok(Some(count)) if count > 0 => {
-                if let Err(error) = stream.write(&buffer[..count]) {
-                    report(&error);
-                }
-                let _ = stream.close();
-                break;
-            }
-            Ok(None) => {
-                let _ = stream.close();
-                continue;
-            }
-            Ok(_) => {
-                let _ = stream.close();
-                break;
-            }
-            Err(error) => {
-                report(&error);
-                break;
-            }
+    let (stream, _address, _peer_port) = match listener.accept() {
+        Ok(accepted) => accepted,
+        Err(error) => {
+            report(&error);
+            return;
         }
-    }
+    };
+    echo_one_arrival(stream);
     let _ = listener.close();
 }
 

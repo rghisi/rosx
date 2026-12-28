@@ -259,6 +259,57 @@ enum SendStep {
     Failed(TcpClientError),
 }
 
+enum DrainAction {
+    Continue,
+    Finish,
+    ConsumeData {
+        token: u32,
+    },
+}
+
+struct Drain {
+    armed: bool,
+    answered: bool,
+    saw_ack: bool,
+}
+
+impl Drain {
+    fn new(armed: bool) -> Self {
+        Self {
+            armed,
+            answered: false,
+            saw_ack: false,
+        }
+    }
+
+    fn step(&mut self, event: Outcome) -> DrainAction {
+        match event {
+            Outcome::Ack => {
+                self.saw_ack = true;
+                if self.armed && !self.answered {
+                    DrainAction::Continue
+                } else {
+                    DrainAction::Finish
+                }
+            }
+            Outcome::Failed(TcpClientError::BadConnection) => DrainAction::Finish,
+            Outcome::Data { token, .. } => {
+                self.answered = true;
+                DrainAction::ConsumeData { token }
+            }
+            Outcome::Eof | Outcome::Failed(_) => {
+                self.answered = true;
+                if self.saw_ack {
+                    DrainAction::Finish
+                } else {
+                    DrainAction::Continue
+                }
+            }
+            Outcome::Connected(_) | Outcome::Sent(_) => DrainAction::Continue,
+        }
+    }
+}
+
 fn send_step(reply: Reply) -> SendStep {
     match reply {
         Reply::Sent { accepted, .. } => SendStep::Done {
@@ -463,36 +514,20 @@ impl TcpStream<'_> {
                 read_data(token)?;
             }
         }
-        let armed = matches!(self.read, ReadState::Armed);
+        let mut drain = Drain::new(matches!(self.read, ReadState::Armed));
         self.read = ReadState::Idle;
-        let mut answered = false;
-        let mut saw_ack = false;
         loop {
             let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
             if !message.has_connection() {
                 return Err(TcpClientError::Transport);
             }
             let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
-            match outcome(reply) {
-                Outcome::Ack => {
-                    saw_ack = true;
-                    if armed && !answered {
-                        continue;
-                    }
-                    return Ok(());
-                }
-                Outcome::Failed(TcpClientError::BadConnection) => return Ok(()),
-                Outcome::Data { token, .. } => {
+            match drain.step(outcome(reply)) {
+                DrainAction::Finish => return Ok(()),
+                DrainAction::ConsumeData { token } => {
                     read_data(token)?;
-                    answered = true;
                 }
-                Outcome::Eof | Outcome::Failed(_) => {
-                    answered = true;
-                    if saw_ack {
-                        return Ok(());
-                    }
-                }
-                Outcome::Connected(_) | Outcome::Sent(_) => {}
+                DrainAction::Continue => {}
             }
         }
     }
@@ -727,6 +762,93 @@ mod tests {
                 port: 80
             }),
             SendStep::Failed(TcpClientError::Protocol)
+        ));
+    }
+
+    #[test]
+    fn close_consumes_the_closed_that_answers_an_armed_recv() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Continue
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Closed {
+                conn: 7,
+                reason: Reason::Reset
+            })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn data_that_answered_the_armed_recv_ends_the_drain_at_the_ack() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Data {
+                conn: 7,
+                token: 3,
+                length: 9
+            })),
+            DrainAction::ConsumeData { token: 3 }
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn an_unarmed_close_ends_the_drain_at_the_ack() {
+        let mut drain = Drain::new(false);
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn a_failed_frame_before_the_ack_keeps_the_drain_reading() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Closed {
+                conn: 7,
+                reason: Reason::Reset
+            })),
+            DrainAction::Continue
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn an_eof_after_the_ack_ends_the_drain() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Continue
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Data {
+                conn: 7,
+                token: 0,
+                length: 0
+            })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn a_bad_connection_ends_the_drain() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Err {
+                conn: 7,
+                code: ErrCode::BadConnection
+            })),
+            DrainAction::Finish
         ));
     }
 }
