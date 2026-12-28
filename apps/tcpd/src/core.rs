@@ -529,11 +529,12 @@ impl Core {
     fn listener_held(&self, index: usize) -> bool {
         self.slots.iter().any(|slot| {
             slot.as_ref().is_some_and(|connection| {
-                !connection.closing() && connection.listener_origin.is_some_and(|origin| {
-                    ListenerId::from_bits(origin).slot() == index
-                        && ListenerId::from_bits(origin).generation()
-                            == self.listener_generations[index]
-                })
+                matches!(connection.state, State::Established | State::CloseWait)
+                    && connection.listener_origin.is_some_and(|origin| {
+                        ListenerId::from_bits(origin).slot() == index
+                            && ListenerId::from_bits(origin).generation()
+                                == self.listener_generations[index]
+                    })
             })
         })
     }
@@ -2508,6 +2509,69 @@ mod tests {
             .core
             .accept(listener, 50_200)
             .expect("the queued peer survived");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_closewait_connection_still_holds_the_lease() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(1, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 0);
+        let our_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 1);
+        harness.core.output();
+        let first = harness.core.accept(listener, 1).expect("accepted");
+        let peer_fin = harness.listen_peer(
+            1_234,
+            Flags::FIN | Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &peer_fin, 2);
+        harness.core.output();
+        let syn = harness.peer_syn(1_235, LISTEN_PORT, 6_000);
+        harness.core.on_segment(PEER, &syn, 3);
+        let second_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_235,
+            Flags::ACK,
+            6_001,
+            second_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 4);
+        harness.core.output();
+        assert!(harness.core.tick(31_000).is_empty());
+        assert!(
+            harness.received().is_empty(),
+            "a CloseWait connection the program did not close must keep the queued peer alive"
+        );
+        assert!(
+            harness.core.send(first, b"still serving", 31_100).is_some(),
+            "the program still serves the CloseWait connection"
+        );
+        harness.core.output();
+        let second = harness
+            .core
+            .accept(listener, 31_200)
+            .expect("the queued peer survived the peer's FIN");
         assert_ne!(first, second);
     }
 
