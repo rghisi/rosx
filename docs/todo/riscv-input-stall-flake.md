@@ -272,10 +272,12 @@ failed in job `161978010038` (`Integration Tests (riscv64)`) at
 `vfs done`. The boot had finished and the prompt appeared; the test sent `vfs`
 as the first command and the transcript ended at `rose> vf` — the shell echoed
 `v` and `f`, then nothing. This is the family's original signature: the same
-tail as the x86-era sighting that opened this file. Under the no-echo-wait
-harness model it is direct evidence of input loss — the harness wrote `v`, `f`,
-`s` and Enter without waiting for any echo, and the guest's echo stops after
-`f`, so either `s` was lost on the way in or its echo was lost on the way back.
+tail as the sighting that opened this file. The tail agrees with input loss
+and also with an output stall: the harness wrote `v`, `f`, `s` and Enter
+without waiting for any echo, and the echo stops after `f` — either `s` was
+lost on the way in, or it arrived and its echo was lost on the way back; a lost
+echo is not input loss, and this file does not rule out a stall of the guest's
+output path either.
 The head changes only `docs/` and `plans/` and the same job passed at
 `2181e12b`, so the trigger applies. The rerun of the failed job (attempt 2)
 passed on the same head: the failure is intermittent.
@@ -283,18 +285,20 @@ passed on the same head: the failure is intermittent.
 The fifteenth arrived twenty minutes later in CI, again a riscv32 one:
 attempt 1 of run `52370497409` on PR #257's head `b5cfa2b5` failed in job
 `161985141484` (`Integration Tests (riscv32)`) at
-`ipc_random::shell_random_capability_ipc_roundtrip`. The prompt wait passed;
-the test then ran `start_service` for `/srv/randomd` — which retries the
-start command but does not fail even when the ready needle never arrives —
-sent `random`, and waited 180 s for `RANDOM Fresh value: `, timing out with a
-completely empty output tail: not even the `random` line echoed. Not even the
-shell's echo of the command appeared, so the record cannot point at
-randomd's reply; the stall is in the input or output path. This is the fifth
-sighting's shape: the empty tail, a service-starting test, not the first
-command after boot. The empty tail is consistent with the sixth sighting's
-harness race too, so the sighting stays unattributed between input loss and
-the harness race; under the no-echo-wait model the `random` line could have
-been lost whole, with no way to tell from the tail alone. The head changes
-only `docs/` and `plans/` and the same job passed at `b469007d` and
-`2181e12b`, so the trigger applies. The rerun of the failed job (attempt 2)
-passed on the same head: the failure is intermittent.
+`ipc_random::shell_random_capability_ipc_roundtrip`, and the job log gives
+`finished in 480.52s`. That arithmetic locates the stall: `start_service`
+makes 5 attempts of 60 s each and the test then waits 180 s — the sum is
+480 s — so `/srv/randomd` never reported ready, and the stall starts at or
+before the first command after boot, the family's shared trait. The prompt
+wait passed; `start_service` consumed its full budget (it retries but does not
+fail even when the ready needle never arrives); the test then sent `random`
+and timed out with a completely empty output tail. This is not the fifth
+sighting's shape — that one's service had already run — and the sixth
+sighting's harness race does not apply: the test takes its mark before it
+sends `random`, and `run_command` keeps one mark for all attempts. The empty
+tail agrees with input loss — under the no-echo-wait model the
+`/srv/randomd &` line or the `random` line could have been lost whole — and
+also with an output stall; the tail alone cannot tell. The head changes only
+`docs/` and `plans/` and the same job passed at `b469007d` and `2181e12b`, so
+the trigger applies. The rerun of the failed job (attempt 2) passed on the
+same head: the failure is intermittent.
