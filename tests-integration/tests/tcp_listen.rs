@@ -152,3 +152,41 @@ fn tcp_listen_serves_the_forwarded_port_and_frees_it_again() {
     );
     session.expect_output_since(mark, "rose>", ECHO_BUDGET);
 }
+
+#[test]
+fn tcp_listen_skips_a_silent_peer_and_serves_the_next() {
+    if !tests_integration::arch::requires_ne2k("tcp_listen_skips_a_silent_peer") {
+        return;
+    }
+    let host_port = free_host_port();
+    let mut session = QemuSession::spawn_ne2k_pci_forward(host_port, GUEST_PORT);
+    session.expect_output("rose>", BOOT_BUDGET);
+    start_ipd(&mut session);
+    start_tcpd(&mut session);
+    session.run_command(
+        "ip config 10.0.2.15/24 gw 10.0.2.2",
+        |delta| delta.contains("ip configured 10.0.2.15/24 gw 10.0.2.2"),
+        INPUT_ATTEMPTS,
+        COMMAND_BUDGET,
+    );
+
+    let mark = session.mark();
+    start_listener(&mut session, mark);
+    let silent = std::net::TcpStream::connect(("127.0.0.1", host_port))
+        .expect("the silent peer connected");
+    thread::sleep(Duration::from_millis(4_000));
+    let echoed = exchange(&mut session, mark, host_port, "after-silent\n");
+    assert_eq!(
+        echoed,
+        b"after-silent\n",
+        "the guest never served the peer that spoke after the silent one\ntranscript:\n{}",
+        session.content_since(mark)
+    );
+    session.expect_output_since(mark, "rose>", ECHO_BUDGET);
+    let transcript = session.content_since(mark);
+    assert!(
+        !transcript.contains("Protocol"),
+        "closing the timed-out stream must leave the listener channel clean\ntranscript:\n{transcript}"
+    );
+    drop(silent);
+}
