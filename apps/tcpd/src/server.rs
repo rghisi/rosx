@@ -42,6 +42,7 @@ struct OwnerState {
     send: Option<(u32, Vec<u8>)>,
     recv: Option<(u32, u16)>,
     accept: Option<u32>,
+    handed: Option<(u32, u32)>,
 }
 
 pub struct Server {
@@ -155,9 +156,14 @@ impl Server {
                 return vec![err_reply(owner, ErrCode::Busy)];
             }
         }
+        if self.owner_state(owner).handed.is_some_and(|(wire, _)| wire == listener) {
+            self.owner_state(owner).handed = None;
+            return Vec::new();
+        }
         if let Some(conn) = self.core.accept(id, now_ms) {
             let (address, port) = self.core.peer_of(conn).expect("just enqueued");
             self.owner_state(owner).accept = None;
+            self.owner_state(owner).handed = Some((listener, conn.bits()));
             self.sync_attended(owner, now_ms);
             return vec![Action::Reply {
                 owner,
@@ -190,6 +196,7 @@ impl Server {
         {
             return vec![err_reply(owner, ErrCode::Busy)];
         }
+        self.clear_handed(owner, conn);
         match self.core.send(id, &payload, now_ms) {
             Some(accepted) if accepted > 0 => vec![Action::Reply {
                 owner,
@@ -219,6 +226,7 @@ impl Server {
         {
             return vec![err_reply(owner, ErrCode::Busy)];
         }
+        self.clear_handed(owner, conn);
         match self.core.recv(id, max as usize) {
             Some(Recv::Data(payload)) => {
                 self.sync_attended(owner, now_ms);
@@ -252,6 +260,7 @@ impl Server {
         if self.core.owner_of(id) != Some(owner) || !self.core.close(id, now_ms) {
             return vec![err_reply(owner, ErrCode::BadConnection)];
         }
+        self.clear_handed(owner, conn);
         let mut actions = vec![Action::Reply {
             owner,
             reply: Reply::Ack { conn },
@@ -269,6 +278,7 @@ impl Server {
         if self.core.owner_of(id) != Some(owner) || self.core.abort(id).is_none() {
             return vec![err_reply(owner, ErrCode::BadConnection)];
         }
+        self.clear_handed(owner, conn);
         let mut actions = vec![Action::Reply {
             owner,
             reply: Reply::Ack { conn },
@@ -284,8 +294,13 @@ impl Server {
             return vec![err_reply(owner, ErrCode::BadConnection)];
         }
         for state in &mut self.owners {
-            if state.owner == owner && state.accept == Some(listener) {
-                state.accept = None;
+            if state.owner == owner {
+                if state.accept == Some(listener) {
+                    state.accept = None;
+                }
+                if state.handed.is_some_and(|(wire, _)| wire == listener) {
+                    state.handed = None;
+                }
             }
         }
         vec![Action::Reply {
@@ -442,6 +457,7 @@ impl Server {
                     let owner = self.owners[index].owner;
                     let (address, port) = self.core.peer_of(conn).expect("just enqueued");
                     self.owners[index].accept = None;
+                    self.owners[index].handed = Some((bits, conn.bits()));
                     touched.push(owner);
                     actions.push(Action::Reply {
                         owner,
@@ -493,9 +509,18 @@ impl Server {
             send: None,
             recv: None,
             accept: None,
+            handed: None,
         });
         let index = self.owners.len() - 1;
         &mut self.owners[index]
+    }
+
+    fn clear_handed(&mut self, owner: u32, conn: u32) {
+        if let Some(state) = self.owners.iter_mut().find(|state| state.owner == owner) {
+            if state.handed.is_some_and(|(_, handed)| handed == conn) {
+                state.handed = None;
+            }
+        }
     }
 
     fn sync_attended(&mut self, owner: u32, now_ms: u64) {
@@ -1216,6 +1241,61 @@ mod tests {
                 payload: b"ping".to_vec(),
             }]
         );
+    }
+
+    #[test]
+    fn a_resent_accept_is_swallowed_and_the_next_connection_waits_for_a_real_one() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        let other = fixture.listen(1, LISTEN_PORT + 1, 100);
+        assert!(fixture.server.on_accept(1, listener, 200).is_empty());
+        let syn = fixture.peer_to(1_234, LISTEN_PORT, Flags::SYN, 5_000, 0, &[]);
+        fixture.server.on_ip_event(fixture.datagram(syn), 300);
+        let emitted = fixture.emitted();
+        assert_eq!(emitted.len(), 1);
+        let our_isn = emitted[0].2;
+        let final_ack =
+            fixture.peer_to(1_234, LISTEN_PORT, Flags::ACK, 5_001, our_isn.wrapping_add(1), &[]);
+        let actions = fixture.server.on_ip_event(fixture.datagram(final_ack), 400);
+        let conn = match actions.as_slice() {
+            [Action::Reply {
+                owner: 1,
+                reply: Reply::Accepted { conn, .. },
+            }] => *conn,
+            other => panic!("unexpected actions: {other:?}"),
+        };
+        fixture.server.output();
+        assert!(fixture.server.on_accept(1, listener, 500).is_empty());
+        let syn_two = fixture.peer_to(2_345, LISTEN_PORT, Flags::SYN, 6_000, 0, &[]);
+        fixture.server.on_ip_event(fixture.datagram(syn_two), 600);
+        let emitted = fixture.emitted();
+        assert_eq!(emitted.len(), 1);
+        let our_isn_two = emitted[0].2;
+        let final_ack_two = fixture.peer_to(
+            2_345,
+            LISTEN_PORT,
+            Flags::ACK,
+            6_001,
+            our_isn_two.wrapping_add(1),
+            &[],
+        );
+        let actions = fixture.server.on_ip_event(fixture.datagram(final_ack_two), 700);
+        assert!(
+            actions.is_empty(),
+            "the swallowed accept must leave the second connection queued: {actions:?}"
+        );
+        let actions = fixture.server.on_accept(1, listener, 800);
+        let conn_two = match actions.as_slice() {
+            [Action::Reply {
+                owner: 1,
+                reply: Reply::Accepted { conn: accepted, .. },
+            }] if *accepted != conn => *accepted,
+            other => panic!("the real accept must take the second connection: {other:?}"),
+        };
+        fixture.server.output();
+        assert!(fixture.server.on_recv(1, conn_two, 64, 900).is_empty());
+        assert!(fixture.server.on_accept(1, listener, 1_000).is_empty());
+        assert_eq!(fixture.server.on_accept(1, other, 1_100), vec![busy(1)]);
     }
 
     #[test]
