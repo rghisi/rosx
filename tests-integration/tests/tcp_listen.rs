@@ -10,7 +10,6 @@ const BOOT_BUDGET: Duration = Duration::from_secs(240);
 const COMMAND_BUDGET: Duration = Duration::from_secs(120);
 const LISTEN_BUDGET: Duration = Duration::from_secs(15);
 const ECHO_BUDGET: Duration = Duration::from_secs(30);
-const SETTLE: Duration = Duration::from_secs(2);
 const LEASE_WAIT: Duration = Duration::from_secs(32);
 const INPUT_ATTEMPTS: usize = 5;
 const GUEST_PORT: u16 = 8_080;
@@ -108,9 +107,24 @@ fn tcp_listen_serves_the_forwarded_port_and_frees_it_again() {
         "the second run on the same port never echoed"
     );
     session.expect_output_since(mark, "rose>", ECHO_BUDGET);
+    let second_run = session.content_since(mark);
+    assert!(
+        !second_run.contains("PortInUse"),
+        "the second run did not bind at once; a closing connection still owns the port\ntranscript:\n{second_run}"
+    );
 
-    session.send_line(&format!("tcp listen {GUEST_PORT}"));
-    thread::sleep(SETTLE);
+    let mark = session.mark();
+    let third = session.run_command(
+        &format!("tcp listen {GUEST_PORT}"),
+        |delta| delta.contains(&listening_needle()),
+        1,
+        LISTEN_BUDGET,
+    );
+    assert!(
+        third.contains(&listening_needle()),
+        "the third listener never came up, so ^C would kill nothing\ntranscript:\n{}",
+        session.content_since(mark)
+    );
     session.send_key('\x03');
     let mark = session.mark();
     session.expect_output_since(mark, "rose>", COMMAND_BUDGET);
