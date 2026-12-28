@@ -209,12 +209,22 @@ Three more sightings arrived on 2026-12-27 during PR #257's plan steps, all
 riscv64, all on the first suite run after a kernel rebuild, and all initially
 misclassified as the `xtask-verify` skill's slow-first-boot shape — which is a
 `RESET FAILURE ... never ended at a prompt` and is not what any of the three
-showed. Each had the family's signature: the boot finished, the prompt
-appeared, and the transcript ended at a partially echoed command.
+showed. Two of the three had the family's signature on tape: the boot finished,
+the prompt appeared, and the transcript ended at a partially echoed command.
+The third's record kept only the timeout and a healthy register dump — the
+tenth sighting below says exactly what it shows.
 
 The tenth sighting was M0's baseline run: `kstats_mem`'s
 `load_run_kill_cycles_do_not_erode_used_memory` timed out after 30 s waiting
-for `uptime:`; the QEMU register dump showed a healthy supervisor-timer trap.
+for `uptime:`. The test's first wait is the prompt, and that one passed: the
+guest had booted, the test sent `mem`, and the report never arrived. The QEMU
+register dump showed a healthy supervisor-timer trap, not a crash. No
+transcript tail was captured for this sighting — the second review round asked
+which record shows the partial echo, and for M0 the answer is none: the impl
+log's gate entry kept only the timeout and the register dump. What the record
+supports is the timeout class — input-driven output never arrived — and the
+family's own mechanism fits: `send_line` echo-acks every character but Enter is
+fire-and-forget, so a dropped Enter leaves the shell holding a partial line.
 The single-target rerun passed 2/2 in 1.50 s and the full-suite rerun passed
 190/0.
 
@@ -232,6 +242,7 @@ serving timer interrupts (`scause 0x80000005`). The single-target rerun passed
 
 The PR's review corrected the classification: the three belong to this family,
 not to the slow-first-boot shape, and each step's 190/0/6 verdict is the rerun
-or the second full run. The trigger applies again; the sightings stay
-unattributed between the input path and the harness races the ninth sighting
-raised.
+or the second full run. Two of the three carry the partial-echo signature on
+tape; the tenth carries the timeout class and a healthy guest only. The trigger
+applies again; the sightings stay unattributed between the input path and the
+harness races the ninth sighting raised.

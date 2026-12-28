@@ -48,7 +48,7 @@ declaration of the port's assembly, and `wfi` halts the hart.
   `15 * size_of::<usize>()`) must match that assembly's slot order on both widths.
   The `asm!` before the call is a commented no-op that ties the state register into a
   register; its `nomem` option says the statement touches no memory, so it is not a
-  fence and nothing is ordered around the call.
+  fence: the `asm!` statement itself orders nothing.
 
 ## What breaks if changed
 Dropping the argument registers or reordering them in `ecall` silently calls the wrong
