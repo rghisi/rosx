@@ -172,7 +172,8 @@ impl Core {
                     None => return None,
                 }
             };
-            if self.resolve(id).is_some() {
+            if let Some((_, connection)) = self.resolve(id) {
+                connection.listener_origin = Some(listener.bits());
                 return Some(id);
             }
         }
@@ -422,9 +423,17 @@ impl Core {
             }
         }
         for index in 0..MAX_LISTENERS {
-            let expired = self.listeners[index].as_ref().is_some_and(|listener| {
-                now_ms >= listener.expires_at
-            });
+            if self.listeners[index].is_none() {
+                continue;
+            }
+            if self.listener_held(index) {
+                self.listeners[index].as_mut().expect("held").expires_at =
+                    now_ms + LISTENER_LEASE_MS;
+                continue;
+            }
+            let expired = self.listeners[index]
+                .as_ref()
+                .is_some_and(|listener| now_ms >= listener.expires_at);
             if expired {
                 let id = ListenerId::from_parts(self.listener_generations[index], index);
                 self.close_listener(id);
@@ -515,6 +524,18 @@ impl Core {
             candidate = next_ephemeral(candidate);
         }
         start
+    }
+
+    fn listener_held(&self, index: usize) -> bool {
+        self.slots.iter().any(|slot| {
+            slot.as_ref().is_some_and(|connection| {
+                !connection.closing() && connection.listener_origin.is_some_and(|origin| {
+                    ListenerId::from_bits(origin).slot() == index
+                        && ListenerId::from_bits(origin).generation()
+                            == self.listener_generations[index]
+                })
+            })
+        })
     }
 
     fn port_in_use(&self, port: u16) -> bool {
@@ -2441,6 +2462,53 @@ mod tests {
         assert!(harness.core.tick(30_000).is_empty());
         assert!(harness.received().is_empty());
         assert!(harness.core.recv(id, 64).is_some());
+    }
+
+    #[test]
+    fn a_held_connection_keeps_the_lease_alive() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(1, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 10);
+        let first_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            first_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 20);
+        harness.core.output();
+        let first = harness.core.accept(listener, 20).expect("accepted");
+        let syn = harness.peer_syn(1_235, LISTEN_PORT, 6_000);
+        harness.core.on_segment(PEER, &syn, 25);
+        let second_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_235,
+            Flags::ACK,
+            6_001,
+            second_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 26);
+        harness.core.output();
+        assert!(harness.core.tick(50_100).is_empty());
+        assert!(
+            harness.received().is_empty(),
+            "the held first connection must keep the queued peer alive"
+        );
+        let second = harness
+            .core
+            .accept(listener, 50_200)
+            .expect("the queued peer survived");
+        assert_ne!(first, second);
     }
 
     #[test]
