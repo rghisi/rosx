@@ -250,6 +250,7 @@ The maintainer's third review carries one Required finding against the round-2 h
 - `tcp-listen-skip-x86_64-neuter` (client fix neutered through `armed = false`): `FAILED exit=101 seconds=53` — the transcript carries `tcp failed: Protocol`, the reviewer's exact probe outcome.
 - `tcp-listen-skip-x86_64-fixed` (fix restored): `PASS exit=0 seconds=23`; `tcp-listen-full-x86_64` (the whole `tcp_listen` file, all cases): `PASS exit=0 seconds=75`.
 - A first version of the fix (consume the `Closed` but keep looping for more frames) hung the guest — `close` never returned after `[Ack, Closed]` and the listener never reached the second `accept`; the first QEMU run caught it (`tcp-listen-skip-x86_64`, `FAILED`, transcript ends at the needle) and the `saw_ack` guard replaced it.
+- `review3-verify` (`cargo xtask verify`, head `560bffba642c`): **PASS exit=0 seconds=1675** — the gate, every registered arch's build and integration (`x86_64`, `x86_64-mmu`, `x86_32`, `riscv64`, `riscv32`, `psx`) and the boot-test, zero `FAILED` lines in the whole log; `tcp_listen` — including the new `tcp_listen_skips_a_silent_peer_and_serves_the_next`, ok on every x86 stage — and `tcp_crosses_slirp` ok on the three x86 stages, riscv and psx skipping `tcp_listen` through `requires_ne2k`.
 
 ## Friction log
 
