@@ -402,6 +402,7 @@ impl Core {
             }
             if let Some(end) = self.time_wait_end(slot) {
                 if now_ms >= end {
+                    self.drop_queued(slot, self.generations[slot]);
                     self.slots[slot] = None;
                     self.generations[slot] += 1;
                 }
@@ -488,9 +489,17 @@ impl Core {
 
     fn abort_slot(&mut self, slot: usize, reason: CloseReason) -> Notice {
         let id = ConnId::from_parts(self.generations[slot], slot);
+        self.drop_queued(slot, self.generations[slot]);
         self.slots[slot] = None;
         self.generations[slot] += 1;
         Notice::Closed { id, reason }
+    }
+
+    fn drop_queued(&mut self, slot: usize, generation: u32) {
+        let id = ConnId::from_parts(generation, slot);
+        for listener in self.listeners.iter_mut().flatten() {
+            listener.queue.retain(|queued| *queued != id);
+        }
     }
 
     fn next_port(&mut self) -> u16 {
@@ -2252,6 +2261,56 @@ mod tests {
         let syn = harness.peer_syn(1_238, LISTEN_PORT, 7_000);
         assert!(harness.core.on_segment(PEER, &syn, 20).is_empty());
         assert!(harness.received().is_empty());
+    }
+
+    #[test]
+    fn a_reset_frees_its_queued_slot_from_the_backlog() {
+        let mut harness = Harness::new();
+        harness.listen(1, LISTEN_PORT, 0);
+        let mut isns = Vec::new();
+        for peer_port in [1_234u16, 1_235, 1_236, 1_237] {
+            let syn = harness.peer_syn(peer_port, LISTEN_PORT, 5_000);
+            harness.core.on_segment(PEER, &syn, 10);
+            let segments = harness.received();
+            assert_eq!(segments.len(), 1);
+            isns.push(segments[0].sequence);
+            harness.core.output();
+            let final_ack = harness.listen_peer(
+                peer_port,
+                Flags::ACK,
+                5_001,
+                segments[0].sequence.wrapping_add(1),
+                PEER_WINDOW,
+                None,
+                &[],
+            );
+            harness.core.on_segment(PEER, &final_ack, 20);
+            harness.core.output();
+        }
+        for (index, our_isn) in isns.iter().enumerate() {
+            let peer_port = 1_234 + index as u16;
+            let rst = harness.listen_peer(
+                peer_port,
+                Flags::RST,
+                5_001,
+                our_isn.wrapping_add(1),
+                PEER_WINDOW,
+                None,
+                &[],
+            );
+            harness.core.on_segment(PEER, &rst, 30);
+        }
+        harness.core.output();
+        let syn = harness.peer_syn(1_238, LISTEN_PORT, 7_000);
+        harness.core.on_segment(PEER, &syn, 40);
+        let segments = harness.received();
+        assert_eq!(
+            segments.len(),
+            1,
+            "the reset peers still held backlog slots"
+        );
+        assert!(segments[0].flags.contains(Flags::SYN));
+        assert!(segments[0].flags.contains(Flags::ACK));
     }
 
     #[test]
