@@ -193,7 +193,11 @@ Unsafe: no change — the timer module is pure safe Rust; the baseline keys are 
 
 Gate on the fix tree: `suite.sh review-check cargo xtask check` — **PASS**, exit=0, head `e4a06dfb3171`, 39 s, DIRTY-TREE (the working tree this commit captures); `cargo test -p riscv-generic-kernel` — 6/6. Both integration suites on the rebuilt release kernels: riscv64 **190/0/6** and riscv32 **190/0/6**, first run each, no flake — identical to the M0 baseline.
 
-Verify on the fix head: verdict below (the `xtask/` and dependency changes void the `7c0609ec` verdict as merge evidence; the run below is the evidence for this head).
+Verify on the fix head:
+
+PASS verify-fixes exit=0 head=dd7dbea69289 seconds=1441
+
+`bash .claude/skills/xtask-verify/scripts/suite.sh verify-fixes cargo xtask verify` on head `dd7dbea69289` (the review-fix commit): **PASS**, exit=0, 1441 s, clean tree, log `target/suite-logs/verify-fixes.log`. Stages per the log: the gate; build + integration on x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx; boot-test — "26 checkpoints, 0 failures, 0 skipped" and "verify: gate, build, integration on every arch, and boot-test all green". The riscv64 and riscv32 stages each ran 2951 passed / 0 failed / 6 ignored, zero FAILED lines, no flake and no rerun. This run is the merge evidence for the PR head; the `7c0609ec` run above remains the plan's V-step evidence (the review fixes touched `xtask/` and the dependency graph, which voids it as evidence for the new head).
 
 ## Friction log
 
