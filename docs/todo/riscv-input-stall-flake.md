@@ -223,9 +223,10 @@ transcript tail was recorded for this sighting — the second review round asked
 which record shows the partial echo, and for M0 the answer is none: the impl
 log's gate entry kept only the timeout and the register dump. What the record
 supports is the timeout class — input-driven output never arrived — and the
-family's own mechanism fits: `send_line` echo-acks every character but Enter is
-fire-and-forget, so a dropped Enter leaves the shell holding the complete line,
-which it does not run.
+family's input-loss mechanism fits: on the riscv ports `send_line` waits for no
+echo at all (`UartKeys` is `Delivery::Direct` in
+`tests-integration/src/console/uart.rs`, and `send_key_acked` then only sends),
+so the guest can lose any character or the Enter.
 The single-target rerun passed 2/2 in 1.50 s and the full-suite rerun passed
 190/0.
 
@@ -251,14 +252,15 @@ harness races the ninth sighting raised.
 The thirteenth arrived on 2026-12-28 in CI, not in a local suite run, and is
 the first riscv32 sighting: attempt 1 of run `52333906537` on PR #257's head
 `25b7b82d` failed in job `161859704672` (`Integration Tests (riscv32)`) at
-`kstats_mem::repeated_mem_runs_report_stable_used_bytes` — the same case as the
-tenth — timing out after 30 s waiting for `uptime:` after mark 3641. The
+`kstats_mem::repeated_mem_runs_report_stable_used_bytes` — the same test file
+as the tenth — timing out after 30 s waiting for `uptime:` after mark 3641. The
 captured output tail was `m me`, a mangled echo of the sent `mem`; the register
 dump showed `scause 0x80000005`, the supervisor timer interrupt, a healthy
 guest. The same code passed the job at `0511dbec`, and `25b7b82d` changes only
 `docs/` and `plans/`, so the trigger applies. Attempt 2 (job `161867107667`)
 passed on the same head: the failure is intermittent. It agrees with the
-family — an input-driven timeout on a healthy guest — but the cause is not
-confirmed: a dropped Enter leaves the complete `mem` line in the shell, while
-the `m me` tail is a mangled echo, and a passing rerun does not remove the
+family — an input-driven timeout on a healthy guest — and the garbled `m me`
+tail does not argue against input loss: on the riscv ports the harness writes
+`m`, `e`, `m` and Enter without waiting for any echo, so the guest can lose any
+of them. The cause is not confirmed, and a passing rerun does not remove the
 trigger.
