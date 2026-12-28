@@ -78,7 +78,7 @@ impl Server {
                 self.apply(notices, now_ms)
             }
             IpEvent::Unreachable { destination, .. } => {
-                let notices = self.core.on_unreachable(destination);
+                let notices = self.core.on_unreachable(destination, now_ms);
                 self.apply(notices, now_ms)
             }
             IpEvent::Ack => {

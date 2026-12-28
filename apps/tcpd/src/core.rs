@@ -296,7 +296,17 @@ impl Core {
         self.handle_known(slot, &segment, now_ms)
     }
 
-    pub fn on_unreachable(&mut self, destination: [u8; 4]) -> Vec<Notice> {
+    pub fn on_unreachable(&mut self, destination: [u8; 4], now_ms: u64) -> Vec<Notice> {
+        let held: Vec<u32> = self
+            .slots
+            .iter()
+            .flatten()
+            .filter(|connection| connection.destination == destination)
+            .filter_map(held_origin)
+            .collect();
+        for origin in held {
+            self.renew_origin_lease(origin, now_ms);
+        }
         let mut notices = Vec::new();
         for slot in 0..MAX_CONNECTIONS {
             if let Some(connection) = &self.slots[slot] {
@@ -2787,6 +2797,60 @@ mod tests {
             .core
             .accept(listener, 60_200)
             .expect("the listener survived the reset-to-accept gap");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_held_connection_made_unreachable_gives_the_listener_a_full_lease() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(1, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 5);
+        let our_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 6);
+        harness.core.output();
+        let first = harness.core.accept(listener, 6).expect("accepted");
+        assert!(harness.core.tick(30_000).is_empty());
+        harness.core.output();
+        assert_eq!(
+            harness.core.on_unreachable(PEER, 59_990),
+            vec![Notice::Closed {
+                id: first,
+                reason: CloseReason::Unreachable
+            }]
+        );
+        harness.core.output();
+        assert!(harness.core.tick(60_100).is_empty());
+        harness.core.output();
+        let syn = harness.peer_syn(1_235, LISTEN_PORT, 6_000);
+        harness.core.on_segment(PEER, &syn, 60_200);
+        let second_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_235,
+            Flags::ACK,
+            6_001,
+            second_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 60_300);
+        harness.core.output();
+        let second = harness
+            .core
+            .accept(listener, 60_400)
+            .expect("the listener survived the unreachable-to-accept gap");
         assert_ne!(first, second);
     }
 
