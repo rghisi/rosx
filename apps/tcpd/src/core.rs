@@ -111,6 +111,12 @@ pub struct Core {
     output: Vec<([u8; 4], Vec<u8>)>,
 }
 
+fn held_origin(connection: &Connection) -> Option<u32> {
+    matches!(connection.state, State::Established | State::CloseWait)
+        .then_some(connection.listener_origin)
+        .flatten()
+}
+
 impl Core {
     pub fn new(rng: Pcg32) -> Core {
         Core {
@@ -205,11 +211,20 @@ impl Core {
         true
     }
 
-    pub fn set_local(&mut self, local: Option<[u8; 4]>) -> Vec<Notice> {
+    pub fn set_local(&mut self, local: Option<[u8; 4]>, now_ms: u64) -> Vec<Notice> {
         if self.local == local {
             return Vec::new();
         }
         self.local = local;
+        let origins: Vec<u32> = self
+            .slots
+            .iter()
+            .flatten()
+            .filter_map(held_origin)
+            .collect();
+        for origin in origins {
+            self.renew_origin_lease(origin, now_ms);
+        }
         let mut notices = Vec::new();
         for slot in 0..MAX_CONNECTIONS {
             if self.slots[slot].is_some() {
@@ -327,22 +342,19 @@ impl Core {
         connection.fin_queued = true;
         connection.detached = true;
         if let Some(origin) = origin {
-            let listener = ListenerId::from_bits(origin);
-            if let Some(slot) = self.resolve_listener(listener) {
-                self.listeners[slot]
-                    .as_mut()
-                    .expect("resolved")
-                    .expires_at = now_ms + LISTENER_LEASE_MS;
-            }
+            self.renew_origin_lease(origin, now_ms);
         }
         self.pump(now_ms);
         true
     }
 
-    pub fn abort(&mut self, id: ConnId) -> Option<Notice> {
-        let Some((slot, _)) = self.resolve(id) else {
+    pub fn abort(&mut self, id: ConnId, now_ms: u64) -> Option<Notice> {
+        let Some((slot, connection)) = self.resolve(id) else {
             return None;
         };
+        if let Some(origin) = held_origin(connection) {
+            self.renew_origin_lease(origin, now_ms);
+        }
         Some(self.abort_slot(slot, CloseReason::Local))
     }
 
@@ -422,6 +434,9 @@ impl Core {
             if let Some(at) = self.retransmit_at(slot) {
                 if now_ms >= at {
                     if self.retransmits(slot) + 1 > MAX_RETRANSMITS {
+                        if let Some(origin) = self.slots[slot].as_ref().and_then(held_origin) {
+                            self.renew_origin_lease(origin, now_ms);
+                        }
                         notices.push(self.abort_slot(slot, CloseReason::Timeout));
                         continue;
                     }
@@ -547,6 +562,16 @@ impl Core {
                     })
             })
         })
+    }
+
+    fn renew_origin_lease(&mut self, origin: u32, now_ms: u64) {
+        let listener = ListenerId::from_bits(origin);
+        if let Some(slot) = self.resolve_listener(listener) {
+            self.listeners[slot]
+                .as_mut()
+                .expect("resolved")
+                .expires_at = now_ms + LISTENER_LEASE_MS;
+        }
     }
 
     fn port_in_use(&self, port: u16) -> bool {
@@ -791,6 +816,9 @@ impl Core {
                 } else {
                     CloseReason::Reset
                 };
+                if let Some(origin) = self.slots[slot].as_ref().and_then(held_origin) {
+                    self.renew_origin_lease(origin, now_ms);
+                }
                 notices.push(self.abort_slot(slot, reason));
             }
             return notices;
@@ -1404,7 +1432,7 @@ mod tests {
             let port = EPHEMERAL_BASE + probe.next_below(EPHEMERAL_SPAN as u32) as u16;
             let isn = probe.next_u32();
             let mut core = Core::new(Pcg32::new(42, 54));
-            core.set_local(Some(LOCAL));
+            core.set_local(Some(LOCAL), 0);
             Harness { core, port, isn }
         }
 
@@ -2640,6 +2668,129 @@ mod tests {
     }
 
     #[test]
+    fn aborting_a_held_connection_gives_the_listener_a_full_lease() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(1, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 5);
+        let our_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 6);
+        harness.core.output();
+        let first = harness.core.accept(listener, 6).expect("accepted");
+        assert!(harness.core.tick(30_000).is_empty());
+        harness.core.output();
+        let syn = harness.peer_syn(1_235, LISTEN_PORT, 6_000);
+        harness.core.on_segment(PEER, &syn, 50);
+        let second_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_235,
+            Flags::ACK,
+            6_001,
+            second_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 51);
+        harness.core.output();
+        assert!(harness.core.abort(first, 59_990).is_some());
+        harness.core.output();
+        assert!(
+            harness.core.tick(60_100).is_empty(),
+            "the abort must have renewed the lease past the old expiry"
+        );
+        assert!(
+            harness.received().is_empty(),
+            "a renewed listener RSTs nothing at the old expiry"
+        );
+        let second = harness
+            .core
+            .accept(listener, 60_200)
+            .expect("the listener survived the abort-to-accept gap");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_peer_reset_of_a_held_connection_gives_the_listener_a_full_lease() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(1, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 5);
+        let our_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 6);
+        harness.core.output();
+        let first = harness.core.accept(listener, 6).expect("accepted");
+        assert!(harness.core.tick(30_000).is_empty());
+        harness.core.output();
+        let syn = harness.peer_syn(1_235, LISTEN_PORT, 6_000);
+        harness.core.on_segment(PEER, &syn, 50);
+        let second_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_235,
+            Flags::ACK,
+            6_001,
+            second_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 51);
+        harness.core.output();
+        let rst = harness.listen_peer(
+            1_234,
+            Flags::RST,
+            5_001,
+            our_isn.wrapping_add(1),
+            0,
+            None,
+            &[],
+        );
+        assert_eq!(
+            harness.core.on_segment(PEER, &rst, 59_990),
+            vec![Notice::Closed {
+                id: first,
+                reason: CloseReason::Reset
+            }]
+        );
+        harness.core.output();
+        assert!(
+            harness.core.tick(60_100).is_empty(),
+            "the reset must have renewed the lease past the old expiry"
+        );
+        assert!(
+            harness.received().is_empty(),
+            "a renewed listener RSTs nothing at the old expiry"
+        );
+        let second = harness
+            .core
+            .accept(listener, 60_200)
+            .expect("the listener survived the reset-to-accept gap");
+        assert_ne!(first, second);
+    }
+
+    #[test]
     fn listen_refuses_a_port_in_use() {
         let mut harness = Harness::new();
         harness.connect(9, 0);
@@ -2827,7 +2978,7 @@ mod tests {
             core.connect(1, PEER, PEER_PORT, 0),
             Err(ConnectError::NotConfigured)
         );
-        core.set_local(Some(LOCAL));
+        core.set_local(Some(LOCAL), 0);
         for _ in 0..MAX_CONNECTIONS {
             assert!(core.connect(1, PEER, PEER_PORT, 0).is_ok());
             core.output();
@@ -2879,8 +3030,8 @@ mod tests {
             ids.push(harness.connect(owner, 0));
             harness.core.output();
         }
-        assert!(harness.core.set_local(Some(LOCAL)).is_empty());
-        let notices = harness.core.set_local(Some([10, 0, 0, 16]));
+        assert!(harness.core.set_local(Some(LOCAL), 0).is_empty());
+        let notices = harness.core.set_local(Some([10, 0, 0, 16]), 0);
         assert_eq!(notices.len(), MAX_CONNECTIONS);
         for (notice, expected) in notices.iter().zip(ids.iter()) {
             assert_eq!(
@@ -2910,9 +3061,9 @@ mod tests {
             }]
         );
         assert!(harness.core.recv(theirs, 64).is_some());
-        assert!(harness.core.abort(theirs).is_some());
-        assert!(harness.core.abort(theirs).is_none());
-        assert!(harness.core.abort(mine).is_none());
+        assert!(harness.core.abort(theirs, 0).is_some());
+        assert!(harness.core.abort(theirs, 0).is_none());
+        assert!(harness.core.abort(mine, 0).is_none());
     }
 
     #[test]
@@ -2972,9 +3123,9 @@ mod tests {
         assert_eq!(harness.core.next_deadline(), Some(1_500));
         harness.core.tick(1_500);
         assert_eq!(harness.core.next_deadline(), Some(3_000));
-        assert!(harness.core.abort(first).is_some());
+        assert!(harness.core.abort(first, 1_500).is_some());
         assert_eq!(harness.core.next_deadline(), Some(3_500));
-        assert!(harness.core.abort(second).is_some());
+        assert!(harness.core.abort(second, 1_500).is_some());
         assert_eq!(harness.core.next_deadline(), None);
     }
 }

@@ -275,7 +275,7 @@ impl Server {
             return self.on_close_listener(owner, conn);
         }
         let id = ConnId::from_bits(conn);
-        if self.core.owner_of(id) != Some(owner) || self.core.abort(id).is_none() {
+        if self.core.owner_of(id) != Some(owner) || self.core.abort(id, now_ms).is_none() {
             return vec![err_reply(owner, ErrCode::BadConnection)];
         }
         self.clear_handed(owner, conn);
@@ -339,7 +339,7 @@ impl Server {
         } else {
             None
         };
-        let notices = self.core.set_local(local);
+        let notices = self.core.set_local(local, now_ms);
         self.apply(notices, now_ms)
     }
 
