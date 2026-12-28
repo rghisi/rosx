@@ -1,7 +1,7 @@
 ---
 priority: normal
 date: 2026-12-20
-trigger: an integration suite times out waiting for input-driven output again (the sixth sighting was on x86_32, not riscv64)
+trigger: an integration suite times out waiting for input-driven output again (the sixth sighting was on x86_32, the thirteenth on riscv32)
 ---
 
 # The riscv64 integration console stalls on the first command after boot
@@ -219,12 +219,13 @@ The tenth sighting was M0's baseline run: `kstats_mem`'s
 for `uptime:`. The test's first wait is the prompt, and that one passed: the
 guest had booted, the test sent `mem`, and the report never arrived. The QEMU
 register dump showed a healthy supervisor-timer trap, not a crash. No
-transcript tail was captured for this sighting — the second review round asked
+transcript tail was recorded for this sighting — the second review round asked
 which record shows the partial echo, and for M0 the answer is none: the impl
 log's gate entry kept only the timeout and the register dump. What the record
 supports is the timeout class — input-driven output never arrived — and the
 family's own mechanism fits: `send_line` echo-acks every character but Enter is
-fire-and-forget, so a dropped Enter leaves the shell holding a partial line.
+fire-and-forget, so a dropped Enter leaves the shell holding the complete line,
+which it does not run.
 The single-target rerun passed 2/2 in 1.50 s and the full-suite rerun passed
 190/0.
 
@@ -246,3 +247,18 @@ or the second full run. Two of the three carry the partial-echo signature on
 tape; the tenth carries the timeout class and a healthy guest only. The trigger
 applies again; the sightings stay unattributed between the input path and the
 harness races the ninth sighting raised.
+
+The thirteenth arrived on 2026-12-28 in CI, not in a local suite run, and is
+the first riscv32 sighting: attempt 1 of run `52333906537` on PR #257's head
+`25b7b82d` failed in job `161859704672` (`Integration Tests (riscv32)`) at
+`kstats_mem::repeated_mem_runs_report_stable_used_bytes` — the same case as the
+tenth — timing out after 30 s waiting for `uptime:` after mark 3641. The
+captured output tail was `m me`, a mangled echo of the sent `mem`; the register
+dump showed `scause 0x80000005`, the supervisor timer interrupt, a healthy
+guest. The same code passed the job at `0511dbec`, and `25b7b82d` changes only
+`docs/` and `plans/`, so the trigger applies. Attempt 2 (job `161867107667`)
+passed on the same head: the failure is intermittent. It agrees with the
+family — an input-driven timeout on a healthy guest — but the cause is not
+confirmed: a dropped Enter leaves the complete `mem` line in the shell, while
+the `m me` tail is a mangled echo, and a passing rerun does not remove the
+trigger.
