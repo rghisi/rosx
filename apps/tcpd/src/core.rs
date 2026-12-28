@@ -323,8 +323,18 @@ impl Core {
         let Some((_slot, connection)) = self.resolve(id) else {
             return false;
         };
+        let origin = connection.listener_origin;
         connection.fin_queued = true;
         connection.detached = true;
+        if let Some(origin) = origin {
+            let listener = ListenerId::from_bits(origin);
+            if let Some(slot) = self.resolve_listener(listener) {
+                self.listeners[slot]
+                    .as_mut()
+                    .expect("resolved")
+                    .expires_at = now_ms + LISTENER_LEASE_MS;
+            }
+        }
         self.pump(now_ms);
         true
     }
@@ -2572,6 +2582,60 @@ mod tests {
             .core
             .accept(listener, 31_200)
             .expect("the queued peer survived the peer's FIN");
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn closing_a_held_connection_gives_the_listener_a_full_lease() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(1, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 5);
+        let our_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 6);
+        harness.core.output();
+        let first = harness.core.accept(listener, 6).expect("accepted");
+        assert!(harness.core.tick(30_000).is_empty());
+        harness.core.output();
+        let syn = harness.peer_syn(1_235, LISTEN_PORT, 6_000);
+        harness.core.on_segment(PEER, &syn, 50);
+        let second_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_235,
+            Flags::ACK,
+            6_001,
+            second_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 51);
+        harness.core.output();
+        assert!(harness.core.close(first, 59_990));
+        harness.core.output();
+        assert!(
+            harness.core.tick(60_100).is_empty(),
+            "the close must have renewed the lease past the old expiry"
+        );
+        assert!(
+            harness.received().is_empty(),
+            "a renewed listener RSTs nothing at the old expiry"
+        );
+        let second = harness
+            .core
+            .accept(listener, 60_200)
+            .expect("the listener survived the close-to-accept gap");
         assert_ne!(first, second);
     }
 
