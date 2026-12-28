@@ -191,6 +191,8 @@ Lesson: stage new files before trusting a green gate — check-style surveys `gi
 
 ## V — merge evidence
 
+PASS v-verify exit=0 head=86ca5aad7ccf seconds=1837
+
 `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet v-verify cargo xtask verify`: **PASS v-verify exit=0 head=86ca5aad7ccf seconds=1837** — the gate, every registered arch's build and integration (`x86_64`, `x86_64-mmu`, `x86_32`, `riscv64`, `riscv32`, `psx`) and the boot-test, zero `FAILED` lines in the whole log. Inside it, `tcp_listen_serves_the_forwarded_port_and_frees_it_again` runs on all six stages: the three x86 stages assert the full echo/PortInUse/lease-expiry flow, the riscv and psx stages skip through `requires_ne2k` (the runner refuses the forward NIC by design). The head it ran on is the last code head; the only commit after it is this evidence record, docs-only.
 
 Milestone-level evidence already in this log: the per-arch `tcp_listen` runs of M4 (86/85/86 s) and the `tcp_slirp` regressions (43/42 s), each with its verdict file; the five `m*-check` gate runs.
