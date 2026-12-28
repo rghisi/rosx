@@ -263,9 +263,25 @@ The maintainer's fourth review carries two Required findings against the round-3
 
 - Host units: 90 tcpd tests green (the suite grew from 88: the abort and reset lease tests); 24 `tcp-protocol` tests green (the suite grew from 18: the six `Drain` tests).
 - Each finding's reproduction, run against the unfixed tree through a compilable neuter before the fix landed: the neutered `held_origin` fails both new lease tests on the expiry assertion (the round-2 close test unaffected); the neutered `Drain` `Ack` branch fails `close_consumes_the_closed_that_answers_an_armed_recv`. All green against the fixed tree.
-- `r4-tcp-listen-x86_64` (head `b2fba5ad`, dirty tree = the restore): `PASS exit=0 seconds=53` — the restored one-shot app passes the original three `tcp_listen` cases.
+- `r4-tcp-listen-x86_64` (head `b2fba5ad`, dirty tree = the restore): `PASS exit=0 seconds=53` — the restored one-shot app passes `tcp_listen_serves_the_forwarded_port_and_frees_it_again` (one test case, three listener runs).
 - `r4-tcp-slirp-x86_64` (same head, same dirty tree): `PASS exit=0 seconds=42` — the `Drain` extraction leaves the connect flow's close path intact.
 - `review4-verify` (`cargo xtask verify`, head `428dd7e8f291`): **PASS exit=0 seconds=1599** — the gate, every registered arch's build and integration (`x86_64`, `x86_64-mmu`, `x86_32`, `riscv64`, `riscv32`, `psx`) and the boot-test, zero `FAILED` lines in the whole log; `tcp_listen` (the restored one-shot app) and `tcp_crosses_slirp` ok on the three x86 stages, riscv and psx skipping `tcp_listen` through `requires_ne2k`.
+
+## Review round 5 (PR #256, review of 2026-12-28, fifth pass)
+
+The maintainer's fifth review carries no Required findings, one Note and two statement corrections against the round-4 head (`68d9f454`).
+
+- Note, `on_unreachable` still lost the listener (`core.rs`): the ARP-failure path ended every connection to an unreachable destination through `abort_slot` without renewing, so a held connection ended this way left 0–30 s of lease for the program's next `accept`. The program sees `Closed` with `Unreachable`, so the path belongs to round 4's rule — the renewal now rides it: `on_unreachable` takes `now_ms`, renews every matching held origin (collected before the aborts, since `abort_slot` mutates the slots) and then aborts as before. The decision record's enumeration gains the unreachable next hop, keeping "the idle reap is the one end that does not renew" true. `a_held_connection_made_unreachable_gives_the_listener_a_full_lease` walks the shape: serve, renew at the 30 s tick, deliver the event at 59.99 s, tick at 60.1 s, then handshake and accept a new peer — the queued-peer variant cannot be used here because the event kills every connection to the destination, queued ones included. Reproduction: with the renewal neutered (the `filter_map` yielding `None`) the test fails on the final `accept` answering `BadConnection` — the reviewer's exact outcome — while the other 90 tests stay green; restored, all 91 pass.
+- Statement correction 1: this log's round-4 evidence called the `r4-tcp-listen-x86_64` run a pass of "the original three `tcp_listen` cases"; `tcp_listen.rs` holds one test case (`tcp_listen_serves_the_forwarded_port_and_frees_it_again`) with three listener runs. Corrected here and in the PR body.
+- Statement correction 2: the PR body's Verification section called more than one commit the last code head; only the latest verify's statement is kept.
+- Noted, no action: no QEMU case runs `read_timeout`, `close` and `accept` in sequence any more — the `Drain` host tests pin the client decision and `close_completes_pending_with_local` pins the server order.
+
+### Review round 5 evidence
+
+- Host units: 91 tcpd tests green (the suite grew from 90: the unreachable-lease test).
+- The Note's reproduction, run against the unfixed tree through a compilable neuter (the renewal's `filter_map` yielding `None`): `a_held_connection_made_unreachable_gives_the_listener_a_full_lease` `FAILED` on the final `accept`; restored, green.
+- R5-TARGETED-PENDING
+- R5-VERIFY-PENDING
 
 ## Friction log
 
