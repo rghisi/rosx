@@ -109,6 +109,18 @@ impl Connection {
         )
     }
 
+    pub fn closing(&self) -> bool {
+        matches!(
+            self.state,
+            State::FinWait1
+                | State::FinWait2
+                | State::Closing
+                | State::TimeWait
+                | State::CloseWait
+                | State::LastAck
+        )
+    }
+
     pub fn can_send_data(&self) -> bool {
         matches!(self.state, State::Established | State::CloseWait)
     }

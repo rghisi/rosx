@@ -199,6 +199,12 @@ Milestone-level evidence already in this log: the per-arch `tcp_listen` runs of 
 
 PR body: refreshed through the `pr-description` skill after this commit (the Commits table drifts with every push).
 
+## Review round (PR #256, review of 2026-12-28)
+
+The maintainer's review carries five Required findings and one Note, each with a host reproduction. Each fix below names the finding, its test and the verdict of running the test against the unfixed tree (the reproduction discipline the review demands).
+
+- Finding 2 (`core.rs` `port_in_use`): a closing connection no longer owns its port — `listen` counts only `SynSent`, `SynReceived` and `Established` slots; the six closing states no longer block. `a_closing_connection_does_not_own_its_port` reproduces the review's sequence (accept, close both, peer FIN, a second owner listens): `FAILED Err(PortInUse)` without the fix, green with it. The test first failed for a second reason worth keeping: re-listening as the *same* owner takes the renewal path and never reaches `port_in_use` — the reproduction needs a second owner, as the QEMU scenario has.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.

@@ -510,8 +510,9 @@ impl Core {
 
     fn port_in_use(&self, port: u16) -> bool {
         self.slots.iter().any(|slot| {
-            slot.as_ref()
-                .is_some_and(|connection| connection.source_port == port)
+            slot.as_ref().is_some_and(|connection| {
+                connection.source_port == port && !connection.closing()
+            })
         }) || self.listeners.iter().any(|listener| {
             listener
                 .as_ref()
@@ -2392,6 +2393,56 @@ mod tests {
             harness.core.listen(1, used_port, 0),
             Err(ListenError::PortInUse)
         );
+    }
+
+    #[test]
+    fn a_closing_connection_does_not_own_its_port() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(1, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 10);
+        let our_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &final_ack, 20);
+        harness.core.output();
+        let id = harness.core.accept(listener, 20).expect("accepted");
+        harness.core.close(id, 30);
+        assert!(harness.received()[0].flags.contains(Flags::FIN));
+        harness.core.output();
+        assert!(harness.core.close_listener(listener));
+        let peer_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(2),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &peer_ack, 40);
+        harness.core.output();
+        let peer_fin = harness.listen_peer(
+            1_234,
+            Flags::FIN | Flags::ACK,
+            5_001,
+            our_isn.wrapping_add(2),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        harness.core.on_segment(PEER, &peer_fin, 50);
+        harness.core.output();
+        let reopened = harness.core.listen(2, LISTEN_PORT, 60);
+        assert!(reopened.is_ok(), "a TIME_WAIT connection owns no port: {reopened:?}");
     }
 
     #[test]
