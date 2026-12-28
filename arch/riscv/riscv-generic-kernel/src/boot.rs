@@ -113,7 +113,6 @@ static OUTPUT: SbiConsole = SbiConsole;
 
 #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 pub fn kernel_main<P: Platform>(
-    init_interrupts: fn(u64),
     image_end: usize,
     hartid: usize,
     fdt_ptr: usize,
@@ -133,7 +132,7 @@ pub fn kernel_main<P: Platform>(
     );
     kernel::rom::init(rom);
     let mut kernel = Kernel::new::<P>();
-    init_interrupts(timebase);
+    crate::timer::init(timebase);
     kernel.setup();
     let _ = kernel.schedule_function("[K] Kstatsd", kernel::kstatsd::main, FutureOwner::Kernel);
     let _ = kernel.schedule_function("[K] Kpiped", kernel::kpiped::main, FutureOwner::Kernel);

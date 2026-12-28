@@ -1,8 +1,8 @@
+use crate::clock::CLOCK;
+use crate::interrupt_controller::PlicController;
+use crate::trap::TIMER_IRQ;
 use kernel::kernel::request_resched;
 use kernel::platform::interrupt;
-use riscv_generic_kernel::clock::CLOCK;
-use riscv_generic_kernel::interrupt_controller::PlicController;
-use riscv_generic_kernel::trap::TIMER_IRQ;
 
 const MS_PER_TICK: u64 = 10;
 

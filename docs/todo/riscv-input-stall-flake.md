@@ -112,7 +112,7 @@ after mark 3803; the captured tail ends at the echoed `mem` line and
 nothing after. No `[UARTD]` line in the log. The `qemu registers:`
 block shows `pc` and `sepc` at `0x8020049e` and `scause` at
 `0x8000000000000005` — the last trap is the supervisor timer
-interrupt (`CAUSE_S_TIMER` in `arch/riscv/riscv64/src/interrupts.rs`;
+interrupt (`CAUSE_S_TIMER` in `arch/riscv/riscv-generic-kernel/src/trap.rs`;
 `scause` records the last trap's cause, and the external cause is
 `0x8000000000000009`). Read
 against this build's symbol map, `0x8020049e` is `Riscv64Cpu::halt +
@@ -204,3 +204,34 @@ second failure would be real — but the aborted run left the boot-test
 stage without a verdict and its own verdict FAIL, so the whole `verify`
 was rerun once on the clean tree at the final head (`verify-v2`, PASS at
 `a9d45a05`) and that run is the merge evidence.
+
+Three more sightings arrived on 2026-12-27 during PR #257's plan steps, all
+riscv64, all on the first suite run after a kernel rebuild, and all initially
+misclassified as the `xtask-verify` skill's slow-first-boot shape — which is a
+`RESET FAILURE ... never ended at a prompt` and is not what any of the three
+showed. Each had the family's signature: the boot finished, the prompt
+appeared, and the transcript ended at a partially echoed command.
+
+The tenth sighting was M0's baseline run: `kstats_mem`'s
+`load_run_kill_cycles_do_not_erode_used_memory` timed out after 30 s waiting
+for `uptime:`; the QEMU register dump showed a healthy supervisor-timer trap.
+The single-target rerun passed 2/2 in 1.50 s and the full-suite rerun passed
+190/0.
+
+The eleventh was M3's first riscv64 run: `a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order`
+timed out after 60 s waiting for `waitset complete: 3 rounds ok`, the output
+tail ending at a partial echo. The single-target rerun passed in 0.97 s and
+the full-suite rerun passed 190/0.
+
+The twelfth was M4's first riscv64 run: `mmio_probe`'s
+`the_pooled_range_held_by_a_driver_answers_busy_on_x86` timed out after 60 s
+waiting for the pool-refusal needle, the captured tail ending at a partial
+echo of the typed `mmio 0x1f0 0x8`; the register dump showed a live guest
+serving timer interrupts (`scause 0x80000005`). The single-target rerun passed
+3/3 in 1.95 s and the full-suite rerun passed 190/0.
+
+The PR's review corrected the classification: the three belong to this family,
+not to the slow-first-boot shape, and each step's 190/0/6 verdict is the rerun
+or the second full run. The trigger applies again; the sightings stay
+unattributed between the input path and the harness races the ninth sighting
+raised.

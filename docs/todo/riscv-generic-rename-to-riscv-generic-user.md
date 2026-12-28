@@ -10,6 +10,9 @@ trigger: `plans/riscv-generic-kernel.md` is finished
 maintainer wants the older crate renamed to `riscv-generic-user` later, so the two names
 say who may link them.
 
-Before the rename, sort its modules: `uartd` and `tests-integration` use `virt` and
-`ansi_input`, while `csr`, `sbi`, `plic`, `fdt`, `memmap` and `tick` serve the kernel ports
-and may belong in `riscv-generic-kernel`.
+Before the rename, sort its modules: the crate's modules are `csr`, `fdt`, `memmap`,
+`plic`, `sbi`, `tick` and `virt`; `ansi_input` is a separate crate at the repository
+root, not a module of this one. `uartd` uses only `virt` from this crate;
+`tests-integration` does not depend on it at all. The modules that serve the kernel
+ports may belong in `riscv-generic-kernel`, which is where the extraction plan
+(`plans/riscv-generic-kernel.md`) already put the kernel-side consumers.

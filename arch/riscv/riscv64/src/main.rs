@@ -1,8 +1,6 @@
 #![no_main]
 #![no_std]
 
-mod interrupts;
-
 use riscv_generic_kernel::boot;
 use riscv_generic_kernel::cpu::RiscvCpu;
 use riscv_generic_kernel::elf_arch::RiscvElfArch;
@@ -44,5 +42,5 @@ unsafe extern "C" {
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main(hartid: usize, fdt_ptr: usize) -> ! {
     let image_end = core::ptr::addr_of!(kernel_phys_end) as usize;
-    boot::kernel_main::<Riscv64Platform>(interrupts::init, image_end, hartid, fdt_ptr)
+    boot::kernel_main::<Riscv64Platform>(image_end, hartid, fdt_ptr)
 }

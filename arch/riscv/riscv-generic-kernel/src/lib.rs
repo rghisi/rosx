@@ -11,4 +11,6 @@ pub mod virt;
 #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 pub mod cpu;
 #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+pub mod timer;
+#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
 pub mod trap;

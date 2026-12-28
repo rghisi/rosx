@@ -12,7 +12,7 @@ the same crate; the port keeps only its assembly): the trap frame is a raw point
 `trap.S` hands over (`mv a0, sp`), the trapped instruction at `sepc` must be read to
 size the `ebreak` advance, `trap_dispatch` and `kernel_main` are `#[unsafe(no_mangle)]`
 because `trap.S` and `boot.S` `call` them by name, `swap_context` is an `extern "C"`
-declaration of the port's assembly with a barrier around it, and `wfi` halts the hart.
+declaration of the port's assembly, and `wfi` halts the hart.
 
 ## Invariants relied on
 - `sbi::ecall` is reached only through the typed wrappers (`console_putchar`,
@@ -35,16 +35,20 @@ declaration of the port's assembly with a barrier around it, and `wfi` halts the
   method checks its source and context before touching a register, and the register
   frame is a whole 4-byte-aligned MMIO window, so no access leaves the frame.
 - The trap frame pointer comes from `trap.S` and is valid only inside `trap_dispatch`,
-  which the assembly tail-calls with the interrupted hart's registers on the kernel
-  stack; the `sepc` instruction read is an unaligned `u32` read of user memory the
-  kernel may not trust, used only to choose the `ebreak` advance (4 or 2 bytes).
+  which the assembly calls with the interrupted hart's registers on the kernel stack
+  (then restores them from the frame and runs `sret`); the `sepc` instruction read is an
+  unaligned `u32` read of user memory the kernel may not trust, used only to choose the
+  `ebreak` advance (4 or 2 bytes).
 - The `no_mangle` names are the ABI between the port's assembly and the shared crate:
   `trap_dispatch` (called by `trap.S` with the frame pointer in `a0`) and `kernel_main`
   (branched to by `boot.S` with `a0` = hartid, `a1` = the FDT pointer). Renaming either
   side silently branches into nothing.
-- `swap_context` is declared `extern "C"` with a fence around the call: the port's
+- `swap_context` is declared `extern "C"`: the port's
   `context_switching.S` owns the definition, and the frame layout (`FRAME_BYTES` =
   `15 * size_of::<usize>()`) must match that assembly's slot order on both widths.
+  The `asm!` before the call is a commented no-op that ties the state register into a
+  register; its `nomem` option says the statement touches no memory, so it is not a
+  fence and nothing is ordered around the call.
 
 ## What breaks if changed
 Dropping the argument registers or reordering them in `ecall` silently calls the wrong
@@ -79,9 +83,12 @@ The shared-kernel extraction proved the `no_mangle` library seam: `nm` on the li
 riscv64 binary shows `trap_dispatch` as a global text symbol provided by
 `riscv-generic-kernel` and referenced from the port's `trap.S`, while `swap_context`
 and `trap_vector` come from the port's `global_asm!`; both widths' integration suites
-(190/0/6 per arch, every run of `plans/riscv-generic-kernel-impl.md`) exercise every
-trap class the shared dispatch handles — ebreak syscalls, the timer arm and PLIC
-external interrupts.
+end every plan step of `plans/riscv-generic-kernel-impl.md` at 190/0/6 per arch —
+the three failed first runs the log names (M0 `kstats_mem`, M3
+`waitset_timer_order`, M4 `mmio_probe`) are the input-stall family of
+`docs/todo/riscv-input-stall-flake.md`, not slow boots — and the suites exercise
+every trap class the shared dispatch handles: ebreak syscalls, the timer arm and
+PLIC external interrupts.
 
 ## Status
 verified
