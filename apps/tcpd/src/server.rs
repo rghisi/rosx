@@ -158,6 +158,7 @@ impl Server {
         if let Some(conn) = self.core.accept(id, now_ms) {
             let (address, port) = self.core.peer_of(conn).expect("just enqueued");
             self.owner_state(owner).accept = None;
+            self.sync_attended(owner, now_ms);
             return vec![Action::Reply {
                 owner,
                 reply: Reply::Accepted {
@@ -219,15 +220,21 @@ impl Server {
             return vec![err_reply(owner, ErrCode::Busy)];
         }
         match self.core.recv(id, max as usize) {
-            Some(Recv::Data(payload)) => vec![Action::Data { owner, conn, payload }],
-            Some(Recv::Eof) => vec![Action::Reply {
-                owner,
-                reply: Reply::Data {
-                    conn,
-                    token: 0,
-                    length: 0,
-                },
-            }],
+            Some(Recv::Data(payload)) => {
+                self.sync_attended(owner, now_ms);
+                vec![Action::Data { owner, conn, payload }]
+            }
+            Some(Recv::Eof) => {
+                self.sync_attended(owner, now_ms);
+                vec![Action::Reply {
+                    owner,
+                    reply: Reply::Data {
+                        conn,
+                        token: 0,
+                        length: 0,
+                    },
+                }]
+            }
             Some(Recv::Empty) => {
                 self.owner_state(owner).recv = Some((conn, max));
                 self.sync_attended(owner, now_ms);
@@ -1220,6 +1227,63 @@ mod tests {
             vec![bad(1)]
         );
         assert_eq!(fixture.server.on_accept(2, listener, 200), vec![bad(2)]);
+    }
+
+    #[test]
+    fn an_immediately_accepted_connection_is_reaped_when_its_owner_goes_silent() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        let syn = fixture.peer_to(1_234, LISTEN_PORT, Flags::SYN, 5_000, 0, &[]);
+        fixture.server.on_ip_event(fixture.datagram(syn), 200);
+        let emitted = fixture.emitted();
+        assert_eq!(emitted.len(), 1);
+        let our_isn = emitted[0].2;
+        let final_ack =
+            fixture.peer_to(1_234, LISTEN_PORT, Flags::ACK, 5_001, our_isn.wrapping_add(1), &[]);
+        assert!(fixture
+            .server
+            .on_ip_event(fixture.datagram(final_ack), 300)
+            .is_empty());
+        let actions = fixture.server.on_accept(1, listener, 400);
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::Reply {
+                owner: 1,
+                reply: Reply::Accepted { .. },
+            }]
+        ));
+        fixture.server.output();
+        fixture.server.on_timer(300_401);
+        fixture.server.output();
+        let reopened = fixture.listen(2, LISTEN_PORT, 300_500);
+        assert_eq!(reopened & LISTENER_BIT, LISTENER_BIT);
+    }
+
+    #[test]
+    fn a_read_only_client_that_keeps_reading_is_not_reaped() {
+        let mut fixture = Fixture::new();
+        let conn = fixture.establish(1, 0);
+        let data = fixture.peer(
+            Flags::ACK,
+            PEER_ISN.wrapping_add(1),
+            fixture.isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            b"ping",
+        );
+        fixture.server.on_ip_event(fixture.datagram(data), 100);
+        fixture.server.output();
+        let actions = fixture.server.on_recv(1, conn, 64, 200);
+        assert!(
+            matches!(actions.as_slice(), [Action::Data { .. }]),
+            "the buffered segment must answer at once, not park"
+        );
+        fixture.server.on_timer(300_100);
+        fixture.server.output();
+        assert!(
+            fixture.server.on_recv(1, conn, 64, 300_150).is_empty(),
+            "the read at 200 must push the 300 s idle reap past 300_100"
+        );
     }
 
     #[test]
