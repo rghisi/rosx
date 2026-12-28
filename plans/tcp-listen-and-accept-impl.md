@@ -280,8 +280,8 @@ The maintainer's fifth review carries no Required findings, one Note and two sta
 
 - Host units: 91 tcpd tests green (the suite grew from 90: the unreachable-lease test).
 - The Note's reproduction, run against the unfixed tree through a compilable neuter (the renewal's `filter_map` yielding `None`): `a_held_connection_made_unreachable_gives_the_listener_a_full_lease` `FAILED` on the final `accept`; restored, green.
-- R5-TARGETED-PENDING
-- R5-VERIFY-PENDING
+- Targeted re-runs at the clean head `dd6ea093`: `r5-tcp-listen-x86_64` `PASS exit=0 seconds=53` and `r5-tcp-slirp-x86_64` `PASS exit=0 seconds=42`.
+- `review5-verify` (`cargo xtask verify`, head `dd6ea0937a16`): **PASS exit=0 seconds=1611** — the gate, every registered arch's build and integration (`x86_64`, `x86_64-mmu`, `x86_32`, `riscv64`, `riscv32`, `psx`) and the boot-test, zero `FAILED` lines in the whole log; `tcp_listen` and `tcp_crosses_slirp` ok on the three x86 stages, riscv and psx skipping `tcp_listen` through `requires_ne2k`. The head it ran on is the last code head; the evidence commit after it is docs-only.
 
 ## Friction log
 
