@@ -302,3 +302,14 @@ also with an output stall; the tail alone cannot tell. The head changes only
 `docs/` and `plans/` and the same job passed at `b469007d` and `2181e12b`, so
 the trigger applies. The rerun of the failed job (attempt 2) passed on the
 same head: the failure is intermittent.
+
+The sixteenth arrived during the A/B run the sixth review round's question
+asked for — and it is the first on the `main` tree, before this PR's changes:
+a local riscv64 suite run at `5e25910f` (alternating round 2, main side)
+failed in `ipc_random::shell_random_capability_ipc_roundtrip`, the same case
+as the fifteenth, with the same signature: the test binary took 480.63 s —
+5×60 s of `start_service` attempts plus the 180 s sweep wait — so
+`/srv/randomd` never reported ready, and the output tail was completely
+empty. The family is therefore not specific to this PR's tree: it fails on
+`main` too. As with the fifteenth, the cause is not confirmed and the
+failure is intermittent — the surrounding runs on both trees passed.
