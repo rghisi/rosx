@@ -279,3 +279,22 @@ harness model it is direct evidence of input loss — the harness wrote `v`, `f`
 The head changes only `docs/` and `plans/` and the same job passed at
 `2181e12b`, so the trigger applies. The rerun of the failed job (attempt 2)
 passed on the same head: the failure is intermittent.
+
+The fifteenth arrived twenty minutes later in CI, again a riscv32 one:
+attempt 1 of run `52370497409` on PR #257's head `b5cfa2b5` failed in job
+`161985141484` (`Integration Tests (riscv32)`) at
+`ipc_random::shell_random_capability_ipc_roundtrip`. The prompt wait passed;
+the test then ran `start_service` for `/srv/randomd` — which retries the
+start command but does not fail even when the ready needle never arrives —
+sent `random`, and waited 180 s for `RANDOM Fresh value: `, timing out with a
+completely empty output tail: not even the `random` line echoed. Not even the
+shell's echo of the command appeared, so the record cannot point at
+randomd's reply; the stall is in the input or output path. This is the fifth
+sighting's shape: the empty tail, a service-starting test, not the first
+command after boot. The empty tail is consistent with the sixth sighting's
+harness race too, so the sighting stays unattributed between input loss and
+the harness race; under the no-echo-wait model the `random` line could have
+been lost whole, with no way to tell from the tail alone. The head changes
+only `docs/` and `plans/` and the same job passed at `b469007d` and
+`2181e12b`, so the trigger applies. The rerun of the failed job (attempt 2)
+passed on the same head: the failure is intermittent.
