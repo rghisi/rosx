@@ -422,6 +422,11 @@ impl Server {
                 Notice::Closed { id, reason } => {
                     let bits = id.bits();
                     let reason = wire_reason(reason);
+                    for state in &mut self.owners {
+                        if state.handed.is_some_and(|(_, handed)| handed == bits) {
+                            state.handed = None;
+                        }
+                    }
                     for index in 0..self.owners.len() {
                         let pending = {
                             let state = &self.owners[index];
@@ -1296,6 +1301,60 @@ mod tests {
         assert!(fixture.server.on_recv(1, conn_two, 64, 900).is_empty());
         assert!(fixture.server.on_accept(1, listener, 1_000).is_empty());
         assert_eq!(fixture.server.on_accept(1, other, 1_100), vec![busy(1)]);
+    }
+
+    #[test]
+    fn a_reset_handed_connection_no_longer_swallows_the_next_accept() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        assert!(fixture.server.on_accept(1, listener, 200).is_empty());
+        let syn = fixture.peer_to(1_234, LISTEN_PORT, Flags::SYN, 5_000, 0, &[]);
+        fixture.server.on_ip_event(fixture.datagram(syn), 300);
+        let emitted = fixture.emitted();
+        assert_eq!(emitted.len(), 1);
+        let our_isn = emitted[0].2;
+        let final_ack =
+            fixture.peer_to(1_234, LISTEN_PORT, Flags::ACK, 5_001, our_isn.wrapping_add(1), &[]);
+        let actions = fixture.server.on_ip_event(fixture.datagram(final_ack), 400);
+        let conn = match actions.as_slice() {
+            [Action::Reply {
+                owner: 1,
+                reply: Reply::Accepted { conn, .. },
+            }] => *conn,
+            other => panic!("unexpected actions: {other:?}"),
+        };
+        fixture.server.output();
+        let reset =
+            fixture.peer_to(1_234, LISTEN_PORT, Flags::RST, 5_001, our_isn.wrapping_add(1), &[]);
+        let actions = fixture.server.on_ip_event(fixture.datagram(reset), 500);
+        assert!(actions.is_empty(), "a reset with no pending op answers nothing");
+        fixture.server.output();
+        assert_eq!(fixture.server.on_recv(1, conn, 64, 600), vec![bad(1)]);
+        let syn_two = fixture.peer_to(2_345, LISTEN_PORT, Flags::SYN, 6_000, 0, &[]);
+        fixture.server.on_ip_event(fixture.datagram(syn_two), 700);
+        let emitted = fixture.emitted();
+        assert_eq!(emitted.len(), 1);
+        let our_isn_two = emitted[0].2;
+        let final_ack_two = fixture.peer_to(
+            2_345,
+            LISTEN_PORT,
+            Flags::ACK,
+            6_001,
+            our_isn_two.wrapping_add(1),
+            &[],
+        );
+        let actions = fixture.server.on_ip_event(fixture.datagram(final_ack_two), 800);
+        assert!(actions.is_empty(), "the second connection stays queued: {actions:?}");
+        let actions = fixture.server.on_accept(1, listener, 900);
+        let conn_two = match actions.as_slice() {
+            [Action::Reply {
+                owner: 1,
+                reply: Reply::Accepted { conn: accepted, .. },
+            }] if *accepted != conn => *accepted,
+            other => panic!("the real accept must take the second connection: {other:?}"),
+        };
+        fixture.server.output();
+        assert_ne!(conn, conn_two);
     }
 
     #[test]
