@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 52] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 53] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -74,6 +74,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 52] = [
     ("bench", Directory::Bench),
     ("fsbench", Directory::Bench),
     ("atad", Directory::Srv),
+    ("cdd", Directory::Srv),
     ("blockd", Directory::Srv),
     ("ata", Directory::Bin),
     ("format", Directory::Bin),
@@ -113,7 +114,7 @@ pub fn directory_of(app: &str) -> Option<Directory> {
 
 pub const RISCV64_APPS: [&str; 36] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ipcprobe", "ted", "exiter", "spinner", "mmio"];
 
-pub const PSX_APPS: [&str; 29] = ["mount", "vfsd", "inputd", "sio1d", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "threads", "waitset", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
+pub const PSX_APPS: [&str; 32] = ["mount", "vfsd", "inputd", "sio1d", "cdd", "blockd", "attach", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "threads", "waitset", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
 
 #[cfg(test)]
 mod tests {
@@ -127,8 +128,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_fifty_two_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 52);
+    fn table_carries_fifty_three_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 53);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -247,7 +248,7 @@ mod tests {
             apps_in(Directory::Srv).collect::<Vec<&str>>(),
             [
                 "randomd", "echo", "pong", "vfsd", "inputd", "ps2d", "uartd", "sio1d", "atad",
-                "blockd", "pcid", "ne2kd", "ipd", "tcpd",
+                "cdd", "blockd", "pcid", "ne2kd", "ipd", "tcpd",
             ]
         );
     }
@@ -281,8 +282,8 @@ mod tests {
     }
 
     #[test]
-    fn psx_roster_carries_twenty_nine_unique_apps() {
-        assert_eq!(PSX_APPS.len(), 29);
+    fn psx_roster_carries_thirty_two_unique_apps() {
+        assert_eq!(PSX_APPS.len(), 32);
         for name in PSX_APPS {
             assert_eq!(
                 PSX_APPS.iter().filter(|other| **other == name).count(),

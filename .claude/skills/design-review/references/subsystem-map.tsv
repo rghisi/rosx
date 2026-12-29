@@ -49,6 +49,7 @@ apps/vfs/*	vfs.md	1
 apps/mount/*	vfs.md,disk-and-blockd.md	1
 apps/blockd/*	disk-and-blockd.md	1,2
 apps/atad/*	disk-and-blockd.md	1,2
+apps/cdd/*	disk-and-blockd.md	1,2
 apps/ata/*	disk-and-blockd.md	1
 apps/attach/*	disk-and-blockd.md	1
 apps/mmio/*	disk-and-blockd.md	1

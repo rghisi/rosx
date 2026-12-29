@@ -72,29 +72,35 @@ lives in `plans/mips-psx-port-impl.md`.
   (`docs/architecture/input.md`). The harness reaches the same SIO1
   through the emulator's TCP server (default port 45761,
   `ROSX_PCSX_SIO1_PORT` overrides).
-- There is no boot disk, no block driver and no NIC on this port; the root
-  is a ramfs mounted by the ROM's `init.cfg`, and the app set arrives from
-  the ROM through `unpack.recipe` (`docs/architecture/boot-plan.md`). The
-  ROM is a `Held` block the allocator can never hand out, and `RomMap`
-  assumes the flat address space — there is no MMU here either. The roster
-  is `PSX_APPS`: the riscv64 set with `uartd` swapped for `sio1d`, minus
-  seven apps — the five capacity trims the 8 MiB budget cannot host
-  (`snake`, `tetris`, `stress`, `bench`, `fsbench`;
+- There is no boot disk and no NIC on this port; the CD-ROM drive is
+  served by `cdd` on the dev path, outside the boot plan. The root
+  is a ramfs mounted by the ROM's `init.cfg`, and the app set arrives
+  from the ROM through `unpack.recipe` (`docs/architecture/boot-plan.md`).
+  The ROM is a `Held` block the allocator can never hand out, and
+  `RomMap` assumes the flat address space — there is no MMU here either.
+  The roster is `PSX_APPS`: the riscv64 set with `uartd` swapped for
+  `sio1d`, minus seven apps — the five capacity trims the 8 MiB budget
+  cannot host (`snake`, `tetris`, `stress`, `bench`, `fsbench`;
   `docs/decisions/psx-roster-capacity-trim.md`) plus `ipcprobe` (the only
   app pulling in `ip-protocol`/`tcp-protocol`, and psx has no network
-  stack) and `conway` (zero test references).
+  stack) and `conway` (zero test references) — plus the CD-ROM stack
+  `cdd`, `blockd` and `attach`, which the dev path launches by hand.
 - The 8 MiB dev memory is both the emulator's ceiling (PCSX-Redux offers
   only `-8mb` and `-2mb`) and the port's chosen setting
   (`docs/decisions/mips-psx-develops-with-8-mib.md`); fitting the 2 MiB
   retail machine is out of scope (`docs/todo/mips-psx-fit-in-2-mib.md`).
 - MMIO device windows are granted through `IoAcquire` against the arch's
-  fixed `Platform::IO_POOL`, whose single entry names the SIO1 window
-  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`); `sio1d` holds it for the
-  boot's life via `IoWindow::acquire_memory`, so a probe of it answers busy.
+  fixed `Platform::IO_POOL`, whose two entries name the SIO1 window
+  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`) and the CD-ROM register
+  window (`0x1f80_1800`, len `0x4`, `IoSpace::Memory`); `sio1d` and `cdd`
+  hold theirs for the daemon's life via `IoWindow::acquire_memory`, so a
+  probe of either answers busy.
 - Real hardware is untested: the HI/LO one-instruction-late commit hazard
   is accepted (`docs/decisions/mips-psx-hilo-hazard-accepted.md`), and
-  CD-ROM, controllers, graphics and sound are out of scope
-  (`docs/todo/mips-psx-devices.md`). The MIPS I audit (`run_check_isa_mips`
+  controllers, graphics and sound are out of scope
+  (`docs/todo/mips-psx-devices.md`); the CD-ROM drive is served by `cdd`
+  against the emulator's CD engine on the dev path, and the boot chain
+  from the disc is still ahead. The MIPS I audit (`run_check_isa_mips`
   in `xtask/src/check_isa.rs`, run by the gate) disassembles the kernel and
   the user ELFs with `llvm-objdump -d -z`, refuses mnemonics outside MIPS I
   (`ll`/`sc` refused in the kernel, allowed in user ELFs), and refuses a

@@ -9,6 +9,7 @@ block-protocol: usrlib
 blockd: block-protocol rxpart usrlib
 bulk: system usrlib
 cat: usrlib vfs-protocol
+cdd: block-protocol system usrlib
 conway: system usrlib
 cp: usrlib vfs-protocol
 dummy: system usrlib

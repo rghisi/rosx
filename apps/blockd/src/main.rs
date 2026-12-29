@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use block_protocol::manager::wire::{self, Reply, Request};
 use block_protocol::wire::BlockError;
 use blockd::namespace::DeviceTable;
-use blockd::provider::{AtaProvider, Provider, ATA_SERVICE};
+use blockd::provider::{BlockProvider, Provider};
 use usrlib::help;
 use usrlib::help::Spec;
 use usrlib::ipc::{Service, read_data};
@@ -19,7 +19,7 @@ fn open_provider(service: &str) -> Result<Box<dyn Provider>, BlockError> {
     if blockd::namespace::provider_source(service).is_none() {
         return Err(BlockError::Unsupported);
     }
-    AtaProvider::dial(ATA_SERVICE).map(|provider| Box::new(provider) as Box<dyn Provider>)
+    BlockProvider::dial(service).map(|provider| Box::new(provider) as Box<dyn Provider>)
 }
 
 const SPEC: Spec = Spec {

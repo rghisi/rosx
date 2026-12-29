@@ -62,6 +62,7 @@ members = [
     "apps/uartd",
     "apps/sio1d",
     "apps/atad",
+    "apps/cdd",
     "apps/ne2kd",
     "apps/ipd",
     "apps/tcpd",

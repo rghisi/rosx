@@ -5,6 +5,8 @@ use block_protocol::wire::BlockError;
 
 pub const ATA_SERVICE: &str = "ata";
 pub const ATA_SOURCE: &str = "ata0";
+pub const CD_SERVICE: &str = "cd";
+pub const CD_SOURCE: &str = "cd0";
 
 pub struct ProviderGeometry {
     pub block_count: u64,
@@ -19,13 +21,15 @@ pub trait Provider {
     fn flush(&mut self, drive: u32) -> Result<(), BlockError>;
 }
 
-pub struct AtaProvider {
+pub struct BlockProvider {
     client: Block,
 }
 
-impl AtaProvider {
-    pub fn dial(class: &str) -> Result<AtaProvider, BlockError> {
-        Block::connect(class).map(|client| AtaProvider { client }).map_err(provider_fault)
+impl BlockProvider {
+    pub fn dial(class: &str) -> Result<BlockProvider, BlockError> {
+        Block::connect(class)
+            .map(|client| BlockProvider { client })
+            .map_err(provider_fault)
     }
 }
 
@@ -36,7 +40,7 @@ fn provider_fault(error: ClientError) -> BlockError {
     }
 }
 
-impl Provider for AtaProvider {
+impl Provider for BlockProvider {
     fn probe(&mut self, drive: u32) -> Result<ProviderGeometry, BlockError> {
         self.client.probe(drive).map(|geometry| ProviderGeometry {
             block_count: geometry.block_count,
