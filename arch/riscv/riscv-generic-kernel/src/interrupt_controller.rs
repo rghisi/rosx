@@ -51,3 +51,24 @@ impl InterruptController for PlicController {
         let _ = self.plic.complete(S_CONTEXT, irq);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_plic_set_refuses_the_timer_and_admits_the_wired_lines() {
+        assert_eq!(
+            PlicController::USER_LINES & (1u16 << TIMER_IRQ),
+            0,
+            "the kernel timer line must stay refused"
+        );
+        for irq in [1u16, 2, 8] {
+            assert_ne!(
+                PlicController::USER_LINES & (1u16 << irq),
+                0,
+                "irq {irq} must be offered"
+            );
+        }
+    }
+}
