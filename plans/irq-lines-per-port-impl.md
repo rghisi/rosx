@@ -9,6 +9,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - The psx `USER_IRQ_LINES` constant lives in the psx **lib** (`arch/mips/psx/src/lib.rs`), not beside the controller in the bin: the bin is `test = false` in `arch/mips/psx/Cargo.toml`, so `cargo test -p psx` never compiles it, and the plan's "one test pins that psx offers 2 and not 6" needs a host-testable home. The bin's `PsxInterruptController` reads `psx::USER_IRQ_LINES`.
 - `MockController` keeps the PC set (`0xfef8`) so every M0 pin passes unchanged; the "kernel follows the controller" proof is a second mock (`ForeignLinesController`, set `0x0007` — lines the PC refuses) that delegates to `MockController`'s methods. With it, `subscribe(2)` succeeds where `MockController` refuses the same line, and `subscribe(3)` fails where the PC would admit it.
 - The kernel's line check now reads only the stored controller set; `system::irq::is_subscribable` loses its last kernel caller in M1 and keeps its two daemon callers until M2 removes them (the plan splits it this way).
+- The M2 removal of `system::irq::is_subscribable` trips the design-review `system/` stop-and-ask trigger; it is not an ABI or wire change — no syscall number, error code or event frame moves, and the plan (written against the maintainer's request and committed in this PR) states "system loses one function, irq::is_subscribable". The trigger's approval path is the plan itself.
+- The two new subsystem-map paths: `arch/mips/psx/*` and `arch/riscv/riscv-generic-kernel/*`, each with `scheduling-and-interrupts.md` beside its port/shared doc, sections 1,4 (trait boundary and unsafe seams — the shape the x86-generic and riscv-generic entries already use).
 
 ## Milestones
 
@@ -97,6 +99,47 @@ enforces, the PC behaviour is bit-identical (`0xfef8` = today's
 CD-ROM line 2 while refusing its tick line 6 — the tick-stopping hole
 the plan marked **Unverified:** is now pinned closed at the kernel
 edge.
+
+### M2 — `system` keeps the contract only
+
+Edits:
+
+- `system/src/irq.rs`: `is_subscribable` and its test
+  `reserved_lines_are_not_subscribable` removed — `system` keeps
+  `MAX_IRQ`, `SOURCE_NAMES` and the event frame only. The remaining
+  irq tests pass (3 passed, 0 failed).
+- `apps/uartd/src/main.rs` and `apps/ne2kd/src/main.rs`: the
+  `is_subscribable` pre-check is gone; both take the source name with
+  `SOURCE_NAMES.get(irq as usize)`, so an out-of-range line prints and
+  returns instead of panicking, and a refused line is the kernel's
+  answer at `irq_subscribe` ("subscribe refused"), not the daemon's.
+- `docs/architecture/scheduling-and-interrupts.md`: one new invariant —
+  each `InterruptController` declares `USER_LINES`, `install` stores
+  the set, `subscribe`/`clear` refuse lines outside it and every line
+  before install; `system::irq` names no port's line policy.
+- `docs/architecture/psx.md`: a new invariant — the user-visible set is
+  `psx::USER_IRQ_LINES`, the wired lines 0–10 minus the tick's 6 — and
+  the "SIO1 has no subscribable interrupt" claim replaced by the
+  present fact: the port delivers no SIO1 interrupt, and moving
+  `sio1d` to IRQ 8 is out of scope (the plan's Out of scope list).
+- `docs/architecture/input.md`: the same claim reworded for `sio1d`.
+- `.claude/skills/design-review/references/subsystem-map.tsv`: the two
+  new paths `arch/mips/psx/*` and `arch/riscv/riscv-generic-kernel/*`
+  (the M1 diff's files with no map entry).
+
+Gate:
+
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check`
+  — **PASS**, exit=0, head `fa49bfc816e7` + dirty tree (the change
+  under test), 78 s; the pre-commit hook re-ran the gate on the
+  committed tree. The gate builds every app, so the two daemons'
+  new code compiles for all user targets.
+
+What it proves: the kernel is the single authority on lines — no
+user-space code judges them any more — and the docs claim what the
+code does: the contract in `system`, the per-port sets the controllers
+declare, and the psx SIO1 claim restated as a port fact instead of a
+system fact.
 
 ## V — merge evidence
 

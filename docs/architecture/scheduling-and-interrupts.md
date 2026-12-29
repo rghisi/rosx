@@ -4,6 +4,7 @@
 
 - Kernel code runs with IF=0 except idle `hlt` and the user-return boundaries; scheduler, future-registry, mailbox-manager and kstatsd process-table mutations are `IrqGuard` sections and the allocator's windows hold a `mask_interrupts` guard, and the `[IRQGUARD]` re-entry tripwire must stay silent.
 - Level-triggered event IRQ lines stay masked after dispatch until the driver calls `IrqClear` after clearing its device's interrupt source; only edge registrations (timer, keyboard) auto-unmask.
+- Each `InterruptController` declares the lines user space may subscribe (`USER_LINES`); `install` stores the set, and `subscribe` and `clear` refuse every line outside it — including every line before a controller is installed. `system::irq` keeps only the contract — `MAX_IRQ`, the source names and the event frame — and names no port's line policy; the daemons do not judge lines either.
 - `Kernel::maybe_resched()`, consulted only at the timer-IRQ tail and the syscall-exit wrapper tail, is the sole forced-context-switch decision point; wakers only raise the resched request through the `ForRequestingResched` port.
 - Task stacks are verified at every switch-out from the saved SP against `STACK_WORDS` and the guard; exhaustion panics with the task name.
 - Every `LoadElf` request carries an argv blob whose argv0 names the task.

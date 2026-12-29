@@ -112,11 +112,10 @@ fn attach_nic() -> Option<AttachedNic> {
 }
 
 fn bind_event_source(irq: u32) -> Option<EventSource> {
-    if !system::irq::is_subscribable(irq) {
-        println!("[NE2KD] irq {irq} is not subscribable, poll-only mode");
+    let Some(name) = system::irq::SOURCE_NAMES.get(irq as usize) else {
+        println!("[NE2KD] irq {irq} is out of range, poll-only mode");
         return None;
-    }
-    let name = system::irq::SOURCE_NAMES[irq as usize];
+    };
     let source = EventSource::<KernelTransport>::bind(name).ok()?;
     match Syscall::irq_subscribe(irq) {
         Ok(()) => {

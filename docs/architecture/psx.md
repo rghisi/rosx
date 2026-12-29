@@ -48,6 +48,10 @@ lives in `plans/mips-psx-port-impl.md`.
   10 ms; system time is a high/low `AtomicU32` pair read with a
   high-low-high retry — this ISA has no 64-bit atomics
   (`max-atomic-width: 32`), the same shape riscv32 uses.
+- The user-visible IRQ set is `psx::USER_IRQ_LINES` — the wired lines
+  0–10 minus the kernel tick's line 6 (`TICK_IRQ`); the kernel enforces
+  it on subscribe and clear (`docs/architecture/scheduling-and-interrupts.md`),
+  so a user task cannot subscribe the tick and stop the port's only clock.
 - The syscall edge is the `syscall` instruction (EXC_SYSCALL, cause 8):
   the number rides `v0`, the arguments `a0..a3`, the result returns in
   `v0`, `EPC` advances by 4 and IE is restored — `handle_syscall` only
@@ -62,8 +66,9 @@ lives in `plans/mips-psx-port-impl.md`.
 - Console output is the kernel writing SIO1 (`0x1f80_1050`, Raw mode at
   the default baud) — before `sio::init` output falls back to the debug
   port `0x1f80_2080`. Console *input* is `sio1d`: the kernel owns the
-  SIO1 bring-up, the daemon polls `SR.RXRDY` (SIO1 has no subscribable
-  interrupt) and pushes decoded keys to `inputd`
+  SIO1 bring-up, the daemon polls `SR.RXRDY` (the port delivers no SIO1
+  interrupt; moving `sio1d` to IRQ 8 is out of scope) and pushes decoded
+  keys to `inputd`
   (`docs/architecture/input.md`). The harness reaches the same SIO1
   through the emulator's TCP server (default port 45761,
   `ROSX_PCSX_SIO1_PORT` overrides).

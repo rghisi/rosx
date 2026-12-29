@@ -10,10 +10,6 @@ pub const SOURCE_NAMES: [&str; (MAX_IRQ + 1) as usize] = [
 
 const TAG_IRQ_EVENT: u8 = 1;
 
-pub fn is_subscribable(irq: u32) -> bool {
-    matches!(irq, 3..=7 | 9..=15)
-}
-
 pub fn encode_irq_event(irq: u32) -> [u8; MESSAGE_PAYLOAD_BYTES] {
     let mut data = [0u8; MESSAGE_PAYLOAD_BYTES];
     data[0] = TAG_IRQ_EVENT;
@@ -38,17 +34,6 @@ mod tests {
         assert_eq!(SOURCE_NAMES[0], "irq/irq0");
         assert_eq!(SOURCE_NAMES[9], "irq/irq9");
         assert_eq!(SOURCE_NAMES[15], "irq/irq15");
-    }
-
-    #[test]
-    fn reserved_lines_are_not_subscribable() {
-        for irq in [0, 1, 2, 8] {
-            assert!(!is_subscribable(irq), "irq {irq} must stay reserved");
-        }
-        for irq in [3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15] {
-            assert!(is_subscribable(irq), "irq {irq} must be subscribable");
-        }
-        assert!(!is_subscribable(MAX_IRQ + 1));
     }
 
     #[test]
