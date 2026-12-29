@@ -7,6 +7,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 ## Decisions taken
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
+- M2 (design review): `httpd` sits in the app layer and names only protocol client types (`TcpListener`/`TcpStream`, `Vfs`) — the same layering `tcp` and `cat` use; no new trait. The kernel never sees HTTP: the whole grammar is userland in `http-protocol`, so "the kernel never interprets payloads" holds by construction. The `system` change is the `APP_DIRECTORIES` registration the plan mandates — a boot-disk table, not a wire format — and `protocol/http` is the crate the approved plan names; both arch-rules arrows (`http-protocol:`, `httpd:`) are the plan's, no third-party dependency enters. Wrong-route surface: paths are fixed (`/`, `/file`, everything else 404) and the `/file` argument is validated by vfsd, not by httpd. The one-connection loop holds one `Vfs` connection for the daemon's life and opens one TCP connection per request. x86_32 cost: `httpd` is in the 53-app roster and the ISA audit passes 486-clean; the integration suite passed on x86_32 unchanged. New crate directories got `subsystem-map.tsv` lines (`protocol/http/*`, `apps/httpd/*` → `network-and-ip.md`) in the same commit.
 
 ## Milestones
 
@@ -43,6 +44,25 @@ Gate:
 - `cargo xtask check` (suite `check-m1`): PASS, exit=0, head `df0a1da73c59`, 38 s, DIRTY-TREE (the gate runs before the commit). The first attempt of the same suite failed at check-style on a missing final newline in the two new files; the fix is the friction-log entry below.
 
 What it proves: the HTTP head grammar and response bytes exist as pure, host-tested functions with no dependencies, and the workspace gate accepts the new crate and its rule line. No guest binary uses the crate yet; M2 builds the first user.
+
+### M2 — `httpd`
+
+Edits:
+
+- New app `apps/httpd` (bin-only crate, no lib): `httpd <port> <file>`, x86-only by roster. `serve` connects vfsd once, binds one `TcpListener`, prints `httpd listening on <port>` and then serves one connection at a time: accept, read the head with a 2 s per-read `read_timeout` (an idle peer ends the read, so the loop never wedges), parse with `http_protocol::parse_request_head`, respond and `close`. `GET /` answers the fixed in-memory body `hello from httpd\n` with 200; `GET /file` answers `vfs.read_whole(file)` with 200 (Content-Length from the body), and a missing file with 404; any other path is 404; `BadRequest`/`MethodNotAllowed` map to the same statuses; `Incomplete` answers nothing. One line when listening, nothing per request, as the plan says. Bare `httpd` and `httpd help` render the `usrlib::help::Spec`.
+- Registration: `apps/httpd` in the workspace `members`; `httpd` in `xtask/src/arch.rs` `USER_APPS` (52 → 53); `("httpd", Directory::Bin)` in `system/src/boot_disk.rs` `APP_DIRECTORIES` (52 → 53) with the pinned tests updated — `table_carries_fifty_three_apps_with_unique_names` (name and count) and `bin_taxonomy_is_pinned` (`httpd` after `tcp`, table order); the `httpd:` arch-rules line allows `http-protocol tcp-protocol usrlib vfs-protocol`.
+- New integration case `tests-integration/tests/tcp_http.rs`: `httpd_serves_the_root_the_file_and_a_404` spawns the forwarded-port session (`requires_ne2k` guard), starts ipd and tcpd, configures the address, launches `/bin/httpd 8080 /bin/cat`, then fetches `/` (byte-exact pinned response), `/file` (200, head/body split on `\r\n\r\n`, `Content-Length` equal to the body, body non-empty) and `/nope` (byte-exact 404).
+
+Gate, every run on head `09cb1fff364d` with the edits above uncommitted (the gate runs before the commit; the verdicts carry `DIRTY-TREE`):
+
+- `cargo test -p system`: 138 passed, 0 failed (after the taxonomy fix below).
+- `cargo xtask check` (suite `check-m2`): PASS, exit=0, 79 s. The ISA stage rebuilt both user rosters with 53 apps.
+- `tcp_http`, `tcp_listen`, `rom_release` on x86_64 (suite `tcp_m2_x86_64`, kernel `target/rosx/release/rosx`): PASS, exit=0, 120 s; three tests ran, three passed. The new case passed first try.
+- Same three on x86_64-mmu (suite `tcp_m2_mmu`, kernel `target/rosx-mmu/release/rosx-x86_64-mmu`): PASS, exit=0, 119 s; three ran, three passed.
+- Same three on x86_32 (suite `tcp_m2_x86_32`, kernel `target/rosx-i486/release/rosx-x86_32`): PASS, exit=0, 119 s; three ran, three passed.
+- `cargo xtask boot-test` (suite `boot_m2`): PASS, exit=0, 29 s; 26 checkpoints, 0 failures.
+
+What it proves: the `httpd` app serves the three routes through the real tcpd/ipd/slirp chain on all three x86 arches, and the plan's `Unverified` M2 claim — that one more disk app keeps every pinned capacity and free-memory floor — is now verified: the 53-app rosters, the boot-disk listings and the per-arch `rom_release` free-memory floors all hold with the new app, unchanged pins. The first attempt at the gate failed on `bin_taxonomy_is_pinned` (the `/bin` list is pinned in table order); fixed by adding `httpd` after `tcp` and re-running.
 
 ## V — merge evidence
 
