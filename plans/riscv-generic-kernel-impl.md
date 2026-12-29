@@ -238,13 +238,67 @@ The round-six review asked whether the maintainer wants an A/B run of `main` aga
 
 Design: `main` @ `5e25910f` in a dedicated worktree against this head @ `13f8df1b`; the harness and the runners are identical between the trees (the diff touches only `arch/riscv/*`, docs, xtask, plans), the two `rom.img` files are byte-identical, the lockfile differs only by the new crate, and both trees use the same QEMU 10.2.1 and the same rustc — so the kernel binary is the only intended variable. Each run is a fresh `cargo test -p tests-integration --test-threads=1` with an absolute `ROSX_KERNEL_ELF`; the harnesses are warmed before round 1; runs alternate between the trees within each round.
 
-Results — 41 riscv suite runs, every run logged under `/home/ghisi/tmp/opencode/ab-results/`:
+Results — 41 riscv suite runs (the per-run table follows the bullets; the raw run logs stay on the machine that ran them, so the table is the record):
 
-- Original 5 rounds (20 runs): main riscv64 0 failures (37–39 s each), head riscv64 **4 failures** (rounds 1–4, 79–88 s each; round 5 passed), main riscv32 0, head riscv32 0. The four head failures are the family: `the_pooled_range_held_by_a_driver_answers_busy_on_x86` twice, `io_acquire_answers_with_the_platforms_true_refusal` and `b2_bench_completes_a_thousand_nowait_reads` once each — 60 s timeouts on the input-driven needle with garbled echo tails (` mm`, ` mmi`, `mm`, `m ip`), all at transcript mark ~3800.
-- The failures did not reproduce in any later configuration: a 2×2 cross (head kernel through main's harness; main kernel through head's harness — 10 runs, 0 failures), a recell of the exact failing configuration (head harness + head kernel — 5 runs, 0 failures), and a replication of the original alternating order (6 runs) — in which the failure moved to the other tree: main's round 2 failed in `ipc_random::shell_random_capability_ipc_roundtrip` with the fifteenth sighting's exact signature (480.63 s, empty tail). That main-tree failure is recorded as sighting sixteen in the todo — the family's first sighting on `main`, before this PR's changes.
+- Original 5 rounds (20 runs): main riscv64 0 failures (37–39 s each), head riscv64 **4 failures** (rounds 1–4, 79–88 s each; round 5 passed), main riscv32 0, head riscv32 0. The four head failures are the family: `the_pooled_range_held_by_a_driver_answers_busy_on_x86` twice, `io_acquire_answers_with_the_platforms_true_refusal` and `b2_bench_completes_a_thousand_nowait_reads` once each — 60 s timeouts on the input-driven needle with garbled echo tails (` mm`, `m ip`, ` mmi`, `mm`, in round order), all at transcript mark ~3800.
+- The failures did not reproduce in any later configuration: a 2×2 cross (head kernel through main's harness; main kernel through head's harness — 10 runs, 0 failures), a recell of the exact failing configuration (head harness + head kernel — 5 runs, 0 failures), and a replication of the original alternating order (6 runs) — in which the failure moved to the other tree: main's round 2 failed in `ipc_random::shell_random_capability_ipc_roundtrip` with the fifteenth sighting's exact signature (480.63 s, empty tail). That main-tree failure is recorded in the todo; round seven renumbered the run's five family failures — the four head failures of the first block and this one — as sightings sixteen to twenty in occurrence order, because the todo at first recorded only the main failure (then as the sixteenth).
 - Ruled out along the way: ROM differences (byte-identical), dependency/lockfile shifts (only the new crate), toolchain (identical rustc in both binaries' `.comment`), QEMU (same binary from PATH), leaked VMs (none; the host logged no warning in the window). The two trees' harness binaries differ in ~2% of `.text` bytes with identical symbol tables — build-time noise — and the stale-binary hypothesis died with the cross: head's harness passed 5/5 against main's kernel.
 
-Conclusion: no reproducible tree difference. The family's failures cluster by time window, not by tree — four head failures in one window, none in fifteen later runs of the same configuration, then one main failure in a later window — and the same cases (`ipc_random`; the mmio family) fail on both trees. The A/B does not show a cause, in either direction; the todo's position stands, now with the family's first `main` sighting as evidence that it is not specific to this PR's changes.
+Per-run table — `orig` = the original 5 alternating rounds; `crossA` = main's harness with the head kernel; `crossB` = head's harness with the main kernel; `recell` = the original failing configuration (head harness, head kernel) recelled; `alt` = the replication of the original alternating order:
+
+| block | run | tree | kernel | width | result | duration |
+| --- | --- | --- | --- | --- | --- | --- |
+| orig | 1 | main | main | riscv64 | pass | 39s |
+| orig | 1 | head | head | riscv64 | FAIL | 87s |
+| orig | 1 | main | main | riscv32 | pass | 37s |
+| orig | 1 | head | head | riscv32 | pass | 38s |
+| orig | 2 | main | main | riscv64 | pass | 37s |
+| orig | 2 | head | head | riscv64 | FAIL | 79s |
+| orig | 2 | main | main | riscv32 | pass | 38s |
+| orig | 2 | head | head | riscv32 | pass | 37s |
+| orig | 3 | main | main | riscv64 | pass | 37s |
+| orig | 3 | head | head | riscv64 | FAIL | 88s |
+| orig | 3 | main | main | riscv32 | pass | 37s |
+| orig | 3 | head | head | riscv32 | pass | 37s |
+| orig | 4 | main | main | riscv64 | pass | 38s |
+| orig | 4 | head | head | riscv64 | FAIL | 87s |
+| orig | 4 | main | main | riscv32 | pass | 37s |
+| orig | 4 | head | head | riscv32 | pass | 37s |
+| orig | 5 | main | main | riscv64 | pass | 37s |
+| orig | 5 | head | head | riscv64 | pass | 38s |
+| orig | 5 | main | main | riscv32 | pass | 37s |
+| orig | 5 | head | head | riscv32 | pass | 38s |
+| crossA | r1 | main | head | riscv64 | pass | 37s |
+| crossB | r1 | head | main | riscv64 | pass | 37s |
+| crossA | r2 | main | head | riscv64 | pass | 38s |
+| crossB | r2 | head | main | riscv64 | pass | 37s |
+| crossA | r3 | main | head | riscv64 | pass | 37s |
+| crossB | r3 | head | main | riscv64 | pass | 39s |
+| crossA | r4 | main | head | riscv64 | pass | 38s |
+| crossB | r4 | head | main | riscv64 | pass | 38s |
+| crossA | r5 | main | head | riscv64 | pass | 37s |
+| crossB | r5 | head | main | riscv64 | pass | 37s |
+| recell | r1 | head | head | riscv64 | pass | 37s |
+| recell | r2 | head | head | riscv64 | pass | 37s |
+| recell | r3 | head | head | riscv64 | pass | 38s |
+| recell | r4 | head | head | riscv64 | pass | 37s |
+| recell | r5 | head | head | riscv64 | pass | 37s |
+| alt | r1 | main | main | riscv64 | pass | 38s |
+| alt | r1 | head | head | riscv64 | pass | 37s |
+| alt | r2 | main | main | riscv64 | FAIL | 502s |
+| alt | r2 | head | head | riscv64 | pass | 37s |
+| alt | r3 | main | main | riscv64 | pass | 38s |
+| alt | r3 | head | head | riscv64 | pass | 37s |
+
+Conclusion, corrected in review round seven: the first block shows a difference — `head` failed 4 of its 5 riscv64 runs and `main` 0 of 5, alternating within the same window, so the failures do not cluster by time alone. No later configuration reproduced it. The 15 runs after the first block are a 10-run cross — 5 with the head kernel through main's harness, 5 with the main kernel through head's harness — and a 5-run recell of the original failing configuration; all 15 passed. The 6-run replication then moved the failure to the other tree: one `ipc_random` case on main. No case failed on both trees in this run: the mmio and b2_bench cases failed on head only, `ipc_random` on main only. The cause stays open in both directions, and the A/B does not clear this PR. The family was already known without this PR's changes — sightings one to nine predate the PR, and the tenth ran at `405c9323`, whose code differs from `5e25910f` only in two plan files and one todo file — so the todo's position stands unchanged.
+
+### Extended A/B run — round-seven instruction (2026-12-29)
+
+Round seven's review: the A/B does not show a cause and does not clear this PR; to settle the question, run more alternating `riscv64` rounds of the two trees, with the number of rounds and the decision rule set before the first run. This section is committed before round 1 starts, and the rule below is fixed — it is not tuned after any run.
+
+Pre-committed design: 10 alternating rounds, riscv64 only — each round runs `main` then `head`, each a fresh `cargo test -p tests-integration -- --test-threads=1` with an absolute `ROSX_KERNEL_ELF`, the same two trees, harnesses, ROM and toolchain as the original A/B; 20 runs.
+
+Pre-committed decision rule: the run measures reproduction, not cause. The tree difference reproduces in the extended window if one tree fails at least 2 of its 10 runs and the other tree fails none; every other outcome — failures on both trees, one apiece, or none at all — does not reproduce a tree-specific difference at this sample size. Either outcome is recorded as it stands: the todo's trigger is unaffected, and a clean window does not clear the PR.
 
 ## Friction log
 
@@ -256,4 +310,4 @@ M4 | riscv64 mmio_probe (the_pooled_range_held_by_a_driver_answers_busy_on_x86) 
 Review R3 | CI riscv32 repeated_mem_runs_report_stable_used_bytes timed out on attempt 1 of run 52333906537 at head 25b7b82d (input-stall family, sighting thirteen in docs/todo/riscv-input-stall-flake.md — the first riscv32 sighting); attempt 2 passed on the same head | ENV-TRAP | one CI attempt rerun; the failure stayed unattributed between the input path and the harness races
 Review R5 | CI riscv64 shell_vfs_filesystem_roundtrip timed out on attempt 1 of run 52368425037 at head b469007d (input-stall family, sighting fourteen — the original "rose> vf" tail, on CI); the rerun of the failed job passed on the same head | ENV-TRAP | one CI rerun; the cause stays unconfirmed
 Review R5b | CI riscv32 shell_random_capability_ipc_roundtrip failed on attempt 1 of run 52370497409 at head b5cfa2b5 (input-stall family, sighting fifteen — the 480.52 s runtime locates the stall at or before the first command after boot; the fifth sighting's shape and the sixth's harness race both do not apply); the rerun of the failed job passed on the same head | ENV-TRAP | one CI rerun; the empty tail stays unattributed between input loss and output stall
-A/B | the 41-run A/B for the round-six question surfaced five family failures (four in one head window, one on main later) and no reproducible tree difference; sighting sixteen recorded on the main tree | ENV-TRAP | ~45 min of suite time; the cause stays unconfirmed
+A/B | the 41-run A/B for the round-six question surfaced five family failures (four in one head window, one on main later); the first block's head-vs-main difference did not reproduce in later runs and the cause stays open | ENV-TRAP | ~45 min of suite time

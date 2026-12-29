@@ -303,13 +303,38 @@ also with an output stall; the tail alone cannot tell. The head changes only
 the trigger applies. The rerun of the failed job (attempt 2) passed on the
 same head: the failure is intermittent.
 
-The sixteenth arrived during the A/B run the sixth review round's question
-asked for — and it is the first on the `main` tree, before this PR's changes:
-a local riscv64 suite run at `5e25910f` (alternating round 2, main side)
-failed in `ipc_random::shell_random_capability_ipc_roundtrip`, the same case
-as the fifteenth, with the same signature: the test binary took 480.63 s —
-5×60 s of `start_service` attempts plus the 180 s sweep wait — so
-`/srv/randomd` never reported ready, and the output tail was completely
-empty. The family is therefore not specific to this PR's tree: it fails on
-`main` too. As with the fifteenth, the cause is not confirmed and the
-failure is intermittent — the surrounding runs on both trees passed.
+The A/B run the sixth review round's question asked for produced five
+sightings of this family — four on this PR's tree, one on `main`. The
+previous round recorded only the `main` one, as the sixteenth; this round
+renumbers the five in occurrence order, so the four `head` failures of the
+run's first block are the sixteenth to the nineteenth and the `main`
+failure of its replication block is the twentieth.
+
+The first block alternated the two trees for five rounds; `head` failed
+four of its five riscv64 runs and `main` none. All four are 60 s timeouts
+on the input-driven needle with a garbled partial-echo tail at transcript
+marks 3799 to 3803 — the tenth to twelfth sighting's signature. The
+sixteenth was `head` round 1, `mmio_probe`'s
+`the_pooled_range_held_by_a_driver_answers_busy_on_x86`, tail ` mm`; the
+seventeenth was `head` round 2, `ipc_bugs`'s
+`b2_bench_completes_a_thousand_nowait_reads`, tail `m ip`; the eighteenth
+was `head` round 3, the same `mmio_probe` case as the sixteenth, tail
+` mmi`; the nineteenth was `head` round 4, `mmio_probe`'s
+`io_acquire_answers_with_the_platforms_true_refusal`, tail `mm`.
+
+The twentieth arrived later in the same run, in the replication block, on
+the `main` tree: a riscv64 suite run at `5e25910f` (alternating round 2,
+main side) failed in `ipc_random::shell_random_capability_ipc_roundtrip`,
+the same case as the fifteenth, with the same signature: the test binary
+took 480.63 s — 5×60 s of `start_service` attempts plus the 180 s sweep
+wait — so `/srv/randomd` never reported ready, and the output tail was
+completely empty.
+
+The family was already known to occur without this PR's changes: the first
+to ninth sightings predate the PR — they ran between 2026-12-20 and
+2026-12-26 on earlier work — and the tenth ran at `405c9323`, whose code
+differs from `5e25910f` only in two plan files and one todo file. No case
+failed on both trees in the A/B run: the mmio and b2_bench cases failed on
+`head` only, `ipc_random` on `main` only. As with the fifteenth, the cause
+of all five is not confirmed and each failure is intermittent — the
+surrounding runs on both trees passed.
