@@ -147,6 +147,12 @@ on first touch (`plans/irq-lines-per-port-impl.md`, V).
 **Updating the emulator pin.** Bump the four constants in
 `arch/mips/psx-runner/src/lib.rs` — `PINNED_VERSION`, `PINNED_URL`,
 `PINNED_SHA256` (of the zip) and `APPIMAGE_MEMBER` — to the new release.
+The runner's stale working-RAM cleanup keys off the file name the
+emulator creates (`WRAM_PREFIX`, `pcsx-redux-wram-` under `/dev/shm`);
+verify the new emulator still uses that name — `strace -f -e trace=openat
+cargo xtask run psx` or a session's `/dev/shm` listing — and update
+`WRAM_PREFIX` if it changed, or the cleanup silently removes nothing and
+the tmpfs fills again.
 CI parses the pin from that source (the YAML duplicates nothing) and keys
 the emulator cache on the sha256, so a new pin is a new cache entry and a
 cache hit skips the download entirely. The BIOS ships inside the same
