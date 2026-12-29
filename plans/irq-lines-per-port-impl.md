@@ -143,8 +143,45 @@ system fact.
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+Verdicts from the `xtask-verify` verdict files (`target/suite-logs/`),
+all on head `e6d80727651d` (the M2 commit):
+
+- `v-verify` — `cargo xtask verify` — **PASS**, exit=0, 1796 s:
+  gate, build, integration on every arch and boot-test. 900 test
+  result lines, 18024 passed / 0 failed / 36 ignored; boot-test 26
+  checkpoints, 0 failures. The riscv32 firmware the plan's evidence
+  base lacked on the trial host is present here
+  (`/usr/share/qemu/opensbi-riscv32-generic-fw_dynamic.bin`), so every
+  arch ran.
+- `v-psx` — the psx suite, first attempt — **FAIL**, exit=101, 1306 s:
+  180 passed / 11 failed / 6 ignored. Every failure is a boot-wait
+  timeout with an empty captured output tail. Not a code regression —
+  see the diagnosis below.
+- `v-psx-rerun` — the 9 failed targets, second attempt — **FAIL**,
+  exit=101, 61 s: the first target (`ipc_vfs`) failed identically; the
+  run stopped there (no `--no-fail-fast`).
+- `v-psx-2` — the full psx suite after the host fix — **PASS**,
+  exit=0, 256 s: 48 test binaries, 191 passed / 0 failed / 6 ignored —
+  identical to the M0 baseline on the unchanged code.
+
+Diagnosis of `v-psx` (evidence: strace of the emulator,
+`/dev/shm` listing, `target/suite-logs/v-psx*.log`): the pinned
+PCSX-Redux maps the PSX working RAM as `/dev/shm/pcsx-redux-wram-<pid>`
+(8 MiB, `MAP_SHARED` tmpfs). A full tmpfs makes the new session's `mmap`
+succeed and the first touch raise `SIGBUS` (`BUS_ADRERR`) — the strace
+shows it on the mapping itself. The host's 3.6 GiB tmpfs held 383
+leaked wram files (2.9 GiB) accumulated over four days of psx runs;
+graceful sessions unlink, killed ones (test end, timeouts) leak, and
+the accumulation crossed the capacity between the M0 run and `v-psx`.
+Deleting the stale files (all owned by the work user, all dead PIDs)
+cleared it: `v-psx-2` passes 191/191 with the same kernel ELF. The
+workaround and the candidate runner-side fix are recorded in
+`docs/todo/psx-emulator-leaks-wram-shm-file.md`.
+
+The commits after `e6d80727` carry the docs-only records of this
+section; no code or gate input changed after the verdicts above.
 
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+V | psx suite failed twice with empty session output before the cause was found: the pinned emulator leaks one 8 MiB /dev/shm wram file per session and the host tmpfs was full (SIGBUS BUS_ADRERR on first touch); deleting the stale files cleared it | ENV-TRAP | two failed runs plus a strace diagnosis, about 35 min
