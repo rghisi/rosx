@@ -28,6 +28,22 @@ Gate, every run on head `ebf00f88ce63` with the edits above uncommitted (the gat
 
 What it proves: every M0 claim — the passive close keeps its slot 30 s, the active close keeps it 30 s, the ninth `connect` fails, a full-table SYN draws nothing, a `TimeWait` four-tuple SYN draws nothing — is pinned by a host test, and the existing guest behaviour is unchanged on both arches. The "at most 8 new connections per 30 s" figure stays arithmetic from the constants until M3 measures it under load, as the plan assigns. The plan's remaining `Unverified` claims belong to M2, M3 and M6 and are untouched here.
 
+### M1 — `http-protocol`
+
+Edits:
+
+- New crate `protocol/http` (`http-protocol`), `no_std` (host: std), zero dependencies, workspace member via the `protocol/*` glob. It holds the two pure functions the plan names: `parse_request_head` over bytes and `encode_response_head` into a `Vec<u8>`.
+- `parse_request_head` returns `Parse`: `Incomplete` (no blank line yet and the buffer is within the limit), `Request { path }`, `BadRequest`, `MethodNotAllowed`. The head ends at the first empty line; a head whose end (or, unterminated, whose buffer) passes `MAX_HEAD_BYTES` = 1024 is `BadRequest`; the request line must be exactly three space-separated fields — a non-empty method, a non-empty path and a version starting `HTTP/1.` — else `BadRequest`; a method other than `GET` is `MethodNotAllowed`. Header lines between the request line and the blank line are skipped and ignored. No request body, no keep-alive, no chunking, as the plan says.
+- `encode_response_head` writes `HTTP/1.0 <code> <reason>\r\nContent-Length: <n>\r\nConnection: close\r\n\r\n` for `Status::{Ok, BadRequest, NotFound, MethodNotAllowed}` = 200/400/404/405, with a dependency-free decimal writer (20 digits covers `u64::MAX`).
+- `xtask/arch-rules.txt`: the `http-protocol:` line with an empty allow-list — the crate depends on nothing, as the plan says.
+
+Gate:
+
+- `cargo test -p http-protocol`: 6 passed, 0 failed. The tests pin the plan's list: partial head (`a_head_without_its_blank_line_is_incomplete`), oversize head with the 1024/1025 boundary (`a_head_over_one_kib_is_a_bad_request`), bad method (`a_method_other_than_get_is_method_not_allowed`), bad line (`a_malformed_request_line_is_a_bad_request`) and response head bytes for all four statuses (`the_response_head_bytes_are_pinned`), plus the header-skipping grammar (`a_complete_head_yields_its_path_and_ignores_the_headers`).
+- `cargo xtask check` (suite `check-m1`): PASS, exit=0, head `df0a1da73c59`, 38 s, DIRTY-TREE (the gate runs before the commit). The first attempt of the same suite failed at check-style on a missing final newline in the two new files; the fix is the friction-log entry below.
+
+What it proves: the HTTP head grammar and response bytes exist as pure, host-tested functions with no dependencies, and the workspace gate accepts the new crate and its rule line. No guest binary uses the crate yet; M2 builds the first user.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -35,3 +51,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M1 | the first cargo xtask check failed at check-style: the two newly written protocol/http files had no final newline | ENV-TRAP | one 1 s gate run plus the append fix
