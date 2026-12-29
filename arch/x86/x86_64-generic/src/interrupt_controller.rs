@@ -17,6 +17,7 @@ pub struct PicController;
 impl InterruptController for PicController {
     const MAX_IRQ: u32 = 15;
     const VECTOR_BASE: u8 = PIC_1_OFFSET;
+    const USER_LINES: u16 = x86_generic::PC_USER_IRQ_LINES;
 
     fn new() -> Self {
         unsafe {

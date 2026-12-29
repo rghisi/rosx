@@ -188,6 +188,7 @@ pub struct Pic8259;
 impl InterruptController for Pic8259 {
     const MAX_IRQ: u32 = 15;
     const VECTOR_BASE: u8 = PIC_MASTER_OFFSET;
+    const USER_LINES: u16 = x86_generic::PC_USER_IRQ_LINES;
 
     fn new() -> Self {
         Pic8259

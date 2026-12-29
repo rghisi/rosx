@@ -1,4 +1,4 @@
-use crate::virt::{PLIC, S_CONTEXT};
+use crate::virt::{PLIC, S_CONTEXT, TIMER_IRQ};
 use kernel::platform::interrupt::{InterruptController, InterruptError, Polarity, Result, TriggerMode};
 use riscv_generic::plic::Plic;
 
@@ -9,6 +9,7 @@ pub struct PlicController {
 impl InterruptController for PlicController {
     const MAX_IRQ: u32 = 15;
     const VECTOR_BASE: u8 = 0;
+    const USER_LINES: u16 = !(1u16 << TIMER_IRQ);
 
     fn new() -> Self {
         let plic = unsafe { Plic::new(PLIC) };

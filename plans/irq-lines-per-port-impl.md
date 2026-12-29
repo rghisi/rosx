@@ -6,7 +6,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- The psx `USER_IRQ_LINES` constant lives in the psx **lib** (`arch/mips/psx/src/lib.rs`), not beside the controller in the bin: the bin is `test = false` in `arch/mips/psx/Cargo.toml`, so `cargo test -p psx` never compiles it, and the plan's "one test pins that psx offers 2 and not 6" needs a host-testable home. The bin's `PsxInterruptController` reads `psx::USER_IRQ_LINES`.
+- `MockController` keeps the PC set (`0xfef8`) so every M0 pin passes unchanged; the "kernel follows the controller" proof is a second mock (`ForeignLinesController`, set `0x0007` — lines the PC refuses) that delegates to `MockController`'s methods. With it, `subscribe(2)` succeeds where `MockController` refuses the same line, and `subscribe(3)` fails where the PC would admit it.
+- The kernel's line check now reads only the stored controller set; `system::irq::is_subscribable` loses its last kernel caller in M1 and keeps its two daemon callers until M2 removes them (the plan splits it this way).
 
 ## Milestones
 
@@ -38,6 +40,63 @@ the change under test. The psx run also settles the plan's **Unverified:**
 row's negative half: the port boots and the suite is green before any
 change. (Whether a user task can stop the tick by subscribing IRQ 6
 stays unverified until M1's pin test exists.)
+
+### M1 — the controller owns the set
+
+Edits:
+
+- `kernel/src/platform/interrupt.rs`: `InterruptController` gains
+  `const USER_LINES: u16`; a new `USER_LINE_SET` cell (initial 0) is
+  stored by `install::<C>()`; `subscribe` and `clear` refuse every line
+  outside the set — including every line before a controller is
+  installed, since the initial set admits none. The `is_subscribable`
+  calls are gone from the kernel. Tests: `MockController` carries the PC
+  set `0xfef8` (the M0 pins pass unchanged); `ForeignLinesController`
+  (set `0x0007`, delegating to `MockController`) with
+  `subscribe_follows_the_installed_controller_set` proves the kernel
+  follows the installed controller — it admits 2 where the PC set
+  refuses, and refuses 3 where the PC set would admit; plus
+  `clear_before_install_is_invalid`.
+- `arch/x86/x86-generic/src/lib.rs`: `PC_USER_IRQ_LINES = 0xfef8` and
+  `the_pc_set_keeps_the_reserved_lines_and_admits_the_rest` (0, 1, 2, 8
+  refused; 3–7 and 9–15 offered).
+- `PicController` and `LocalApic` (`x86_64-generic`), `Pic8259`
+  (`x86_32`): `USER_LINES = x86_generic::PC_USER_IRQ_LINES`.
+  `x86_64-generic` gains the `x86-generic` dependency; the arrow is
+  recorded in `xtask/arch-rules.txt`.
+- `arch/riscv/riscv-generic-kernel`: `TIMER_IRQ` moves from `trap.rs`
+  to `virt.rs` (re-exported from `trap.rs`, so `timer.rs` is
+  unchanged); `PlicController::USER_LINES = !(1u16 << TIMER_IRQ)` —
+  every line but the timer's 0, which newly admits 1, 2 and 8 as the
+  plan's table states. The move is what lets the controller (built on
+  the host) name the fact; `trap` is riscv-gated.
+- `arch/mips/psx`: `USER_IRQ_LINES = 0x07bf` in the lib — the wired
+  lines 0–10 minus the tick's 6 — with
+  `the_wired_set_offers_the_cd_rom_line_and_refuses_the_tick` (2
+  offered, 6 and 11–15 refused); `PsxInterruptController` reads it.
+
+Gate:
+
+- Unit pins: `cargo test -p kernel --lib platform::interrupt -- --test-threads=1`
+  — 15 passed (13 M0 pins + 2 new); `cargo test -p x86-generic -p psx
+  -p riscv-generic-kernel --lib -- --test-threads=1` — 20, 21 and 6
+  passed, 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check`
+  — **PASS**, exit=0, head `fc1c39f35454` + dirty tree (the change
+  under test), 46 s; the pre-commit hook re-ran the gate on the
+  committed tree.
+- `docs-for.sh` on the working diff: checklist §1 (the new crate arrow
+  points down, the plan records it), §4 (no new `unsafe`), §7 (no
+  measurement changes); no stop-and-ask trigger fires — the
+  `Cargo.toml`/`arch-rules.txt` changes are the internal arrow the plan
+  specifies, not a third-party dependency.
+
+What it proves: the line set is now a per-port fact the kernel
+enforces, the PC behaviour is bit-identical (`0xfef8` = today's
+`is_subscribable`), riscv admits its own lines, and psx offers the
+CD-ROM line 2 while refusing its tick line 6 — the tick-stopping hole
+the plan marked **Unverified:** is now pinned closed at the kernel
+edge.
 
 ## V — merge evidence
 
