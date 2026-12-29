@@ -21,7 +21,7 @@ mapping the kernel hands out and can take back.
   platform: riscv64's FDT blob is boot input, not held RAM — the parse lives in
   `boot_input`, whose blob and tree bindings die at return before the kernel starts, and
   the FDT's bytes rejoin the free pool through the `free_spans` walk that honours every
-  firmware-reserved region (`arch/riscv/riscv64/src/main.rs`) — so the `[ROM] released bytes=` line
+  firmware-reserved region (`arch/riscv/riscv-generic-kernel/src/boot.rs`) — so the `[ROM] released bytes=` line
   and the syscall's answer report the allocator's sum, the image's own page-rounded block
   and no other.
   Every refusal carries a distinct `ErrorCode` (`RomReleased`, `RomNotOwner`,

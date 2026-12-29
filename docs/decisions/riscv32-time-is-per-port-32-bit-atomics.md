@@ -1,7 +1,7 @@
 ---
-status: open
+status: superseded
 date: 2026-12-23
-revisit-when: the riscv-generic extraction is planned, or a third riscv port needs 64-bit time
+revisit-when: none; superseded by `riscv-generic-kernel-is-the-shared-kernel-crate.md`
 ---
 
 # riscv32 keeps its 64-bit time in 32-bit atomics inside the port

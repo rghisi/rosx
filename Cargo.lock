@@ -521,6 +521,14 @@ name = "riscv-generic"
 version = "0.1.0"
 
 [[package]]
+name = "riscv-generic-kernel"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+ "riscv-generic",
+]
+
+[[package]]
 name = "riscv-runner"
 version = "0.1.0"
 dependencies = [
@@ -534,7 +542,7 @@ version = "0.1.0"
 dependencies = [
  "kernel",
  "memory-flat",
- "riscv-generic",
+ "riscv-generic-kernel",
  "system",
 ]
 
@@ -544,7 +552,7 @@ version = "0.1.0"
 dependencies = [
  "kernel",
  "memory-flat",
- "riscv-generic",
+ "riscv-generic-kernel",
  "system",
 ]
 

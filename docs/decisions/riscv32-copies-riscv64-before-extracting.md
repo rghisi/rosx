@@ -1,7 +1,7 @@
 ---
-status: open
+status: superseded
 date: 2026-12-23
-revisit-when: the riscv32 port passes its integration suite, or a third riscv port is planned
+revisit-when: none; superseded by `riscv-generic-kernel-is-the-shared-kernel-crate.md`
 ---
 
 # riscv32 copies riscv64 instead of extracting to riscv-generic

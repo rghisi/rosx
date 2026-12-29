@@ -8,7 +8,7 @@ build = "build.rs"
 system = { path = "../../../system" }
 kernel = { path = "../../../kernel" }
 memory-flat = { path = "../../../memory/flat" }
-riscv-generic = { path = "../riscv-generic" }
+riscv-generic-kernel = { path = "../riscv-generic-kernel" }
 
 [[bin]]
 name = "riscv32"

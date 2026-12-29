@@ -1,25 +1,28 @@
-use crate::interrupts::SYSTEM_TIME_MS;
-use core::sync::atomic::Ordering::Relaxed;
+use crate::clock::CLOCK;
 use kernel::platform::cpu::Cpu;
-use riscv_generic::csr::{read_sstatus, write_sstatus, SSTATUS_SIE};
+use riscv_generic::csr::{
+    read_sie, read_sstatus, read_time, write_sie, write_sstatus, SIE_SEIE, SIE_STIE, SSTATUS_SIE,
+};
 
-pub struct Riscv64 {}
+pub struct RiscvCpu {}
 
-impl Default for Riscv64 {
+impl Default for RiscvCpu {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Riscv64 {
+impl RiscvCpu {
     pub const fn new() -> Self {
-        Riscv64 {}
+        RiscvCpu {}
     }
 }
 
-impl Cpu for Riscv64 {
+impl Cpu for RiscvCpu {
     fn setup(&self) {
-        crate::interrupts::enable_timer();
+        write_sie(read_sie() | SIE_STIE | SIE_SEIE);
+        let deadline = CLOCK.begin(read_time());
+        let _ = riscv_generic::sbi::set_timer(deadline);
     }
 
     fn enable_interrupts(&self) {
@@ -65,7 +68,7 @@ impl Cpu for Riscv64 {
 
     #[inline(always)]
     fn get_system_time(&self) -> u64 {
-        SYSTEM_TIME_MS.load(Relaxed)
+        CLOCK.system_time_ms()
     }
 
     fn halt(&self) {
@@ -75,10 +78,7 @@ impl Cpu for Riscv64 {
     }
 }
 
-core::arch::global_asm!(include_str!("context_switching.S"));
-core::arch::global_asm!(include_str!("trap.S"));
-
-const FRAME_BYTES: usize = 120;
+const FRAME_BYTES: usize = 15 * core::mem::size_of::<usize>();
 const FRAME_SLOTS: usize = FRAME_BYTES / core::mem::size_of::<usize>();
 
 unsafe extern "C" {
