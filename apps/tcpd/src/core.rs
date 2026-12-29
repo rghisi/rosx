@@ -1933,11 +1933,91 @@ mod tests {
         );
         harness.core.on_segment(PEER, &fin, 300);
         harness.core.output();
+        assert_eq!(harness.core.owner_of(id), Some(1));
         assert!(harness.core.tick(30_299).is_empty());
         assert_eq!(harness.core.next_deadline(), Some(30_300));
+        assert_eq!(harness.core.owner_of(id), Some(1));
         assert!(harness.core.tick(30_300).is_empty());
         assert_eq!(harness.core.next_deadline(), None);
         assert!(harness.core.recv(id, 64).is_none());
+    }
+
+    #[test]
+    fn a_passive_close_keeps_its_slot_for_thirty_seconds() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.output();
+        let notices = harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(1),
+            PEER_WINDOW,
+            &[],
+            100,
+        );
+        assert_eq!(notices, vec![Notice::Readable(id)]);
+        harness.core.output();
+        assert!(harness.core.close(id, 200));
+        let segments = harness.received();
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].flags.contains(Flags::FIN));
+        let notices = harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 2,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            300,
+        );
+        assert!(notices.is_empty());
+        harness.core.output();
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
+        assert!(harness.core.tick(30_299).is_empty());
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert!(harness.core.tick(30_300).is_empty());
+        assert_eq!(harness.core.owner_of(id), None);
+        assert_eq!(harness.core.next_deadline(), None);
+    }
+
+    #[test]
+    fn a_syn_on_a_time_wait_four_tuple_draws_nothing() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.close(id, 100);
+        let segments = harness.received();
+        assert!(segments[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            300,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
+        let syn = harness.peer(
+            Flags::SYN,
+            PEER_ISN + 100,
+            0,
+            PEER_WINDOW,
+            Some(MSS),
+            &[],
+        );
+        assert!(harness.core.on_segment(PEER, &syn, 400).is_empty());
+        assert!(harness.received().is_empty());
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
     }
 
     #[test]
