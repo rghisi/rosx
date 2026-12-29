@@ -61,11 +61,10 @@ fn bind_probe() -> EventSource {
 }
 
 fn bind_event_source(irq: u32) -> Option<EventSource> {
-    if !system::irq::is_subscribable(irq) {
-        println!("[UARTD] irq {irq} is not subscribable");
+    let Some(name) = system::irq::SOURCE_NAMES.get(irq as usize) else {
+        println!("[UARTD] irq {irq} is out of range");
         return None;
-    }
-    let name = system::irq::SOURCE_NAMES[irq as usize];
+    };
     let source = EventSource::<KernelTransport>::bind(name).ok()?;
     match Syscall::irq_subscribe(irq) {
         Ok(()) => {

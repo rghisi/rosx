@@ -24,6 +24,7 @@ pub type Result = core::result::Result<(), InterruptError>;
 pub trait InterruptController {
     const MAX_IRQ: u32;
     const VECTOR_BASE: u8;
+    const USER_LINES: u16;
 
     fn new() -> Self;
     fn configure(
@@ -65,6 +66,11 @@ static CONFIGURE: KernelCell<fn(irq: u32, trigger: TriggerMode, polarity: Polari
     KernelCell::new(reject_configure);
 static HANDLERS: KernelCell<[Option<HandlerEntry>; HANDLED_IRQS]> =
     KernelCell::new([None; HANDLED_IRQS]);
+static USER_LINE_SET: KernelCell<u16> = KernelCell::new(0);
+
+fn line_admitted(irq: u32) -> bool {
+    irq < HANDLED_IRQS as u32 && USER_LINE_SET.borrow() & (1 << irq) != 0
+}
 
 /// Binds the kernel dispatch core to the concrete controller type `C`.
 ///
@@ -80,6 +86,7 @@ pub fn install<C: InterruptController + 'static>() {
     DISPATCH.replace(dispatch_via::<C>);
     UNMASK.replace(unmask_via::<C>);
     CONFIGURE.replace(configure_via::<C>);
+    USER_LINE_SET.replace(C::USER_LINES);
 }
 
 pub fn unmask(irq: u32) -> Result {
@@ -91,7 +98,7 @@ pub fn configure(irq: u32, trigger: TriggerMode, polarity: Polarity) -> Result {
 }
 
 pub fn subscribe(irq: u32) -> Result {
-    if !system::irq::is_subscribable(irq) {
+    if !line_admitted(irq) {
         return Err(InterruptError::InvalidIrq);
     }
     configure(irq, TriggerMode::Level, Polarity::High)?;
@@ -100,7 +107,7 @@ pub fn subscribe(irq: u32) -> Result {
 }
 
 pub fn clear(irq: u32) -> Result {
-    if !system::irq::is_subscribable(irq) {
+    if !line_admitted(irq) {
         return Err(InterruptError::InvalidIrq);
     }
     if !HANDLERS.borrow()[irq as usize].is_some() {
@@ -208,6 +215,7 @@ mod tests {
     impl InterruptController for MockController {
         const MAX_IRQ: u32 = 15;
         const VECTOR_BASE: u8 = 0x20;
+        const USER_LINES: u16 = 0xfef8;
 
         fn new() -> Self {
             record(NEW_OP);
@@ -257,6 +265,41 @@ mod tests {
         }
     }
 
+    struct ForeignLinesController;
+
+    impl InterruptController for ForeignLinesController {
+        const MAX_IRQ: u32 = MockController::MAX_IRQ;
+        const VECTOR_BASE: u8 = MockController::VECTOR_BASE;
+        const USER_LINES: u16 = 0x0007;
+
+        fn new() -> Self {
+            record(NEW_OP);
+            ForeignLinesController
+        }
+
+        fn configure(
+            &mut self,
+            irq: u32,
+            vector: u8,
+            trigger: TriggerMode,
+            polarity: Polarity,
+        ) -> Result {
+            MockController::configure(&mut MockController, irq, vector, trigger, polarity)
+        }
+
+        fn mask(&mut self, irq: u32) -> Result {
+            MockController::mask(&mut MockController, irq)
+        }
+
+        fn unmask(&mut self, irq: u32) -> Result {
+            MockController::unmask(&mut MockController, irq)
+        }
+
+        fn eoi(&mut self, irq: u32) {
+            MockController::eoi(&mut MockController, irq)
+        }
+    }
+
     fn record(op: u8) {
         let index = OP_COUNT.fetch_add(1, Ordering::SeqCst);
         if index < OP_LOG.borrow().len() {
@@ -282,6 +325,7 @@ mod tests {
         UNMASK.replace(reject_irq);
         CONFIGURE.replace(reject_configure);
         CONFIGURED_VECTOR.replace(0);
+        USER_LINE_SET.replace(0);
     }
 
     #[test]
@@ -436,5 +480,27 @@ mod tests {
 
         assert_eq!(subscribe(SUBSCRIBABLE_IRQ), Err(InterruptError::InvalidIrq));
         assert!(HANDLERS.borrow()[SUBSCRIBABLE_IRQ as usize].is_none());
+    }
+
+    #[test]
+    fn clear_before_install_is_invalid() {
+        reset_state();
+
+        assert_eq!(clear(SUBSCRIBABLE_IRQ), Err(InterruptError::InvalidIrq));
+    }
+
+    #[test]
+    fn subscribe_follows_the_installed_controller_set() {
+        reset_state();
+        install::<ForeignLinesController>();
+
+        assert_eq!(subscribe(2), Ok(()));
+        assert!(HANDLERS.borrow()[2].is_some());
+        assert_eq!(subscribe(3), Err(InterruptError::InvalidIrq));
+
+        reset_state();
+        install::<MockController>();
+        assert_eq!(subscribe(2), Err(InterruptError::InvalidIrq));
+        assert_eq!(subscribe(SUBSCRIBABLE_IRQ), Ok(()));
     }
 }

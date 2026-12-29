@@ -48,6 +48,10 @@ lives in `plans/mips-psx-port-impl.md`.
   10 ms; system time is a high/low `AtomicU32` pair read with a
   high-low-high retry — this ISA has no 64-bit atomics
   (`max-atomic-width: 32`), the same shape riscv32 uses.
+- The user-visible IRQ set is `psx::USER_IRQ_LINES` — the wired lines
+  0–10 minus the kernel tick's line 6 (`TICK_IRQ`); the kernel enforces
+  it on subscribe and clear (`docs/architecture/scheduling-and-interrupts.md`),
+  so a user task cannot subscribe the tick and stop the port's only clock.
 - The syscall edge is the `syscall` instruction (EXC_SYSCALL, cause 8):
   the number rides `v0`, the arguments `a0..a3`, the result returns in
   `v0`, `EPC` advances by 4 and IE is restored — `handle_syscall` only
@@ -62,8 +66,9 @@ lives in `plans/mips-psx-port-impl.md`.
 - Console output is the kernel writing SIO1 (`0x1f80_1050`, Raw mode at
   the default baud) — before `sio::init` output falls back to the debug
   port `0x1f80_2080`. Console *input* is `sio1d`: the kernel owns the
-  SIO1 bring-up, the daemon polls `SR.RXRDY` (SIO1 has no subscribable
-  interrupt) and pushes decoded keys to `inputd`
+  SIO1 bring-up, the daemon polls `SR.RXRDY` (the port delivers no SIO1
+  interrupt; moving `sio1d` to IRQ 8 is out of scope) and pushes decoded
+  keys to `inputd`
   (`docs/architecture/input.md`). The harness reaches the same SIO1
   through the emulator's TCP server (default port 45761,
   `ROSX_PCSX_SIO1_PORT` overrides).
@@ -133,11 +138,21 @@ name), and refusals by name for data disks and NICs
 the harness guards all key off the fact, not an arch-name check). The
 emulator is a pinned download — Linux x86_64 only — extracted under
 `target/tools/pcsx-redux/<PINNED_VERSION>`; `ROSX_PCSX_REDUX` points at an
-already-extracted install and skips the download.
+already-extracted install and skips the download. Before each session,
+`prepare` removes the stale `/dev/shm/pcsx-redux-wram-*` working-RAM
+files whose PID is no longer running: a session the harness kills leaks
+its file, and a full tmpfs makes every later session die with `SIGBUS`
+on first touch (`plans/irq-lines-per-port-impl.md`, V).
 
 **Updating the emulator pin.** Bump the four constants in
 `arch/mips/psx-runner/src/lib.rs` — `PINNED_VERSION`, `PINNED_URL`,
 `PINNED_SHA256` (of the zip) and `APPIMAGE_MEMBER` — to the new release.
+The runner's stale working-RAM cleanup keys off the file name the
+emulator creates (`WRAM_PREFIX`, `pcsx-redux-wram-` under `/dev/shm`);
+verify the new emulator still uses that name — `strace -f -e trace=openat
+cargo xtask run psx` or a session's `/dev/shm` listing — and update
+`WRAM_PREFIX` if it changed, or the cleanup silently removes nothing and
+the tmpfs fills again.
 CI parses the pin from that source (the YAML duplicates nothing) and keys
 the emulator cache on the sha256, so a new pin is a new cache entry and a
 cache hit skips the download entirely. The BIOS ships inside the same
