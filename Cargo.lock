@@ -975,9 +975,11 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fs-core",
  "libc",
  "runner-core",
  "runner-registry",
+ "rxiso",
  "rxpart",
  "system",
 ]

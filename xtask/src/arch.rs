@@ -74,6 +74,13 @@ impl ArchSpec {
             .join(self.user_dir_name)
             .join("rom.img")
     }
+
+    pub fn disc_path(&self) -> PathBuf {
+        workspace_root()
+            .join("target")
+            .join(self.user_dir_name)
+            .join("disc.iso")
+    }
 }
 
 #[cfg(test)]

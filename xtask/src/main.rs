@@ -13,6 +13,7 @@ mod check_isa;
 mod check_modes;
 mod check_skills;
 mod check_style;
+mod disc;
 mod json;
 mod records;
 mod rom_recipe;
@@ -98,6 +99,9 @@ fn build_platform(debug: bool, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
     build_apps(spec);
     pack_rom(spec);
+    if spec.name == "psx" {
+        write_disc(spec);
+    }
     build_kernel(debug, spec);
     if runner.flow_support().boot_disk {
         create_boot_disk(debug, spec);
@@ -211,6 +215,56 @@ fn pack_rom_with(roster: &[&'static str], spec: &ArchSpec) {
 
 fn create_boot_disk(debug: bool, spec: &ArchSpec) {
     boot_disk::create_boot_disk(debug, spec);
+}
+
+fn write_disc(spec: &ArchSpec) {
+    let mut directories: Vec<(&'static str, Vec<disc::Entry>)> = system::boot_disk::ALL_DIRECTORIES
+        .iter()
+        .map(|directory| (directory.name(), Vec::new()))
+        .collect();
+    directories.push(("tmp", Vec::new()));
+    let release_dir = spec.user_release_dir();
+    for name in spec.rom_apps {
+        let directory = system::boot_disk::directory_of(name).unwrap_or_else(|| {
+            eprintln!("app {name} is missing from the system::boot_disk treaty");
+            process::exit(1);
+        });
+        let path = release_dir.join(name);
+        let data = std::fs::read(&path).unwrap_or_else(|_| {
+            eprintln!(
+                "missing user ELF {}; run `cargo xtask build {}` first",
+                path.display(),
+                spec.name
+            );
+            process::exit(1);
+        });
+        directories
+            .iter_mut()
+            .find(|(dir, _)| *dir == directory.name())
+            .expect("every app directory is on the disc")
+            .1
+            .push(disc::Entry::File {
+                name: name.to_string(),
+                data,
+            });
+    }
+    let root = disc::Entry::Dir {
+        name: "root".to_string(),
+        children: directories
+            .into_iter()
+            .map(|(name, children)| disc::Entry::Dir {
+                name: name.to_string(),
+                children,
+            })
+            .collect(),
+    };
+    let image = disc::write(&root).unwrap_or_else(|error| {
+        eprintln!("error: {error}");
+        process::exit(1);
+    });
+    let path = spec.disc_path();
+    std::fs::write(&path, image).expect("failed to write the disc image");
+    println!("==> wrote the psx disc image {}", path.display());
 }
 
 fn create_flashable_image(debug: bool, spec: &ArchSpec) {
