@@ -138,7 +138,11 @@ name), and refusals by name for data disks and NICs
 the harness guards all key off the fact, not an arch-name check). The
 emulator is a pinned download — Linux x86_64 only — extracted under
 `target/tools/pcsx-redux/<PINNED_VERSION>`; `ROSX_PCSX_REDUX` points at an
-already-extracted install and skips the download.
+already-extracted install and skips the download. Before each session,
+`prepare` removes the stale `/dev/shm/pcsx-redux-wram-*` working-RAM
+files whose PID is no longer running: a session the harness kills leaks
+its file, and a full tmpfs makes every later session die with `SIGBUS`
+on first touch (`plans/irq-lines-per-port-impl.md`, V).
 
 **Updating the emulator pin.** Bump the four constants in
 `arch/mips/psx-runner/src/lib.rs` — `PINNED_VERSION`, `PINNED_URL`,

@@ -11,6 +11,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - The kernel's line check now reads only the stored controller set; `system::irq::is_subscribable` loses its last kernel caller in M1 and keeps its two daemon callers until M2 removes them (the plan splits it this way).
 - The M2 removal of `system::irq::is_subscribable` trips the design-review `system/` stop-and-ask trigger; it is not an ABI or wire change — no syscall number, error code or event frame moves, and the plan (written against the maintainer's request and committed in this PR) states "system loses one function, irq::is_subscribable". The trigger's approval path is the plan itself.
 - The two new subsystem-map paths: `arch/mips/psx/*` and `arch/riscv/riscv-generic-kernel/*`, each with `scheduling-and-interrupts.md` beside its port/shared doc, sections 1,4 (trait boundary and unsafe seams — the shape the x86-generic and riscv-generic entries already use).
+- M3 (amendment, maintainer request after V): the cleanup removes only the `pcsx-redux-wram-*` files whose PID is dead, checked through `/proc/<pid>` — a concurrent live session's file is never touched, and a removal failure never fails the run (the file is a dead session's artifact either way). The plan's V evidence re-runs on the M3 head so the merge evidence belongs to the final head.
 
 ## Milestones
 
@@ -140,6 +141,50 @@ user-space code judges them any more — and the docs claim what the
 code does: the contract in `system`, the per-port sets the controllers
 declare, and the psx SIO1 claim restated as a port fact instead of a
 system fact.
+
+### M3 — the runner clears the stale working-RAM files (amendment, 2026-12-29)
+
+Added at the maintainer's request after V: the leak that broke V's
+first psx attempts is a recurring host trap, so the runner fixes it.
+
+Edits:
+
+- `arch/mips/psx-runner/src/lib.rs`: `prepare` now calls
+  `remove_stale_wram_files` before anything else — it runs on every
+  session path (the harness calls `prepare` per session,
+  `tests-integration/src/qemu.rs`; `xtask run` calls it too). The
+  selection is `stale_wram_files(dir, pid_alive)`: it keeps only
+  `pcsx-redux-wram-<numeric>` entries whose PID is dead (`/proc/<pid>`
+  absent via `pid_is_running`), so a concurrent live session's file is
+  never touched, and non-wram or non-numeric entries are left alone.
+  Removal is best-effort (`let _ = remove_file`): a failure must not
+  fail the run, and the file is a dead session's artifact either way.
+- Tests: `the_stale_wram_selection_takes_only_the_files_of_dead_pids`
+  (fake dir, fake oracle — the dead-PID file is selected, the live one,
+  the non-numeric and the memcard files are not),
+  `the_stale_wram_selection_of_a_missing_directory_is_empty`,
+  `the_liveness_oracle_answers_from_proc`.
+- `docs/architecture/psx.md`: the Platform treaty paragraph gains the
+  cleanup line.
+- `docs/todo/psx-emulator-leaks-wram-shm-file.md` deleted in this
+  commit — the fix completes the work the todo tracks (AGENTS rule);
+  the diagnosis stays in this log's V section.
+
+Gate:
+
+- `cargo test -p psx-runner -- --test-threads=1` — 12 passed (9
+  existing + 3 new), 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check`
+  — **PASS**, exit=0, head `21f612a9934f` + dirty tree (the change
+  under test), 46 s; the pre-commit hook re-ran the gate on the
+  committed tree.
+- psx suite and the re-run of `cargo xtask verify` on the M3 head:
+  recorded in the V section below.
+
+What it proves: the next psx run cannot inherit a full tmpfs from the
+last one — the files of dead sessions are removed before the first
+session of every run, and the selection logic is pinned by unit tests
+against a fake directory and oracle.
 
 ## V — merge evidence
 

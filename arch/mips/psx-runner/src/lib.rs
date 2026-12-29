@@ -19,6 +19,8 @@ const APPIMAGE_MEMBER: &str = "PCSX-Redux-HEAD-x86_64.AppImage";
 const KERNEL_LOAD_ADDR: u32 = 0x8001_0000;
 const PS_EXE_HEADER_LEN: usize = 2048;
 const SIO1_SERVER_PORT: u16 = 45761;
+const WRAM_PREFIX: &str = "pcsx-redux-wram-";
+const SHM_DIR: &str = "/dev/shm";
 
 static PSX_FACTS: PlatformFacts = PlatformFacts {
     name: "psx",
@@ -115,6 +117,38 @@ fn sio_config_json(port: u16) -> String {
 fn write_sio_config(dir: &Path, port: u16) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("pcsx.json"), sio_config_json(port))
+}
+
+fn stale_wram_files(shm_dir: &Path, pid_alive: impl Fn(u32) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(shm_dir) else {
+        return Vec::new();
+    };
+    let mut stale = Vec::new();
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let path = entry.path();
+        let Some(pid) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(WRAM_PREFIX))
+            .and_then(|rest| rest.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if !pid_alive(pid) {
+            stale.push(path);
+        }
+    }
+    stale
+}
+
+fn pid_is_running(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+fn remove_stale_wram_files() {
+    for path in stale_wram_files(Path::new(SHM_DIR), pid_is_running) {
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -264,6 +298,7 @@ impl PlatformRunner for PsxRunner {
     }
 
     fn prepare(&self) -> Result<(), ImageError> {
+        remove_stale_wram_files();
         if let Some(dir) = std::env::var_os("ROSX_PCSX_REDUX") {
             let install = PathBuf::from(&dir);
             if emulator_binary(&install).is_file() {
@@ -594,6 +629,30 @@ mod tests {
         assert!(bad.contains("ROSX_PCSX_SIO1_PORT"), "{bad}");
         let out_of_range = sio_port(Some(OsStr::new("70000"))).unwrap_err();
         assert!(out_of_range.contains("ROSX_PCSX_SIO1_PORT"), "{out_of_range}");
+    }
+
+    #[test]
+    fn the_stale_wram_selection_takes_only_the_files_of_dead_pids() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        std::fs::write(dir.path().join("pcsx-redux-wram-111"), []).expect("write");
+        std::fs::write(dir.path().join("pcsx-redux-wram-222"), []).expect("write");
+        std::fs::write(dir.path().join("pcsx-redux-wram-note"), []).expect("write");
+        std::fs::write(dir.path().join("memcard1.mcd"), []).expect("write");
+        let stale = stale_wram_files(dir.path(), |pid| pid == 111);
+        assert_eq!(stale, vec![dir.path().join("pcsx-redux-wram-222")]);
+    }
+
+    #[test]
+    fn the_stale_wram_selection_of_a_missing_directory_is_empty() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let stale = stale_wram_files(&dir.path().join("nope"), |_| false);
+        assert!(stale.is_empty());
+    }
+
+    #[test]
+    fn the_liveness_oracle_answers_from_proc() {
+        assert!(pid_is_running(std::process::id()));
+        assert!(!pid_is_running(u32::MAX));
     }
 
     #[test]
