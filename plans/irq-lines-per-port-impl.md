@@ -269,7 +269,9 @@ of `v-psx-3`.
 ## Review round one (2026-12-29, head `348b57c3`)
 
 One review (`rghisi`, COMMENTED) with two body findings and four
-inline findings; all applied in the review-round commit.
+inline findings; all applied in four fix commits (`c2769e20` to
+`3cbb2497`, re-split in round two) and recorded in the records commit
+(`2edcab96`).
 
 Findings and dispositions:
 
@@ -356,10 +358,20 @@ Findings and dispositions:
 3. **Note — `6c2f0263` holds all the fixes in one commit.** Checklist
    §8 asks for one fix per commit, each gate-green, each naming its
    review comment. The branch was rewound to `348b57c3` and the tree
-   re-committed as five single-fix commits; the pre-commit hook ran
-   `cargo xtask check` on each. `6c2f0263` itself is gone from the
-   branch; the verdicts it carried (`r1-check`, `r1-psx`, the unit
-   pins) ran on this same tree and stand.
+   re-committed as four fix commits (`c2769e20`, `7b974470`,
+   `12b2a6e4`, `3cbb2497`) and one records commit (`2edcab96`); the
+   pre-commit hook ran `cargo xtask check` on each. `6c2f0263` itself
+   is gone from the branch; the verdicts it carried (`r1-check`,
+   `r1-psx`, the unit pins) ran on this same tree and stand.
+
+## Review round three (2026-12-29, head `2edcab96`)
+
+No required findings. One note (inline, this file): the log said the
+rewritten branch held "five single-fix commits"; it holds four fix
+commits (`c2769e20` to `3cbb2497`) and one records commit
+(`2edcab96`), and round one's section still spoke of "the review-round
+commit" in the singular. Both lines now say four fix commits and one
+records commit. Docs-only; the pre-commit hook ran the gate.
 
 ## Friction log
 
