@@ -266,6 +266,101 @@ The merge evidence therefore belongs to `e4a9bebf` for both suites:
 pinned by its unit tests (M3 entry) and exercised on every psx session
 of `v-psx-3`.
 
+## Review round one (2026-12-29, head `348b57c3`)
+
+One review (`rghisi`, COMMENTED) with two body findings and four
+inline findings; all applied in the review-round commit.
+
+Findings and dispositions:
+
+1. **Body — CI line.** The `Not verified` section said CI at the head
+   was unobserved. CI passed at `348b57c3` (all builds, unit and
+   integration jobs). Fixed in the PR body.
+2. **Body — sighting attribution.** The body said sighting
+   twenty-three was recorded in the M3-head commit; it is recorded in
+   `06745f40`. Fixed in the PR body.
+3. **Required — no test pins the riscv line set.** Added
+   `the_plic_set_refuses_the_timer_and_admits_the_wired_lines` to
+   `arch/riscv/riscv-generic-kernel/src/interrupt_controller.rs`:
+   `PlicController::USER_LINES` refuses `TIMER_IRQ` and admits 1, 2
+   and 8. The crate's host tests run it (7 passed).
+4. **Note — the psx set repeats the tick line number.** `TICK_IRQ`
+   moved from `virt.rs` (bin-only) to the psx lib;
+   `USER_IRQ_LINES` is now derived —
+   `WIRED_IRQ_LINES & !(1u16 << TICK_IRQ)` — so a change to `TICK_IRQ`
+   moves the refused set with it, as the riscv controller does with
+   `TIMER_IRQ`. `virt.rs` re-exports the lib's constant, so
+   `interrupts.rs` is unchanged. The pin test now asserts the tick
+   line is wired (else refusing it is vacuous) and refuses
+   `1 << TICK_IRQ` instead of the literal bit 6. The derived value is
+   `0x07bf`, bit-identical to before.
+5. **Note — a refused line leaves the `irq/<n>` name bound.** The
+   daemons bind the `EventSource` name before `irq_subscribe`, and
+   `EventSource` has no `Drop`; a refusal leaves the binding until the
+   daemon ends. Recorded in
+   `docs/todo/refused-irq-name-stays-bound.md`. Round two corrected
+   the todo's reason for the order: bind-first is a requirement, not a
+   removed pre-check — `subscribe` unmasks with `auto_unmask = false`,
+   dispatch masks again on every interrupt, `deliver_to_service` drops
+   the event when no task holds the name, and `irq_clear` (the only
+   re-arm) runs only after the driver receives an event; unmasking
+   before binding would drop the first event and leave the line masked.
+   See the review round two section.
+6. **Note — nothing ties `WRAM_PREFIX` to the emulator's file name.**
+   The `Updating the emulator pin` steps in `docs/architecture/psx.md`
+   now require verifying the new emulator still names its working-RAM
+   file `pcsx-redux-wram-<pid>` under `/dev/shm`, with the
+   `WRAM_PREFIX` update as the follow-through.
+
+Verdicts:
+
+- `cargo test -p riscv-generic-kernel -p psx --lib -- --test-threads=1`
+  — 7 and 20 passed, 0 failed (the new riscv pin and the reworked psx
+  pin among them).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet r1-check cargo xtask check`
+  — **PASS**, exit=0, head `348b57c3b238` + dirty tree (the change
+  under test), 39 s; the pre-commit hook re-runs the gate on the
+  committed tree.
+- `cargo xtask build psx` + the psx suite on the same tree —
+  `r1-psx` **PASS**, exit=0, head `348b57c3b238` + dirty tree, 256 s:
+  48 test binaries, 191 passed / 0 failed / 6 ignored — identical to
+  the M0 baseline and `v-psx-3`. The `abicalls` linker warning in the
+  kernel build is the pre-existing, recorded one
+  (`plans/mips-psx-port-impl.md`, M3 note), present in the gate log
+  too; not from this round.
+
+## Review round two (2026-12-29, head `6c2f0263`)
+
+One review (`rghisi`, COMMENTED) with one required inline finding and
+two body notes; all applied.
+
+Findings and dispositions:
+
+1. **Required — the todo gives a wrong reason for the bind order.**
+   `docs/todo/refused-irq-name-stays-bound.md` offered
+   bind-after-subscribe as an option and implied bind-first was a
+   leftover of the removed pre-check. Both are wrong: subscribe before
+   bind adds no pre-check (the kernel still judges the line), and it
+   would stop the driver — `subscribe` unmasks with `auto_unmask =
+   false`, dispatch masks again on every interrupt,
+   `deliver_to_service` drops the event when no task holds the name
+   (`kernel/src/ipc/ipc_manager.rs`), and `irq_clear` (the only re-arm)
+   runs only after the driver receives an event, so an unmasked-before-
+   bound line drops its first event and stays masked. The todo now
+   states that reason and drops the re-order option; item 5 of round
+   one above and the PR body's `Out of scope` carried the same wrong
+   claim and are corrected too.
+2. **Note — the body lists results that did run under `Not verified`.**
+   The `r1-check`, `r1-psx` and unit-pin lines sat under `Not
+   verified`; they moved to `Verification`.
+3. **Note — `6c2f0263` holds all the fixes in one commit.** Checklist
+   §8 asks for one fix per commit, each gate-green, each naming its
+   review comment. The branch was rewound to `348b57c3` and the tree
+   re-committed as five single-fix commits; the pre-commit hook ran
+   `cargo xtask check` on each. `6c2f0263` itself is gone from the
+   branch; the verdicts it carried (`r1-check`, `r1-psx`, the unit
+   pins) ran on this same tree and stand.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
