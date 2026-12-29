@@ -10,6 +10,8 @@ pub const SEND: u8 = 0x02;
 pub const RECV: u8 = 0x03;
 pub const CLOSE: u8 = 0x04;
 pub const ABORT: u8 = 0x05;
+pub const LISTEN: u8 = 0x06;
+pub const ACCEPT: u8 = 0x07;
 
 pub const REPLY_CONNECTED: u8 = 0x10;
 pub const REPLY_SENT: u8 = 0x11;
@@ -17,6 +19,10 @@ pub const REPLY_DATA: u8 = 0x12;
 pub const REPLY_CLOSED: u8 = 0x13;
 pub const REPLY_ACK: u8 = 0x14;
 pub const REPLY_ERR: u8 = 0x15;
+pub const REPLY_LISTENING: u8 = 0x16;
+pub const REPLY_ACCEPTED: u8 = 0x17;
+
+pub const LISTENER_BIT: u32 = 0x8000_0000;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Reason {
@@ -57,6 +63,7 @@ pub enum ErrCode {
     Busy,
     Oversize,
     Protocol,
+    PortInUse,
 }
 
 impl ErrCode {
@@ -68,6 +75,7 @@ impl ErrCode {
             ErrCode::Busy => 3,
             ErrCode::Oversize => 4,
             ErrCode::Protocol => 5,
+            ErrCode::PortInUse => 6,
         }
     }
 
@@ -78,6 +86,7 @@ impl ErrCode {
             3 => ErrCode::Busy,
             4 => ErrCode::Oversize,
             5 => ErrCode::Protocol,
+            6 => ErrCode::PortInUse,
             _ => ErrCode::NotConfigured,
         }
     }
@@ -103,6 +112,12 @@ pub enum Request {
     },
     Abort {
         conn: u32,
+    },
+    Listen {
+        port: u16,
+    },
+    Accept {
+        listener: u32,
     },
 }
 
@@ -130,6 +145,14 @@ pub enum Reply {
     Err {
         code: ErrCode,
         conn: u32,
+    },
+    Listening {
+        listener: u32,
+    },
+    Accepted {
+        conn: u32,
+        address: [u8; IPV4_BYTES],
+        port: u16,
     },
 }
 
@@ -191,6 +214,14 @@ impl Request {
                 frame[0] = ABORT;
                 frame[1..5].copy_from_slice(&conn.to_le_bytes());
             }
+            Request::Listen { port } => {
+                frame[0] = LISTEN;
+                frame[1..3].copy_from_slice(&port.to_le_bytes());
+            }
+            Request::Accept { listener } => {
+                frame[0] = ACCEPT;
+                frame[1..5].copy_from_slice(&listener.to_le_bytes());
+            }
         }
         Ok(frame)
     }
@@ -237,6 +268,18 @@ impl Request {
                 zero_tail(frame, 5)?;
                 Ok(Request::Abort {
                     conn: read_u32(frame, 1),
+                })
+            }
+            LISTEN => {
+                zero_tail(frame, 3)?;
+                Ok(Request::Listen {
+                    port: read_u16(frame, 1),
+                })
+            }
+            ACCEPT => {
+                zero_tail(frame, 5)?;
+                Ok(Request::Accept {
+                    listener: read_u32(frame, 1),
                 })
             }
             _ => Err(ErrCode::Protocol),
@@ -287,6 +330,20 @@ impl Reply {
                 frame[0] = REPLY_ERR;
                 frame[1] = code.code();
                 frame[2..6].copy_from_slice(&conn.to_le_bytes());
+            }
+            Reply::Listening { listener } => {
+                frame[0] = REPLY_LISTENING;
+                frame[1..5].copy_from_slice(&listener.to_le_bytes());
+            }
+            Reply::Accepted {
+                conn,
+                address,
+                port,
+            } => {
+                frame[0] = REPLY_ACCEPTED;
+                frame[1..5].copy_from_slice(&conn.to_le_bytes());
+                frame[5..9].copy_from_slice(address);
+                frame[9..11].copy_from_slice(&port.to_le_bytes());
             }
         }
         Ok(frame)
@@ -340,6 +397,20 @@ impl Reply {
                     conn: read_u32(frame, 2),
                 })
             }
+            REPLY_LISTENING => {
+                zero_tail(frame, 5)?;
+                Ok(Reply::Listening {
+                    listener: read_u32(frame, 1),
+                })
+            }
+            REPLY_ACCEPTED => {
+                zero_tail(frame, 11)?;
+                Ok(Reply::Accepted {
+                    conn: read_u32(frame, 1),
+                    address: frame[5..9].try_into().unwrap(),
+                    port: read_u16(frame, 9),
+                })
+            }
             _ => Err(ErrCode::Protocol),
         }
     }
@@ -366,15 +437,20 @@ mod tests {
         assert_eq!(RECV, 0x03);
         assert_eq!(CLOSE, 0x04);
         assert_eq!(ABORT, 0x05);
+        assert_eq!(LISTEN, 0x06);
+        assert_eq!(ACCEPT, 0x07);
         assert_eq!(REPLY_CONNECTED, 0x10);
         assert_eq!(REPLY_SENT, 0x11);
         assert_eq!(REPLY_DATA, 0x12);
         assert_eq!(REPLY_CLOSED, 0x13);
         assert_eq!(REPLY_ACK, 0x14);
         assert_eq!(REPLY_ERR, 0x15);
+        assert_eq!(REPLY_LISTENING, 0x16);
+        assert_eq!(REPLY_ACCEPTED, 0x17);
+        assert_eq!(LISTENER_BIT, 0x8000_0000);
         assert_eq!(FRAME_BYTES, 60);
         assert_eq!(MAX_PAYLOAD_BYTES, 4096);
-        let requests = [CONNECT, SEND, RECV, CLOSE, ABORT];
+        let requests = [CONNECT, SEND, RECV, CLOSE, ABORT, LISTEN, ACCEPT];
         let replies = [
             REPLY_CONNECTED,
             REPLY_SENT,
@@ -382,6 +458,8 @@ mod tests {
             REPLY_CLOSED,
             REPLY_ACK,
             REPLY_ERR,
+            REPLY_LISTENING,
+            REPLY_ACCEPTED,
         ];
         for tag in replies {
             assert!(!requests.contains(&tag), "tag {tag:#04x} collides");
@@ -407,10 +485,12 @@ mod tests {
             ErrCode::Busy,
             ErrCode::Oversize,
             ErrCode::Protocol,
+            ErrCode::PortInUse,
         ] {
             assert_eq!(ErrCode::from_code(code.code()), code);
         }
         assert_eq!(ErrCode::from_code(99), ErrCode::NotConfigured);
+        assert_eq!(ErrCode::PortInUse.code(), 6);
     }
 
     #[test]
@@ -444,6 +524,12 @@ mod tests {
             },
             Request::Close { conn: 9 },
             Request::Abort { conn: 10 },
+            Request::Listen { port: 8_080 },
+            Request::Listen { port: u16::MAX },
+            Request::Accept { listener: 11 },
+            Request::Accept {
+                listener: u32::MAX,
+            },
         ];
         for request in cases {
             let frame = request.encode().expect("request encodes");
@@ -474,6 +560,14 @@ mod tests {
             Reply::Err {
                 code: ErrCode::Busy,
                 conn: 7,
+            },
+            Reply::Listening {
+                listener: LISTENER_BIT | 3,
+            },
+            Reply::Accepted {
+                conn: 8,
+                address: ADDR,
+                port: 8_080,
             },
         ];
         for reply in cases {
@@ -517,6 +611,42 @@ mod tests {
         assert_eq!(frame[1], 4);
         assert_eq!(&frame[2..6], &[0x0d, 0x0c, 0x0b, 0x0a]);
         assert!(frame[6..].iter().all(|byte| *byte == 0));
+
+        let frame = Request::Listen { port: 8_080 }.encode().unwrap();
+        assert_eq!(frame[0], LISTEN);
+        assert_eq!(&frame[1..3], &[0x90, 0x1f]);
+        assert!(frame[3..].iter().all(|byte| *byte == 0));
+
+        let frame = Request::Accept {
+            listener: LISTENER_BIT | 0x0a0b_0c0d,
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(frame[0], ACCEPT);
+        assert_eq!(&frame[1..5], &[0x0d, 0x0c, 0x0b, 0x8a]);
+        assert!(frame[5..].iter().all(|byte| *byte == 0));
+
+        let frame = Reply::Listening {
+            listener: LISTENER_BIT | 7,
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(frame[0], REPLY_LISTENING);
+        assert_eq!(&frame[1..5], &[7, 0, 0, 0x80]);
+        assert!(frame[5..].iter().all(|byte| *byte == 0));
+
+        let frame = Reply::Accepted {
+            conn: 0x0102_0304,
+            address: ADDR,
+            port: 443,
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(frame[0], REPLY_ACCEPTED);
+        assert_eq!(&frame[1..5], &[0x04, 0x03, 0x02, 0x01]);
+        assert_eq!(&frame[5..9], &ADDR);
+        assert_eq!(&frame[9..11], &[0xbb, 0x01]);
+        assert!(frame[11..].iter().all(|byte| *byte == 0));
     }
 
     #[test]
@@ -527,7 +657,25 @@ mod tests {
         let mut frame = Reply::Sent { conn: 1, accepted: 2 }.encode().unwrap();
         frame[7] = 1;
         assert_eq!(Reply::decode(&frame), Err(ErrCode::Protocol));
-        for tag in [0u8, 6, 0x0f, 0x16, 0xff] {
+        let mut frame = Request::Listen { port: 80 }.encode().unwrap();
+        frame[3] = 1;
+        assert_eq!(Request::decode(&frame), Err(ErrCode::Protocol));
+        let mut frame = Request::Accept { listener: 1 }.encode().unwrap();
+        frame[5] = 1;
+        assert_eq!(Request::decode(&frame), Err(ErrCode::Protocol));
+        let mut frame = Reply::Listening { listener: 1 }.encode().unwrap();
+        frame[5] = 1;
+        assert_eq!(Reply::decode(&frame), Err(ErrCode::Protocol));
+        let mut frame = Reply::Accepted {
+            conn: 1,
+            address: ADDR,
+            port: 2,
+        }
+        .encode()
+        .unwrap();
+        frame[11] = 1;
+        assert_eq!(Reply::decode(&frame), Err(ErrCode::Protocol));
+        for tag in [0u8, 0x08, 0x0f, 0x18, 0xff] {
             let mut frame = [0u8; FRAME_BYTES];
             frame[0] = tag;
             assert_eq!(Request::decode(&frame), Err(ErrCode::Protocol));

@@ -21,6 +21,7 @@ pub enum TcpClientError {
     Busy,
     Oversize,
     Protocol,
+    PortInUse,
     Transport,
     Local,
     Reset,
@@ -50,6 +51,7 @@ impl From<ErrCode> for TcpClientError {
             ErrCode::Busy => TcpClientError::Busy,
             ErrCode::Oversize => TcpClientError::Oversize,
             ErrCode::Protocol => TcpClientError::Protocol,
+            ErrCode::PortInUse => TcpClientError::PortInUse,
         }
     }
 }
@@ -89,6 +91,9 @@ fn outcome(reply: Reply) -> Outcome {
         Reply::Closed { reason, .. } => Outcome::Failed(reason.into()),
         Reply::Ack { .. } => Outcome::Ack,
         Reply::Err { code, .. } => Outcome::Failed(code.into()),
+        Reply::Listening { .. } | Reply::Accepted { .. } => {
+            Outcome::Failed(TcpClientError::Protocol)
+        }
     }
 }
 
@@ -126,10 +131,113 @@ impl Tcp {
     }
 }
 
-pub struct TcpStream {
+const ACCEPT_WAIT_MS: u64 = 10_000;
+
+pub struct TcpListener {
     tcp: Tcp,
+    listener: u32,
+}
+
+impl TcpListener {
+    pub fn bind(port: u16) -> Result<TcpListener, TcpClientError> {
+        let tcp = Tcp::connect_service()?;
+        let frame = Request::Listen { port }
+            .encode()
+            .map_err(|_| TcpClientError::Protocol)?;
+        tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        let message = tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+        if !message.has_connection() {
+            return Err(TcpClientError::Transport);
+        }
+        let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
+        match reply {
+            Reply::Listening { listener } => Ok(TcpListener { tcp, listener }),
+            Reply::Err { code, .. } => Err(code.into()),
+            _ => Err(TcpClientError::Protocol),
+        }
+    }
+
+    pub fn accept(&mut self) -> Result<(TcpStream<'_>, [u8; 4], u16), TcpClientError> {
+        loop {
+            let frame = Request::Accept {
+                listener: self.listener,
+            }
+            .encode()
+            .map_err(|_| TcpClientError::Protocol)?;
+            self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+            let message = match self
+                .tcp
+                .channel
+                .receive_timeout(Duration::from_millis(ACCEPT_WAIT_MS))
+            {
+                Ok(Some(message)) => message,
+                Ok(None) => continue,
+                Err(_) => self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?,
+            };
+            if !message.has_connection() {
+                return Err(TcpClientError::Transport);
+            }
+            let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
+            return match reply {
+                Reply::Accepted {
+                    conn,
+                    address,
+                    port,
+                } => Ok((
+                    TcpStream {
+                        source: TcpSource::Borrowed(&self.tcp),
+                        conn,
+                        read: ReadState::Idle,
+                    },
+                    address,
+                    port,
+                )),
+                Reply::Err { code, .. } => Err(code.into()),
+                _ => Err(TcpClientError::Protocol),
+            };
+        }
+    }
+
+    pub fn close(&mut self) -> Result<(), TcpClientError> {
+        let frame = Request::Close {
+            conn: self.listener,
+        }
+        .encode()
+        .map_err(|_| TcpClientError::Protocol)?;
+        self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        loop {
+            let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+            if !message.has_connection() {
+                return Err(TcpClientError::Transport);
+            }
+            let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
+            match outcome(reply) {
+                Outcome::Ack => return Ok(()),
+                Outcome::Failed(TcpClientError::BadConnection) => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+}
+
+pub struct TcpStream<'a> {
+    source: TcpSource<'a>,
     conn: u32,
     read: ReadState,
+}
+
+enum TcpSource<'a> {
+    Owned(Tcp),
+    Borrowed(&'a Tcp),
+}
+
+impl TcpSource<'_> {
+    fn channel(&self) -> &Channel {
+        match self {
+            TcpSource::Owned(tcp) => &tcp.channel,
+            TcpSource::Borrowed(tcp) => &tcp.channel,
+        }
+    }
 }
 
 #[derive(Copy, Clone)]
@@ -151,6 +259,57 @@ enum SendStep {
     Failed(TcpClientError),
 }
 
+enum DrainAction {
+    Continue,
+    Finish,
+    ConsumeData {
+        token: u32,
+    },
+}
+
+struct Drain {
+    armed: bool,
+    answered: bool,
+    saw_ack: bool,
+}
+
+impl Drain {
+    fn new(armed: bool) -> Self {
+        Self {
+            armed,
+            answered: false,
+            saw_ack: false,
+        }
+    }
+
+    fn step(&mut self, event: Outcome) -> DrainAction {
+        match event {
+            Outcome::Ack => {
+                self.saw_ack = true;
+                if self.armed && !self.answered {
+                    DrainAction::Continue
+                } else {
+                    DrainAction::Finish
+                }
+            }
+            Outcome::Failed(TcpClientError::BadConnection) => DrainAction::Finish,
+            Outcome::Data { token, .. } => {
+                self.answered = true;
+                DrainAction::ConsumeData { token }
+            }
+            Outcome::Eof | Outcome::Failed(_) => {
+                self.answered = true;
+                if self.saw_ack {
+                    DrainAction::Finish
+                } else {
+                    DrainAction::Continue
+                }
+            }
+            Outcome::Connected(_) | Outcome::Sent(_) => DrainAction::Continue,
+        }
+    }
+}
+
 fn send_step(reply: Reply) -> SendStep {
     match reply {
         Reply::Sent { accepted, .. } => SendStep::Done {
@@ -162,12 +321,15 @@ fn send_step(reply: Reply) -> SendStep {
             error: reason.into(),
         },
         Reply::Err { code, .. } => SendStep::Failed(code.into()),
-        Reply::Ack { .. } | Reply::Connected { .. } => SendStep::Failed(TcpClientError::Protocol),
+        Reply::Ack { .. }
+        | Reply::Connected { .. }
+        | Reply::Listening { .. }
+        | Reply::Accepted { .. } => SendStep::Failed(TcpClientError::Protocol),
     }
 }
 
-impl TcpStream {
-    pub fn connect(address: [u8; 4], port: u16) -> Result<TcpStream, TcpClientError> {
+impl TcpStream<'_> {
+    pub fn connect(address: [u8; 4], port: u16) -> Result<TcpStream<'static>, TcpClientError> {
         let tcp = Tcp::connect_service()?;
         let frame = Request::Connect { address, port }
             .encode()
@@ -180,7 +342,7 @@ impl TcpStream {
         let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
         match outcome(reply) {
             Outcome::Connected(conn) => Ok(TcpStream {
-                tcp,
+                source: TcpSource::Owned(tcp),
                 conn,
                 read: ReadState::Idle,
             }),
@@ -201,7 +363,7 @@ impl TcpStream {
             return Ok(self.reply_outcome(reply, out)?.unwrap_or(0));
         }
         self.ensure_arm(out.len())?;
-        let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+        let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
         Ok(self.decode_message(message, out)?.unwrap_or(0))
     }
 
@@ -217,13 +379,13 @@ impl TcpStream {
             return Ok(self.reply_outcome(reply, out)?.map_or(Some(0), Some));
         }
         self.ensure_arm(out.len())?;
-        match self.tcp.channel.receive_timeout(Duration::from_millis(ms)) {
+        match self.source.channel().receive_timeout(Duration::from_millis(ms)) {
             Ok(Some(message)) => {
                 Ok(self.decode_message(message, out)?.map_or(Some(0), Some))
             }
             Ok(None) => Ok(None),
             Err(_) => {
-                let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+                let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
                 Ok(self.decode_message(message, out)?.map_or(Some(0), Some))
             }
         }
@@ -245,8 +407,8 @@ impl TcpStream {
             }
             .encode()
             .map_err(|_| TcpClientError::Protocol)?;
-            self.tcp
-                .channel
+            self.source
+                .channel()
                 .send(&frame)
                 .map_err(|_| TcpClientError::Transport)?;
             self.read = ReadState::Armed;
@@ -256,8 +418,8 @@ impl TcpStream {
 
     fn send_chunk(&mut self, chunk: &[u8]) -> Result<usize, TcpClientError> {
         let object = self
-            .tcp
-            .channel
+            .source
+            .channel()
             .attach(chunk)
             .map_err(|_| TcpClientError::Transport)?;
         let frame = Request::Send {
@@ -267,10 +429,10 @@ impl TcpStream {
         }
         .encode()
         .map_err(|_| TcpClientError::Protocol)?;
-        self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        self.source.channel().send(&frame).map_err(|_| TcpClientError::Transport)?;
         let mut object = Some(object);
         loop {
-            let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+            let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
             if !message.has_connection() {
                 return Err(TcpClientError::Transport);
             }
@@ -345,26 +507,27 @@ impl TcpStream {
         let frame = request
             .encode()
             .map_err(|_| TcpClientError::Protocol)?;
-        self.tcp.channel.send(&frame).map_err(|_| TcpClientError::Transport)?;
+        self.source.channel().send(&frame).map_err(|_| TcpClientError::Transport)?;
         if let ReadState::Arrived(reply) = self.read {
             self.read = ReadState::Idle;
             if let Outcome::Data { token, .. } = outcome(reply) {
                 read_data(token)?;
             }
         }
+        let mut drain = Drain::new(matches!(self.read, ReadState::Armed));
+        self.read = ReadState::Idle;
         loop {
-            let message = self.tcp.channel.receive().map_err(|_| TcpClientError::Transport)?;
+            let message = self.source.channel().receive().map_err(|_| TcpClientError::Transport)?;
             if !message.has_connection() {
                 return Err(TcpClientError::Transport);
             }
             let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
-            match outcome(reply) {
-                Outcome::Ack => return Ok(()),
-                Outcome::Failed(TcpClientError::BadConnection) => return Ok(()),
-                Outcome::Data { token, .. } => {
+            match drain.step(outcome(reply)) {
+                DrainAction::Finish => return Ok(()),
+                DrainAction::ConsumeData { token } => {
                     read_data(token)?;
                 }
-                Outcome::Connected(_) | Outcome::Sent(_) | Outcome::Eof | Outcome::Failed(_) => {}
+                DrainAction::Continue => {}
             }
         }
     }
@@ -402,6 +565,10 @@ mod tests {
         assert_eq!(
             TcpClientError::from(ErrCode::NotConfigured),
             TcpClientError::NotConfigured
+        );
+        assert_eq!(
+            TcpClientError::from(ErrCode::PortInUse),
+            TcpClientError::PortInUse
         );
         assert_eq!(
             TcpClientError::from(IpcError::ServiceNotFound),
@@ -457,6 +624,20 @@ mod tests {
                 conn: 0
             }),
             Outcome::Failed(TcpClientError::TooManyConnections)
+        );
+        assert_eq!(
+            outcome(Reply::Listening {
+                listener: 0x8000_0001
+            }),
+            Outcome::Failed(TcpClientError::Protocol)
+        );
+        assert_eq!(
+            outcome(Reply::Accepted {
+                conn: 7,
+                address: [10, 0, 2, 2],
+                port: 80
+            }),
+            Outcome::Failed(TcpClientError::Protocol)
         );
     }
 
@@ -559,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stray_ack_or_connected_reply_is_a_protocol_error() {
+    fn a_stray_ack_connected_listening_or_accepted_reply_is_a_protocol_error() {
         assert!(matches!(
             send_step(Reply::Ack { conn: 7 }),
             SendStep::Failed(TcpClientError::Protocol)
@@ -567,6 +748,107 @@ mod tests {
         assert!(matches!(
             send_step(Reply::Connected { conn: 7 }),
             SendStep::Failed(TcpClientError::Protocol)
+        ));
+        assert!(matches!(
+            send_step(Reply::Listening {
+                listener: 0x8000_0001
+            }),
+            SendStep::Failed(TcpClientError::Protocol)
+        ));
+        assert!(matches!(
+            send_step(Reply::Accepted {
+                conn: 7,
+                address: [10, 0, 2, 2],
+                port: 80
+            }),
+            SendStep::Failed(TcpClientError::Protocol)
+        ));
+    }
+
+    #[test]
+    fn close_consumes_the_closed_that_answers_an_armed_recv() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Continue
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Closed {
+                conn: 7,
+                reason: Reason::Reset
+            })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn data_that_answered_the_armed_recv_ends_the_drain_at_the_ack() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Data {
+                conn: 7,
+                token: 3,
+                length: 9
+            })),
+            DrainAction::ConsumeData { token: 3 }
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn an_unarmed_close_ends_the_drain_at_the_ack() {
+        let mut drain = Drain::new(false);
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn a_failed_frame_before_the_ack_keeps_the_drain_reading() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Closed {
+                conn: 7,
+                reason: Reason::Reset
+            })),
+            DrainAction::Continue
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn an_eof_after_the_ack_ends_the_drain() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Ack { conn: 7 })),
+            DrainAction::Continue
+        ));
+        assert!(matches!(
+            drain.step(outcome(Reply::Data {
+                conn: 7,
+                token: 0,
+                length: 0
+            })),
+            DrainAction::Finish
+        ));
+    }
+
+    #[test]
+    fn a_bad_connection_ends_the_drain() {
+        let mut drain = Drain::new(true);
+        assert!(matches!(
+            drain.step(outcome(Reply::Err {
+                conn: 7,
+                code: ErrCode::BadConnection
+            })),
+            DrainAction::Finish
         ));
     }
 }

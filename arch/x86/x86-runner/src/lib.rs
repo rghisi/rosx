@@ -157,6 +157,15 @@ fn attach_ne2k_pci(command: &mut Command) {
     command.arg("-device").arg("ne2k_pci,netdev=rosxnet");
 }
 
+fn attach_ne2k_pci_forward(command: &mut Command, host_port: u16, guest_port: u16) {
+    command
+        .arg("-netdev")
+        .arg(format!(
+            "user,id=rosxnet,hostfwd=tcp:127.0.0.1:{host_port}-:{guest_port}"
+        ));
+    command.arg("-device").arg("ne2k_pci,netdev=rosxnet");
+}
+
 pub struct X86Runner {
     arch: Arch,
 }
@@ -240,6 +249,10 @@ impl PlatformRunner for X86Runner {
         match &spec.nic {
             Some(Nic::Ne2kIsa { multicast }) => attach_ne2k_isa(&mut command, multicast),
             Some(Nic::Ne2kPci) => attach_ne2k_pci(&mut command),
+            Some(Nic::Ne2kPciForward {
+                host_port,
+                guest_port,
+            }) => attach_ne2k_pci_forward(&mut command, *host_port, *guest_port),
             None => {}
         }
         Ok(command)
@@ -686,6 +699,34 @@ mod tests {
             "ne2k_pci,netdev=rosxnet".to_string(),
         ]);
         assert_eq!(args_of(&pci), expected_pci);
+    }
+
+    #[test]
+    fn the_forward_nic_pins_its_hostfwd_line() {
+        let command = X86_64
+            .emulator_command(&session_spec(
+                LaunchMode::Headless,
+                "/tmp/pin-rosx-boot-disk.img",
+                &[],
+                Some(Nic::Ne2kPciForward {
+                    host_port: 1_8080,
+                    guest_port: 8080,
+                }),
+            ))
+            .expect("the forward nic is supported");
+        let args = args_of(&command);
+        assert!(
+            contains_pair(
+                &args,
+                "-netdev",
+                "user,id=rosxnet,hostfwd=tcp:127.0.0.1:18080-:8080"
+            ),
+            "the hostfwd line must pin host and guest port: {args:?}"
+        );
+        assert!(
+            contains_pair(&args, "-device", "ne2k_pci,netdev=rosxnet"),
+            "the card stays a ne2k_pci on the same netdev: {args:?}"
+        );
     }
 
     #[test]

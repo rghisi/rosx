@@ -63,6 +63,7 @@ impl std::error::Error for UnsupportedRequest {}
 pub enum Nic {
     Ne2kIsa { multicast: String },
     Ne2kPci,
+    Ne2kPciForward { host_port: u16, guest_port: u16 },
 }
 
 pub enum BootMedium {

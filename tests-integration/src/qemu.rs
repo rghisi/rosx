@@ -153,6 +153,24 @@ impl QemuSession {
         )
     }
 
+    pub fn spawn_ne2k_pci_forward(host_port: u16, guest_port: u16) -> QemuSession {
+        let temp_dir = tempfile::TempDir::new().expect("failed to create temporary directory");
+        let boot_disk = boot_master(temp_dir.path());
+        let command = headless_command(
+            boot_disk,
+            Vec::new(),
+            Some(Nic::Ne2kPciForward {
+                host_port,
+                guest_port,
+            }),
+        );
+        Self::spawn_capturing(
+            command,
+            temp_dir,
+            Console::for_arch(crate::arch::current().facts().name),
+        )
+    }
+
     fn spawn_capturing(
         mut command: Command,
         temp_dir: tempfile::TempDir,

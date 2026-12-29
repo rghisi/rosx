@@ -2,6 +2,9 @@ use crate::buffer::RingBuffer;
 
 pub const MSS: u16 = 1460;
 pub const MAX_CONNECTIONS: usize = 8;
+pub const MAX_LISTENERS: usize = 4;
+pub const MAX_BACKLOG: usize = 4;
+pub const LISTENER_LEASE_MS: u64 = 30_000;
 pub const MAX_SEND_REQUEST_BYTES: usize = 4096;
 pub const EPHEMERAL_BASE: u16 = 49152;
 pub const EPHEMERAL_SPAN: u16 = 16384;
@@ -14,6 +17,7 @@ pub const IDLE_REAP_MS: u64 = 300_000;
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum State {
     SynSent,
+    SynReceived,
     Established,
     FinWait1,
     FinWait2,
@@ -38,6 +42,7 @@ pub struct Connection {
     pub source_port: u16,
     pub destination: [u8; 4],
     pub destination_port: u16,
+    pub listener_origin: Option<u32>,
     pub send_buf: RingBuffer,
     pub send_una: u32,
     pub send_nxt: u32,
@@ -73,6 +78,7 @@ impl Connection {
             source_port,
             destination,
             destination_port,
+            listener_origin: None,
             send_buf: RingBuffer::new(),
             send_una: isn,
             send_nxt: isn.wrapping_add(1),
@@ -102,6 +108,18 @@ impl Connection {
         matches!(
             self.state,
             State::Established | State::CloseWait | State::FinWait1 | State::FinWait2
+        )
+    }
+
+    pub fn closing(&self) -> bool {
+        matches!(
+            self.state,
+            State::FinWait1
+                | State::FinWait2
+                | State::Closing
+                | State::TimeWait
+                | State::CloseWait
+                | State::LastAck
         )
     }
 
