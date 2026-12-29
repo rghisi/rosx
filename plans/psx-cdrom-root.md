@@ -1,6 +1,7 @@
 # psx CD-ROM root — the apps live on a read-only disc, RAM holds the kernel and what runs
 
 > **Status:** planned (2026-12-29). Written against `main@c16b3bc`. Nothing in this plan is built yet.
+> **Depends on:** `plans/irq-lines-per-port.md`, delivered first in its own PR.
 > **Origin:** the maintainer's request after the psx port (`plans/mips-psx-port.md`): move the app set out of the in-RAM ROM onto the CD-ROM.
 > **Evidence base:** `docs/architecture/{psx,boot-plan,disk-and-blockd,vfs,fs-engines,kstatsd-and-rom,memory}.md`, `arch/mips/`, `apps/{blockd,shell}`, `fs/iso9660/src/volume.rs`, `system/src/{irq,boot_disk}.rs`, a `cargo xtask build psx` on the base commit, PCSX-Redux sources on its `main` branch (not the pinned build), and the psx-spx hardware reference (`cdromdrive.md`, branch `stable`).
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first.
@@ -13,7 +14,7 @@ C. The five apps trimmed for capacity (`snake`, `tetris`, `stress`, `bench`, `fs
 
 Maintainer's choices: CD as `/` with `/tmp` in RAM; emulator first, with a path to a real console; the trimmed apps return in this step.
 
-No change to the syscall ABI, `system::irq`, `protocol/*` or the 486 floor. `system/src/boot_disk.rs` changes its rosters only. New `unsafe` is expected only if `usrlib`'s `IoWindow` cannot express the register accesses.
+No change to the syscall ABI, `protocol/*` or the 486 floor. `system/src/boot_disk.rs` changes its rosters only. New `unsafe` is expected only if `usrlib`'s `IoWindow` cannot express the register accesses.
 
 ## Today
 
@@ -24,7 +25,7 @@ No change to the syscall ABI, `system::irq`, `protocol/*` or the 486 floor. `sys
 - `vfsd` already mounts ISO9660 (`rxiso`), and `rxiso` asks for contiguous runs of blocks in one request.
 - The shell reads an ELF in 4096-byte chunks (two disc sectors) into a growing `Vec`, then `LoadElf` copies it into the program block.
 - `blockd` knows one provider source, `ata` (`apps/blockd/src/namespace.rs`, `provider_source`).
-- `system::irq::is_subscribable` refuses IRQ 2, the PlayStation CD-ROM line. A user daemon cannot subscribe to it.
+- `system::irq::is_subscribable` refuses IRQ 2, the PlayStation CD-ROM line. `plans/irq-lines-per-port.md` removes that limit; this plan starts after it lands.
 - `psx-runner` passes no disc to the emulator.
 
 ## Design
@@ -58,7 +59,9 @@ vfsd (rxiso, "/") -> blockd (cd0d0) -> cdd (block family) -> CD-ROM registers
 
 ### Waiting
 
-`cdd` polls. It sleeps between polls while the drive seeks and busy-polls from the first sector of a run to the last. IRQ 2 would need a change to `system::irq`; record it as `docs/decisions/psx-cdd-polls-the-drive.md` (`status: open`, revisit when M5 shows the busy time matters).
+`cdd` is interrupt-driven on IRQ 2. It subscribes with `IrqSubscribe` and waits on the event source and a time-out timer in one waitset, as `uartd` does. On each event it reads the cause from `HINTSTS`, handles it (for `INT1`: takes the sector), acknowledges the drive with `HCLRCTL`, and only then calls `IrqClear`. The kernel clears `I_STAT` and keeps the line masked until that call, so an edge that arrives in between stays latched.
+
+Between a sector's `INT1` and the daemon running there is an IPC wake and maybe another task's time slice. The header check catches a sector lost that way; M5 counts how often it happens.
 
 ### The disc
 
@@ -92,7 +95,7 @@ A missing or unreadable disc leaves the ROM shell, as a missing disk does on x86
 
 ### M0 — spike and pin
 
-- On the pinned emulator, with `-iso` and `-loadexe` together, read sector 16 by polling. Record: whether a 2048-byte `.iso` is accepted without a cue file, the header the emulator builds in 924h mode, and whether `Init` works after `-loadexe`. The spike code is not committed.
+- On the pinned emulator, with `-iso` and `-loadexe` together, read sector 16, waking on IRQ 2. Record: whether a 2048-byte `.iso` is accepted without a cue file, the header the emulator builds in 924h mode, and whether `Init` works after `-loadexe`, and that each drive interrupt reaches a subscribed task once. The spike code is not committed.
 - Settle the IPC class `cdd` binds and the probe string in `init.cfg`.
 - List the integration cases that write outside `/tmp` on psx (`ram_root.rs` is one candidate).
 - Record the baseline: `mem` at the prompt and the time to launch `shell`, `echo` and `ted`.
