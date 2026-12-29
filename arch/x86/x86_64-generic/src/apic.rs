@@ -66,6 +66,7 @@ pub struct LocalApic;
 impl InterruptController for LocalApic {
     const MAX_IRQ: u32 = 15;
     const VECTOR_BASE: u8 = 0x20;
+    const USER_LINES: u16 = x86_generic::PC_USER_IRQ_LINES;
 
     fn new() -> Self {
         disable_legacy_pic();

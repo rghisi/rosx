@@ -6,7 +6,8 @@ use kernel::syscall::handle_syscall;
 use riscv_generic::csr::{read_scause, read_sepc, read_stval, read_time};
 use riscv_generic::plic::Plic;
 
-pub const TIMER_IRQ: u32 = 0;
+pub use crate::virt::TIMER_IRQ;
+
 const CAUSE_EBREAK: usize = 3;
 const CAUSE_S_TIMER: usize = (1 << (usize::BITS - 1)) | 5;
 const CAUSE_S_EXTERNAL: usize = (1 << (usize::BITS - 1)) | 9;

@@ -967,6 +967,7 @@ dependencies = [
  "pic8259",
  "spin",
  "system",
+ "x86-generic",
  "x86_64",
 ]
 

@@ -374,3 +374,12 @@ register block showing `pc` and `sepc` at `0x8020049e`,
 guest the seventh to ninth sightings showed. The family fails on `main`
 again, in its original echoed-command shape. As with the twenty-first,
 the cause is not confirmed and the failure is intermittent.
+
+The twenty-third arrived on 2026-12-29 in PR #258's local `cargo xtask
+verify` at head `e4a9bebf`: the riscv64 suite's `ipc_bulk` — the same
+case as the fifth — timed out after 180 s waiting for `BULK Done` with
+a completely empty output tail, 480.70 s for the target. The same case
+passed on x86_64, x86_64-mmu and x86_32 inside the same verify run, and
+the failed-target rerun passed on the same head in 0.77 s (the x86_64
+runs of the case take 2.1–2.3 s, so the rerun is a real session). The
+cause is not confirmed and the failure is intermittent.
