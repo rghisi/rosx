@@ -7,6 +7,7 @@ pub struct PsxInterruptController;
 impl InterruptController for PsxInterruptController {
     const MAX_IRQ: u32 = 15;
     const VECTOR_BASE: u8 = 0;
+    const USER_LINES: u16 = psx::irq::USER_IRQ_LINES;
 
     fn new() -> Self {
         PsxInterruptController

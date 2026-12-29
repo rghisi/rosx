@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 system = { path = "../../../system" }
 kernel = { path = "../../../kernel" }
+x86-generic = { path = "../x86-generic" }
 pic8259 = "0.11"
 spin = "0.10.0"
 x86_64 = "0.15"

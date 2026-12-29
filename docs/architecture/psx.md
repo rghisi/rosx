@@ -62,11 +62,13 @@ lives in `plans/mips-psx-port-impl.md`.
 - Console output is the kernel writing SIO1 (`0x1f80_1050`, Raw mode at
   the default baud) — before `sio::init` output falls back to the debug
   port `0x1f80_2080`. Console *input* is `sio1d`: the kernel owns the
-  SIO1 bring-up, the daemon polls `SR.RXRDY` (SIO1 has no subscribable
-  interrupt) and pushes decoded keys to `inputd`
+  SIO1 bring-up, the daemon polls `SR.RXRDY` (not yet moved to
+  IRQ 8) and pushes decoded keys to `inputd`
   (`docs/architecture/input.md`). The harness reaches the same SIO1
   through the emulator's TCP server (default port 45761,
   `ROSX_PCSX_SIO1_PORT` overrides).
+- User space may subscribe every wired line (0–10) except line 6, the
+  kernel tick (`psx::irq::USER_IRQ_LINES`).
 - There is no boot disk, no block driver and no NIC on this port; the root
   is a ramfs mounted by the ROM's `init.cfg`, and the app set arrives from
   the ROM through `unpack.recipe` (`docs/architecture/boot-plan.md`). The

@@ -3,6 +3,7 @@
 ## Invariants
 
 - Kernel code runs with IF=0 except idle `hlt` and the user-return boundaries; scheduler, future-registry, mailbox-manager and kstatsd process-table mutations are `IrqGuard` sections and the allocator's windows hold a `mask_interrupts` guard, and the `[IRQGUARD]` re-entry tripwire must stay silent.
+- Which IRQ lines user space may subscribe is a port fact: each `InterruptController` declares them in `USER_LINES` and keeps the lines the kernel owns; `system::irq` holds only the source names and the event frame, and a driver asks the syscall instead of pre-judging a line.
 - Level-triggered event IRQ lines stay masked after dispatch until the driver calls `IrqClear` after clearing its device's interrupt source; only edge registrations (timer, keyboard) auto-unmask.
 - `Kernel::maybe_resched()`, consulted only at the timer-IRQ tail and the syscall-exit wrapper tail, is the sole forced-context-switch decision point; wakers only raise the resched request through the `ForRequestingResched` port.
 - Task stacks are verified at every switch-out from the saved SP against `STACK_WORDS` and the guard; exhaustion panics with the task name.
