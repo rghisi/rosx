@@ -146,6 +146,9 @@ system fact.
 Verdicts from the `xtask-verify` verdict files (`target/suite-logs/`),
 all on head `e6d80727651d` (the M2 commit):
 
+PASS v-verify exit=0 head=e6d80727651d seconds=1796
+PASS v-psx-2 exit=0 head=e6d80727651d seconds=256
+
 - `v-verify` — `cargo xtask verify` — **PASS**, exit=0, 1796 s:
   gate, build, integration on every arch and boot-test. 900 test
   result lines, 18024 passed / 0 failed / 36 ignored; boot-test 26
