@@ -13,7 +13,7 @@ lives in `plans/mips-psx-port-impl.md`.
   `arch/mips/psx-runner`); the runner packs one PS-EXE from the kernel ELF
   and the ROM image — entry from the ELF header, the ROM appended behind
   `.bss` at the linker's `_rom_base` — and PCSX-Redux runs it headless
-  (`-loadexe <psexe> -run`). The RAM window starts at `0x8000_0000` and is
+  (`-loadexe <psexe> -iso <disc> -run`). The RAM window starts at `0x8000_0000` and is
   at most 8 MiB; the real size is probed at boot by asking the emulator
   (`RAM_SIZE_REG` at `0x1f80_1060`) and confirming by aliasing — a write
   above the real size lands back at the base, and the probe saves and
@@ -107,8 +107,11 @@ lives in `plans/mips-psx-port-impl.md`.
 
 **Boot chain.** The runner packs the PS-EXE from the kernel ELF and the
 ROM image on demand (`pack_psexe`, pinned header layout, entry from the
-ELF header at `0x8001_0000`); PCSX-Redux runs it with
-`-no-gui-log -no-ui -interpreter -8mb -bios <install>/usr/share/pcsx-redux/resources/openbios.bin -loadexe <psexe> -run -portable <dir>`.
+ELF header at `0x8001_0000`); the disc image (`target/rosx-psx-user/disc.iso`,
+written by `cargo xtask build psx` with the workspace's own ISO 9660 writer)
+is attached with `-iso`, and a missing one is refused by name before any
+command is built; PCSX-Redux runs it with
+`-no-gui-log -no-ui -interpreter -8mb -bios <install>/usr/share/pcsx-redux/resources/openbios.bin -loadexe <psexe> -iso <disc> -run -portable <dir>`.
 `kernel_main` installs the exceptions (`exc_install`), probes RAM, sizes
 the ROM window (a lenient walk to the top of RAM, then the exact length
 from the pure walk — the parse allocates and the allocator needs the
@@ -166,9 +169,9 @@ the emulator's SIO1 TCP server. Every test file is classified — what runs,
 what skips with a stated reason, what is ignored — in the M4 table of
 `plans/mips-psx-port-impl.md`.
 
-**CI.** `ci.yml` carries `build-psx` (uploads the kernel ELF and the ROM
-image — together the boot medium; the PS-EXE is packed on demand and the
-emulator is a download, not a repository artifact) and
+**CI.** `ci.yml` carries `build-psx` (uploads the kernel ELF, the ROM
+image and the disc image — together the boot medium; the PS-EXE is packed
+on demand and the emulator is a download, not a repository artifact) and
 `test-psx-integration` (resolves the pin from the runner source, caches
 the extracted install under `<os>-pcsx-redux-<sha256>` and points
 `ROSX_PCSX_REDUX` at it).
