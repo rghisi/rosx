@@ -223,11 +223,48 @@ graceful sessions unlink, killed ones (test end, timeouts) leak, and
 the accumulation crossed the capacity between the M0 run and `v-psx`.
 Deleting the stale files (all owned by the work user, all dead PIDs)
 cleared it: `v-psx-2` passes 191/191 with the same kernel ELF. The
-workaround and the candidate runner-side fix are recorded in
-`docs/todo/psx-emulator-leaks-wram-shm-file.md`.
+workaround and the candidate runner-side fix were recorded in
+`docs/todo/psx-emulator-leaks-wram-shm-file.md`; M3 implements the fix
+and deletes the todo in the same commit.
 
 The commits after `e6d80727` carry the docs-only records of this
 section; no code or gate input changed after the verdicts above.
+(The runner fix in M3 does change code, so the evidence re-runs below
+belong to `e4a9bebf`, the M3 head — the final head.)
+
+### Re-run on the M3 head `e4a9bebf`
+
+PASS v-verify-3 exit=0 head=e4a9bebf0137 seconds=1601
+PASS v-psx-3 exit=0 head=e4a9bebf0137 seconds=256
+
+- `v-verify-2` — first re-run attempt — **FAIL**, exit=101, 1711 s:
+  one failure, the riscv64 suite's `ipc_bulk`
+  (`bulk_data_transfer_echo_and_limits_roundtrip`), 480.70 s for the
+  target, timing out after 180 s waiting for `BULK Done` with an empty
+  output tail. The same case passed on x86_64, x86_64-mmu and x86_32
+  inside the same run. This is the catalogued riscv input-stall family
+  (`docs/todo/riscv-input-stall-flake.md`, sighting twenty-three,
+  recorded with this entry): the same case as the fifth sighting. The
+  failed-target rerun on the same head —
+  `v-verify-2-rerun-ipc_bulk` — **PASS**, exit=0, the case green in
+  0.77 s (x86_64 runs of the case take 2.1–2.3 s, so the rerun is a
+  real session). The chain stopped at the failure, so psx did not run
+  on that attempt.
+- `v-verify-3` — the full `cargo xtask verify` — **PASS**, exit=0,
+  1601 s: 900 test result lines, 18042 passed / 0 failed / 36
+  ignored; boot-test 26 checkpoints, 0 failures; every arch ran.
+- `v-psx-3` — the full psx suite — **PASS**, exit=0, 256 s: 48 test
+  binaries, 191 passed / 0 failed / 6 ignored — identical to the M0
+  baseline. The run was marked DIRTY-TREE: the only uncommitted change
+  was the sighting record in
+  `docs/todo/riscv-input-stall-flake.md`, a docs file the suite does
+  not read; the commit that lands it changes nothing the verdicts
+  above observe.
+
+The merge evidence therefore belongs to `e4a9bebf` for both suites:
+`v-verify-3` and `v-psx-3`, both PASS. M3's own runner cleanup is
+pinned by its unit tests (M3 entry) and exercised on every psx session
+of `v-psx-3`.
 
 ## Friction log
 
