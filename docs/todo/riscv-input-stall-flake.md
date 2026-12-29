@@ -338,3 +338,39 @@ failed on both trees in the A/B run: the mmio and b2_bench cases failed on
 `head` only, `ipc_random` on `main` only. As with the fifteenth, the cause
 of all five is not confirmed and each failure is intermittent — the
 surrounding runs on both trees passed.
+
+The extended A/B run the seventh review round asked for — ten more
+alternating riscv64 rounds, with the round count and the decision rule
+pre-committed before round 1 — added two sightings, one per tree. The
+rule, fixed before the first run: the tree difference reproduces only if
+one tree fails at least 2 of its 10 runs and the other fails none; one
+apiece does not reproduce it. It landed on one apiece — the other 18
+runs passed.
+
+The twenty-first arrived in round 6, on this PR's tree: the riscv64
+suite's `ipc_wake_latency`'s
+`parked_services_run_before_the_waking_burst_completes` panicked with
+`burst never completed within 60s` and a completely empty captured
+content window. The 660.62 s runtime places the bulk of the time before
+the burst: the boot wait is capped at 90 s and passed, and each
+`start_service` retries five times with a 60 s budget — the 600 s before
+the burst fits both `/srv/pong` and `/srv/randomd` burning their full
+attempt budget without their ready needles arriving, though the tape
+does not decompose the phases. The content since the mark — taken before
+`ping burst` was sent — is empty, so not even the echo of that line
+appeared; that agrees with input loss (the riscv ports wait for no echo)
+and with an output stall, and the tail alone cannot tell. The stall
+therefore starts at or before the first command after boot, the family's
+shared trait. This panic path captures no register dump — the test
+panics on its own — so the sighting carries no register evidence. The
+same test passed the other nine rounds of this run on the same tree.
+
+The twenty-second arrived in round 10, on the `main` tree: `kstats_mem`'s
+`repeated_mem_runs_report_stable_used_bytes` — the same case as the
+thirteenth — timed out after 30 s waiting for `uptime:` after mark 3803,
+the captured tail `me`, a garbled echo of the sent `mem`, and the
+register block showing `pc` and `sepc` at `0x8020049e`,
+`Riscv64Cpu::halt + 4`, `scause` the supervisor timer — the live idle
+guest the seventh to ninth sightings showed. The family fails on `main`
+again, in its original echoed-command shape. As with the twenty-first,
+the cause is not confirmed and the failure is intermittent.

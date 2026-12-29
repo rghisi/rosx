@@ -300,6 +300,33 @@ Pre-committed design: 10 alternating rounds, riscv64 only — each round runs `m
 
 Pre-committed decision rule: the run measures reproduction, not cause. The tree difference reproduces in the extended window if one tree fails at least 2 of its 10 runs and the other tree fails none; every other outcome — failures on both trees, one apiece, or none at all — does not reproduce a tree-specific difference at this sample size. Either outcome is recorded as it stands: the todo's trigger is unaffected, and a clean window does not clear the PR.
 
+Results (appended after the run; the design and the rule above were committed in `95d21b3b` before round 1): 20 runs, riscv64 throughout — main 1 failure (round 10, 55 s), head 1 failure (round 6, 684 s), the other 18 passed (37–38 s each).
+
+| round | tree | result | duration |
+| --- | --- | --- | --- |
+| 1 | main | pass | 38s |
+| 1 | head | pass | 38s |
+| 2 | main | pass | 37s |
+| 2 | head | pass | 37s |
+| 3 | main | pass | 37s |
+| 3 | head | pass | 37s |
+| 4 | main | pass | 37s |
+| 4 | head | pass | 37s |
+| 5 | main | pass | 37s |
+| 5 | head | pass | 37s |
+| 6 | main | pass | 37s |
+| 6 | head | FAIL | 684s |
+| 7 | main | pass | 37s |
+| 7 | head | pass | 37s |
+| 8 | main | pass | 37s |
+| 8 | head | pass | 37s |
+| 9 | main | pass | 37s |
+| 9 | head | pass | 37s |
+| 10 | main | FAIL | 55s |
+| 10 | head | pass | 38s |
+
+Verdict against the pre-committed rule: one failure per tree, in different rounds and different cases — the rule's non-reproduction outcome. The tree difference did not reproduce in the extended window. The head failure is `ipc_wake_latency`'s `parked_services_run_before_the_waking_burst_completes` — `burst never completed within 60s` with a completely empty captured window, 660.62 s: the boot wait passed and each `start_service` retries 5×60 s, so the 600 s before the burst fits both services burning their full attempt budget without their ready needles arriving (the tape does not decompose the phases) — the stall starts at or before the first command after boot; this panic path captures no register dump. Recorded as sighting twenty-one in the todo. The main failure is `kstats_mem`'s `repeated_mem_runs_report_stable_used_bytes` — the thirteenth's case — a 30 s timeout waiting for `uptime:` after mark 3803, tail `me`, `pc`/`sepc` at `Riscv64Cpu::halt + 4`, `scause` the supervisor timer. Recorded as sighting twenty-two. The cause stays open, the todo's trigger is unaffected, and per the pre-committed rule a window without a reproduced difference does not clear the PR.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -311,3 +338,4 @@ Review R3 | CI riscv32 repeated_mem_runs_report_stable_used_bytes timed out on a
 Review R5 | CI riscv64 shell_vfs_filesystem_roundtrip timed out on attempt 1 of run 52368425037 at head b469007d (input-stall family, sighting fourteen — the original "rose> vf" tail, on CI); the rerun of the failed job passed on the same head | ENV-TRAP | one CI rerun; the cause stays unconfirmed
 Review R5b | CI riscv32 shell_random_capability_ipc_roundtrip failed on attempt 1 of run 52370497409 at head b5cfa2b5 (input-stall family, sighting fifteen — the 480.52 s runtime locates the stall at or before the first command after boot; the fifth sighting's shape and the sixth's harness race both do not apply); the rerun of the failed job passed on the same head | ENV-TRAP | one CI rerun; the empty tail stays unattributed between input loss and output stall
 A/B | the 41-run A/B for the round-six question surfaced five family failures (four in one head window, one on main later); the first block's head-vs-main difference did not reproduce in later runs and the cause stays open | ENV-TRAP | ~45 min of suite time
+Extended A/B | the pre-committed 20-run extended A/B (round seven) landed on the rule's non-reproduction outcome — one family failure per tree (head round 6: `ipc_wake_latency`, empty window, no register dump; main round 10: `kstats_mem`, the thirteenth's case) | ENV-TRAP | ~24 min of suite time; sightings twenty-one and twenty-two recorded; the cause stays unconfirmed
