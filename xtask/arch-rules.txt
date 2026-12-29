@@ -89,5 +89,5 @@ waitset: system usrlib
 wc: usrlib vfs-protocol
 x86-generic: kernel spin volatile
 x86-runner: runner-core rxpart tempfile
-x86_64-generic: kernel pic8259 spin system x86-generic x86_64
+x86_64-generic: kernel pic8259 spin system x86_64
 xtask: libc rxpart runner-core runner-registry system

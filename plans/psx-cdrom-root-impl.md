@@ -6,7 +6,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Before M0, on the maintainer's request: the reserved IRQ lines moved from `system::irq::is_subscribable` to `InterruptController::USER_LINES`. x86 keeps the same set (`x86_generic::irq::PC_USER_IRQ_LINES`; `x86_64-generic` gains the `x86-generic` arrow in `xtask/arch-rules.txt`). riscv keeps only the timer line, so lines 1, 2 and 8 become subscribable there. psx keeps only the tick (line 6), which the shared list had offered to user space. `uartd` and `ne2kd` no longer pre-judge a line. `cdd` therefore uses IRQ 2 instead of polling.
+- Each choice the plan left open, and each deviation from the plan, with the reason.
 
 ## Milestones
 

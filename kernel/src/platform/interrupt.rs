@@ -24,7 +24,6 @@ pub type Result = core::result::Result<(), InterruptError>;
 pub trait InterruptController {
     const MAX_IRQ: u32;
     const VECTOR_BASE: u8;
-    const USER_LINES: u16;
 
     fn new() -> Self;
     fn configure(
@@ -64,7 +63,6 @@ static DISPATCH: KernelCell<fn(irq: u32)> = KernelCell::new(ignore_irq);
 static UNMASK: KernelCell<fn(irq: u32) -> Result> = KernelCell::new(reject_irq);
 static CONFIGURE: KernelCell<fn(irq: u32, trigger: TriggerMode, polarity: Polarity) -> Result> =
     KernelCell::new(reject_configure);
-static USER_LINES: KernelCell<u16> = KernelCell::new(0);
 static HANDLERS: KernelCell<[Option<HandlerEntry>; HANDLED_IRQS]> =
     KernelCell::new([None; HANDLED_IRQS]);
 
@@ -82,7 +80,6 @@ pub fn install<C: InterruptController + 'static>() {
     DISPATCH.replace(dispatch_via::<C>);
     UNMASK.replace(unmask_via::<C>);
     CONFIGURE.replace(configure_via::<C>);
-    USER_LINES.replace(C::USER_LINES);
 }
 
 pub fn unmask(irq: u32) -> Result {
@@ -93,12 +90,8 @@ pub fn configure(irq: u32, trigger: TriggerMode, polarity: Polarity) -> Result {
     (CONFIGURE.borrow())(irq, trigger, polarity)
 }
 
-fn is_user_line(irq: u32) -> bool {
-    USER_LINES.borrow().checked_shr(irq).is_some_and(|lines| lines & 1 != 0)
-}
-
 pub fn subscribe(irq: u32) -> Result {
-    if !is_user_line(irq) {
+    if !system::irq::is_subscribable(irq) {
         return Err(InterruptError::InvalidIrq);
     }
     configure(irq, TriggerMode::Level, Polarity::High)?;
@@ -107,7 +100,7 @@ pub fn subscribe(irq: u32) -> Result {
 }
 
 pub fn clear(irq: u32) -> Result {
-    if !is_user_line(irq) {
+    if !system::irq::is_subscribable(irq) {
         return Err(InterruptError::InvalidIrq);
     }
     if !HANDLERS.borrow()[irq as usize].is_some() {
@@ -215,7 +208,6 @@ mod tests {
     impl InterruptController for MockController {
         const MAX_IRQ: u32 = 15;
         const VECTOR_BASE: u8 = 0x20;
-        const USER_LINES: u16 = 1 << 2 | 1 << 9;
 
         fn new() -> Self {
             record(NEW_OP);
@@ -289,7 +281,6 @@ mod tests {
         DISPATCH.replace(ignore_irq);
         UNMASK.replace(reject_irq);
         CONFIGURE.replace(reject_configure);
-        USER_LINES.replace(0);
         CONFIGURED_VECTOR.replace(0);
     }
 
@@ -428,24 +419,15 @@ mod tests {
     }
 
     #[test]
-    fn subscribe_refuses_lines_the_controller_keeps() {
+    fn subscribe_refuses_reserved_and_out_of_range_lines() {
         reset_state();
         install::<MockController>();
 
-        for irq in [0, 1, 3, 8, 16, 32, 99] {
+        for irq in [0, 1, 2, 8, 16, 99] {
             assert_eq!(subscribe(irq), Err(InterruptError::InvalidIrq));
             assert!(HANDLERS.borrow()[..].iter().all(|slot| slot.is_none()));
         }
         assert_eq!(recorded_ops(), alloc::vec![NEW_OP]);
-    }
-
-    #[test]
-    fn subscribe_admits_every_line_the_controller_offers() {
-        reset_state();
-        install::<MockController>();
-
-        assert_eq!(subscribe(2), Ok(()));
-        assert!(HANDLERS.borrow()[2].is_some());
     }
 
     #[test]

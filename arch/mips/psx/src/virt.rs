@@ -12,7 +12,7 @@ pub const RCNT2_TARGET: usize = 0x1f80_1128;
 
 pub const ISTAT_RCNT2: u32 = 1 << 6;
 
-pub use psx::irq::TICK_IRQ;
+pub const TICK_IRQ: u32 = 6;
 pub const MS_PER_TICK: u32 = 10;
 pub const RCNT2_PERIOD: u16 = 42336;
 pub const RCNT2_MODE_ONE_SHOT: u16 = 0x21A;
