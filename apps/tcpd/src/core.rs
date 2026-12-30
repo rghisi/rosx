@@ -297,6 +297,7 @@ impl Core {
         if segment.flags.contains(Flags::SYN)
             && !segment.flags.contains(Flags::ACK)
             && self.state_of(slot) == State::TimeWait
+            && self.find_listener(segment.destination_port).is_some()
             && tcp::seq_lt(self.rcv_nxt(slot), segment.sequence)
         {
             self.drop_queued(slot, self.generations[slot]);
@@ -2174,6 +2175,39 @@ mod tests {
         };
         assert_eq!(harness.core.accept(listener, 500), Some(second));
         assert_ne!(second, first);
+    }
+
+    #[test]
+    fn a_bare_syn_on_an_outbound_time_wait_draws_nothing_and_keeps_the_slot() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.close(id, 100);
+        let segments = harness.received();
+        assert!(segments[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            300,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
+        let syn = harness.peer(Flags::SYN, PEER_ISN + 100, 0, PEER_WINDOW, Some(MSS), &[]);
+        assert!(harness.core.on_segment(PEER, &syn, 400).is_empty());
+        assert!(harness.received().is_empty());
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
     }
 
     #[test]

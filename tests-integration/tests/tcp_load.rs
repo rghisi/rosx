@@ -104,8 +104,8 @@ fn run_ab(host_port: u16, concurrency: u32, path: &'static str, requests: u32, t
             || line.starts_with("Failed requests")
             || line.starts_with("Requests per second")
             || line.starts_with("Time per request")
-            || line.starts_with(" 50%")
-            || line.starts_with(" 99%")
+            || line.starts_with("  50%")
+            || line.starts_with("  99%")
         {
             eprintln!("LOAD   {line}");
         }
@@ -173,6 +173,11 @@ fn host_facts() {
     eprintln!("LOAD host cpu: {cpu}");
 }
 
+fn guest_not_sent_lines(session: &QemuSession, mark: usize) -> (usize, usize) {
+    let console = session.content_since(mark);
+    (console.matches("not sent").count(), session.mark())
+}
+
 #[test]
 #[ignore]
 fn limit_probe_measures_the_slot_limit() {
@@ -181,10 +186,14 @@ fn limit_probe_measures_the_slot_limit() {
     }
     require_ab("limit_probe");
     host_facts();
-    let (_session, host_port) = boot_server();
+    let (session, host_port) = boot_server();
+    let mut mark = session.mark();
     for concurrency in [1u32, 8] {
         for path in ["/", "/file"] {
             run_ab(host_port, concurrency, path, 40, 120);
+            let (lines, next) = guest_not_sent_lines(&session, mark);
+            mark = next;
+            eprintln!("LOAD   guest console: {lines} \"not sent\" line(s) this cell");
         }
     }
 }
@@ -298,10 +307,14 @@ fn the_matrix_measures_throughput_at_every_concurrency() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(1_000);
-    let (_session, host_port) = boot_server();
+    let (session, host_port) = boot_server();
+    let mut mark = session.mark();
     for concurrency in [1u32, 4, 8, 16, 32, 64] {
         for path in ["/", "/file"] {
             run_ab(host_port, concurrency, path, requests, 60);
+            let (lines, next) = guest_not_sent_lines(&session, mark);
+            mark = next;
+            eprintln!("LOAD   guest console: {lines} \"not sent\" line(s) this cell");
         }
     }
 }

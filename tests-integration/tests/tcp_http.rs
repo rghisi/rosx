@@ -50,6 +50,9 @@ fn http_get(host_port: u16, path: &str) -> Vec<u8> {
             let mut got = Vec::new();
             let mut chunk = [0u8; 1024];
             loop {
+                if Instant::now() >= deadline {
+                    panic!("the guest httpd never finished the request for {path}");
+                }
                 match stream.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(count) => got.extend_from_slice(&chunk[..count]),

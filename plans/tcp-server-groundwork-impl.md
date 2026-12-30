@@ -147,6 +147,20 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 - `verify_v`: PASS, exit=0, head `aac32885eaec`, 1937 s — the gate, full integration on both arches and the boot test, on the head that carries M0–M6. The quiet-host check passed before the run (load 0.57). No rerun-failed round was needed: every integration case passed first boot.
 
+## Review round R1
+
+The reviewer's six required findings and one note, each with its fix:
+
+1. **The PR body named the wrong M2 suites** (below the review): `tcp_m2_*` ran `tcp_http`, `tcp_listen` and `rom_release`, not `tcp_slirp`. The body's Verification line is corrected.
+2. **The mailbox claim was unmeasured** (`results.md`): `tcpd` prints `segment ... not sent` on the guest console, which `tcp_load.rs` never read, so no suite log could contain the line. Fix: `guest_not_sent_lines` scans `session.content_since` after every probe and matrix cell and prints the count; the probe and the matrix were re-run with it — **0 lines in all 36 matrix cells** (`probe_r1_x86_64`, `matrix_r2_x86_64_a/b/c`, all PASS). The results file's claim now names the measured runs, and the old unmeasured sentence is gone. The reviewer's second half — the results paragraph gave a cause for the failed requests that no check measured — is addressed by the same console evidence plus the recorded spread.
+3. **`network-and-ip.md` contradicted itself** on the backlog ("a four-slot backlog each" vs "16-deep"). The first statement now reads sixteen-slot.
+4. **The four-tuple reuse fired without a listener** (`core.rs`): a bare SYN on an outbound `TimeWait` four-tuple freed the slot and drew an RST, ending the `TimeWait` of a connection no listener owned. Fix: the reuse condition now requires `find_listener(destination_port).is_some()`; without a listener the SYN falls through to `handle_known` and is ignored, the pre-PR behaviour. New host test `a_bare_syn_on_an_outbound_time_wait_draws_nothing_and_keeps_the_slot` pins it (98 passed, 0 failed).
+5. **`http_get` could loop forever** (`tcp_http.rs`): the inner read loop ignored the deadline on `WouldBlock`. Fix: the inner loop checks the deadline and panics with the request path.
+6. **The matrix lacked p50/p99 and 3 runs** (`results.md`): `run_ab`'s percentile filter matched one leading space where `ab` prints two, so no run ever logged them. Filter fixed; the matrix re-run **three times** with medians and spread and p50/p99 columns in the results file; the single-run deviation of the M4/M5/M6 probe, stall and memory cases is recorded there, here and in the PR body.
+7. **The note** (`httpd`'s per-read 2 s timeout lets a dribbling client hold the turn ~30 min): `docs/todo/httpd-head-total-limit.md` records the total-head-limit follow-up.
+
+Gate and measurements (head `ee3baba4` + these edits uncommitted, DIRTY-TREE verdicts): `check-r1` PASS 42 s; `tcp_slirp`/`tcp_listen`/`tcp_http` PASS on x86_64 (161 s) and x86_32 (160 s) with the new guard and the deadline fix; `probe_r1_x86_64` PASS 79 s; `matrix_r2_x86_64_a/b/c` PASS 232–234 s each. The `verify_v` verdict stays with `aac32885`; this round's commits change `tcpd`, the load test and docs, and carry their own gates above.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -158,3 +172,5 @@ M3 | run_ab printed only matched stdout lines, so the first complete runs hid wh
 M4 | the first client-closes-first re-run passed in 0 s without running: the test filter sat after the harness -- so --ignored was read as a filter, not an option, and the ignored case was skipped; the filter must precede -- | ENV-TRAP | two 0-second runs plus a relaunch
 M5 | the host suspended again mid-milestone (~6.5 h wall-clock gap between the M5 gate and the measurement series); no run was in flight, but the matrix could not run at the plan's -n 1000 in this window | ENV-TRAP | wall-clock gap; matrix scoped by the maintainer instead
 M5 | the -n 10 matrix made ab reject -c 16/32/64 outright (concurrency greater than total requests prints usage and exits); the matrix was rerun at -n 64 so every cell is valid | MISSING-FACT | one 2-minute rerun
+R1 | run_ab's p50/p99 filter matched one leading space but ab prints two, so no matrix run ever logged the percentiles the review asked for; the filter was fixed and the matrix rerun three times | MISSING-FACT | one filtered-out measurement family plus a 13-minute rerun
+R1 | the write tool again dropped the final newline of the new todo file and the pre-commit gate refused the commit; second sighting of the M1 pattern in this plan | ENV-TRAP | one failed hook round-trip

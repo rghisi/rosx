@@ -129,18 +129,24 @@ With 32 slots the eight concurrent probe connections no longer contend for a tab
 
 Every baseline stall round hit `ab`'s 30 s timeout with no summary; after M6 every round completes with zero failures. K = 16 slows the service to 1.40 req/s — `httpd` serves one connection at a time and the 16 silent connections hold slots and the accept turn — but the service survives, which is what the case pins.
 
-### Matrix (`ab -n 64 -c {1,4,8,16,32,64} -s 60`, x86_64, one run)
+### Matrix (`ab -n 64 -c {1,4,8,16,32,64} -s 60`, x86_64, three runs, medians with the spread)
 
-| `-c` | `/` req/s (failed) | `/file` req/s (failed) |
-|---|---|---|
-| 1 | 14.00 (0) | 6.12 (0) |
-| 4 | 48.25 (0) | 7.62 (0) |
-| 8 | **160.66 (0)** | 7.53 (0) |
-| 16 | 8.84 (1) | 5.60 (1) |
-| 32 | 3.24 (4) | 3.22 (5) |
-| 64 | 2.01 (12) | 1.45 (17) |
+Suites `matrix_r2_x86_64_a/b/c` (232–234 s each). The guest console is scanned after every cell: **0 `segment ... not sent` lines in all 36 cells** (`LOAD guest console: 0 ...` per cell in the logs). The earlier single-run table (`matrix_m6_x86_64_n64`) predates the console scan and the percentile filter fix, so it is superseded here.
 
-The M5 matrix's `-c 32`/`-c 64` RST aborts (no summary at all) become completed runs with partial failures at M6: the table no longer refuses connections, so the failures are the httpd-serial-service and guest-side losses, not slot exhaustion. **No `segment ... not sent` line appears in any M6 log** — the plan's `Unverified` worry that 32 connections overflow `ipd`'s 32-message mailbox did not materialise at these rates; the `push_holding` FIFO's cap-32 oldest-eviction absorbs the burst.
+| `-c` | `/` req/s (failed) | `/file` req/s (failed) | `/` p50/p99 ms | `/file` p50/p99 ms |
+|---|---|---|---|---|
+| 1 | 13.90, 13.81–14.06 (0) | 6.11, 6.04–6.17 (0) | 72 / 194 | 165 / 187 |
+| 4 | 82.55, 68.00–87.60 (0) | 7.91, 7.86–8.07 (0) | 22 / 115 | 496 / 517 |
+| 8 | **174.22**, 139.56–176.22 (0) | 7.86, 7.78–7.91 (0) | 35 / 83 | 1004 / 1042 |
+| 16 | 8.60, 8.46–8.66 (0) | 6.62, 6.14–6.79 (0–1) | 43 / 6027 | 2043 / 3369 |
+| 32 | 3.26, 3.24–3.28 (3) | 3.22, 3.21–3.22 (3) | 5915 / 18129 | 6048 / 19741 |
+| 64 | 2.01, 2.00–2.01 (13) | 1.39, 1.34–1.39 (17) | 27950 / 31808 | 29089 / 46098 |
+
+The M5 matrix's `-c 32`/`-c 64` RST aborts (no summary at all) become completed runs with partial failures at M6: the table no longer refuses connections, so the failures are the httpd-serial-service and guest-side losses, not slot exhaustion — and the guest console, now scanned, shows the `ipd` mailbox never refused a segment (`push_holding`'s cap-32 oldest-eviction absorbs the burst at these rates). The `-c 8` `/` cell peaks at 139–176 req/s; the `-c 4` spread (68–88) is the widest of the clean cells.
+
+The limit probe was re-run with the console scan too (`probe_r1_x86_64`, PASS, 79 s): 40/40 in every cell, 0 `not sent` lines, `/` `-c 8` at 97.17 req/s — same shape as `probe_m6_x86_64`'s 154.64, the run-to-run spread of a TCG host.
+
+**Recorded deviations** (the plan's recording rule asks for at least 3 runs with median and spread): the M4 client-closes-first pair, the M5 and M6 probes, the M6 stall and memory cases, and the first M5/M6 matrices each ran **once** on their head; only the M3 baseline and this review round's matrix meet the 3-run rule. The single-run figures above are point measurements, not medians. The p50/p99 columns exist only for this matrix — `run_ab`'s percentile filter matched one leading space where `ab` prints two, so no earlier run logged them (friction log, R1).
 
 ### Memory
 
