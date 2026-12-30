@@ -227,6 +227,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "httpd"
+version = "0.1.0"
+dependencies = [
+ "http-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "init"
 version = "0.1.0"
 dependencies = [

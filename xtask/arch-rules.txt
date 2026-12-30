@@ -19,6 +19,8 @@ fake-kernel-64: rosx-boot-common system
 format: usrlib vfs-protocol
 fs-core:
 fsbench: system usrlib vfs-protocol
+http-protocol:
+httpd: http-protocol tcp-protocol usrlib vfs-protocol
 init: system usrlib vfs-protocol
 input-protocol: system
 inputd: input-protocol system usrlib
