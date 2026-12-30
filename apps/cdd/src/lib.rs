@@ -166,9 +166,7 @@ impl<P: CdPorts> CdDrive<P> {
     fn transfer(&mut self, block: u64, out: &mut [u8]) -> Result<(), Fault> {
         if self.stream_next == Some(block) {
             self.ports.set_bfrd(true)?;
-            if self.ports.read_status()? & DRQSTS == 0 {
-                self.wait_sector()?;
-            }
+            self.wait_sector()?;
             self.drain_sector()?;
             if &self.scratch[0..3] == &lba_to_msf(block) && out.len() == BLOCK_BYTES as usize {
                 self.stream_next = Some(block + 1);
@@ -440,6 +438,7 @@ mod tests {
         latched: u8,
         data_ready: bool,
         latch_on_arm: Option<u8>,
+        sticky_pending: bool,
         causes: VecDeque<u8>,
         results: Vec<u8>,
         sector: Vec<u8>,
@@ -456,6 +455,7 @@ mod tests {
                 latched: 0,
                 data_ready: false,
                 latch_on_arm: None,
+                sticky_pending: false,
                 causes: VecDeque::new(),
                 results: Vec::new(),
                 sector: vec![0; SECTOR_BYTES],
@@ -564,6 +564,9 @@ mod tests {
             self.steps.push(Step::Bfrd(on));
             if on {
                 self.sector_position = 0;
+                if self.sticky_pending {
+                    self.data_ready = true;
+                }
                 if let Some(cause) = self.latch_on_arm.take() {
                     self.latched = cause;
                     if cause == CAUSE_DATA_READY {
@@ -735,24 +738,28 @@ mod tests {
     }
 
     #[test]
-    fn a_sequential_continuation_drains_the_fifo_without_any_command() {
+    fn a_continuation_waits_for_a_fresh_cause_instead_of_draining_the_stale_pending() {
         let mut fake = FakeDrive::new();
         script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
         let mut drive = CdDrive::new(fake);
         let mut out = [0u8; BLOCK_BYTES as usize];
         drive.read_block(16, &mut out).expect("first block");
         assert_eq!(out[0], 0x5a);
+        drive.ports.sticky_pending = true;
         drive.ports.offer_sector(&wrapped(
             lba_to_msf(17),
             &vec![0xa5; BLOCK_BYTES as usize],
         ));
-        drive.ports.latch_on_arm = Some(CAUSE_DATA_READY);
+        drive.ports.queue_causes(&[CAUSE_DATA_READY]);
         drive.read_block(17, &mut out).expect("continuation");
-        assert_eq!(out[0], 0xa5);
+        assert_eq!(
+            out[0], 0xa5,
+            "arm re-exposes the just-read sector; only a fresh DataReady cause delivers the next block"
+        );
         assert_eq!(
             drive.ports.commands(),
             vec![SETLOC, READN],
-            "the continuation reuses the active read: no command at all"
+            "waiting for the fresh cause on the live stream re-seeks nothing"
         );
     }
 
