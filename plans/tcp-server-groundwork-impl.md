@@ -172,6 +172,10 @@ The reviewer's three required findings and one question, on `6b2c9c7b`:
 
 Result: `verify_r2` PASS, exit=0, head `700fb5a07419`, 1814 s — the gate, full integration on both arches and the boot test on the head that carries R1 and R2. This commit records the verdict and touches `plans/` only.
 
+## Review round R3
+
+One required finding on `ac14afdb`: the PR body's probe line joined the scanned run's zero count to the pre-scan 154.64 req/s figure ("97–155 req/s with 0 console `not sent` lines"). Only `probe_r1_x86_64` ran with the scan, at 97.17 req/s. The body line now attributes the zero count to `probe_r1_x86_64` alone and names `probe_m6_x86_64`/`probe_m6_x86_32` as pre-scan figures. PR body only; no code or results-file change (the results file already attributes every figure to its suite).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
