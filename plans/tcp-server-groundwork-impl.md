@@ -8,6 +8,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
 - M2 (design review): `httpd` sits in the app layer and names only protocol client types (`TcpListener`/`TcpStream`, `Vfs`) — the same layering `tcp` and `cat` use; no new trait. The kernel never sees HTTP: the whole grammar is userland in `http-protocol`, so "the kernel never interprets payloads" holds by construction. The `system` change is the `APP_DIRECTORIES` registration the plan mandates — a boot-disk table, not a wire format — and `protocol/http` is the crate the approved plan names; both arch-rules arrows (`http-protocol:`, `httpd:`) are the plan's, no third-party dependency enters. Wrong-route surface: paths are fixed (`/`, `/file`, everything else 404) and the `/file` argument is validated by vfsd, not by httpd. The one-connection loop holds one `Vfs` connection for the daemon's life and opens one TCP connection per request. x86_32 cost: `httpd` is in the 53-app roster and the ISA audit passes 486-clean; the integration suite passed on x86_32 unchanged. New crate directories got `subsystem-map.tsv` lines (`protocol/http/*`, `apps/httpd/*` → `network-and-ip.md`) in the same commit.
+- M3 (design review): no stop triggers — the milestone touches only `tests-integration/` and `plans/`. The load test names only the public `QemuSession`/`shared` API, changes no wire format and no crate dependency (`ab` is a host tool, not a Rust dependency, as `docs/decisions/tcp-load-test-uses-apachebench.md` records); every case is `#[ignore]` so no gate runs it. The results file is the plan's own evidence artifact; no architecture doc claims a load number yet. x86_32 cost: the suite ran to completion three times on x86_32 under TCG.
 
 ## Milestones
 
@@ -64,6 +65,22 @@ Gate, every run on head `09cb1fff364d` with the edits above uncommitted (the gat
 
 What it proves: the `httpd` app serves the three routes through the real tcpd/ipd/slirp chain on all three x86 arches, and the plan's `Unverified` M2 claim — that one more disk app keeps every pinned capacity and free-memory floor — is now verified: the 53-app rosters, the boot-disk listings and the per-arch `rom_release` free-memory floors all hold with the new app, unchanged pins. The first attempt at the gate failed on `bin_taxonomy_is_pinned` (the `/bin` list is pinned in table order); fixed by adding `httpd` after `tcp` and re-running.
 
+### M3 — load test and baseline
+
+Edits:
+
+- New `tests-integration/tests/tcp_load.rs`: five `#[ignore]` cases so no gate runs them, one QEMU boot each, `SERVER_COMMAND` a single value a later design swaps. `limit_probe` runs `ab -n 40 -c {1,8} -s 120` on `/` and `/file`; `client_closes_first` sends 40 sequential requests that `shutdown(Write)` then read, counting answers and 30 s timeouts; `the_file_route_is_byte_identical_to_the_host_elf` compares `/file` bytes against the built `cat` ELF of the current arch; `the_service_survives_stalled_clients` holds K = 1, 4, 16 silent connections then runs `ab -n 40 -c 1 -s 30`; `memory_moves_with_held_connections` reads `mem` idle and with 4 held connections. `require_ab` fails with the decision file's name when `ab` is missing; `run_ab` dumps `ab`'s stderr tail when it prints no summary (the two abort modes below).
+- New `plans/tcp-server-groundwork-results.md`: the baseline numbers with commit, command, arch, host CPU and acceleration mode, per the plan's recording rule.
+
+Gate:
+
+- `cargo xtask check` (suite `check-m3`): PASS, exit=0, head `065e43674d0b`, 41 s, DIRTY-TREE.
+- The load suite on x86_64 (kernels `target/rosx/release/rosx`): r2 PASS 1139 s, r3 PASS 1140 s, r4 PASS 1154 s — three complete runs, all five cases each. r1 FAILED at its own `require_ab` (the check demanded a zero exit; `ab -h` exits 22); its three non-`ab` cases match the later runs exactly and are noted in the results file. r4 carries the stderr diagnostics the earlier runs lacked.
+- The load suite on x86_32 (kernel `target/rosx-i486/release/rosx-x86_32`): r1 PASS 1101 s, r2 PASS 1166 s, r3 PASS 1100 s — three complete runs.
+- An earlier baseline series died mid-run with no verdict when the host suspended ~3 h; the four lost runs were relaunched. Friction-log entries below.
+
+What it proves and what it found (full numbers in `plans/tcp-server-groundwork-results.md`): the plan's `Unverified` content claim is resolved — the disk copy of `cat` is byte-identical on both arches. The 8-slot cap does not fail at `-c 1` (40/40 complete, ~0.23 req/s, ~4.2 s per request): the pace keeps new connections at or under the 30 s turnover, so throughput is the ceiling. At `-c 8` the guest or slirp resets connections and `ab` aborts without a summary (`apr_socket_recv: Connection reset by peer (104)`). Client-closes-first answers 36/40 (x86_64) and 38/40 (x86_32) — the passive-close retention M0 pinned, showing as timeouts; M4 moves this row. One silent connection stalls the whole `ab` window (`apr_pollset_poll` timeout 70007) at baseline; mechanism not investigated at M3. Each held connection costs ~20 KiB. All figures are TCG (no `/dev/kvm` access, no `-accel` flag).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -72,3 +89,6 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M1 | the first cargo xtask check failed at check-style: the two newly written protocol/http files had no final newline | ENV-TRAP | one 1 s gate run plus the append fix
+M2 | cargo test -p system failed first on bin_taxonomy_is_pinned: the /bin roster is pinned in table order and httpd was appended at the end instead of after tcp; the array-length edit also missed the const declaration | MISSING-FACT | one cargo test -p system run plus two small edits
+M3 | the first load run failed its own require_ab check: ab -h prints usage to stderr and exits 22, and the check demanded a zero exit; the three non-ab cases produced valid numbers in the same run | MISSING-FACT | one 6-minute load run plus a two-line fix
+M3 | the first baseline series died mid-run-3 with no verdict: the host suspended for ~3 hours and killed the background QEMU runs; the remaining four runs were relaunched and all passed | ENV-TRAP | one lost partial run plus a relaunch
