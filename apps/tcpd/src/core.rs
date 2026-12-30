@@ -13,11 +13,12 @@ use crate::connection::{
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ConnId(u32);
 
-const CONN_GENERATION_MASK: u32 = 0x0FFF_FFFF;
+const CONN_SLOT_BITS: u32 = MAX_CONNECTIONS.ilog2();
+const CONN_GENERATION_MASK: u32 = (1 << (31 - CONN_SLOT_BITS)) - 1;
 
 impl ConnId {
     fn from_parts(generation: u32, slot: usize) -> ConnId {
-        ConnId(((generation & CONN_GENERATION_MASK) << 3) | slot as u32)
+        ConnId(((generation & CONN_GENERATION_MASK) << CONN_SLOT_BITS) | slot as u32)
     }
 
     pub fn bits(self) -> u32 {
@@ -29,11 +30,11 @@ impl ConnId {
     }
 
     fn slot(self) -> usize {
-        (self.0 & (MAX_CONNECTIONS as u32 - 1)) as usize
+        (self.0 & ((1 << CONN_SLOT_BITS) - 1)) as usize
     }
 
     fn generation(self) -> u32 {
-        self.0 >> 3
+        self.0 >> CONN_SLOT_BITS
     }
 }
 
@@ -101,8 +102,8 @@ pub enum Notice {
 }
 
 pub struct Core {
-    slots: [Option<Connection>; MAX_CONNECTIONS],
-    generations: [u32; MAX_CONNECTIONS],
+    slots: Vec<Option<Connection>>,
+    generations: Vec<u32>,
     listeners: [Option<Listener>; MAX_LISTENERS],
     listener_generations: [u32; MAX_LISTENERS],
     local: Option<[u8; 4]>,
@@ -120,8 +121,8 @@ fn held_origin(connection: &Connection) -> Option<u32> {
 impl Core {
     pub fn new(rng: Pcg32) -> Core {
         Core {
-            slots: core::array::from_fn(|_| None),
-            generations: [1; MAX_CONNECTIONS],
+            slots: (0..MAX_CONNECTIONS).map(|_| None).collect(),
+            generations: vec![1; MAX_CONNECTIONS],
             listeners: core::array::from_fn(|_| None),
             listener_generations: [1; MAX_LISTENERS],
             local: None,
@@ -2179,14 +2180,14 @@ mod tests {
     fn a_full_table_evicts_the_oldest_time_wait_first() {
         let mut harness = Harness::new();
         let mut ids = Vec::new();
-        for index in 0..8u64 {
+        for index in 0..MAX_CONNECTIONS as u64 {
             ids.push(harness.establish_to(1, 100 + index * 10));
         }
         for id in &ids {
             assert!(harness.core.close(*id, 1_000));
         }
         let fins = harness.received();
-        assert_eq!(fins.len(), 8);
+        assert_eq!(fins.len(), MAX_CONNECTIONS);
         for (index, fin) in fins.iter().enumerate() {
             assert!(fin.flags.contains(Flags::FIN));
             harness.core.on_segment(
@@ -2218,7 +2219,7 @@ mod tests {
     fn eviction_never_touches_a_state_other_than_time_wait() {
         let mut harness = Harness::new();
         let mut live = Vec::new();
-        for index in 0..7u64 {
+        for index in 0..(MAX_CONNECTIONS as u64 - 1) {
             live.push(harness.establish_to(1, 100 + index * 10));
         }
         let waiting = harness.establish_to(1, 200);
@@ -2245,6 +2246,21 @@ mod tests {
         for id in &live {
             assert_eq!(harness.core.owner_of(*id), Some(1));
         }
+    }
+
+    #[test]
+    fn conn_ids_carry_the_slot_and_generation_without_touching_the_listener_bit() {
+        assert_eq!(CONN_SLOT_BITS, MAX_CONNECTIONS.ilog2());
+        assert_eq!(CONN_GENERATION_MASK, (1 << 26) - 1);
+        for slot in 0..MAX_CONNECTIONS {
+            let id = ConnId::from_parts(u32::MAX, slot);
+            assert_eq!(id.slot(), slot);
+            assert_eq!(id.generation(), CONN_GENERATION_MASK);
+            assert_eq!(id.bits() & tcp_protocol::wire::LISTENER_BIT, 0);
+        }
+        let wrapped = ConnId::from_parts(CONN_GENERATION_MASK + 1, 7);
+        assert_eq!(wrapped.slot(), 7);
+        assert_eq!(ConnId::from_bits(wrapped.bits()).bits(), wrapped.bits());
     }
 
     #[test]
@@ -2621,21 +2637,21 @@ mod tests {
     }
 
     #[test]
-    fn a_fifth_pending_syn_is_ignored() {
+    fn a_seventeenth_pending_syn_is_ignored() {
         let mut harness = Harness::new();
         harness.listen(1, LISTEN_PORT, 0);
-        for peer_port in [1_234u16, 1_235, 1_236, 1_237] {
+        for peer_port in 1_234u16..=1_249 {
             let syn = harness.peer_syn(peer_port, LISTEN_PORT, 5_000);
             assert!(harness.core.on_segment(PEER, &syn, 10).is_empty());
         }
         let segments = harness.received();
-        assert_eq!(segments.len(), 4);
+        assert_eq!(segments.len(), 16);
         for (index, segment) in segments.iter().enumerate() {
             assert_eq!(segment.destination_port, 1_234 + index as u16);
             assert!(segment.flags.contains(Flags::SYN));
             assert!(segment.flags.contains(Flags::ACK));
         }
-        let syn = harness.peer_syn(1_238, LISTEN_PORT, 7_000);
+        let syn = harness.peer_syn(1_250, LISTEN_PORT, 7_000);
         assert!(harness.core.on_segment(PEER, &syn, 20).is_empty());
         assert!(harness.received().is_empty());
     }
@@ -2699,7 +2715,7 @@ mod tests {
             harness.core.on_segment(PEER, &syn, 10);
         }
         harness.core.output();
-        for owner in 2..8 {
+        for owner in 2..32 {
             harness.connect(owner, 10);
             harness.core.output();
         }
@@ -3267,12 +3283,12 @@ mod tests {
         assert_eq!(repeated[0].acknowledgement, first[0].acknowledgement);
         assert!(repeated[0].flags.contains(Flags::SYN));
         assert!(repeated[0].flags.contains(Flags::ACK));
-        for peer_port in [1_235u16, 1_236, 1_237] {
+        for peer_port in 1_235u16..=1_249 {
             let syn = harness.peer_syn(peer_port, LISTEN_PORT, 5_000);
             harness.core.on_segment(PEER, &syn, 10);
         }
         harness.core.output();
-        let syn = harness.peer_syn(1_238, LISTEN_PORT, 7_000);
+        let syn = harness.peer_syn(1_250, LISTEN_PORT, 7_000);
         assert!(harness.core.on_segment(PEER, &syn, 20).is_empty());
         assert!(harness.received().is_empty());
     }

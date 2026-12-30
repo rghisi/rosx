@@ -102,7 +102,49 @@ The eviction turns the baseline's ~4.2 s per-request stall into a 6–21 req/s s
 | 32 | RST abort at 75.3 s | RST abort at 75.4 s |
 | 64 | RST abort at 75.5 s | RST abort at 80.4 s |
 
-The curve peaks at `-c 4` — `httpd` serves one connection at a time, so concurrency beyond a few only adds contention — then falls apart at `-c 16` and above, where the guest or slirp resets connections and `ab` exits without a summary. Those resets are the phenomenon the plan flags for M6 ("32 connections may overflow `ipd`'s 32-message mailbox"); M6 re-measures the full matrix at `-n 1000` when it raises the limits.
+The curve peaks at `-c 4` — `httpd` serves one connection at a time, so concurrency beyond a few only adds contention — then falls apart at `-c 16` and above, where the guest or slirp resets connections and `ab` exits without a summary. Those resets are the phenomenon the plan flags for M6 ("32 connections may overflow `ipd`'s 32-message mailbox"); M6 re-measures the matrix when it raises the limits — at the maintainer's M5 scope (`-n 64`, x86_64 only), not the plan's `-n 1000`.
+
+## After M6 — the raised limits
+
+- Head: `b0f1f7c1` + the M6 change (`MAX_CONNECTIONS = 32`, `MAX_BACKLOG = 16`, derived `ConnId` layout, heap slot table). Suites `tcp_m6_*`, `probe_m6_*`, `stall_m6_x86_64`, `memory_m6_x86_64`, `matrix_m6_x86_64_n64` in `target/suite-logs/`. Scope stays the maintainer's M5 decision: matrix on x86_64 only at `-n 64`; the probe runs on both arches as the standing rule says; stall and memory on x86_64.
+
+### Limit probe (`ab -n 40 -c {1,8} -s 120`), one run per arch
+
+| Case | baseline | after M5 | after M6 x86_64 | after M6 x86_32 |
+|---|---|---|---|---|
+| `/` `-c 1` | 0.23 req/s | 13.66 req/s | 13.79 req/s, 40/40 (2.9 s) | 24.74 req/s, 40/40 (1.6 s) |
+| `/file` `-c 1` | 0.24 req/s | 6.05 req/s | 5.99 req/s, 40/40 (6.7 s) | 5.24 req/s, 40/40 (7.6 s) |
+| `/` `-c 8` | RST abort | 6.65 req/s, 1 failed | **154.64 req/s, 40/40, 0 failed** (0.3 s) | **130.06 req/s, 40/40, 0 failed** (0.3 s) |
+| `/file` `-c 8` | RST abort | 6.40 req/s, 0 failed | 7.59 req/s, 40/40 (5.3 s) | 6.07 req/s, 40/40 (6.6 s) |
+
+With 32 slots the eight concurrent probe connections no longer contend for a table that holds eight, and the `/` `-c 8` cell — the baseline's RST abort — completes 40/40 at 130–155 req/s on both arches.
+
+### Stall (`ab -n 40 -c 1 -s 30` under K silent connections, x86_64)
+
+| Held | baseline | after M6 |
+|---|---|---|
+| K = 1 | 30.5 s, timeout, no summary | 40/40, **14.26 req/s** (2.8 s) |
+| K = 4 | 32.4 s, timeout, no summary | 40/40, **8.10 req/s** (4.9 s) |
+| K = 16 | 47.7 s, timeout, no summary | 40/40, **1.40 req/s** (28.6 s) |
+
+Every baseline stall round hit `ab`'s 30 s timeout with no summary; after M6 every round completes with zero failures. K = 16 slows the service to 1.40 req/s — `httpd` serves one connection at a time and the 16 silent connections hold slots and the accept turn — but the service survives, which is what the case pins.
+
+### Matrix (`ab -n 64 -c {1,4,8,16,32,64} -s 60`, x86_64, one run)
+
+| `-c` | `/` req/s (failed) | `/file` req/s (failed) |
+|---|---|---|
+| 1 | 14.00 (0) | 6.12 (0) |
+| 4 | 48.25 (0) | 7.62 (0) |
+| 8 | **160.66 (0)** | 7.53 (0) |
+| 16 | 8.84 (1) | 5.60 (1) |
+| 32 | 3.24 (4) | 3.22 (5) |
+| 64 | 2.01 (12) | 1.45 (17) |
+
+The M5 matrix's `-c 32`/`-c 64` RST aborts (no summary at all) become completed runs with partial failures at M6: the table no longer refuses connections, so the failures are the httpd-serial-service and guest-side losses, not slot exhaustion. **No `segment ... not sent` line appears in any M6 log** — the plan's `Unverified` worry that 32 connections overflow `ipd`'s 32-message mailbox did not materialise at these rates; the `push_holding` FIFO's cap-32 oldest-eviction absorbs the burst.
+
+### Memory
+
+`mem` idle 127062 KiB free, 4 held connections 126990 KiB free — **72 KiB delta, ~18 KiB per held connection**, matching the baseline's ~20 KiB per connection: the two 8 KiB buffers still ride the heap per slot, and the heap slot table itself costs nothing measurable at this scale. Worst case for 32 live connections stays the plan's 512 KiB of buffers, only while connections live.
 
 ## What the baseline sets up
 
