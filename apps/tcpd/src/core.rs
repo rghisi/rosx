@@ -847,7 +847,9 @@ impl Core {
         {
             return notices;
         }
-        self.acknowledge(slot, id, segment, now_ms, &mut notices);
+        if self.acknowledge(slot, id, segment, now_ms, &mut notices) {
+            return notices;
+        }
         self.deliver(slot, id, segment, now_ms, &mut notices);
         self.pump(now_ms);
         notices
@@ -901,18 +903,18 @@ impl Core {
         segment: &tcp::Segment<'_>,
         now_ms: u64,
         notices: &mut Vec<Notice>,
-    ) {
+    ) -> bool {
         if segment.acknowledgement == 0 {
-            return;
+            return false;
         }
         let progress = {
             let connection = self.slots[slot].as_ref().expect("found above");
             if connection.state == State::SynSent {
-                return;
+                return false;
             }
             let ack = segment.acknowledgement;
             if !tcp::seq_le(ack, connection.send_nxt) {
-                return;
+                return false;
             }
             if !tcp::seq_lt(connection.send_una, ack) {
                 None
@@ -923,7 +925,7 @@ impl Core {
         let Some(progress) = progress else {
             let connection = self.slots[slot].as_mut().expect("found above");
             connection.peer_window = segment.window;
-            return;
+            return false;
         };
         let (was_full, fin_newly_acked, state) = {
             let connection = self.slots[slot].as_mut().expect("found above");
@@ -955,7 +957,13 @@ impl Core {
                 }
                 State::Closing => {
                     self.send_ack(slot);
-                    self.enter_wait(slot, now_ms, State::LastAck);
+                    self.enter_wait(slot, now_ms, State::TimeWait);
+                }
+                State::LastAck => {
+                    self.drop_queued(slot, self.generations[slot]);
+                    self.slots[slot] = None;
+                    self.generations[slot] += 1;
+                    return true;
                 }
                 _ => {}
             }
@@ -963,6 +971,7 @@ impl Core {
         let timer = self.refresh_timer(slot, now_ms);
         let connection = self.slots[slot].as_mut().expect("found above");
         connection.retransmit_at = timer;
+        false
     }
 
     fn deliver(
@@ -1333,7 +1342,7 @@ impl Core {
             connection.send_nxt = connection.send_nxt.wrapping_add(1);
             match connection.state {
                 State::Established => connection.state = State::FinWait1,
-                State::CloseWait => connection.state = State::Closing,
+                State::CloseWait => connection.state = State::LastAck,
                 _ => {}
             }
             (connection.destination, spec)
@@ -1943,7 +1952,7 @@ mod tests {
     }
 
     #[test]
-    fn a_passive_close_keeps_its_slot_for_thirty_seconds() {
+    fn a_passive_close_frees_its_slot_on_the_ack_of_its_fin() {
         let mut harness = Harness::new();
         let id = harness.establish(1, 0);
         harness.core.output();
@@ -1971,6 +1980,43 @@ mod tests {
         );
         assert!(notices.is_empty());
         harness.core.output();
+        assert_eq!(harness.core.owner_of(id), None);
+        assert_eq!(harness.core.next_deadline(), None);
+        assert!(harness.core.recv(id, 64).is_none());
+        assert!(!harness.core.close(id, 400));
+    }
+
+    #[test]
+    fn a_simultaneous_close_reaches_time_wait() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.output();
+        assert!(harness.core.close(id, 100));
+        let segments = harness.received();
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(1),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 2,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            300,
+        );
+        let acks = harness.received();
+        assert_eq!(acks.len(), 1);
+        assert!(acks[0].flags.contains(Flags::ACK));
+        assert!(!acks[0].flags.contains(Flags::FIN));
         assert_eq!(harness.core.owner_of(id), Some(1));
         assert_eq!(harness.core.next_deadline(), Some(30_300));
         assert!(harness.core.tick(30_299).is_empty());

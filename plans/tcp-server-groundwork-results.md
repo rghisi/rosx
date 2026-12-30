@@ -64,6 +64,17 @@ Reading: at baseline even one silent connection stops the service for the whole 
 
 Identical in every run of both arches. Each held connection costs one 8 KiB receive buffer plus overhead; the two 8 KiB buffers per slot are heap-allocated on demand.
 
+## After M4 — passive close frees its slot
+
+- Commit: `b0e7f0fd` + the M4 change to `apps/tcpd/src/core.rs` (head of the M4 commit; `tcpd` only).
+- Same host, same TCG, same command shape as the baseline; suites `closes_m4_x86_64` and `closes_m4_x86_32` (one run each — the case is deterministic; every baseline run agreed to the request).
+
+| Case | baseline x86_64 | after M4 x86_64 | baseline x86_32 | after M4 x86_32 |
+|---|---|---|---|---|
+| Client closes first | 36/40 answered, 4 timed out, ~145 s | **40/40 answered, 0 timed out, 2.07 s** | 38/40 answered, 2 timed out, ~122 s | **40/40 answered, 0 timed out, 2.07 s** |
+
+The gain is exactly where the plan predicted: the passive closer no longer holds its slot for 30 s, so the sequential half-close client never outruns slot turnover. As the plan says, `ab` lets the server close first, so the limit-probe rows do not move at this milestone; M5 (eviction) and M6 (limits) own those.
+
 ## What the baseline sets up
 
 - M4 (passive close frees the slot) targets the client-closes-first row: 36/40 → expect all 40.
