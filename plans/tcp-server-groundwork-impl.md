@@ -145,6 +145,8 @@ What it proves: the table holds 32 connections with a 16-deep backlog, the id la
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
 
+- `verify_v`: PASS, exit=0, head `aac32885eaec`, 1937 s — the gate, full integration on both arches and the boot test, on the head that carries M0–M6. The quiet-host check passed before the run (load 0.57). No rerun-failed round was needed: every integration case passed first boot.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
