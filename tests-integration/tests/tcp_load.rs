@@ -288,6 +288,26 @@ fn the_service_survives_stalled_clients() {
 
 #[test]
 #[ignore]
+fn the_matrix_measures_throughput_at_every_concurrency() {
+    if !tests_integration::arch::requires_ne2k("matrix") {
+        return;
+    }
+    require_ab("matrix");
+    host_facts();
+    let requests: u32 = std::env::var("ROSX_LOAD_REQUESTS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1_000);
+    let (_session, host_port) = boot_server();
+    for concurrency in [1u32, 4, 8, 16, 32, 64] {
+        for path in ["/", "/file"] {
+            run_ab(host_port, concurrency, path, requests, 60);
+        }
+    }
+}
+
+#[test]
+#[ignore]
 fn memory_moves_with_held_connections() {
     if !tests_integration::arch::requires_ne2k("memory") {
         return;

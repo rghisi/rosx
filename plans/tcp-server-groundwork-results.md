@@ -75,6 +75,35 @@ Identical in every run of both arches. Each held connection costs one 8 KiB rece
 
 The gain is exactly where the plan predicted: the passive closer no longer holds its slot for 30 s, so the sequential half-close client never outruns slot turnover. As the plan says, `ab` lets the server close first, so the limit-probe rows do not move at this milestone; M5 (eviction) and M6 (limits) own those.
 
+## After M5 — eviction and four-tuple reuse
+
+- Head: `d075918d` + the M5 change (`apps/tcpd/src/core.rs`, `docs/architecture/network-and-ip.md`). Suites `tcp_m5_*`, `probe_m5_*`, `matrix_m5_x86_64*` in `target/suite-logs/`.
+- Scope decision by the maintainer: the matrix runs on x86_64 only, at a reduced request count. The plan's `-n 1000` did not run; `ab` refuses a concurrency above the request count, so the first `-n 10` matrix left `-c 16/32/64` invalid and the recorded matrix uses `ROSX_LOAD_REQUESTS=64` — the full curve at the smallest count that makes every cell legal. The test keeps the plan's 1000 as its default; the override is the env var.
+
+### Limit probe (`ab -n 40 -c {1,8} -s 120`), one run per arch
+
+| Case | baseline x86_64 | after M5 x86_64 | after M5 x86_32 |
+|---|---|---|---|
+| `/` `-c 1` | 0.23 req/s, 40/40 | **13.66 req/s, 40/40** (2.9 s) | **21.02 req/s, 40/40** (1.9 s) |
+| `/file` `-c 1` | 0.24 req/s, 40/40 | **6.05 req/s, 40/40** (6.6 s) | **5.06 req/s, 40/40** (7.9 s) |
+| `/` `-c 8` | RST abort, no summary | **6.65 req/s, 39/40, 1 failed** (6.0 s) | **6.62 req/s, 39/40, 1 failed** (6.0 s) |
+| `/file` `-c 8` | RST abort, no summary | **6.40 req/s, 40/40** (6.3 s) | **6.16 req/s, 40/40** (6.5 s) |
+
+The eviction turns the baseline's ~4.2 s per-request stall into a 6–21 req/s service, and the `-c 8` RST abort becomes a completed benchmark with at most one failed request. The x86_32 `-c 1` figure beating x86_64 is a QEMU TCG artifact, not a kernel difference; both are claims about the emulator.
+
+### First matrix (`ab -n 64 -c {1,4,8,16,32,64} -s 60`, x86_64 only, one run)
+
+| `-c` | `/` req/s (failed) | `/file` req/s (failed) |
+|---|---|---|
+| 1 | 13.87 (0) | 6.05 (0) |
+| 4 | **52.99 (0)** | **7.62 (0)** |
+| 8 | 10.56 (0) | 3.49 (0) |
+| 16 | 2.14 (1) | 1.51 (0) |
+| 32 | RST abort at 75.3 s | RST abort at 75.4 s |
+| 64 | RST abort at 75.5 s | RST abort at 80.4 s |
+
+The curve peaks at `-c 4` — `httpd` serves one connection at a time, so concurrency beyond a few only adds contention — then falls apart at `-c 16` and above, where the guest or slirp resets connections and `ab` exits without a summary. Those resets are the phenomenon the plan flags for M6 ("32 connections may overflow `ipd`'s 32-message mailbox"); M6 re-measures the full matrix at `-n 1000` when it raises the limits.
+
 ## What the baseline sets up
 
 - M4 (passive close frees the slot) targets the client-closes-first row: 36/40 → expect all 40.
