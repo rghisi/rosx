@@ -14,6 +14,7 @@ const PVD_BLOCK: u64 = 16;
 const MSF_BASE_LBA: u64 = 150;
 
 const BUSYSTS: u8 = 0x80;
+const DRQSTS: u8 = 0x40;
 const RSLRRDY: u8 = 0x20;
 
 const SETLOC: u8 = 2;
@@ -33,6 +34,8 @@ const CAUSE_ERROR: u8 = 5;
 const MAX_RETRIES: u32 = 3;
 const CAUSE_TIMEOUT_TICKS: u32 = 40;
 const MAX_SKIPPED_CAUSES: u32 = 64;
+const SPIN_BUDGET: u32 = 300_000;
+const SPINS_PER_IRQ_BACKSTOP: u32 = 65_536;
 
 const HINTMSK_ALL: u8 = 0x1f;
 const HCLRCTL_ALL: u8 = 0x1f;
@@ -161,8 +164,10 @@ impl<P: CdPorts> CdDrive<P> {
         self.command(READN, &[])?;
         self.expect_cause(CAUSE_ACK)?;
         self.drain_result()?;
-        self.expect_cause(CAUSE_DATA_READY)?;
+        self.ports.set_bfrd(true)?;
+        self.wait_sector()?;
         self.drain_sector()?;
+        self.pause()?;
         if &self.scratch[0..3] != &seek {
             return Err(Fault::Media);
         }
@@ -175,7 +180,6 @@ impl<P: CdPorts> CdDrive<P> {
             MODE_DATA_OFFSET
         };
         out.copy_from_slice(&self.scratch[offset..offset + BLOCK_BYTES as usize]);
-        self.pause()?;
         Ok(())
     }
 
@@ -222,19 +226,58 @@ impl<P: CdPorts> CdDrive<P> {
     }
 
     fn wait_cause(&mut self) -> Result<u8, Fault> {
-        let mut empty = 0u32;
+        let mut spins = 0u32;
         loop {
-            self.ports.wait_irq()?;
-            let first = self.ports.read_hintsts()?;
-            let second = self.ports.read_hintsts()?;
-            if first == second && second & 0x07 != 0 {
-                self.ack(second)?;
+            let hintsts = self.ports.read_hintsts()?;
+            let cause = hintsts & 0x07;
+            if cause != 0 {
+                self.ack(hintsts)?;
                 self.ports.clear_kernel_irq()?;
-                return Ok(second & 0x07);
+                return Ok(cause);
             }
-            empty += 1;
-            if empty > CAUSE_TIMEOUT_TICKS {
+            spins += 1;
+            if spins > SPIN_BUDGET {
                 return Err(Fault::Timeout);
+            }
+            if spins % SPINS_PER_IRQ_BACKSTOP == 0 {
+                self.ports.wait_irq()?;
+            }
+        }
+    }
+
+    fn wait_sector(&mut self) -> Result<(), Fault> {
+        let mut spins = 0u32;
+        let mut causes = 0u32;
+        let mut sector = false;
+        loop {
+            let hintsts = self.ports.read_hintsts()?;
+            let cause = hintsts & 0x07;
+            if cause != 0 {
+                self.ack(hintsts)?;
+                self.ports.clear_kernel_irq()?;
+                self.drain_result()?;
+                if cause == CAUSE_ERROR {
+                    return Err(Fault::Media);
+                }
+                if cause == CAUSE_DATA_READY {
+                    sector = true;
+                }
+                causes += 1;
+                if causes > MAX_SKIPPED_CAUSES {
+                    return Err(Fault::Timeout);
+                }
+                spins = 0;
+                continue;
+            }
+            if sector && self.ports.read_status()? & DRQSTS != 0 {
+                return Ok(());
+            }
+            spins += 1;
+            if spins > SPIN_BUDGET {
+                return Err(Fault::Timeout);
+            }
+            if spins % SPINS_PER_IRQ_BACKSTOP == 0 {
+                self.ports.wait_irq()?;
             }
         }
     }
@@ -250,6 +293,7 @@ impl<P: CdPorts> CdDrive<P> {
     }
 
     fn quiesce(&mut self) -> Result<(), Fault> {
+        self.ports.set_bfrd(false)?;
         let mut waits = 0u32;
         while self.ports.read_status()? & BUSYSTS != 0 {
             self.ports.wait_irq()?;
@@ -351,6 +395,8 @@ mod tests {
         status_bits: u8,
         busy: u32,
         latched: u8,
+        data_ready: bool,
+        latch_on_arm: Option<u8>,
         causes: VecDeque<u8>,
         results: Vec<u8>,
         sector: Vec<u8>,
@@ -364,6 +410,8 @@ mod tests {
                 status_bits: 0x18,
                 busy: 0,
                 latched: 0,
+                data_ready: false,
+                latch_on_arm: None,
                 causes: VecDeque::new(),
                 results: Vec::new(),
                 sector: vec![0; SECTOR_BYTES],
@@ -410,6 +458,9 @@ mod tests {
             if !self.results.is_empty() {
                 status |= RSLRRDY;
             }
+            if self.data_ready {
+                status |= DRQSTS;
+            }
             Ok(status)
         }
 
@@ -425,6 +476,9 @@ mod tests {
             self.steps.push(Step::Data);
             let byte = *self.sector.get(self.sector_position).ok_or(Fault::Bus)?;
             self.sector_position += 1;
+            if self.sector_position >= self.sector.len() {
+                self.data_ready = false;
+            }
             Ok(byte)
         }
 
@@ -458,6 +512,12 @@ mod tests {
             self.steps.push(Step::Bfrd(on));
             if on {
                 self.sector_position = 0;
+                if let Some(cause) = self.latch_on_arm.take() {
+                    self.latched = cause;
+                    if cause == CAUSE_DATA_READY {
+                        self.data_ready = true;
+                    }
+                }
             }
             Ok(())
         }
@@ -466,6 +526,9 @@ mod tests {
             self.steps.push(Step::WaitIrq);
             if let Some(cause) = self.causes.pop_front() {
                 self.latched = cause;
+                if cause == CAUSE_DATA_READY {
+                    self.data_ready = true;
+                }
             }
             Ok(())
         }
@@ -597,7 +660,13 @@ mod tests {
         wrong[3] = 2;
         let mut causes = Vec::new();
         for attempt in 0..=MAX_RETRIES {
-            causes.extend([CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
+            causes.extend([
+                CAUSE_ACK,
+                CAUSE_ACK,
+                CAUSE_DATA_READY,
+                CAUSE_ACK,
+                CAUSE_COMPLETE,
+            ]);
             if attempt < MAX_RETRIES {
                 causes.push(CAUSE_ACK);
             }
@@ -626,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cause_that_never_latches_exhausts_the_tick_budget() {
+    fn a_cause_that_never_latches_exhausts_the_spin_budget() {
         let fake = FakeDrive::new();
         let mut drive = CdDrive::new(fake);
         let fault = drive.init().expect_err("timeout");
@@ -644,6 +713,85 @@ mod tests {
         let mut out = [0u8; BLOCK_BYTES as usize];
         drive.read_block(16, &mut out).expect("read with an extra cause");
         assert_eq!(out[0], 0x5a);
+    }
+
+    #[test]
+    fn the_sector_wait_returns_on_data_ready_without_waiting_for_an_irq() {
+        let mut fake = FakeDrive::new();
+        let seek = lba_to_msf(16);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_ACK, CAUSE_COMPLETE]);
+        fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
+        fake.latch_on_arm = Some(CAUSE_DATA_READY);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("read with data already pending");
+        assert_eq!(out[0], 0x5a);
+        let steps = &drive.ports.steps;
+        let armed = steps
+            .iter()
+            .position(|step| *step == Step::Bfrd(true))
+            .expect("the buffer read is armed");
+        let first_data = steps
+            .iter()
+            .position(|step| *step == Step::Data)
+            .expect("the sector is drained");
+        assert!(!steps[armed..first_data].contains(&Step::WaitIrq));
+    }
+
+    #[test]
+    fn a_stale_data_request_alone_does_not_end_the_sector_wait() {
+        let mut fake = FakeDrive::new();
+        let seek = lba_to_msf(16);
+        fake.queue_causes(&[
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_DATA_READY,
+            CAUSE_ACK,
+            CAUSE_COMPLETE,
+        ]);
+        fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
+        fake.data_ready = true;
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("read once the cause arrives");
+        assert_eq!(out[0], 0x5a);
+        let steps = &drive.ports.steps;
+        let armed = steps
+            .iter()
+            .position(|step| *step == Step::Bfrd(true))
+            .expect("the buffer read is armed");
+        let first_data = steps
+            .iter()
+            .position(|step| *step == Step::Data)
+            .expect("the sector is drained");
+        assert!(
+            steps[armed..first_data].contains(&Step::WaitIrq),
+            "the wait must not end on a stale data request alone"
+        );
+    }
+
+    #[test]
+    fn an_error_cause_during_the_sector_wait_reports_media_and_retries() {
+        let mut fake = FakeDrive::new();
+        let seek = lba_to_msf(16);
+        fake.queue_causes(&[
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_ERROR,
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_DATA_READY,
+            CAUSE_ACK,
+            CAUSE_COMPLETE,
+        ]);
+        fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("read after the error retry");
+        assert_eq!(out[0], 0x5a);
+        assert_eq!(drive.ports.count_commands(STOP), 1);
+        assert_eq!(drive.ports.count_commands(SETLOC), 2);
     }
 
     #[test]

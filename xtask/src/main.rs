@@ -125,6 +125,7 @@ fn read_init_cfg(spec: &ArchSpec) -> Result<Vec<u8>, String> {
 }
 
 fn collect_rom_files(
+    spec: &ArchSpec,
     roster: &[&'static str],
     init_cfg: Vec<u8>,
     mut read: impl FnMut(&str) -> Option<Vec<u8>>,
@@ -135,7 +136,7 @@ fn collect_rom_files(
             files.push((name, bytes));
         }
     }
-    if rom_recipe::carries_ramdisk(roster, &arch::BOOTSTRAP_APPS) {
+    if rom_recipe::carries_ramdisk(roster, &arch::BOOTSTRAP_APPS) && spec.disc_apps.is_empty() {
         let recipe = rom_recipe::unpack_recipe(roster);
         files.push((rom_recipe::RECIPE_NAME, recipe.into_bytes()));
     }
@@ -185,7 +186,7 @@ fn pack_rom_with(roster: &[&'static str], spec: &ArchSpec) {
         eprintln!("{error}; every platform ships src/init.cfg beside its kernel manifest");
         process::exit(1);
     });
-    let mut files = collect_rom_files(roster, init_cfg, |name| {
+    let mut files = collect_rom_files(spec, roster, init_cfg, |name| {
         let path = release_dir.join(name);
         match std::fs::read(&path) {
             Ok(bytes) => Some(bytes),
@@ -224,7 +225,7 @@ fn write_disc(spec: &ArchSpec) {
         .collect();
     directories.push(("tmp", Vec::new()));
     let release_dir = spec.user_release_dir();
-    for name in spec.rom_apps {
+    for name in spec.disc_apps {
         let directory = system::boot_disk::directory_of(name).unwrap_or_else(|| {
             eprintln!("app {name} is missing from the system::boot_disk treaty");
             process::exit(1);
@@ -841,7 +842,13 @@ mod tests {
 
     #[test]
     fn a_roster_beyond_the_bootstrap_packs_a_recipe_of_mkdir_and_copy_lines() {
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &BEYOND_BOOTSTRAP,
+            disc_apps: &[],
+        };
         let files = collect_rom_files(
+            &spec,
             &BEYOND_BOOTSTRAP,
             b"service rom:vfsd VFS\n".to_vec(),
             |name| Some(name.as_bytes().to_vec()),
@@ -879,7 +886,13 @@ mod tests {
 
     #[test]
     fn a_bootstrap_only_roster_packs_no_recipe() {
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &arch::BOOTSTRAP_APPS,
+            disc_apps: &[],
+        };
         let files = collect_rom_files(
+            &spec,
             &arch::BOOTSTRAP_APPS,
             b"service rom:vfsd VFS\n".to_vec(),
             |name| Some(name.as_bytes().to_vec()),
@@ -888,8 +901,29 @@ mod tests {
     }
 
     #[test]
+    fn a_disc_booting_port_packs_no_recipe_even_beyond_the_bootstrap() {
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &["init", "sio1d"],
+            disc_apps: &["init", "sio1d", "shell"],
+        };
+        let files = collect_rom_files(
+            &spec,
+            spec.rom_apps,
+            b"handoff rom:shell\n".to_vec(),
+            |name| Some(name.as_bytes().to_vec()),
+        );
+        assert!(files.iter().all(|(name, _)| *name != rom_recipe::RECIPE_NAME));
+    }
+
+    #[test]
     fn a_roster_only_rom_carries_the_init_cfg_entry() {
-        let files = collect_rom_files(&[], b"handoff rom:shell\n".to_vec(), |_| None);
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &[],
+            disc_apps: &[],
+        };
+        let files = collect_rom_files(&spec, &[], b"handoff rom:shell\n".to_vec(), |_| None);
         let pairs: Vec<(&str, &[u8])> = files
             .iter()
             .map(|(name, bytes)| (*name, bytes.as_slice()))
@@ -912,6 +946,7 @@ mod tests {
         let spec = arch::ArchSpec {
             facts: &ABSENT_PLATFORM,
             rom_apps: &[],
+            disc_apps: &[],
         };
         let error = read_init_cfg(&spec).expect_err("arch/absent has no src/init.cfg");
         assert!(

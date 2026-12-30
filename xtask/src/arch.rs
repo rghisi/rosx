@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use runner_core::{PlatformFacts, PlatformRunner};
-use system::boot_disk::{PSX_APPS, RISCV64_APPS};
+use system::boot_disk::{PSX_APPS, PSX_ROM_APPS, RISCV64_APPS};
 
 use crate::workspace_root;
 
@@ -13,6 +13,7 @@ pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfs
 pub struct ArchSpec {
     pub facts: &'static PlatformFacts,
     pub rom_apps: &'static [&'static str],
+    pub disc_apps: &'static [&'static str],
 }
 
 impl Deref for ArchSpec {
@@ -27,13 +28,22 @@ static ALL_SPECS: OnceLock<Vec<ArchSpec>> = OnceLock::new();
 
 fn spec_of(runner: &'static dyn PlatformRunner) -> ArchSpec {
     let facts = runner.facts();
-    ArchSpec {
-        rom_apps: match (runner.flow_support().boot_disk, facts.name) {
-            (true, _) => &BOOTSTRAP_APPS,
-            (false, "psx") => &PSX_APPS,
-            (false, _) => &RISCV64_APPS,
+    match (runner.flow_support().boot_disk, facts.name) {
+        (true, _) => ArchSpec {
+            rom_apps: &BOOTSTRAP_APPS,
+            disc_apps: &[],
+            facts,
         },
-        facts,
+        (false, "psx") => ArchSpec {
+            rom_apps: &PSX_ROM_APPS,
+            disc_apps: &PSX_APPS,
+            facts,
+        },
+        (false, _) => ArchSpec {
+            rom_apps: &RISCV64_APPS,
+            disc_apps: &[],
+            facts,
+        },
     }
 }
 
@@ -197,10 +207,13 @@ mod tests {
     }
 
     #[test]
-    fn psx_spec_carries_the_psx_roster_and_not_uartd() {
+    fn psx_spec_carries_the_rom_and_disc_rosters_and_not_uartd() {
         let psx = find("psx").expect("psx is a registered arch");
-        assert_eq!(psx.rom_apps, system::boot_disk::PSX_APPS);
+        assert_eq!(psx.rom_apps, system::boot_disk::PSX_ROM_APPS);
+        assert_eq!(psx.disc_apps, system::boot_disk::PSX_APPS);
         assert!(psx.rom_apps.contains(&"sio1d"));
+        assert!(psx.disc_apps.contains(&"sio1d"));
         assert!(!psx.rom_apps.contains(&"uartd"));
+        assert!(!psx.disc_apps.contains(&"uartd"));
     }
 }

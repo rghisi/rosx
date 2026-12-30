@@ -72,19 +72,22 @@ lives in `plans/mips-psx-port-impl.md`.
   (`docs/architecture/input.md`). The harness reaches the same SIO1
   through the emulator's TCP server (default port 45761,
   `ROSX_PCSX_SIO1_PORT` overrides).
-- There is no boot disk and no NIC on this port; the CD-ROM drive is
-  served by `cdd` on the dev path, outside the boot plan. The root
-  is a ramfs mounted by the ROM's `init.cfg`, and the app set arrives
-  from the ROM through `unpack.recipe` (`docs/architecture/boot-plan.md`).
-  The ROM is a `Held` block the allocator can never hand out, and
-  `RomMap` assumes the flat address space — there is no MMU here either.
-  The roster is `PSX_APPS`: the riscv64 set with `uartd` swapped for
-  `sio1d`, minus seven apps — the five capacity trims the 8 MiB budget
-  cannot host (`snake`, `tetris`, `stress`, `bench`, `fsbench`;
-  `docs/decisions/psx-roster-capacity-trim.md`) plus `ipcprobe` (the only
-  app pulling in `ip-protocol`/`tcp-protocol`, and psx has no network
-  stack) and `conway` (zero test references) — plus the CD-ROM stack
-  `cdd`, `blockd` and `attach`, which the dev path launches by hand.
+- There is no boot disk and no NIC on this port; the CD-ROM is the boot
+  medium: the boot plan starts `cdd`, `blockd` and `attach`, mounts the
+  disc read-only as `/` and a ramfs at `/tmp`, and hands off to
+  `/bin/shell` — the ROM's `shell` is the fallback, so a missing or
+  unreadable disc degrades to the ROM shell by the plan grammar's
+  log-and-continue. The app set lives on the disc, not in RAM: no
+  `unpack.recipe` rides the psx ROM. The ROM is a `Held` block the
+  allocator can never hand out, and `RomMap` assumes the flat address
+  space — there is no MMU here either. Two rosters: `PSX_ROM_APPS` (the
+  nine the ROM packs — the bootstrap set plus `sio1d`, `cdd`,
+  `blockd`) and `PSX_APPS` (the disc, 38 apps: the riscv64 set with
+  `uartd` swapped for `sio1d`, minus `ipcprobe` (the only app pulling in
+  `ip-protocol`/`tcp-protocol`, and psx has no network stack), plus the
+  CD-ROM stack `cdd`, `blockd` and `attach`) — the five capacity trims
+  and `conway` returned with the disc root
+  (`docs/decisions/psx-roster-capacity-trim.md`, superseded).
 - The 8 MiB dev memory is both the emulator's ceiling (PCSX-Redux offers
   only `-8mb` and `-2mb`) and the port's chosen setting
   (`docs/decisions/mips-psx-develops-with-8-mib.md`); fitting the 2 MiB
@@ -99,8 +102,8 @@ lives in `plans/mips-psx-port-impl.md`.
   is accepted (`docs/decisions/mips-psx-hilo-hazard-accepted.md`), and
   controllers, graphics and sound are out of scope
   (`docs/todo/mips-psx-devices.md`); the CD-ROM drive is served by `cdd`
-  against the emulator's CD engine on the dev path, and the boot chain
-  from the disc is still ahead. The MIPS I audit (`run_check_isa_mips`
+  against the emulator's CD engine and is the port's boot medium. The
+  MIPS I audit (`run_check_isa_mips`
   in `xtask/src/check_isa.rs`, run by the gate) disassembles the kernel and
   the user ELFs with `llvm-objdump -d -z`, refuses mnemonics outside MIPS I
   (`ll`/`sc` refused in the kernel, allowed in user ELFs), and refuses a
@@ -126,8 +129,10 @@ after bootstrap), builds the boot memory blocks (free from `kernel_end` to
 the ROM, the ROM `Held`, free from the ROM to the top of RAM), brings SIO1
 up, bootstraps the memory manager, schedules `kstatsd` and `kpiped`, loads
 `init` with `rom:init.cfg` as its only argument, and starts the kernel.
-The boot plan is the port's seven steps: three services (`vfsd`, `inputd`,
-`sio1d`), the ram mount, `conf rom:unpack.recipe`, `handoff rom:shell`.
+The boot plan is the port's ten steps: five services (`vfsd`, `inputd`,
+`sio1d`, `cdd`, `blockd`), `run rom:attach cd`, the two mounts (`cd0d0`
+at `/`, `ram` at `/tmp`) and the `/bin/shell` → `rom:shell` hand-off
+pair.
 
 **Machine seams.** Every `unsafe` seam — the CP0 Status/Cause/EPC
 accessors, the trap frame handover, the `I_STAT`/`I_MASK`/`RCNT2` MMIO,

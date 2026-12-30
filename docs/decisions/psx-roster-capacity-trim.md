@@ -1,7 +1,7 @@
 ---
-status: decided
+status: superseded
 date: 2026-12-26
-revisit-when: the psx app set needs to grow again, the emulator offers more than 8 MiB, or a boot-flow change becomes acceptable
+revisit-when: none; superseded by `plans/psx-cdrom-root.md` M4 — the app set lives on the read-only disc, not in the RAM-rooted ROM, so the trim and the hand-off knife-edge it answers go with it
 ---
 
 ## Question

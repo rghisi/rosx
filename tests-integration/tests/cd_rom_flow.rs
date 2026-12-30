@@ -2,8 +2,7 @@ use std::time::Duration;
 use tests_integration::qemu::QemuSession;
 
 const BOOT_BUDGET: Duration = Duration::from_secs(120);
-const OP_BUDGET: Duration = Duration::from_secs(120);
-const READ_BUDGET: Duration = Duration::from_secs(240);
+const OP_BUDGET: Duration = Duration::from_secs(240);
 const BLOCK_BYTES: u64 = 2048;
 
 fn workspace_path(relative: &str) -> String {
@@ -21,16 +20,8 @@ fn host_size(path: &str, hint: &str) -> u64 {
         .len()
 }
 
-fn run(session: &mut QemuSession, command: &str, needle: &str) -> String {
-    let mark = session.mark();
-    session.send_line(command);
-    session.expect_output_since(mark, needle, OP_BUDGET);
-    session.expect_output_since(mark, "rose>", OP_BUDGET);
-    session.content_since(mark)
-}
-
 #[test]
-fn the_psx_cd_rom_mounts_and_reads_the_mastered_app_set() {
+fn the_psx_boot_plan_boots_from_the_cd_rom() {
     if tests_integration::arch::current().facts().name != "psx" {
         return;
     }
@@ -40,33 +31,28 @@ fn the_psx_cd_rom_mounts_and_reads_the_mastered_app_set() {
     let host_mem_bytes = host_size(&mem, "run `cargo xtask build psx` first");
 
     let mut session = QemuSession::spawn();
-    session.expect_output("rose>", BOOT_BUDGET);
+    let boot = {
+        let start = session.mark();
+        session.expect_output("rose>", BOOT_BUDGET);
+        session.content_since(start)
+    };
 
-    session.send_line("/srv/cdd &");
-    session.expect_output("[CDD] CD-ROM ready", READ_BUDGET);
-    session.send_line("/srv/blockd &");
-    session.expect_output("[BLOCKD] ready", OP_BUDGET);
-
-    let listing = run(&mut session, "attach cd", "attach registered cd");
-    assert!(
-        listing.contains("cd0d0"),
-        "the mastered image must be listed as cd0d0: {listing}"
-    );
-    assert!(
-        listing.contains(&format!("{disc_blocks}x{BLOCK_BYTES}")),
-        "cd0d0 must carry the whole disc ({disc_blocks} blocks): {listing}"
-    );
-
-    run(&mut session, "mkdir /cd", "mkdir ok /cd");
-    run(
-        &mut session,
-        "mount cd0d0 /cd",
-        "mount ok device=cd0d0 dir=/cd",
-    );
+    for banner in [
+        "[CDD] CD-ROM ready",
+        "[BLOCKD] ready",
+        "attach registered cd",
+        &format!("{disc_blocks}x{BLOCK_BYTES}"),
+        "mount ok device=cd0d0",
+    ] {
+        assert!(
+            boot.contains(banner),
+            "the boot plan must bring the CD-ROM stack up by itself; the boot transcript lacks {banner:?}"
+        );
+    }
 
     let mark = session.mark();
-    session.send_line("wc /cd/bin/mem");
-    session.expect_output_since(mark, "rose>", READ_BUDGET);
+    session.send_line("wc /bin/mem");
+    session.expect_output_since(mark, "rose>", OP_BUDGET);
     let report = session.content_since(mark);
     let bytes = report
         .lines()

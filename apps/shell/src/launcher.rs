@@ -34,15 +34,17 @@ pub fn run(cmd: &Command) -> Option<UserFutureHandle> {
     let Some(prepared) = prepared.into_iter().next() else {
         return None;
     };
-    let Some(handle) = start_stage(&prepared, &Wiring::console()) else {
+    if cmd.background {
+        return start_stage(&prepared, &Wiring::console());
+    }
+    let watcher = ControlWatcher::open();
+    let handle = start_stage(&prepared, &Wiring::console());
+    let Some(handle) = handle else {
+        drop(watcher);
         return None;
     };
-    if cmd.background {
-        Some(handle)
-    } else {
-        wait_for_foreground(handle, &prepared.name);
-        None
-    }
+    wait_for_foreground(handle, &prepared.name, watcher);
+    None
 }
 
 pub struct Prepared {
@@ -305,6 +307,12 @@ impl StageLauncher for KernelPipeline {
         }
     }
 
+    fn open_control(&mut self) {
+        if self.watcher.is_none() && !self.control_closed {
+            self.watcher = ControlWatcher::open();
+        }
+    }
+
     fn start_stage(&mut self, index: usize, wiring: Wiring) -> Option<()> {
         let handle = start_stage(&self.prepared[index], &wiring)?;
         self.handles[index] = Some(handle);
@@ -439,8 +447,8 @@ impl Drop for ControlWatcher {
     }
 }
 
-fn wait_for_foreground(child: UserFutureHandle, name: &str) {
-    let Some(watcher) = ControlWatcher::open() else {
+fn wait_for_foreground(child: UserFutureHandle, name: &str, watcher: Option<ControlWatcher>) {
+    let Some(watcher) = watcher else {
         report_wait(child, name);
         return;
     };
