@@ -161,6 +161,15 @@ The reviewer's six required findings and one note, each with its fix:
 
 Gate and measurements (head `ee3baba4` + these edits uncommitted, DIRTY-TREE verdicts): `check-r1` PASS 42 s; `tcp_slirp`/`tcp_listen`/`tcp_http` PASS on x86_64 (161 s) and x86_32 (160 s) with the new guard and the deadline fix; `probe_r1_x86_64` PASS 79 s; `matrix_r2_x86_64_a/b/c` PASS 232–234 s each. The `verify_v` verdict stays with `aac32885`; this round's commits change `tcpd`, the load test and docs, and carry their own gates above.
 
+## Review round R2
+
+The reviewer's three required findings and one question, on `6b2c9c7b`:
+
+1. **The results file gave causes no check measures, and one named the wrong code path**: the `not sent` count shows only that `send_ip` returned no error, and `tcpd` drops a SYN silently once the 16-deep backlog is full — which `-c 32`/`-c 64` exceed. The `push_holding` attribution was wrong: that FIFO carries data to `tcpd` clients; segments ride `Channel::send_holding`. The paragraph now states only what the scan measured and marks the failure causes `Unverified`; the PR body says the same.
+2. **`network-and-ip.md` lacked the new listener condition**: the four-tuple reuse sentence now carries "when a listener holds the destination port", plus the no-listener behaviour R1 added.
+3. **The PR body claimed a console scan on x86_32 that never ran**: the 130 req/s figure comes from `probe_m6_x86_32`, which predates the scan. The claim is limited to x86_64.
+4. **Question — is CI at `6b2c9c7b` merge evidence although `verify_v` ran on `aac32885` before the `tcpd` change?** No. The plan's V step asks for `cargo xtask verify` on the final head, and `6b2c9c7b` changes `tcpd`, so `verify_v`'s verdict no longer belongs to the head it would evidence. `cargo xtask verify` re-runs on the R2 head (suite `verify_r2`); this round's follow-up commit records the verdict and touches `plans/` only, the convention the plan's own V step and earlier completed plans use.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
