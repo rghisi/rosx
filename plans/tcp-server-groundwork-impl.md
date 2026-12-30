@@ -170,6 +170,8 @@ The reviewer's three required findings and one question, on `6b2c9c7b`:
 3. **The PR body claimed a console scan on x86_32 that never ran**: the 130 req/s figure comes from `probe_m6_x86_32`, which predates the scan. The claim is limited to x86_64.
 4. **Question — is CI at `6b2c9c7b` merge evidence although `verify_v` ran on `aac32885` before the `tcpd` change?** No. The plan's V step asks for `cargo xtask verify` on the final head, and `6b2c9c7b` changes `tcpd`, so `verify_v`'s verdict no longer belongs to the head it would evidence. `cargo xtask verify` re-runs on the R2 head (suite `verify_r2`); this round's follow-up commit records the verdict and touches `plans/` only, the convention the plan's own V step and earlier completed plans use.
 
+Result: `verify_r2` PASS, exit=0, head `700fb5a07419`, 1814 s — the gate, full integration on both arches and the boot test on the head that carries R1 and R2. This commit records the verdict and touches `plans/` only.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
