@@ -246,10 +246,16 @@ fn serve_read(
         let mut sector = vec![0u8; BLOCK_BYTES as usize];
         if let Err(fault) = drive.read_block(block + index, &mut sector) {
             println!("[CDD] read block {} refused ({fault:?})", block + index);
+            let _ = drive.end_read();
             plain_reply(request, &block_wire::Reply::Err(block_wire::BlockError::Device));
             return;
         }
         payload.extend_from_slice(&sector);
+    }
+    if let Err(fault) = drive.end_read() {
+        println!("[CDD] end of read refused ({fault:?})");
+        plain_reply(request, &block_wire::Reply::Err(block_wire::BlockError::Device));
+        return;
     }
     match service.attach(request.peer(), &payload) {
         Err(_) => plain_reply(request, &block_wire::Reply::Err(block_wire::BlockError::Busy)),

@@ -86,6 +86,8 @@ pub struct Geometry {
 pub struct CdDrive<P: CdPorts> {
     ports: P,
     scratch: Vec<u8>,
+    stream_next: Option<u64>,
+    stream_active: bool,
 }
 
 impl<P: CdPorts> CdDrive<P> {
@@ -93,6 +95,8 @@ impl<P: CdPorts> CdDrive<P> {
         CdDrive {
             ports,
             scratch: Vec::new(),
+            stream_next: None,
+            stream_active: false,
         }
     }
 
@@ -116,7 +120,10 @@ impl<P: CdPorts> CdDrive<P> {
 
     pub fn probe_geometry(&mut self) -> Result<Geometry, Fault> {
         let mut sector = alloc::vec![0u8; BLOCK_BYTES as usize];
-        self.read_block(PVD_BLOCK, &mut sector)?;
+        let read = self.read_block(PVD_BLOCK, &mut sector);
+        let ended = self.end_read();
+        read?;
+        ended?;
         if sector[PVD_TYPE_OFFSET] != 1
             || &sector[PVD_ID_OFFSET..PVD_ID_OFFSET + 5] != PVD_ID
             || sector[PVD_VERSION_OFFSET] != PVD_VERSION
@@ -149,6 +156,7 @@ impl<P: CdPorts> CdDrive<P> {
                     if attempt > MAX_RETRIES {
                         return Err(fault);
                     }
+                    self.stream_next = None;
                     self.stop()?;
                 }
             }
@@ -156,46 +164,76 @@ impl<P: CdPorts> CdDrive<P> {
     }
 
     fn transfer(&mut self, block: u64, out: &mut [u8]) -> Result<(), Fault> {
+        if self.stream_next == Some(block) {
+            self.ports.set_bfrd(true)?;
+            if self.ports.read_status()? & DRQSTS == 0 {
+                self.wait_sector()?;
+            }
+            self.drain_sector()?;
+            if &self.scratch[0..3] == &lba_to_msf(block) && out.len() == BLOCK_BYTES as usize {
+                self.stream_next = Some(block + 1);
+                self.copy_out(out);
+                return Ok(());
+            }
+            self.abort_read()?;
+            self.stream_next = None;
+        }
+        if self.stream_active {
+            self.abort_read()?;
+        }
         let seek = lba_to_msf(block);
         self.quiesce()?;
         self.command(SETLOC, &seek)?;
         self.expect_cause(CAUSE_ACK)?;
         self.drain_result()?;
         self.command(READN, &[])?;
+        self.stream_active = true;
         self.expect_cause(CAUSE_ACK)?;
         self.drain_result()?;
         self.ports.set_bfrd(true)?;
         self.wait_sector()?;
         self.drain_sector()?;
-        self.pause()?;
         if &self.scratch[0..3] != &seek {
             return Err(Fault::Media);
         }
         if out.len() != BLOCK_BYTES as usize {
             return Err(Fault::Bus);
         }
+        self.stream_next = Some(block + 1);
+        self.copy_out(out);
+        Ok(())
+    }
+
+    pub fn end_read(&mut self) -> Result<(), Fault> {
+        self.stream_next = None;
+        if self.stream_active {
+            self.abort_read()?;
+        }
+        Ok(())
+    }
+
+    fn copy_out(&mut self, out: &mut [u8]) {
         let offset = if self.scratch[3] == 1 {
             MODE_ONE_DATA_OFFSET
         } else {
             MODE_DATA_OFFSET
         };
         out.copy_from_slice(&self.scratch[offset..offset + BLOCK_BYTES as usize]);
-        Ok(())
     }
 
     fn stop(&mut self) -> Result<(), Fault> {
         self.command(STOP, &[])?;
         self.expect_cause(CAUSE_ACK)?;
         self.drain_result()?;
+        self.stream_active = false;
         Ok(())
     }
 
-    fn pause(&mut self) -> Result<(), Fault> {
+    fn abort_read(&mut self) -> Result<(), Fault> {
         self.command(PAUSE, &[])?;
         self.expect_cause(CAUSE_ACK)?;
         self.drain_result()?;
-        self.expect_cause(CAUSE_COMPLETE)?;
-        self.drain_result()?;
+        self.stream_active = false;
         Ok(())
     }
 
@@ -302,6 +340,7 @@ impl<P: CdPorts> CdDrive<P> {
                 return Err(Fault::Timeout);
             }
         }
+        let mut drained = 0u32;
         loop {
             let hintsts = self.ports.read_hintsts()?;
             if hintsts & 0x1f == 0 {
@@ -310,6 +349,10 @@ impl<P: CdPorts> CdDrive<P> {
             self.ack(hintsts)?;
             self.ports.clear_kernel_irq()?;
             self.drain_result()?;
+            drained += 1;
+            if drained > MAX_SKIPPED_CAUSES {
+                return Err(Fault::Timeout);
+            }
         }
     }
 
@@ -400,6 +443,7 @@ mod tests {
         causes: VecDeque<u8>,
         results: Vec<u8>,
         sector: Vec<u8>,
+        sectors: VecDeque<Vec<u8>>,
         sector_position: usize,
     }
 
@@ -415,6 +459,7 @@ mod tests {
                 causes: VecDeque::new(),
                 results: Vec::new(),
                 sector: vec![0; SECTOR_BYTES],
+                sectors: VecDeque::new(),
                 sector_position: 0,
             }
         }
@@ -425,11 +470,18 @@ mod tests {
         }
 
         fn offer_sector(&mut self, data: &[u8]) -> &mut FakeDrive {
-            self.sector.clear();
-            self.sector.extend_from_slice(data);
-            self.sector.resize(SECTOR_BYTES, 0);
-            self.sector_position = 0;
+            let mut sector = Vec::new();
+            sector.extend_from_slice(data);
+            sector.resize(SECTOR_BYTES, 0);
+            self.sectors.push_back(sector);
             self
+        }
+
+        fn deliver_next_sector(&mut self) {
+            if let Some(sector) = self.sectors.pop_front() {
+                self.sector = sector;
+                self.sector_position = 0;
+            }
         }
 
         fn commands(&self) -> Vec<u8> {
@@ -516,6 +568,7 @@ mod tests {
                     self.latched = cause;
                     if cause == CAUSE_DATA_READY {
                         self.data_ready = true;
+                        self.deliver_next_sector();
                     }
                 }
             }
@@ -528,6 +581,7 @@ mod tests {
                 self.latched = cause;
                 if cause == CAUSE_DATA_READY {
                     self.data_ready = true;
+                    self.deliver_next_sector();
                 }
             }
             Ok(())
@@ -561,14 +615,53 @@ mod tests {
 
     fn script_read(fake: &mut FakeDrive, block: u64, payload: &[u8]) {
         let seek = lba_to_msf(block);
-        fake.queue_causes(&[
-            CAUSE_ACK,
-            CAUSE_ACK,
-            CAUSE_DATA_READY,
-            CAUSE_ACK,
-            CAUSE_COMPLETE,
-        ]);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
         fake.offer_sector(&wrapped(seek, payload));
+    }
+
+    #[test]
+    fn end_read_pauses_an_active_read_and_is_quiet_when_the_drive_is_idle() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("read");
+        assert!(drive.stream_active);
+        drive.ports.queue_causes(&[CAUSE_ACK]);
+        drive.end_read().expect("end");
+        assert!(!drive.stream_active);
+        assert_eq!(drive.stream_next, None, "an ended stream is never continued");
+        assert_eq!(drive.ports.count_commands(PAUSE), 1);
+        drive.end_read().expect("a second end is quiet");
+        assert_eq!(drive.ports.count_commands(PAUSE), 1);
+    }
+
+    #[test]
+    fn a_failed_read_leaves_the_stream_active_so_end_read_cleans_it_up() {
+        let mut fake = FakeDrive::new();
+        let mut wrong = vec![0; SECTOR_BYTES];
+        wrong[0..3].copy_from_slice(&[0x00, 0x02, 0x17]);
+        wrong[3] = 2;
+        let mut causes = Vec::new();
+        for attempt in 0..=MAX_RETRIES {
+            causes.extend([CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
+            if attempt < MAX_RETRIES {
+                causes.push(CAUSE_ACK);
+            }
+        }
+        fake.causes.extend(causes);
+        fake.offer_sector(&wrong);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        let fault = drive.read_block(16, &mut out).expect_err("media");
+        assert_eq!(fault, Fault::Media);
+        assert!(
+            drive.stream_active,
+            "the last failed read left the drive reading; end_read must stop it"
+        );
+        drive.ports.queue_causes(&[CAUSE_ACK]);
+        drive.end_read().expect("end");
+        assert!(!drive.stream_active);
     }
 
     #[test]
@@ -618,13 +711,13 @@ mod tests {
     }
 
     #[test]
-    fn read_block_sends_setloc_then_readn_then_pause_and_copies_the_data() {
+    fn read_block_sends_setloc_then_readn_and_copies_the_data_without_pausing() {
         let mut fake = FakeDrive::new();
         script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
         let mut drive = CdDrive::new(fake);
         let mut out = [0u8; BLOCK_BYTES as usize];
         drive.read_block(16, &mut out).expect("read");
-        assert_eq!(drive.ports.commands(), vec![SETLOC, READN, PAUSE]);
+        assert_eq!(drive.ports.commands(), vec![SETLOC, READN]);
         let params: Vec<u8> = drive
             .ports
             .steps
@@ -639,6 +732,128 @@ mod tests {
         assert!(drive.ports.steps.contains(&Step::Bfrd(true)));
         assert!(drive.ports.steps.contains(&Step::Bfrd(false)));
         assert!(drive.ports.steps.contains(&Step::ClearKernel));
+    }
+
+    #[test]
+    fn a_sequential_continuation_drains_the_fifo_without_any_command() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("first block");
+        assert_eq!(out[0], 0x5a);
+        drive.ports.offer_sector(&wrapped(
+            lba_to_msf(17),
+            &vec![0xa5; BLOCK_BYTES as usize],
+        ));
+        drive.ports.latch_on_arm = Some(CAUSE_DATA_READY);
+        drive.read_block(17, &mut out).expect("continuation");
+        assert_eq!(out[0], 0xa5);
+        assert_eq!(
+            drive.ports.commands(),
+            vec![SETLOC, READN],
+            "the continuation reuses the active read: no command at all"
+        );
+    }
+
+    #[test]
+    fn a_sequential_continuation_with_an_empty_fifo_waits_for_a_cause() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("first block");
+        drive
+            .ports
+            .offer_sector(&wrapped(lba_to_msf(17), &vec![0xa5; BLOCK_BYTES as usize]));
+        drive.ports.queue_causes(&[CAUSE_DATA_READY]);
+        drive.read_block(17, &mut out).expect("continuation");
+        assert_eq!(out[0], 0xa5);
+        assert_eq!(
+            drive.ports.commands(),
+            vec![SETLOC, READN],
+            "the empty fifo waits on the live stream instead of re-seeking"
+        );
+    }
+
+    #[test]
+    fn a_read_after_end_read_reseeks_instead_of_continuing_a_dead_stream() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("first block");
+        drive.ports.queue_causes(&[CAUSE_ACK]);
+        drive.end_read().expect("end");
+        drive
+            .ports
+            .offer_sector(&wrapped(lba_to_msf(17), &vec![0xa5; BLOCK_BYTES as usize]));
+        drive
+            .ports
+            .queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
+        drive.read_block(17, &mut out).expect("second block");
+        assert_eq!(out[0], 0xa5);
+        assert_eq!(
+            drive.ports.commands(),
+            vec![SETLOC, READN, PAUSE, SETLOC, READN],
+            "the ended stream is not continued; the next read seeks fresh"
+        );
+    }
+
+    #[test]
+    fn a_jump_aborts_the_active_read_with_a_pause_ack_before_the_new_seek() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("first block");
+        drive
+            .ports
+            .offer_sector(&wrapped(lba_to_msf(33), &vec![0x3c; BLOCK_BYTES as usize]));
+        drive.ports.queue_causes(&[
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_DATA_READY,
+        ]);
+        drive.read_block(33, &mut out).expect("jump");
+        assert_eq!(out[0], 0x3c);
+        assert_eq!(
+            drive.ports.commands(),
+            vec![SETLOC, READN, PAUSE, SETLOC, READN],
+            "the jump aborts with an ack-only Pause, then seeks fresh"
+        );
+    }
+
+    #[test]
+    fn a_continuation_that_finds_a_foreign_header_reseeks_instead_of_trusting_the_fifo() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("first block");
+        drive.ports.offer_sector(&wrapped(
+            lba_to_msf(18),
+            &vec![0xff; BLOCK_BYTES as usize],
+        ));
+        drive.ports.offer_sector(&wrapped(
+            lba_to_msf(17),
+            &vec![0xa5; BLOCK_BYTES as usize],
+        ));
+        drive.ports.latch_on_arm = Some(CAUSE_DATA_READY);
+        drive.ports.queue_causes(&[
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_DATA_READY,
+        ]);
+        drive.read_block(17, &mut out).expect("re-seek");
+        assert_eq!(out[0], 0xa5, "the re-seek delivers the requested block");
+        assert_eq!(
+            drive.ports.commands(),
+            vec![SETLOC, READN, PAUSE, SETLOC, READN],
+            "the foreign header aborts the read and re-seeks at the request"
+        );
     }
 
     #[test]
@@ -660,13 +875,7 @@ mod tests {
         wrong[3] = 2;
         let mut causes = Vec::new();
         for attempt in 0..=MAX_RETRIES {
-            causes.extend([
-                CAUSE_ACK,
-                CAUSE_ACK,
-                CAUSE_DATA_READY,
-                CAUSE_ACK,
-                CAUSE_COMPLETE,
-            ]);
+            causes.extend([CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
             if attempt < MAX_RETRIES {
                 causes.push(CAUSE_ACK);
             }
@@ -684,7 +893,8 @@ mod tests {
     #[test]
     fn an_error_cause_retries_with_a_stop_before_succeeding() {
         let mut fake = FakeDrive::new();
-        fake.queue_causes(&[CAUSE_ERROR, CAUSE_ACK]);
+        fake.queue_causes(&[CAUSE_ERROR]);
+        fake.queue_causes(&[CAUSE_ACK]);
         script_read(&mut fake, 33, &vec![0x5a; BLOCK_BYTES as usize]);
         let mut drive = CdDrive::new(fake);
         let mut out = [0u8; BLOCK_BYTES as usize];
@@ -703,15 +913,14 @@ mod tests {
     }
 
     #[test]
-    fn read_ahead_causes_during_the_pause_are_acked_and_dropped() {
+    fn a_stray_complete_from_an_earlier_abort_is_skipped_by_the_sector_wait() {
         let mut fake = FakeDrive::new();
         let seek = lba_to_msf(16);
-        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_COMPLETE, CAUSE_DATA_READY]);
         fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
-        fake.queue_causes(&[CAUSE_DATA_READY, CAUSE_ACK, CAUSE_COMPLETE]);
         let mut drive = CdDrive::new(fake);
         let mut out = [0u8; BLOCK_BYTES as usize];
-        drive.read_block(16, &mut out).expect("read with an extra cause");
+        drive.read_block(16, &mut out).expect("read past the stray cause");
         assert_eq!(out[0], 0x5a);
     }
 
@@ -719,7 +928,7 @@ mod tests {
     fn the_sector_wait_returns_on_data_ready_without_waiting_for_an_irq() {
         let mut fake = FakeDrive::new();
         let seek = lba_to_msf(16);
-        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_ACK, CAUSE_COMPLETE]);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK]);
         fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
         fake.latch_on_arm = Some(CAUSE_DATA_READY);
         let mut drive = CdDrive::new(fake);
@@ -742,13 +951,7 @@ mod tests {
     fn a_stale_data_request_alone_does_not_end_the_sector_wait() {
         let mut fake = FakeDrive::new();
         let seek = lba_to_msf(16);
-        fake.queue_causes(&[
-            CAUSE_ACK,
-            CAUSE_ACK,
-            CAUSE_DATA_READY,
-            CAUSE_ACK,
-            CAUSE_COMPLETE,
-        ]);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
         fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
         fake.data_ready = true;
         let mut drive = CdDrive::new(fake);
@@ -782,8 +985,6 @@ mod tests {
             CAUSE_ACK,
             CAUSE_ACK,
             CAUSE_DATA_READY,
-            CAUSE_ACK,
-            CAUSE_COMPLETE,
         ]);
         fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
         let mut drive = CdDrive::new(fake);
@@ -810,6 +1011,7 @@ mod tests {
     fn probe_geometry_reads_the_pvd_and_reports_the_volume() {
         let mut fake = FakeDrive::new();
         script_read(&mut fake, PVD_BLOCK, &pvd_bytes(1179, "ROSXPSX"));
+        fake.queue_causes(&[CAUSE_ACK]);
         let mut drive = CdDrive::new(fake);
         let geometry = drive.probe_geometry().expect("geometry");
         assert_eq!(geometry.block_count, 1179);
@@ -821,13 +1023,7 @@ mod tests {
     fn probe_geometry_refuses_a_foreign_pvd() {
         let mut fake = FakeDrive::new();
         let seek = lba_to_msf(PVD_BLOCK);
-        fake.queue_causes(&[
-            CAUSE_ACK,
-            CAUSE_ACK,
-            CAUSE_DATA_READY,
-            CAUSE_ACK,
-            CAUSE_COMPLETE,
-        ]);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY, CAUSE_ACK]);
         fake.offer_sector(&wrapped(seek, &[9u8; BLOCK_BYTES as usize]));
         let mut drive = CdDrive::new(fake);
         let fault = drive.probe_geometry().expect_err("media");
