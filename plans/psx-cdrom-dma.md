@@ -9,6 +9,8 @@
 
 - A. `cdd` moves a sector from the controller to memory with one DMA transfer, not 2340 byte reads.
 - B. A task switch can no longer happen in the middle of a sector copy.
+
+DMA does not promise correct reads while a task uses the CPU all the time. See "The load limit".
 - C. The cost of a disc read is measured before and after.
 - D. The drive runs at double speed, only if a measurement shows that it helps (M4).
 
@@ -51,6 +53,16 @@ In the pinned emulator:
 
 **Unverified:** that a user buffer address on psx is a KSEG0 (or KUSEG) address whose low 24 bits are its RAM offset. M0's spike settles it.
 
+## The load limit
+
+#259 does not require correct disc reads under a busy CPU load. The maintainer decided this on #259, after the load test failed in CI (runs 52934139527 and 52936904553, block 444, `Media`). `docs/todo/psx-disc-reads-fail-under-cpu-load.md` tracks it; #259 adds that file.
+
+DMA removes one cause: a sector that arrives during the copy. It does not remove the other: `cdd` polls, and a woken task does not preempt the running one, so `cdd` can see a sector late. The FIFO then holds a later sector and the header check rejects it. That explanation is reasoning; no measurement confirms it.
+
+So this plan measures the load case and does not gate on it. Do not change the scheduler or raise the retry limit to make it pass.
+
+**The load measurement.** Start `spinner busy &` (from #259; if #259 removed it, use an uncommitted equivalent). Read every disc file with `wc --checksum`. Count the failed reads and the wrong checksums. Do this at least five times. A wrong checksum is a stop: report it to the maintainer.
+
 ## Design
 
 **Who programs the channel.** `cdd` does. A DMA-capable task can write any physical address. On psx this adds little, because there is no MMU and every task can already write all RAM. A port with memory protection must not copy this. `docs/decisions/psx-dma-is-programmed-by-user-space.md` records it.
@@ -88,7 +100,7 @@ fn dma_sector(&mut self, buffer: &mut SectorBuffer) -> Result<(), Fault>;
 ### M0 — pin the behaviour
 
 1. Check that #259 is merged. Record its merge commit as the new base.
-2. Fix the load in `the_psx_disc_files_match_the_host_bytes_under_cpu_contention`, unless #259 did. At `d4faedd7` it runs `bench yield`, which yields at once and ends early. Use a load that never yields, prints nothing and still runs after the last checksum batch. Record how you checked that it still runs.
+2. Check that the disc checksum test in `tests-integration/tests/cd_rom_flow.rs` runs with no load and passes. Do the load measurement on the unchanged driver and record it.
 3. Add `cdd` fake-drive tests for behaviour that must survive: header mismatch causes a new seek; retries stop at the limit.
 4. Record the baseline: the time of `wc --checksum` on the largest disc file, in guest time, with no load. Follow the benchmark recording rule of `new-plan-step`.
 5. Spike, not committed: enable channel 3, transfer one sector from a user task, compare the 2340 bytes with a byte-read of the same block. Read and record `DPCR` before the write.
@@ -112,11 +124,11 @@ Gate: `cargo xtask check`; the psx integration suite passes unchanged.
 - `docs/architecture/disk-and-blockd.md`: update the `cdd` read description.
 - Update the "PIO, not DMA" row in `plans/psx-cdrom-root.md` with a pointer to this plan.
 
-Gate: `cargo test -p cdd`; `cargo xtask check`; the psx integration suite, including the contention test from M0.
+Gate: `cargo test -p cdd`; `cargo xtask check`; the psx integration suite, including the disc checksum test.
 
 ### M3 — measure
 
-Repeat the M0 measurement on the M2 head. Record both values and both SHAs in the impl log and the PR body. An emulator time is not hardware evidence, and the PR says so. Do not add the bus timing writes to improve a number: they need hardware evidence.
+Repeat the M0 time measurement and the load measurement on the M2 head. Record both values and both SHAs in the impl log and the PR body. If no read fails under load, say so, and propose closing the todo to the maintainer. Do not close it from one measurement set. An emulator time is not hardware evidence, and the PR says so. Do not add the bus timing writes to improve a number: they need hardware evidence.
 
 Gate: the impl log holds the two values; `cargo xtask check`.
 
@@ -128,11 +140,11 @@ The risk: `cdd` polls, and a woken task does not preempt the running one. A sect
 
 1. Set bit `0x80` in the `SETMODE` parameter that `cdd` sends. psyqo does this in `cdrom-device-readsectors.cpp`.
 2. **Unverified:** the pinned emulator delivers sectors twice as fast with this bit. Settle it in `src/core/cdrom.cc` and with the idle measurement.
-3. Time the same large read at single and at double speed, on the same head, idle and under the M0 load. Run each case at least three times. Count the re-seeks in each case with a temporary print that is not committed.
-4. Keep double speed only if it is clearly faster when idle (outside the spread of the runs) and not slower under load. Otherwise stay at single speed.
+3. Time the same large read at single and at double speed, on the same head, idle. Do the load measurement at both speeds. Run each timed case at least three times. Count the re-seeks in each case with a temporary print that is not committed.
+4. Keep double speed only if it is clearly faster when idle (outside the spread of the runs) and has no more failed reads under load than single speed. Any wrong checksum rejects it. Otherwise stay at single speed.
 5. Record the values and the choice in the impl log, the PR body and `docs/decisions/psx-cdd-drive-speed.md`.
 
-Gate: `cargo test -p cdd`; `cargo xtask check`; the psx integration suite, including the contention test, when double speed stays. The result is an emulator result.
+Gate: `cargo test -p cdd`; `cargo xtask check`; the psx integration suite, when double speed stays. The result is an emulator result.
 
 ### V — merge evidence
 
@@ -140,6 +152,7 @@ Gate: `cargo test -p cdd`; `cargo xtask check`; the psx integration suite, inclu
 
 ## Out of scope
 
+- Correct reads under a busy CPU load, and any scheduler change: the todo named in "The load limit".
 - Interrupt-driven completion (`DICR`).
 - Bus timing registers, and any real-hardware claim.
 - DMA for other devices, and a kernel DMA interface.
