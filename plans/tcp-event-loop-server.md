@@ -1,6 +1,6 @@
 # TCP event-loop server — one task serves many connections
 
-> **Status:** executed through V, including the PR review fixes (2026-12-31); merge evidence is recorded in the implementation log. Written against `main@d37bf19`.
+> **Status:** executed through V, including the PR review fixes and the `origin/main` roster merge (2026-12-31); merge evidence is recorded in the implementation log. Originally written against `main@d37bf19`.
 > **Origin:** `docs/todo/tcpd-serve-connections-concurrently.md`, after the groundwork (`plans/tcp-server-groundwork.md`, #261). A second design, a channel per connection served by threads or workers, gets its own plan and is compared with this one.
 > **Evidence base:** `apps/tcpd/src/{server,core,main,connection}.rs`, `protocol/tcp/src/{wire,client}.rs`, `apps/httpd/src/main.rs`, `tests-integration/tests/{tcp_load,tcp_http}.rs`, `usrlib/src/ipc/{channel,transport,service,mod}.rs`, `kernel/src/ipc/{mailbox,data_manager}.rs`, `plans/tcp-server-groundwork-results.md`, `docs/architecture/network-and-ip.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/network-and-ip.md` first.

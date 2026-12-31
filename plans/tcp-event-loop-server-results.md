@@ -4,7 +4,7 @@ Parent document: `plans/tcp-event-loop-server.md`. Every figure here is a QEMU c
 
 ## Context and commands
 
-- Measurement commit for **both** trees: `76edaf52a2cc3984fb3cdf5cfe07646413bbf0a1`. This is the clean post-review-fix code head; the full V verdict is on `bb987766fcac0cfc5c362bb0b2a2fca5923c842c`, whose code is identical. Only `ROSX_LOAD_SERVER` differs between the two measured trees.
+- Measurement commit for **both** trees: `76edaf52a2cc3984fb3cdf5cfe07646413bbf0a1`. These are historical pre-merge measurements. The later `origin/main` merge at `b00ea5670cb8eb10209fe919b651431feadef1a7` is a separate code head; the figures were not rerun on that merged head and are not merged-head performance evidence. Only `ROSX_LOAD_SERVER` differs between the two measured trees.
 - Host: Linux x86_64, 4 cores, Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz.
 - Acceleration: QEMU 10.2.1, explicit `ROSX_QEMU_ACCEL=tcg`, with `ROSX_QEMU_ICOUNT` unset. Every figure is TCG, not KVM or icount.
 - Architecture: x86_64 only, as required by M4. Kernel: `target/rosx/release/rosx`; apps and ROM were built with `cargo xtask build x86_64` before the series.
