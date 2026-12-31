@@ -39,6 +39,17 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 | x86_64 | 6 s | 22 s | 7 s |
 | x86_32 | 6 s | 23 s | 6 s |
 
+**Committed-head measurements.** M1 commit `6c357061a1c787e520338e8a8054e85ade1dbd40` was rebuilt cleanly with `cargo xtask build x86_64` and `cargo xtask build x86_32`; the M0 baseline worktree at `76a276c81e5c7846279c5614e845ed1448e845ac` was built with the same commands. `stat` and `size -A` produce these byte counts (M0 → M1, delta):
+
+| architecture | file | `.text` | `.rodata` | `.data` | `.got` | `size -A` total |
+|---|---:|---:|---:|---:|---:|---:|
+| x86_64 | 1,442,808 → 1,449,552 (**+6,744**) | 263,902 → 269,278 (**+5,376**) | 11,134 → 11,086 (−48) | 8,784 → 8,792 (+8) | 1,616 → 1,664 (+48) | 355,788 → 361,172 (+5,384) |
+| x86_32 | 332,020 → 333,100 (**+1,080**) | 212,139 → 212,875 (**+736**) | 8,418 → 8,082 (−336) | 4,872 → 4,860 (−12) | 104 → 104 (0) | 293,729 → 294,117 (+388) |
+
+`.bss` is unchanged (70,352 bytes x86_64; 67,968 bytes x86_32). File size includes non-alloc sections such as symbols, so its delta differs from the `size -A` total. The x86_32 cost is therefore +1,080 file bytes and +736 `.text` bytes for the bounded group walk and per-member teardown.
+
+**Committed gate.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-committed-check cargo xtask check` → `PASS`, exit 0, head `6c357061a1c787e520338e8a8054e85ade1dbd40`, 40 seconds, clean tree. This evidence commit is documentation-only after that verdict.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
