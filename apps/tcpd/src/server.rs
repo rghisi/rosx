@@ -39,10 +39,18 @@ pub enum Action {
 struct OwnerState {
     owner: u32,
     connect: Option<u32>,
-    send: Option<(u32, Vec<u8>)>,
-    recv: Option<(u32, u16)>,
+    send: Vec<(u32, Vec<u8>)>,
+    recv: Vec<(u32, u16)>,
     accept: Option<u32>,
     handed: Option<(u32, u32)>,
+}
+
+impl OwnerState {
+    fn has_request(&self, conn: u32) -> bool {
+        self.connect == Some(conn)
+            || self.send.iter().any(|(pending, _)| *pending == conn)
+            || self.recv.iter().any(|(pending, _)| *pending == conn)
+    }
 }
 
 pub struct Server {
@@ -102,21 +110,21 @@ impl Server {
         now_ms: u64,
     ) -> Vec<Action> {
         if self.owner_state(owner).connect.is_some() {
-            return vec![err_reply(owner, ErrCode::Busy)];
+            return vec![err_reply(owner, ErrCode::Busy, 0)];
         }
         match self.core.connect(owner, address, port, now_ms) {
             Ok(id) => {
                 self.owner_state(owner).connect = Some(id.bits());
                 self.connects += 1;
-                self.sync_attended(owner, now_ms);
+                self.sync_attended(owner, id.bits(), now_ms);
                 vec![Action::AskStatus]
             }
             Err(ConnectError::NotConfigured) => vec![
-                err_reply(owner, ErrCode::NotConfigured),
+                err_reply(owner, ErrCode::NotConfigured, 0),
                 Action::AskStatus,
             ],
             Err(ConnectError::TooManyConnections) => {
-                vec![err_reply(owner, ErrCode::TooManyConnections)]
+                vec![err_reply(owner, ErrCode::TooManyConnections, 0)]
             }
         }
     }
@@ -130,30 +138,30 @@ impl Server {
                 },
             }],
             Err(ListenError::NotConfigured) => vec![
-                err_reply(owner, ErrCode::NotConfigured),
+                err_reply(owner, ErrCode::NotConfigured, 0),
                 Action::AskStatus,
             ],
-            Err(ListenError::PortInUse) => vec![err_reply(owner, ErrCode::PortInUse)],
+            Err(ListenError::PortInUse) => vec![err_reply(owner, ErrCode::PortInUse, 0)],
             Err(ListenError::TooManyListeners) => {
-                vec![err_reply(owner, ErrCode::TooManyConnections)]
+                vec![err_reply(owner, ErrCode::TooManyConnections, 0)]
             }
         }
     }
 
     pub fn on_accept(&mut self, owner: u32, listener: u32, now_ms: u64) -> Vec<Action> {
         if listener & LISTENER_BIT == 0 {
-            return vec![err_reply(owner, ErrCode::BadConnection)];
+            return vec![err_reply(owner, ErrCode::BadConnection, 0)];
         }
         let id = ListenerId::from_bits(listener & !LISTENER_BIT);
         if self.core.owner_of_listener(id) != Some(owner) {
-            return vec![err_reply(owner, ErrCode::BadConnection)];
+            return vec![err_reply(owner, ErrCode::BadConnection, 0)];
         }
         if let Some(pending) = self.owner_state(owner).accept {
             let pending_id = ListenerId::from_bits(pending & !LISTENER_BIT);
             if self.core.owner_of_listener(pending_id) != Some(owner) {
                 self.owner_state(owner).accept = None;
             } else if pending != listener {
-                return vec![err_reply(owner, ErrCode::Busy)];
+                return vec![err_reply(owner, ErrCode::Busy, 0)];
             }
         }
         if self.owner_state(owner).handed.is_some_and(|(wire, _)| wire == listener) {
@@ -164,7 +172,7 @@ impl Server {
             let (address, port) = self.core.peer_of(conn).expect("just enqueued");
             self.owner_state(owner).accept = None;
             self.owner_state(owner).handed = Some((listener, conn.bits()));
-            self.sync_attended(owner, now_ms);
+            self.sync_attended(owner, conn.bits(), now_ms);
             return vec![Action::Reply {
                 owner,
                 reply: Reply::Accepted {
@@ -187,53 +195,58 @@ impl Server {
     ) -> Vec<Action> {
         let id = ConnId::from_bits(conn);
         if self.core.owner_of(id) != Some(owner) {
-            return vec![err_reply(owner, ErrCode::BadConnection)];
+            return vec![err_reply(owner, ErrCode::BadConnection, conn)];
         }
         if self
-            .owners
+            .owner_state(owner)
+            .send
             .iter()
-            .any(|state| state.owner == owner && state.send.is_some())
+            .any(|(pending, _)| *pending == conn)
         {
-            return vec![err_reply(owner, ErrCode::Busy)];
+            return vec![err_reply(owner, ErrCode::Busy, conn)];
         }
         self.clear_handed(owner, conn);
         match self.core.send(id, &payload, now_ms) {
-            Some(accepted) if accepted > 0 => vec![Action::Reply {
-                owner,
-                reply: Reply::Sent {
-                    conn,
-                    accepted: accepted as u16,
-                },
-            }],
+            Some(accepted) if accepted > 0 => {
+                self.sync_attended(owner, conn, now_ms);
+                vec![Action::Reply {
+                    owner,
+                    reply: Reply::Sent {
+                        conn,
+                        accepted: accepted as u16,
+                    },
+                }]
+            }
             Some(_) => {
-                self.owner_state(owner).send = Some((conn, payload));
-                self.sync_attended(owner, now_ms);
+                self.owner_state(owner).send.push((conn, payload));
+                self.sync_attended(owner, conn, now_ms);
                 Vec::new()
             }
-            None => vec![err_reply(owner, ErrCode::BadConnection)],
+            None => vec![err_reply(owner, ErrCode::BadConnection, conn)],
         }
     }
 
     pub fn on_recv(&mut self, owner: u32, conn: u32, max: u16, now_ms: u64) -> Vec<Action> {
         let id = ConnId::from_bits(conn);
         if self.core.owner_of(id) != Some(owner) {
-            return vec![err_reply(owner, ErrCode::BadConnection)];
+            return vec![err_reply(owner, ErrCode::BadConnection, conn)];
         }
         if self
-            .owners
+            .owner_state(owner)
+            .recv
             .iter()
-            .any(|state| state.owner == owner && state.recv.is_some())
+            .any(|(pending, _)| *pending == conn)
         {
-            return vec![err_reply(owner, ErrCode::Busy)];
+            return vec![err_reply(owner, ErrCode::Busy, conn)];
         }
         self.clear_handed(owner, conn);
         match self.core.recv(id, max as usize) {
             Some(Recv::Data(payload)) => {
-                self.sync_attended(owner, now_ms);
+                self.sync_attended(owner, conn, now_ms);
                 vec![Action::Data { owner, conn, payload }]
             }
             Some(Recv::Eof) => {
-                self.sync_attended(owner, now_ms);
+                self.sync_attended(owner, conn, now_ms);
                 vec![Action::Reply {
                     owner,
                     reply: Reply::Data {
@@ -244,11 +257,11 @@ impl Server {
                 }]
             }
             Some(Recv::Empty) => {
-                self.owner_state(owner).recv = Some((conn, max));
-                self.sync_attended(owner, now_ms);
+                self.owner_state(owner).recv.push((conn, max));
+                self.sync_attended(owner, conn, now_ms);
                 Vec::new()
             }
-            None => vec![err_reply(owner, ErrCode::BadConnection)],
+            None => vec![err_reply(owner, ErrCode::BadConnection, conn)],
         }
     }
 
@@ -258,7 +271,7 @@ impl Server {
         }
         let id = ConnId::from_bits(conn);
         if self.core.owner_of(id) != Some(owner) || !self.core.close(id, now_ms) {
-            return vec![err_reply(owner, ErrCode::BadConnection)];
+            return vec![err_reply(owner, ErrCode::BadConnection, conn)];
         }
         self.clear_handed(owner, conn);
         let mut actions = vec![Action::Reply {
@@ -266,7 +279,7 @@ impl Server {
             reply: Reply::Ack { conn },
         }];
         actions.extend(self.complete(conn, Reason::Local));
-        self.sync_attended(owner, now_ms);
+        self.sync_attended(owner, conn, now_ms);
         actions
     }
 
@@ -276,7 +289,7 @@ impl Server {
         }
         let id = ConnId::from_bits(conn);
         if self.core.owner_of(id) != Some(owner) || self.core.abort(id, now_ms).is_none() {
-            return vec![err_reply(owner, ErrCode::BadConnection)];
+            return vec![err_reply(owner, ErrCode::BadConnection, conn)];
         }
         self.clear_handed(owner, conn);
         let mut actions = vec![Action::Reply {
@@ -284,14 +297,14 @@ impl Server {
             reply: Reply::Ack { conn },
         }];
         actions.extend(self.complete(conn, Reason::Local));
-        self.sync_attended(owner, now_ms);
+        self.sync_attended(owner, conn, now_ms);
         actions
     }
 
     fn on_close_listener(&mut self, owner: u32, listener: u32) -> Vec<Action> {
         let id = ListenerId::from_bits(listener & !LISTENER_BIT);
         if self.core.owner_of_listener(id) != Some(owner) || !self.core.close_listener(id) {
-            return vec![err_reply(owner, ErrCode::BadConnection)];
+            return vec![err_reply(owner, ErrCode::BadConnection, 0)];
         }
         for state in &mut self.owners {
             if state.owner == owner {
@@ -345,7 +358,7 @@ impl Server {
 
     fn apply(&mut self, notices: Vec<Notice>, now_ms: u64) -> Vec<Action> {
         let mut actions = Vec::new();
-        let mut touched: Vec<u32> = Vec::new();
+        let mut touched: Vec<(u32, u32)> = Vec::new();
         for notice in notices {
             match notice {
                 Notice::Connected(id) => {
@@ -355,7 +368,7 @@ impl Server {
                     {
                         let owner = self.owners[index].owner;
                         self.owners[index].connect = None;
-                        touched.push(owner);
+                        touched.push((owner, bits));
                         actions.push(Action::Reply {
                             owner,
                             reply: Reply::Connected { conn: bits },
@@ -364,17 +377,19 @@ impl Server {
                 }
                 Notice::Readable(id) => {
                     let bits = id.bits();
-                    if let Some(index) = self
-                        .owners
-                        .iter()
-                        .position(|state| state.recv.as_ref().is_some_and(|(pending, _)| *pending == bits))
-                    {
+                    if let Some(index) = self.owners.iter().position(|state| {
+                        state.recv.iter().any(|(pending, _)| *pending == bits)
+                    }) {
                         let owner = self.owners[index].owner;
                         let max = self.owners[index]
                             .recv
-                            .map_or(0, |(_, max)| max)
+                            .iter()
+                            .find(|(pending, _)| *pending == bits)
+                            .map_or(0, |(_, max)| *max)
                             .max(1);
-                        self.owners[index].recv = None;
+                        self.owners[index]
+                            .recv
+                            .retain(|(pending, _)| *pending != bits);
                         match self.core.recv(id, max as usize) {
                             Some(Recv::Data(payload)) => {
                                 actions.push(Action::Data { owner, conn: bits, payload });
@@ -389,24 +404,25 @@ impl Server {
                             }),
                             _ => {}
                         }
-                        touched.push(owner);
+                        touched.push((owner, bits));
                     }
                 }
                 Notice::Writable(id) => {
                     let bits = id.bits();
-                    if let Some(index) = self
-                        .owners
-                        .iter()
-                        .position(|state| state.send.as_ref().is_some_and(|(pending, _)| *pending == bits))
-                    {
+                    if let Some(index) = self.owners.iter().position(|state| {
+                        state.send.iter().any(|(pending, _)| *pending == bits)
+                    }) {
                         let owner = self.owners[index].owner;
                         let payload = self.owners[index]
                             .send
-                            .as_ref()
+                            .iter()
+                            .find(|(pending, _)| *pending == bits)
                             .map_or(Vec::new(), |(_, payload)| payload.clone());
                         if let Some(accepted) = self.core.send(id, &payload, now_ms) {
                             if accepted > 0 {
-                                self.owners[index].send = None;
+                                self.owners[index]
+                                    .send
+                                    .retain(|(pending, _)| *pending != bits);
                                 actions.push(Action::Reply {
                                     owner,
                                     reply: Reply::Sent {
@@ -414,7 +430,7 @@ impl Server {
                                         accepted: accepted as u16,
                                     },
                                 });
-                                touched.push(owner);
+                                touched.push((owner, bits));
                             }
                         }
                     }
@@ -428,22 +444,10 @@ impl Server {
                         }
                     }
                     for index in 0..self.owners.len() {
-                        let pending = {
-                            let state = &self.owners[index];
-                            state.connect == Some(bits)
-                                || state.send.as_ref().is_some_and(|(pending, _)| *pending == bits)
-                                || state.recv.as_ref().is_some_and(|(pending, _)| *pending == bits)
-                        };
-                        if pending {
-                            let owner = self.owners[index].owner;
-                            self.owners[index].connect = None;
-                            self.owners[index].send = None;
-                            self.owners[index].recv = None;
-                            touched.push(owner);
-                            actions.push(Action::Reply {
-                                owner,
-                                reply: Reply::Closed { conn: bits, reason },
-                            });
+                        let owner = self.owners[index].owner;
+                        if self.owners[index].has_request(bits) {
+                            actions.extend(self.complete_for_owner(index, bits, reason));
+                            touched.push((owner, bits));
                         }
                     }
                 }
@@ -463,7 +467,7 @@ impl Server {
                     let (address, port) = self.core.peer_of(conn).expect("just enqueued");
                     self.owners[index].accept = None;
                     self.owners[index].handed = Some((bits, conn.bits()));
-                    touched.push(owner);
+                    touched.push((owner, conn.bits()));
                     actions.push(Action::Reply {
                         owner,
                         reply: Reply::Accepted {
@@ -475,8 +479,8 @@ impl Server {
                 }
             }
         }
-        for owner in touched {
-            self.sync_attended(owner, now_ms);
+        for (owner, conn) in touched {
+            self.sync_attended(owner, conn, now_ms);
         }
         actions
     }
@@ -484,22 +488,46 @@ impl Server {
     fn complete(&mut self, conn: u32, reason: Reason) -> Vec<Action> {
         let mut actions = Vec::new();
         for index in 0..self.owners.len() {
-            let pending = {
-                let state = &self.owners[index];
-                state.connect == Some(conn)
-                    || state.send.as_ref().is_some_and(|(pending, _)| *pending == conn)
-                    || state.recv.as_ref().is_some_and(|(pending, _)| *pending == conn)
-            };
-            if pending {
-                let owner = self.owners[index].owner;
-                self.owners[index].connect = None;
-                self.owners[index].send = None;
-                self.owners[index].recv = None;
-                actions.push(Action::Reply {
-                    owner,
-                    reply: Reply::Closed { conn, reason },
-                });
-            }
+            actions.extend(self.complete_for_owner(index, conn, reason));
+        }
+        actions
+    }
+
+    fn complete_for_owner(&mut self, index: usize, conn: u32, reason: Reason) -> Vec<Action> {
+        let owner = self.owners[index].owner;
+        let mut actions = Vec::new();
+        if self.owners[index].connect == Some(conn) {
+            self.owners[index].connect = None;
+            actions.push(Action::Reply {
+                owner,
+                reply: Reply::Closed { conn, reason },
+            });
+        }
+        if self.owners[index]
+            .send
+            .iter()
+            .any(|(pending, _)| *pending == conn)
+        {
+            self.owners[index]
+                .send
+                .retain(|(pending, _)| *pending != conn);
+            actions.push(Action::Reply {
+                owner,
+                reply: Reply::Closed { conn, reason },
+            });
+        }
+        if self.owners[index]
+            .recv
+            .iter()
+            .any(|(pending, _)| *pending == conn)
+        {
+            self.owners[index]
+                .recv
+                .retain(|(pending, _)| *pending != conn);
+            actions.push(Action::Reply {
+                owner,
+                reply: Reply::Closed { conn, reason },
+            });
         }
         actions
     }
@@ -511,8 +539,8 @@ impl Server {
         self.owners.push(OwnerState {
             owner,
             connect: None,
-            send: None,
-            recv: None,
+            send: Vec::new(),
+            recv: Vec::new(),
             accept: None,
             handed: None,
         });
@@ -528,19 +556,21 @@ impl Server {
         }
     }
 
-    fn sync_attended(&mut self, owner: u32, now_ms: u64) {
-        let attended = self.owners.iter().any(|state| {
-            state.owner == owner
-                && (state.connect.is_some() || state.send.is_some() || state.recv.is_some())
-        });
-        self.core.set_attended(owner, attended, now_ms);
+    fn sync_attended(&mut self, owner: u32, conn: u32, now_ms: u64) {
+        let attended = self
+            .owners
+            .iter()
+            .find(|state| state.owner == owner)
+            .is_some_and(|state| state.has_request(conn));
+        self.core
+            .set_attended(ConnId::from_bits(conn), attended, now_ms);
     }
 }
 
-fn err_reply(owner: u32, code: ErrCode) -> Action {
+fn err_reply(owner: u32, code: ErrCode, conn: u32) -> Action {
     Action::Reply {
         owner,
-        reply: Reply::Err { code, conn: 0 },
+        reply: Reply::Err { code, conn },
     }
 }
 
@@ -596,21 +626,29 @@ mod tests {
     }
 
     fn bad(owner: u32) -> Action {
+        bad_conn(owner, 0)
+    }
+
+    fn bad_conn(owner: u32, conn: u32) -> Action {
         Action::Reply {
             owner,
             reply: Reply::Err {
                 code: ErrCode::BadConnection,
-                conn: 0,
+                conn,
             },
         }
     }
 
     fn busy(owner: u32) -> Action {
+        busy_conn(owner, 0)
+    }
+
+    fn busy_conn(owner: u32, conn: u32) -> Action {
         Action::Reply {
             owner,
             reply: Reply::Err {
                 code: ErrCode::Busy,
-                conn: 0,
+                conn,
             },
         }
     }
@@ -710,6 +748,42 @@ mod tests {
             };
             self.server.output();
             conn
+        }
+
+        fn establish_to(&mut self, owner: u32, now_ms: u64) -> (u32, u16, u32) {
+            assert_eq!(
+                self.server.on_connect(owner, PEER, PEER_PORT, now_ms),
+                vec![Action::AskStatus]
+            );
+            let syn = self
+                .emitted()
+                .into_iter()
+                .find(|segment| {
+                    segment.4.contains(Flags::SYN) && !segment.4.contains(Flags::ACK)
+                })
+                .expect("the connect emits a SYN");
+            let source_port = syn.0;
+            let our_isn = syn.2;
+            let syn_ack = self.peer_to(
+                PEER_PORT,
+                source_port,
+                Flags::SYN | Flags::ACK,
+                PEER_ISN,
+                our_isn.wrapping_add(1),
+                &[],
+            );
+            let actions = self
+                .server
+                .on_ip_event(self.datagram(syn_ack), now_ms + 10);
+            let conn = match actions.as_slice() {
+                [Action::Reply {
+                    owner: replied,
+                    reply: Reply::Connected { conn },
+                }] if *replied == owner => *conn,
+                other => panic!("unexpected actions: {other:?}"),
+            };
+            self.server.output();
+            (conn, source_port, our_isn)
         }
 
         fn listen(&mut self, owner: u32, port: u16, now_ms: u64) -> u32 {
@@ -897,7 +971,10 @@ mod tests {
         let mut fixture = Fixture::new();
         let conn = fixture.establish(1, 0);
         assert!(fixture.server.on_recv(1, conn, 64, 100).is_empty());
-        assert_eq!(fixture.server.on_recv(1, conn, 64, 110), vec![busy(1)]);
+        assert_eq!(
+            fixture.server.on_recv(1, conn, 64, 110),
+            vec![busy_conn(1, conn)]
+        );
         assert_eq!(
             fixture.server.on_send(1, conn, vec![7u8; 8_192], 120),
             vec![Action::Reply {
@@ -909,44 +986,109 @@ mod tests {
             }]
         );
         assert!(fixture.server.on_send(1, conn, vec![1u8; 10], 130).is_empty());
-        assert_eq!(fixture.server.on_send(1, conn, vec![2u8; 10], 140), vec![busy(1)]);
+        assert_eq!(
+            fixture.server.on_send(1, conn, vec![2u8; 10], 140),
+            vec![busy_conn(1, conn)]
+        );
         assert_eq!(fixture.connect(2, 150), vec![Action::AskStatus]);
         assert_eq!(fixture.connect(2, 160), vec![busy(2)]);
     }
 
     #[test]
-    fn a_pending_request_blocks_the_same_kind_on_another_connection() {
+    fn a_pending_request_is_busy_only_on_the_same_connection() {
         let mut fixture = Fixture::new();
         let conn = fixture.establish(1, 0);
         let other = fixture.establish(1, 50);
         assert!(fixture.server.on_recv(1, conn, 64, 100).is_empty());
-        assert_eq!(fixture.server.on_recv(1, other, 64, 110), vec![busy(1)]);
+        assert!(fixture.server.on_recv(1, other, 64, 110).is_empty());
         assert_eq!(
-            fixture.server.on_send(1, conn, vec![7u8; 8_192], 120),
-            vec![Action::Reply {
-                owner: 1,
-                reply: Reply::Sent {
-                    conn,
-                    accepted: 8_192,
-                },
-            }]
+            fixture.server.on_recv(1, other, 64, 120),
+            vec![busy_conn(1, other)]
         );
+        assert!(matches!(
+            fixture.server.on_send(1, conn, vec![7u8; 8_192], 130).as_slice(),
+            [Action::Reply { .. }]
+        ));
         fixture.server.output();
-        assert!(fixture.server.on_send(1, conn, vec![9u8; 100], 130).is_empty());
+        assert!(fixture.server.on_send(1, conn, vec![9u8; 100], 140).is_empty());
         assert_eq!(
-            fixture.server.on_send(1, other, vec![1u8; 10], 140),
-            vec![busy(1)]
+            fixture.server.on_send(1, conn, vec![2u8; 10], 150),
+            vec![busy_conn(1, conn)]
         );
+        assert!(matches!(
+            fixture.server.on_send(1, other, vec![7u8; 8_192], 160).as_slice(),
+            [Action::Reply { .. }]
+        ));
+        fixture.server.output();
+        assert!(fixture.server.on_send(1, other, vec![9u8; 100], 170).is_empty());
+        assert_eq!(
+            fixture.server.on_send(1, other, vec![2u8; 10], 180),
+            vec![busy_conn(1, other)]
+        );
+    }
+
+    #[test]
+    fn eight_connections_can_each_have_a_pending_recv() {
+        let mut fixture = Fixture::new();
+        let mut connections = Vec::new();
+        for index in 0..8u64 {
+            connections.push(fixture.establish_to(1, index * 10));
+        }
+        for (index, (conn, _, _)) in connections.iter().enumerate() {
+            assert!(
+                fixture
+                    .server
+                    .on_recv(1, *conn, 64, 100 + index as u64)
+                    .is_empty()
+            );
+        }
+        for (index, (conn, source_port, our_isn)) in
+            connections.iter().enumerate().rev()
+        {
+            let payload = [index as u8];
+            let data = fixture.peer_to(
+                PEER_PORT,
+                *source_port,
+                Flags::ACK,
+                PEER_ISN + 1,
+                our_isn.wrapping_add(1),
+                &payload,
+            );
+            let actions = fixture
+                .server
+                .on_ip_event(fixture.datagram(data), 500 + index as u64);
+            assert_eq!(
+                actions,
+                vec![Action::Data {
+                    owner: 1,
+                    conn: *conn,
+                    payload: payload.to_vec(),
+                }]
+            );
+            fixture.server.output();
+        }
     }
 
     #[test]
     fn a_foreign_connection_answers_bad_connection() {
         let mut fixture = Fixture::new();
         let conn = fixture.establish(1, 0);
-        assert_eq!(fixture.server.on_send(2, conn, vec![1], 100), vec![bad(2)]);
-        assert_eq!(fixture.server.on_recv(2, conn, 64, 100), vec![bad(2)]);
-        assert_eq!(fixture.server.on_close(2, conn, 100), vec![bad(2)]);
-        assert_eq!(fixture.server.on_abort(2, conn, 100), vec![bad(2)]);
+        assert_eq!(
+            fixture.server.on_send(2, conn, vec![1], 100),
+            vec![bad_conn(2, conn)]
+        );
+        assert_eq!(
+            fixture.server.on_recv(2, conn, 64, 100),
+            vec![bad_conn(2, conn)]
+        );
+        assert_eq!(
+            fixture.server.on_close(2, conn, 100),
+            vec![bad_conn(2, conn)]
+        );
+        assert_eq!(
+            fixture.server.on_abort(2, conn, 100),
+            vec![bad_conn(2, conn)]
+        );
         assert_eq!(fixture.server.on_send(1, 0, vec![1], 100), vec![bad(1)]);
     }
 
@@ -972,7 +1114,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(fixture.server.on_recv(1, conn, 64, 300), vec![bad(1)]);
+        assert_eq!(fixture.server.on_recv(1, conn, 64, 300), vec![bad_conn(1, conn)]);
     }
 
     #[test]
@@ -1005,7 +1147,7 @@ mod tests {
     }
 
     #[test]
-    fn close_with_send_and_recv_pending_answers_one_closed() {
+    fn close_with_send_and_recv_pending_answers_two_closed() {
         let mut fixture = Fixture::new();
         let conn = fixture.establish(1, 0);
         assert!(fixture.server.on_recv(1, conn, 64, 100).is_empty());
@@ -1029,6 +1171,13 @@ mod tests {
                         reason: Reason::Local,
                     },
                 },
+                Action::Reply {
+                    owner: 1,
+                    reply: Reply::Closed {
+                        conn,
+                        reason: Reason::Local,
+                    },
+                },
             ]
         );
     }
@@ -1044,7 +1193,7 @@ mod tests {
                 reply: Reply::Ack { conn },
             }]
         );
-        assert_eq!(fixture.server.on_recv(1, conn, 64, 300), vec![bad(1)]);
+        assert_eq!(fixture.server.on_recv(1, conn, 64, 300), vec![bad_conn(1, conn)]);
     }
 
     #[test]
@@ -1081,9 +1230,18 @@ mod tests {
     fn a_failed_reply_send_forgets_the_owner() {
         let mut fixture = Fixture::new();
         let conn = fixture.establish(1, 0);
+        let other = fixture.establish(1, 50);
         assert!(fixture.server.on_recv(1, conn, 64, 100).is_empty());
+        assert!(fixture.server.on_recv(1, other, 64, 110).is_empty());
         fixture.server.fail_owner(1);
-        assert_eq!(fixture.server.on_recv(1, conn, 64, 200), vec![bad(1)]);
+        assert_eq!(
+            fixture.server.on_recv(1, conn, 64, 200),
+            vec![bad_conn(1, conn)]
+        );
+        assert_eq!(
+            fixture.server.on_recv(1, other, 64, 210),
+            vec![bad_conn(1, other)]
+        );
         assert_eq!(fixture.connect(1, 300), vec![Action::AskStatus]);
     }
 
@@ -1137,7 +1295,7 @@ mod tests {
             .server
             .on_ip_event(IpEvent::Status(moved), 500)
             .is_empty());
-        assert_eq!(fixture.server.on_recv(1, conn, 64, 600), vec![bad(1)]);
+        assert_eq!(fixture.server.on_recv(1, conn, 64, 600), vec![bad_conn(1, conn)]);
         fixture.local = MOVED;
         assert_eq!(fixture.connect(1, 700), vec![Action::AskStatus]);
         assert_ne!(fixture.port, 0);
@@ -1358,7 +1516,7 @@ mod tests {
         let actions = fixture.server.on_ip_event(fixture.datagram(reset), 500);
         assert!(actions.is_empty(), "a reset with no pending op answers nothing");
         fixture.server.output();
-        assert_eq!(fixture.server.on_recv(1, conn, 64, 600), vec![bad(1)]);
+        assert_eq!(fixture.server.on_recv(1, conn, 64, 600), vec![bad_conn(1, conn)]);
         let syn_two = fixture.peer_to(2_345, LISTEN_PORT, Flags::SYN, 6_000, 0, &[]);
         fixture.server.on_ip_event(fixture.datagram(syn_two), 700);
         let emitted = fixture.emitted();
@@ -1425,6 +1583,23 @@ mod tests {
         fixture.server.output();
         let reopened = fixture.listen(2, LISTEN_PORT, 300_500);
         assert_eq!(reopened & LISTENER_BIT, LISTENER_BIT);
+    }
+
+    #[test]
+    fn one_pending_recv_does_not_attend_another_connection() {
+        let mut fixture = Fixture::new();
+        let attended = fixture.establish(1, 0);
+        let idle = fixture.establish(1, 50);
+        assert!(fixture.server.on_recv(1, attended, 64, 100).is_empty());
+        assert_eq!(fixture.server.on_timer(300_100), vec![Action::AskStatus]);
+        assert_eq!(
+            fixture.server.on_recv(1, attended, 64, 300_200),
+            vec![busy_conn(1, attended)]
+        );
+        assert_eq!(
+            fixture.server.on_recv(1, idle, 64, 300_200),
+            vec![bad_conn(1, idle)]
+        );
     }
 
     #[test]
