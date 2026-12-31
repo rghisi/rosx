@@ -115,6 +115,13 @@ impl ConsoleIo {
         self.send_key(control, '\n');
     }
 
+    pub fn send_line_unacked(&mut self, control: &mut QemuControl, s: &str) {
+        for c in s.chars() {
+            self.send_key(control, c);
+        }
+        self.send_key(control, '\n');
+    }
+
     pub fn run_command(
         &mut self,
         control: &mut QemuControl,
@@ -265,6 +272,25 @@ mod tests {
         let mut control = unused_control();
         io.send_key(&mut control, 'z');
         assert_eq!(*sent.lock().unwrap(), vec!['z']);
+    }
+
+    #[test]
+    fn unacked_lines_send_once_without_waiting_for_echoes() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(
+            sent.clone(),
+            Delivery::Acked {
+                attempts: 3,
+                cap: Duration::from_millis(5),
+            },
+            output.clone(),
+        );
+        injector.drop_until = usize::MAX;
+        let mut io = console_with(output.clone(), injector);
+        let mut control = unused_control();
+        io.send_line_unacked(&mut control, "q");
+        assert_eq!(*sent.lock().unwrap(), vec!['q', '\n']);
     }
 
     #[test]

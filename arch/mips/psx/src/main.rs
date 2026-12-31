@@ -13,7 +13,7 @@ mod virt;
 
 use crate::cpu::Mips;
 use crate::elf_arch::PsxElfArch;
-use crate::virt::{DEBUG_PORT, RAM_BASE, RAM_SIZE_REG, RAM_WINDOW, SIO1_IO, SIO1_LEN};
+use crate::virt::{CD_IO, CD_IO_LEN, DEBUG_PORT, RAM_BASE, RAM_SIZE_REG, RAM_WINDOW, SIO1_IO, SIO1_LEN};
 use core::panic::PanicInfo;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
@@ -35,8 +35,10 @@ impl Platform for PsxPlatform {
     type PortIo = NoPortIo;
     type Algorithm = MlfqStrategy;
     type Memory = memory_flat::FlatMemory;
-    const IO_POOL: &'static [IoRange] =
-        &[IoRange::new(IoSpace::Memory, SIO1_IO, SIO1_LEN)];
+    const IO_POOL: &'static [IoRange] = &[
+        IoRange::new(IoSpace::Memory, SIO1_IO, SIO1_LEN),
+        IoRange::new(IoSpace::Memory, CD_IO, CD_IO_LEN),
+    ];
 }
 
 struct PsxConsole;

@@ -50,6 +50,7 @@ apps/vfs/*	vfs.md	1
 apps/mount/*	vfs.md,disk-and-blockd.md	1
 apps/blockd/*	disk-and-blockd.md	1,2
 apps/atad/*	disk-and-blockd.md	1,2
+apps/cdd/*	disk-and-blockd.md	1,2
 apps/ata/*	disk-and-blockd.md	1
 apps/attach/*	disk-and-blockd.md	1
 apps/mmio/*	disk-and-blockd.md	1
@@ -66,6 +67,7 @@ apps/ps2d/*	input.md	1
 apps/sio1d/*	input.md	1
 apps/uartd/*	input.md	1
 apps/shell/*	shell.md	1
+apps/spinner/*	boot-media-and-harness.md	7
 apps/ted/*	text-editor.md	1
 apps/init/*	boot-plan.md,kstatsd-and-rom.md	1
 apps/waitset/*	ipc-and-futures.md	2,5

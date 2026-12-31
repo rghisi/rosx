@@ -387,6 +387,11 @@ impl QemuSession {
         self.io.send_line(&mut control, s);
     }
 
+    pub fn send_line_unacked(&mut self, s: &str) {
+        let mut control = self.control.lock().unwrap_or_else(|err| err.into_inner());
+        self.io.send_line_unacked(&mut control, s);
+    }
+
     pub fn run_command(
         &mut self,
         line: &str,
