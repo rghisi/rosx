@@ -35,7 +35,6 @@ struct Connection {
     id: u32,
     phase: Phase,
     head: Vec<u8>,
-    response: Vec<u8>,
     head_deadline: u64,
     write_deadline: u64,
     last_write_progress: Option<u64>,
@@ -47,7 +46,6 @@ impl Connection {
             id,
             phase: Phase::ReadingHead,
             head: Vec::new(),
-            response: Vec::new(),
             head_deadline: now_ms.saturating_add(HEAD_TIMEOUT_MS),
             write_deadline: 0,
             last_write_progress: None,
@@ -117,7 +115,10 @@ fn serve(port: u16, file: &str) {
                 }
             }
             Ok(None) => {}
-            Err(_) => break,
+            Err(error) => {
+                println!("evhttpd event wait failed: {error:?}");
+                break;
+            }
         }
     }
     vfs.disconnect();
@@ -202,11 +203,9 @@ fn handle_event(
                 }
             } else {
                 let response = make_response(vfs, file, &connections[index].head);
-                connections[index].response = response;
                 connections[index].phase = Phase::Writing;
                 connections[index].write_deadline = Syscall::now().saturating_add(WRITE_TIMEOUT_MS);
                 connections[index].last_write_progress = None;
-                let response = connections[index].response.clone();
                 if listener.send(conn, &response).is_err() {
                     drop_connection(listener, connections, conn, true);
                 }
@@ -220,8 +219,9 @@ fn handle_event(
                 drop_connection(listener, connections, conn, false);
             }
         }
-        Event::Failed { conn, .. } => {
+        Event::Failed { conn, error } => {
             if conn == 0 {
+                println!("evhttpd accept failed: {error:?}");
                 return false;
             }
             if connections.iter().any(|connection| connection.id == conn) {

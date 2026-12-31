@@ -5,6 +5,7 @@
 - Ethernet semantics live in `ne2kd` and L3 semantics in `ipd`, the single ARP/IPv4 authority above `ne2kd`; the kernel contributes only grant-mediated port I/O and IRQ events.
 - L4 semantics live in `tcpd`, the single TCP authority above `ipd`; it reaches the wire only through `ipd`'s protocol-6 claim, which routes only its traffic to the claimant and refuses a second claimant.
 - Event RX follows the level-triggered discipline: the daemon re-arms its line with `IrqClear` only after clearing the NIC ISR.
+- The event client emits at most one terminal `Failed` event per connection; later replies are consumed for cleanup without another event.
 - A pushed `UserDataHandle` must stay parked in a bounded per-owner FIFO until the client reads it; dropping the handle releases the kernel object.
 - No daemon hand-rolls a serve loop any more: `ne2kd`, `ipd` and `tcpd` all park their receives inside `Service`/`EventSource`/`Channel`, which survive every turn and every error path and are reported by the next `Selector` wait; deadlines ride `Selector::add_timer`. The convention this replaced — a serve loop retaining its accept futures across waitset iterations, cancelling one it orphans on an error path, because a pending future dropped *without* cancel still swallows its message — is historical.
 - Every clock reading enters the `ipd` stack core as a `now_ms` parameter, so frame transcripts are provable on the host.

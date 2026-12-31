@@ -1,6 +1,6 @@
 # TCP event-loop server — one task serves many connections
 
-> **Status:** executed through V (2026-12-31); merge evidence is recorded in the implementation log. Written against `main@d37bf19`.
+> **Status:** PR review fixes applied (2026-12-31); V re-verification is pending. Written against `main@d37bf19`.
 > **Origin:** `docs/todo/tcpd-serve-connections-concurrently.md`, after the groundwork (`plans/tcp-server-groundwork.md`, #261). A second design, a channel per connection served by threads or workers, gets its own plan and is compared with this one.
 > **Evidence base:** `apps/tcpd/src/{server,core,main,connection}.rs`, `protocol/tcp/src/{wire,client}.rs`, `apps/httpd/src/main.rs`, `tests-integration/tests/{tcp_load,tcp_http}.rs`, `usrlib/src/ipc/{channel,transport,service,mod}.rs`, `kernel/src/ipc/{mailbox,data_manager}.rs`, `plans/tcp-server-groundwork-results.md`, `docs/architecture/network-and-ip.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and `docs/architecture/network-and-ip.md` first.
@@ -58,7 +58,7 @@ An empty `Data` is end of stream. Rules the state machine owns:
 
 ### `evhttpd`
 
-`evhttpd <port> <file>`, a disk app in `/bin`, x86 ports only. Routes, bodies and statuses are those of `httpd`, through `http-protocol`. Each connection is `ReadingHead → Writing → closed`. Deadlines: 5 s for the whole request head, 30 s without write progress, then `abort`. The program waits for the earliest deadline. `/file` is read with `vfs.read_whole` per request, as `httpd` does, so it blocks the loop (`docs/todo/non-blocking-vfs-client.md`). Up to 24 response bodies can be in memory at once. It prints one line when it listens and nothing per request. Bare `evhttpd` and `evhttpd help` print the help.
+`evhttpd <port> <file>`, a disk app in `/bin`, x86 ports only. Routes, bodies and statuses are those of `httpd`, through `http-protocol`. Each connection is `ReadingHead → Writing → closed`. Deadlines: 5 s for the whole request head, 30 s without write progress, then `abort`. The program waits for the earliest deadline. `/file` is read with `vfs.read_whole` per request, as `httpd` does, so it blocks the loop (`docs/todo/non-blocking-vfs-client.md`). Up to 24 full response bodies are retained by the event state, with no separate per-connection copy. It prints one line when it listens and nothing per request. Bare `evhttpd` and `evhttpd help` print the help.
 
 Registration as for `httpd`: `Cargo.toml`, `USER_APPS`, `APP_DIRECTORIES` and its pinned tests, `xtask/arch-rules.txt` (`evhttpd: http-protocol tcp-protocol usrlib vfs-protocol`), and the subsystem map that the `design-review` skill uses.
 

@@ -182,7 +182,14 @@ fn evhttpd_serves_concurrently_and_expires_a_silent_head() {
     silent
         .set_read_timeout(Some(Duration::from_secs(10)))
         .expect("set the silent client timeout");
-    assert_eq!(http_get(host_port, "/"), ROOT_RESPONSE);
+    let started = Instant::now();
+    let root = http_get(host_port, "/");
+    let elapsed = started.elapsed();
+    assert_eq!(root, ROOT_RESPONSE);
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "the held silent connection delayed GET /: {elapsed:?}"
+    );
     drop(silent);
 
     let mut clients = Vec::new();

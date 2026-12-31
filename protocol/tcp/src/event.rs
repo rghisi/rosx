@@ -100,6 +100,7 @@ struct ConnectionState {
     close: Option<u64>,
     closing: bool,
     peer_closed: bool,
+    failed: bool,
     retired: bool,
 }
 
@@ -112,12 +113,13 @@ impl ConnectionState {
             close: None,
             closing: false,
             peer_closed: false,
+            failed: false,
             retired: false,
         }
     }
 
     fn inactive(&self) -> bool {
-        self.closing || self.peer_closed || self.retired
+        self.closing || self.peer_closed || self.failed || self.retired
     }
 }
 
@@ -224,6 +226,16 @@ impl EventState {
     }
 
     pub(crate) fn dispatch(&mut self, now_ms: u64) -> Option<Outbound> {
+        if self.queue.front().is_some_and(|id| {
+            self.requests
+                .iter()
+                .find(|request| request.id == *id)
+                .is_some_and(|request| {
+                    request.state == RequestState::Queued && request.retry_at > now_ms
+                })
+        }) {
+            return None;
+        }
         if self.accept_renewal_due(now_ms) {
             let id = self.accept.expect("renewal has an accept request");
             return Some(Outbound::Accept {
@@ -441,7 +453,8 @@ impl EventState {
                     RequestKind::Recv => self.connections[connection_index].recv = None,
                     _ => {}
                 }
-                if !self.connections[connection_index].closing {
+                if !self.connections[connection_index].inactive() {
+                    self.connections[connection_index].failed = true;
                     self.events.push_back(Event::Failed { conn, error });
                 }
             }
@@ -500,6 +513,9 @@ impl EventState {
         let Some(connection_index) = self.connection_index(conn) else {
             return Err(TcpClientError::Protocol);
         };
+        let already_failed = self.connections[connection_index].failed
+            || self.connections[connection_index].peer_closed
+            || self.connections[connection_index].retired;
         match kind {
             RequestKind::Send => self.connections[connection_index].send = None,
             RequestKind::Recv => self.connections[connection_index].recv = None,
@@ -514,10 +530,13 @@ impl EventState {
             self.connections[connection_index].retired = true;
             self.cancel_queued(conn);
         }
-        let suppress = self.connections[connection_index].closing
-            && !(matches!(kind, RequestKind::Close | RequestKind::Abort)
-                && error != TcpClientError::BadConnection);
+        let suppress = already_failed
+            || (self.connections[connection_index].closing
+                && !(matches!(kind, RequestKind::Close | RequestKind::Abort)
+                    && error != TcpClientError::BadConnection));
         if !suppress {
+            self.connections[connection_index].failed = true;
+            self.cancel_queued(conn);
             self.events.push_back(Event::Failed { conn, error });
         }
         self.maybe_remove_connection(conn);
@@ -1067,6 +1086,49 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_reports_one_failure_and_drops_later_replies() {
+        let mut state = state();
+        accept_all(&mut state, 1);
+        state.send(1, &[1, 2, 3]).unwrap();
+        let send = dispatch_sent(&mut state, 0);
+        assert!(matches!(send, Outbound::Send { .. }));
+        for _ in 0..2 {
+            state
+                .reply(
+                    Reply::Closed {
+                        conn: 1,
+                        reason: Reason::Reset,
+                    },
+                    Vec::new(),
+                )
+                .unwrap();
+            state.take_completed();
+        }
+        assert_eq!(
+            state.pop_event(),
+            Some(Event::Failed {
+                conn: 1,
+                error: TcpClientError::Reset
+            })
+        );
+        assert_eq!(state.pop_event(), None);
+        let close = dispatch_sent(&mut state, 0);
+        assert!(matches!(close, Outbound::Close { conn: 1, .. }));
+        state
+            .reply(
+                Reply::Err {
+                    code: ErrCode::BadConnection,
+                    conn: 1,
+                },
+                Vec::new(),
+            )
+            .unwrap();
+        state.take_completed();
+        assert_eq!(state.pop_event(), None);
+        assert!(state.connections.is_empty());
+    }
+
+    #[test]
     fn congested_requeues_without_consuming_an_in_flight_slot() {
         let mut state = state();
         let accept = state.dispatch(0).unwrap();
@@ -1077,6 +1139,32 @@ mod tests {
         let retry = dispatch_sent(&mut state, RETRY_DELAY_MS);
         assert!(matches!(retry, Outbound::Accept { .. }));
         assert_eq!(state.in_flight_count(), 1);
+    }
+
+    #[test]
+    fn a_delayed_retry_blocks_later_accepts() {
+        let mut state = state();
+        let accept = dispatch_sent(&mut state, 0);
+        assert!(matches!(accept, Outbound::Accept { .. }));
+        state
+            .reply(
+                Reply::Accepted {
+                    conn: 1,
+                    address: [10, 0, 2, 2],
+                    port: 80,
+                },
+                Vec::new(),
+            )
+            .unwrap();
+        assert_eq!(state.pop_event(), Some(Event::Accepted { conn: 1 }));
+        state.take_completed();
+        let recv = state.dispatch(0).expect("the first receive");
+        assert!(matches!(recv, Outbound::Recv { conn: 1, .. }));
+        state.congested(recv.id(), 1, recv.renewal());
+        assert!(state.dispatch(2).is_none());
+        assert_eq!(state.next_timeout(2), Some(RETRY_DELAY_MS - 1));
+        let retry = dispatch_sent(&mut state, 1 + RETRY_DELAY_MS);
+        assert!(matches!(retry, Outbound::Recv { conn: 1, .. }));
     }
 
     #[test]
