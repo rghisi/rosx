@@ -860,10 +860,10 @@ pub(crate) mod tests {
     fn kill_reclaims_the_group_only_when_the_last_member_dies() {
         install_kill_stage();
         let group = crate::task::GroupId::allocate();
-        let (_first, first_completion) = kernel()
+        let (first, first_completion) = kernel()
             .schedule_with_task_handle(crate::task::new_entrypoint_task(0x1000, group), FutureOwner::Group(group))
             .expect("first group member");
-        let (_second, second_completion) = kernel()
+        let (second, second_completion) = kernel()
             .schedule_with_task_handle(crate::task::new_entrypoint_task(0x1000, group), FutureOwner::Group(group))
             .expect("second group member");
         let layout = core::alloc::Layout::from_size_align(2048, 8).unwrap();
@@ -872,11 +872,46 @@ pub(crate) mod tests {
             .allocate(layout, crate::platform::memory::BlockTag::Group(group));
         assert!(owned.is_some());
         assert!(services().memory_manager.group_bytes(group) > 0);
+        services()
+            .ipc_manager
+            .borrow_mut()
+            .bind_service("kill/group", Some(group))
+            .expect("bind under the shared group");
 
         assert_eq!(kernel().kill_task(first_completion), Ok(()));
+        assert_eq!(
+            services().task_manager.borrow().get_state(first),
+            crate::task::TaskState::Terminated,
+            "kill terminates the named task"
+        );
+        assert_ne!(
+            services().task_manager.borrow().get_state(second),
+            crate::task::TaskState::Terminated,
+            "the sibling remains live"
+        );
         assert!(services().memory_manager.group_bytes(group) > 0);
+        assert_eq!(
+            services()
+                .ipc_manager
+                .borrow_mut()
+                .bind_service("kill/group", None),
+            Err(crate::ipc::errors::IpcBindingError::AlreadyBound),
+            "the group's name survives while its sibling lives"
+        );
 
         assert_eq!(kernel().kill_task(second_completion), Ok(()));
+        assert_eq!(
+            services().task_manager.borrow().get_state(second),
+            crate::task::TaskState::Terminated
+        );
+        assert!(
+            services()
+                .ipc_manager
+                .borrow_mut()
+                .bind_service("kill/group", None)
+                .is_ok(),
+            "the last kill releases the group's name"
+        );
         assert_eq!(services().memory_manager.group_bytes(group), 0);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
