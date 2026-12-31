@@ -1,4 +1,5 @@
 use core::cell::UnsafeCell;
+use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicU32, Ordering};
 use crate::error::FutexError;
@@ -60,16 +61,12 @@ impl<T, F> Mutex<T, F> {
 }
 
 impl<T, F: Futex> Mutex<T, F> {
-    /// Acquisition excludes every other guard before this reference is made.
-    /// See docs/rationale/user-mutex-guard.md.
-    fn value_mut(&self) -> &mut T {
-        unsafe { &mut *self.value.get() }
-    }
-
     pub fn lock(&self) -> MutexGuard<'_, T, F> {
         self.acquire();
-        let value = self.value_mut();
-        MutexGuard { mutex: self, value }
+        MutexGuard {
+            mutex: self,
+            marker: PhantomData,
+        }
     }
 
     fn acquire(&self) {
@@ -122,20 +119,24 @@ impl<T, F: Futex> Mutex<T, F> {
 
 pub struct MutexGuard<'a, T, F: Futex = SyscallFutex> {
     mutex: &'a Mutex<T, F>,
-    value: &'a mut T,
+    marker: PhantomData<&'a mut T>,
 }
 
 impl<T, F: Futex> Deref for MutexGuard<'_, T, F> {
     type Target = T;
 
+    /// The guard borrow keeps this shared reference ahead of lock release.
+    /// See docs/rationale/user-mutex-guard.md.
     fn deref(&self) -> &T {
-        &*self.value
+        unsafe { &*self.mutex.value.get() }
     }
 }
 
 impl<T, F: Futex> DerefMut for MutexGuard<'_, T, F> {
+    /// The exclusive guard borrow keeps this mutable reference ahead of release.
+    /// See docs/rationale/user-mutex-guard.md.
     fn deref_mut(&mut self) -> &mut T {
-        &mut *self.value
+        unsafe { &mut *self.mutex.value.get() }
     }
 }
 
