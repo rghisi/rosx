@@ -166,9 +166,16 @@ impl<T> GenerationalArena<T> {
     }
 
     pub(crate) fn visit<F: FnMut(&T)>(&self, mut visitor: F) {
-        for slot in self.pages.iter().flatten() {
-            if let Some(item) = &slot.item {
-                visitor(item);
+        self.visit_with_handles(|_, item| visitor(item));
+    }
+
+    pub(crate) fn visit_with_handles<F: FnMut(Handle, &T)>(&self, mut visitor: F) {
+        for (page_index, page) in self.pages.iter().enumerate() {
+            for (offset, slot) in page.iter().enumerate() {
+                if let Some(item) = &slot.item {
+                    let index = (page_index * PAGE_SLOTS + offset) as u16;
+                    visitor(Handle::new(index, slot.generation), item);
+                }
             }
         }
     }
@@ -334,6 +341,20 @@ mod tests {
             count += 1;
         });
         assert_eq!((sum, count), (4950, 100));
+    }
+
+    #[test]
+    fn visit_with_handles_yields_valid_handles_across_pages() {
+        let mut arena: GenerationalArena<i32> = GenerationalArena::new(128);
+        for slot in 0..100 {
+            arena.add(slot).unwrap();
+        }
+        let mut seen = 0;
+        arena.visit_with_handles(|handle, item| {
+            assert_eq!(arena.borrow(handle).unwrap(), item);
+            seen += 1;
+        });
+        assert_eq!(seen, 100);
     }
 
     #[test]
