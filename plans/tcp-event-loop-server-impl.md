@@ -222,7 +222,8 @@ Review-fix gates on head `0adff7000e80f7bc63c26ad78d56216da4f2f752` with these e
 
 ## V — merge evidence
 
-The earlier `verify-final` verdict on `1b5b998868d0d6ba74e651aff8d7c64d62bee07d` is superseded by these code changes. A new `cargo xtask verify` is required on the review-fix commit; its verdict will be recorded in the following docs-only commit.
+- Review-fix commit: `bb987766fcac0cfc5c362bb0b2a2fca5923c842c` (pushed to `plan-tcp-event-loop-server`).
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-review-fixes cargo xtask verify`: **PASS**, exit=0, head `bb987766fcac0cfc5c362bb0b2a2fca5923c842c`, 2025 s, clean tree. The log `target/suite-logs/verify-review-fixes.log` ends with `verify: gate, build, integration on every arch, and boot-test all green`: x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx all ran, and boot-test reported 26 checkpoints, 0 failures and 0 skipped. The earlier `verify-final` verdict on `1b5b9988` is superseded; the following commit records this verdict and touches `plans/` only.
 
 ## Friction log
 
