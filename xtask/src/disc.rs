@@ -117,7 +117,7 @@ impl Builder {
                 Entry::Dir { .. } => name.to_ascii_uppercase().into_bytes(),
                 Entry::File { .. } => file_identifier(name),
             };
-            record_bytes += record_len(ident.len());
+            record_bytes = directory_record_at(record_bytes, ident.len()) + record_len(ident.len());
             prepared.push((child, ident));
         }
         let extent = self.next_block;
@@ -223,11 +223,14 @@ impl Builder {
     fn emit_directories(&self, buf: &mut [u8]) {
         for dir in &self.dirs {
             let mut pos = dir.extent as usize * BLOCK_BYTES;
+            pos = directory_record_at(pos, 1);
             pos = write_dir_record(buf, pos, &[0], dir.extent, dir.size, FLAG_DIRECTORY);
             let parent = &self.dirs[dir.parent as usize - 1];
+            pos = directory_record_at(pos, 1);
             pos = write_dir_record(buf, pos, &[1], parent.extent, parent.size, FLAG_DIRECTORY);
             for child in &dir.children {
                 let flags = if child.directory { FLAG_DIRECTORY } else { 0 };
+                pos = directory_record_at(pos, child.ident.len());
                 pos = write_dir_record(buf, pos, &child.ident, child.extent, child.size, flags);
             }
         }
@@ -268,6 +271,15 @@ fn file_identifier(name: &str) -> Vec<u8> {
 
 fn record_len(ident_len: usize) -> usize {
     even(33 + ident_len)
+}
+
+fn directory_record_at(at: usize, ident_len: usize) -> usize {
+    let offset = at % BLOCK_BYTES;
+    if offset + record_len(ident_len) > BLOCK_BYTES {
+        at + BLOCK_BYTES - offset
+    } else {
+        at
+    }
 }
 
 fn path_record_len(ident_len: usize) -> usize {
@@ -498,6 +510,27 @@ mod tests {
         assert_eq!(read_all(&mut fs, b"/empty"), Vec::<u8>::new());
         assert_eq!(read_all(&mut fs, b"/sub/deep"), b"deep text".to_vec());
         assert_eq!(read_all(&mut fs, b"/big"), pattern(5000));
+    }
+
+    #[test]
+    fn a_directory_with_records_across_blocks_round_trips() {
+        let children = (0..50)
+            .map(|index| Entry::File {
+                name: format!("f{index:02}"),
+                data: vec![index as u8],
+            })
+            .collect();
+        let tree = Entry::Dir {
+            name: "root".to_string(),
+            children,
+        };
+        let mut fs = mount(write(&tree).expect("writes"));
+        assert_eq!(listed(&mut fs, b"/").len(), 50);
+        assert_eq!(size_of(&mut fs, b"/"), (Kind::Directory, 4096));
+        for index in 0..50 {
+            let path = format!("/f{index:02}");
+            assert_eq!(read_all(&mut fs, path.as_bytes()), vec![index as u8]);
+        }
     }
 
     #[test]
