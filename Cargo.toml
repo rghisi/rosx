@@ -44,6 +44,7 @@ members = [
     "apps/ping",
     "apps/mem",
     "apps/mmio",
+    "apps/faultprb",
     "apps/ps",
     "apps/ipc",
     "apps/vfsd",

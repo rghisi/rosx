@@ -1,0 +1,19 @@
+---
+status: decided
+date: 2026-12-31
+revisit-when: the raised counts can be driven back down
+---
+
+## Question
+Why was the `unsafe` baseline raised?
+
+## Chosen
+M0's fault probe deliberately performs volatile accesses to invalid or protected addresses; safe Rust cannot express those test-only page-permission probes, and the text access writes back the original byte. The hardening plan requires this probe and its unsafe record.
+
+- apps/faultprb: 0 -> 1
+
+## Alternatives
+Fixing the cause so the baseline stays put.
+
+## Consequences
+The `unsafe` ratchet now allows the counts above.

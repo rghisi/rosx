@@ -16,6 +16,7 @@ dummy: system usrlib
 echo: system usrlib
 evhttpd: http-protocol tcp-protocol usrlib vfs-protocol
 exiter: system usrlib
+faultprb: system usrlib
 fake-kernel-32: rosx-boot-common system
 fake-kernel-64: rosx-boot-common system
 format: usrlib vfs-protocol

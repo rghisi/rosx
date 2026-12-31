@@ -1,0 +1,62 @@
+#![no_std]
+
+use usrlib::help;
+use usrlib::help::{Command, Spec};
+use usrlib::println;
+
+const KERNEL_TEXT: u64 = 0xFFFF_8000_0010_0000;
+
+const SPEC: Spec = Spec {
+    name: "faultprb",
+    summary: "probe CPU faults on the x86_64-mmu port",
+    usage: &["faultprb <null|text>"],
+    commands: &[
+        Command {
+            name: "null",
+            usage: "",
+            summary: "write to address 0",
+        },
+        Command {
+            name: "text",
+            usage: "",
+            summary: "write to the start of kernel text",
+        },
+    ],
+    examples: &["faultprb null", "faultprb text"],
+};
+
+fn main() {
+    let arguments = usrlib::args();
+    if let Some(topic) = help::wants_help(&arguments) {
+        println!("{}", help::render(&SPEC, topic));
+        return;
+    }
+    let requested: &[&str] = if arguments.len() > 1 {
+        &arguments[1..]
+    } else {
+        &[]
+    };
+    match requested {
+        ["null"] => {
+            write_probe(0, false);
+            println!("faultprb null: write returned");
+        }
+        ["text"] => {
+            write_probe(KERNEL_TEXT, true);
+            println!("faultprb text: write returned");
+        }
+        [] => println!("{}", help::render(&SPEC, help::Topic::Overview)),
+        _ => println!("{}", help::usage_error(&SPEC)),
+    }
+}
+
+/// Deliberately volatile: M0 proves the accesses return on the unprotected
+/// twin; later page permissions must turn them into CPU faults.
+/// See docs/rationale/fault-probe-volatile-access.md.
+fn write_probe(address: u64, preserve: bool) {
+    unsafe {
+        let pointer = address as *mut u8;
+        let value = if preserve { pointer.read_volatile() } else { 0 };
+        pointer.write_volatile(value);
+    }
+}
