@@ -13,7 +13,7 @@ lives in `plans/mips-psx-port-impl.md`.
   `arch/mips/psx-runner`); the runner packs one PS-EXE from the kernel ELF
   and the ROM image — entry from the ELF header, the ROM appended behind
   `.bss` at the linker's `_rom_base` — and PCSX-Redux runs it headless
-  (`-loadexe <psexe> -run`). The RAM window starts at `0x8000_0000` and is
+  (`-loadexe <psexe> -iso <disc> -run`). The RAM window starts at `0x8000_0000` and is
   at most 8 MiB; the real size is probed at boot by asking the emulator
   (`RAM_SIZE_REG` at `0x1f80_1060`) and confirming by aliasing — a write
   above the real size lands back at the base, and the probe saves and
@@ -72,29 +72,38 @@ lives in `plans/mips-psx-port-impl.md`.
   (`docs/architecture/input.md`). The harness reaches the same SIO1
   through the emulator's TCP server (default port 45761,
   `ROSX_PCSX_SIO1_PORT` overrides).
-- There is no boot disk, no block driver and no NIC on this port; the root
-  is a ramfs mounted by the ROM's `init.cfg`, and the app set arrives from
-  the ROM through `unpack.recipe` (`docs/architecture/boot-plan.md`). The
-  ROM is a `Held` block the allocator can never hand out, and `RomMap`
-  assumes the flat address space — there is no MMU here either. The roster
-  is `PSX_APPS`: the riscv64 set with `uartd` swapped for `sio1d`, minus
-  seven apps — the five capacity trims the 8 MiB budget cannot host
-  (`snake`, `tetris`, `stress`, `bench`, `fsbench`;
-  `docs/decisions/psx-roster-capacity-trim.md`) plus `ipcprobe` (the only
-  app pulling in `ip-protocol`/`tcp-protocol`, and psx has no network
-  stack) and `conway` (zero test references).
+- There is no boot disk and no NIC on this port; the CD-ROM is the boot
+  medium: the boot plan starts `cdd`, `blockd` and `attach`, mounts the
+  disc read-only as `/` and a ramfs at `/tmp`, and hands off to
+  `/bin/shell` — the ROM's `shell` is the fallback, so a missing or
+  unreadable disc degrades to the ROM shell by the plan grammar's
+  log-and-continue. The app set lives on the disc, not in RAM: no
+  `unpack.recipe` rides the psx ROM. The ROM is a `Held` block the
+  allocator can never hand out, and `RomMap` assumes the flat address
+  space — there is no MMU here either. Two rosters: `PSX_ROM_APPS` (the
+  nine the ROM packs — the bootstrap set plus `sio1d`, `cdd`,
+  `blockd`) and `PSX_APPS` (the disc, 38 apps: the riscv64 set with
+  `uartd` swapped for `sio1d`, minus `ipcprobe` (the only app pulling in
+  `ip-protocol`/`tcp-protocol`, and psx has no network stack), plus the
+  CD-ROM stack `cdd`, `blockd` and `attach`) — the five capacity trims
+  and `conway` returned with the disc root
+  (`docs/decisions/psx-roster-capacity-trim.md`, superseded).
 - The 8 MiB dev memory is both the emulator's ceiling (PCSX-Redux offers
   only `-8mb` and `-2mb`) and the port's chosen setting
   (`docs/decisions/mips-psx-develops-with-8-mib.md`); fitting the 2 MiB
   retail machine is out of scope (`docs/todo/mips-psx-fit-in-2-mib.md`).
 - MMIO device windows are granted through `IoAcquire` against the arch's
-  fixed `Platform::IO_POOL`, whose single entry names the SIO1 window
-  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`); `sio1d` holds it for the
-  boot's life via `IoWindow::acquire_memory`, so a probe of it answers busy.
+  fixed `Platform::IO_POOL`, whose two entries name the SIO1 window
+  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`) and the CD-ROM register
+  window (`0x1f80_1800`, len `0x4`, `IoSpace::Memory`); `sio1d` and `cdd`
+  hold theirs for the daemon's life via `IoWindow::acquire_memory`, so a
+  probe of either answers busy.
 - Real hardware is untested: the HI/LO one-instruction-late commit hazard
   is accepted (`docs/decisions/mips-psx-hilo-hazard-accepted.md`), and
-  CD-ROM, controllers, graphics and sound are out of scope
-  (`docs/todo/mips-psx-devices.md`). The MIPS I audit (`run_check_isa_mips`
+  controllers, graphics and sound are out of scope
+  (`docs/todo/mips-psx-devices.md`); the CD-ROM drive is served by `cdd`
+  against the emulator's CD engine and is the port's boot medium. The
+  MIPS I audit (`run_check_isa_mips`
   in `xtask/src/check_isa.rs`, run by the gate) disassembles the kernel and
   the user ELFs with `llvm-objdump -d -z`, refuses mnemonics outside MIPS I
   (`ll`/`sc` refused in the kernel, allowed in user ELFs), and refuses a
@@ -107,8 +116,11 @@ lives in `plans/mips-psx-port-impl.md`.
 
 **Boot chain.** The runner packs the PS-EXE from the kernel ELF and the
 ROM image on demand (`pack_psexe`, pinned header layout, entry from the
-ELF header at `0x8001_0000`); PCSX-Redux runs it with
-`-no-gui-log -no-ui -interpreter -8mb -bios <install>/usr/share/pcsx-redux/resources/openbios.bin -loadexe <psexe> -run -portable <dir>`.
+ELF header at `0x8001_0000`); the disc image (`target/rosx-psx-user/disc.iso`,
+written by `cargo xtask build psx` with the workspace's own ISO 9660 writer)
+is attached with `-iso`, and a missing one is refused by name before any
+command is built; PCSX-Redux runs it with
+`-no-gui-log -no-ui -interpreter -8mb -bios <install>/usr/share/pcsx-redux/resources/openbios.bin -loadexe <psexe> -iso <disc> -run -portable <dir>`.
 `kernel_main` installs the exceptions (`exc_install`), probes RAM, sizes
 the ROM window (a lenient walk to the top of RAM, then the exact length
 from the pure walk — the parse allocates and the allocator needs the
@@ -117,8 +129,10 @@ after bootstrap), builds the boot memory blocks (free from `kernel_end` to
 the ROM, the ROM `Held`, free from the ROM to the top of RAM), brings SIO1
 up, bootstraps the memory manager, schedules `kstatsd` and `kpiped`, loads
 `init` with `rom:init.cfg` as its only argument, and starts the kernel.
-The boot plan is the port's seven steps: three services (`vfsd`, `inputd`,
-`sio1d`), the ram mount, `conf rom:unpack.recipe`, `handoff rom:shell`.
+The boot plan is the port's ten steps: five services (`vfsd`, `inputd`,
+`sio1d`, `cdd`, `blockd`), `run rom:attach cd`, the two mounts (`cd0d0`
+at `/`, `ram` at `/tmp`) and the `/bin/shell` → `rom:shell` hand-off
+pair.
 
 **Machine seams.** Every `unsafe` seam — the CP0 Status/Cause/EPC
 accessors, the trap frame handover, the `I_STAT`/`I_MASK`/`RCNT2` MMIO,
@@ -166,9 +180,9 @@ the emulator's SIO1 TCP server. Every test file is classified — what runs,
 what skips with a stated reason, what is ignored — in the M4 table of
 `plans/mips-psx-port-impl.md`.
 
-**CI.** `ci.yml` carries `build-psx` (uploads the kernel ELF and the ROM
-image — together the boot medium; the PS-EXE is packed on demand and the
-emulator is a download, not a repository artifact) and
+**CI.** `ci.yml` carries `build-psx` (uploads the kernel ELF, the ROM
+image and the disc image — together the boot medium; the PS-EXE is packed
+on demand and the emulator is a download, not a repository artifact) and
 `test-psx-integration` (resolves the pin from the runner source, caches
 the extracted install under `<os>-pcsx-redux-<sha256>` and points
 `ROSX_PCSX_REDUX` at it).

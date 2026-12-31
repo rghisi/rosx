@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 53] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 54] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -74,6 +74,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 53] = [
     ("bench", Directory::Bench),
     ("fsbench", Directory::Bench),
     ("atad", Directory::Srv),
+    ("cdd", Directory::Srv),
     ("blockd", Directory::Srv),
     ("ata", Directory::Bin),
     ("format", Directory::Bin),
@@ -114,7 +115,9 @@ pub fn directory_of(app: &str) -> Option<Directory> {
 
 pub const RISCV64_APPS: [&str; 36] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ipcprobe", "ted", "exiter", "spinner", "mmio"];
 
-pub const PSX_APPS: [&str; 29] = ["mount", "vfsd", "inputd", "sio1d", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "threads", "waitset", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
+pub const PSX_APPS: [&str; 38] = ["mount", "vfsd", "inputd", "sio1d", "cdd", "blockd", "attach", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
+
+pub const PSX_ROM_APPS: [&str; 9] = ["init", "shell", "vfsd", "inputd", "sio1d", "cdd", "blockd", "attach", "mount"];
 
 #[cfg(test)]
 mod tests {
@@ -128,8 +131,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_fifty_three_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 53);
+    fn table_carries_fifty_four_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 54);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -248,7 +251,7 @@ mod tests {
             apps_in(Directory::Srv).collect::<Vec<&str>>(),
             [
                 "randomd", "echo", "pong", "vfsd", "inputd", "ps2d", "uartd", "sio1d", "atad",
-                "blockd", "pcid", "ne2kd", "ipd", "tcpd",
+                "cdd", "blockd", "pcid", "ne2kd", "ipd", "tcpd",
             ]
         );
     }
@@ -282,8 +285,8 @@ mod tests {
     }
 
     #[test]
-    fn psx_roster_carries_twenty_nine_unique_apps() {
-        assert_eq!(PSX_APPS.len(), 29);
+    fn psx_roster_carries_thirty_eight_unique_apps() {
+        assert_eq!(PSX_APPS.len(), 38);
         for name in PSX_APPS {
             assert_eq!(
                 PSX_APPS.iter().filter(|other| **other == name).count(),
@@ -312,10 +315,31 @@ mod tests {
     }
 
     #[test]
-    fn psx_roster_drops_the_five_apps_the_eight_mib_budget_cannot_host() {
-        for name in ["snake", "tetris", "stress", "bench", "fsbench"] {
-            assert!(!PSX_APPS.contains(&name), "capacity trim leaked back: {name}");
-            assert!(RISCV64_APPS.contains(&name), "{name} left the shared roster");
+    fn psx_disc_roster_returns_the_capacity_trims_and_conway() {
+        for name in ["snake", "tetris", "stress", "bench", "fsbench", "conway"] {
+            assert!(PSX_APPS.contains(&name), "the returned app is missing from the disc roster: {name}");
         }
+    }
+
+    #[test]
+    fn psx_rom_roster_pins_the_bootstrap_nine() {
+        assert_eq!(PSX_ROM_APPS.len(), 9);
+        for name in PSX_ROM_APPS {
+            assert_eq!(
+                PSX_ROM_APPS.iter().filter(|other| **other == name).count(),
+                1,
+                "duplicate app in the roster: {name}"
+            );
+            assert!(
+                directory_of(name).is_some(),
+                "rom roster app has no directory entry: {name}"
+            );
+            assert!(PSX_APPS.contains(&name), "the rom roster must ride the disc too: {name}");
+        }
+        for name in ["sio1d", "cdd", "blockd", "attach", "mount"] {
+            assert!(PSX_ROM_APPS.contains(&name), "the boot plan needs {name} in the rom");
+        }
+        assert!(!PSX_ROM_APPS.contains(&"uartd"));
+        assert!(!PSX_ROM_APPS.contains(&"ipcprobe"));
     }
 }
