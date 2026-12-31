@@ -199,11 +199,11 @@ Every `ab` cell was scanned: 60 cells per server across the three runs, with zer
 
 What it proves: both servers were measured on one clean commit and one host with three complete runs each. The results document records the comparison and its limitations; it is not a pass/fail threshold or V merge evidence.
 
-M4 results commit: to be recorded in the next commit.
+M4 results commit: `1b5b998868d0d6ba74e651aff8d7c64d62bee07d` (pushed to `plan-tcp-event-loop-server`).
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-final cargo xtask verify`: **PASS**, exit=0, head `1b5b998868d0d6ba74e651aff8d7c64d62bee07d`, 2140 s, clean tree. The log `target/suite-logs/verify-final.log` ends with `verify: gate, build, integration on every arch, and boot-test all green`: x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx all ran, and boot-test reported 26 checkpoints, 0 failures and 0 skipped. The verdict belongs to the M4 results head; the following commit records it and touches `plans/` only, following the repository's docs-only V-record convention.
 
 ## Friction log
 
