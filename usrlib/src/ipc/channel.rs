@@ -63,6 +63,14 @@ impl<T: Transport> Channel<T> {
         }
     }
 
+    pub fn release(&self, token: u32) -> Result<(), IpcError> {
+        let result = self.connection.transport().borrow_mut().release(token);
+        if result.is_ok() {
+            self.held.borrow_mut().retain(|held| *held != token);
+        }
+        result
+    }
+
     pub fn receive(&self) -> Result<Message, IpcError> {
         let future = self.parked_or_new()?;
         let message = self.connection.transport().borrow_mut().wait(future);
@@ -557,6 +565,41 @@ mod tests {
                     .filter(|event| matches!(event, Event::Send(_)))
                     .count();
                 assert_eq!(sends_seen, 33);
+            },
+        );
+    }
+
+    #[test]
+    fn release_removes_a_held_push_before_the_cap_eviction() {
+        let sends: VecDeque<Result<(), IpcError>> = (0..33).map(|_| Ok(())).collect();
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                send_results: sends,
+                ..Script::default()
+            },
+            |script| {
+                let channel = connected_channel();
+                let frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+                for index in 0..2u32 {
+                    channel
+                        .send_holding(&frame, held_object(0x3000 + index))
+                        .unwrap();
+                }
+                channel.release(0x3000).unwrap();
+                for index in 2..33u32 {
+                    channel
+                        .send_holding(&frame, held_object(0x3000 + index))
+                        .unwrap();
+                }
+                let releases: Vec<u32> = events(script)
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::Release(token) => Some(*token),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(releases, vec![0x3000]);
             },
         );
     }
