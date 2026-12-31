@@ -71,6 +71,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 6. **Numbers:** no roster count, memory pin or hardcoded disc block count changes. The previous V and CI verdicts are explicitly historical and are not reused for this tree; the PR description will list the new failed runs.
 7. **x86_32:** the busy mode uses 32-bit wrapping arithmetic and `black_box`, with no FP, `cpuid` or new atomics; the gate's ISA audit covers its user ELF. The ISO change is host-side, and PSX runtime evidence remains emulator-only.
 
+- **PR #259 maintainer-scope verification (2026-12-31):** code commit `aa75a3e8`. `cargo test -p tests-integration --lib -- --test-threads=1` passed 125/125, including the late-SIO-echo and no-echo quit-key tests. `pr259-maintainer-focused-psx` passed with `exit=0 head=aa75a3e8343f seconds=310`, covering `cd_rom_flow` and `psx_returned_apps`. `pr259-maintainer-scope-check` (`cargo xtask check`) passed with `exit=0 head=3214b9eb2d16 seconds=47` (DIRTY-TREE), and the pre-commit hook passed on `aa75a3e8`. `pr259-maintainer-verify` (`cargo xtask verify`) passed with `exit=0 head=aa75a3e8343f seconds=2455` on the clean code head. The first wrapper attempt returned exit 4 because another session had a live xtask; it was NEVER-RAN, and the queued wrapper subsequently ran and passed. A documentation-only evidence commit follows; its single CI run is tracked in the PR description rather than claimed here.
+
 **PR #259 maintainer-scope checklist answers:**
 
 1. **Documents:** the polling decision records the sustained-CPU-load read limit, the new todo names both CI runs and block 444, and the harness architecture doc describes the one-send/longer-echo policy and no-echo quit keys. The checksum test no longer claims CPU contention.
@@ -78,7 +80,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 3. **Routing and release:** normal shell commands retain per-key echo waits; `psx_returned_apps` uses `send_line_unacked` only for application quit keys. No guest resource route changes.
 4. **Cost:** SIO shell input sends once and waits up to two seconds for an echo; unacked quit lines send once without waiting. The checksum test no longer runs a persistent busy task. `cdd` and the scheduler are unchanged.
 5. **Contracts:** no `system` or `protocol/*` wire field, syscall ABI, third-party dependency or 486-floor change is introduced.
-6. **Numbers:** no roster count, memory pin or hardcoded disc block count changes. The two failed CI runs are evidence of the documented load limitation, not passes for the new head; fresh gate and V verdicts will be recorded separately.
+6. **Numbers:** no roster count, memory pin or hardcoded disc block count changes. The two failed CI runs are evidence of the documented load limitation, not passes for the new head. The fresh gate and V verdicts on `aa75a3e8` are recorded above; the final documentation head still needs its CI verdict.
 7. **x86_32:** the changed code is host-side harness/test code and documentation; no guest x86_32 instruction or feature-floor change is made. The gate's ISA audit remains applicable.
 
 ## Milestones
@@ -264,3 +266,4 @@ M5 | the merged PSX suite's `rom_release` captured the first prompt before init'
 M5 | CI PSX job `163787049422` timed out in `psx_returned_apps` at `stress align`; the local full suite and focused retry `pr259-returned-apps-retry` passed the same target, so no production change was made | MISSING-FACT | 1 round
 M5 | the strengthened contention acceptance failed on the fixed driver (`pr259-content-review2-1`, Media read errors) and on the exact old driver (`pr259-content-old-driver-1`, exception code 10); the cause is not established and the review's stop rule ended the debug loop | MISSING-FACT | 2 rounds
 M5 | CI PSX run 52934139527 repeated the strengthened contention failure (block 444 Media, ps read failed) | MISSING-FACT | 1 CI run
+M5 | the first V wrapper found another session's live xtask and returned NEVER-RAN; the queued wrapper later passed | ENV-TRAP | 1 queued wait
