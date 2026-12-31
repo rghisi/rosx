@@ -75,6 +75,7 @@ sio1d: ansi-input input-protocol usrlib
 snake: system usrlib
 spinner: system usrlib
 stress: system usrlib
+syncprb: system usrlib
 system:
 tcp: tcp-protocol usrlib
 tcp-protocol: usrlib
