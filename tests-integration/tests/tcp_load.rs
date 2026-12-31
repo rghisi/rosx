@@ -319,7 +319,8 @@ fn the_service_survives_stalled_clients() {
     }
     require_ab("stall");
     host_facts();
-    let (_session, host_port) = boot_server();
+    let (session, host_port) = boot_server();
+    let mut mark = session.mark();
     for held in [1usize, 4, 16] {
         let mut stalled = Vec::new();
         for _ in 0..held {
@@ -330,6 +331,11 @@ fn the_service_survives_stalled_clients() {
         }
         std::thread::sleep(STALL_HOLD);
         run_ab(host_port, 1, "/", 40, 30);
+        let (lines, congested, next) = guest_diagnostics(&session, mark);
+        mark = next;
+        eprintln!(
+            "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+        );
         eprintln!("STALL with {held} silent connections held");
         drop(stalled);
         std::thread::sleep(Duration::from_secs(1));
@@ -374,6 +380,7 @@ fn mixed_root_and_file_load() {
     let mark = session.mark();
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = Arc::clone(&stop);
+    let worker_started = Instant::now();
     let worker = thread::spawn(move || {
         let mut completed = 0usize;
         let mut failed = 0usize;
@@ -396,15 +403,22 @@ fn mixed_root_and_file_load() {
     run_ab(host_port, 1, "/", 40, 120);
     stop.store(true, Ordering::Relaxed);
     let (completed, failed, mut samples) = worker.join().expect("the file-loop client panicked");
+    let elapsed = worker_started.elapsed();
+    let elapsed_s = elapsed.as_secs_f64();
+    let rate = if elapsed.is_zero() {
+        0.0
+    } else {
+        completed as f64 / elapsed.as_secs_f64()
+    };
     let p50 = percentile_ms(&mut samples, 0.50);
     let p99 = percentile_ms(&mut samples, 0.99);
     if let (Some(p50), Some(p99)) = (p50, p99) {
         eprintln!(
-            "LOAD mixed file-loop: {completed} completed, {failed} failed, p50 {p50:.1} ms, p99 {p99:.1} ms"
+            "LOAD mixed file-loop: {completed} completed, {failed} failed, {rate:.2} req/s in {elapsed_s:.1}s, p50 {p50:.1} ms, p99 {p99:.1} ms"
         );
     } else {
         eprintln!(
-            "LOAD mixed file-loop: {completed} completed, {failed} failed, no complete samples"
+            "LOAD mixed file-loop: {completed} completed, {failed} failed, {rate:.2} req/s in {elapsed_s:.1}s, no complete samples"
         );
     }
     let (lines, congested, _) = guest_diagnostics(&session, mark);
