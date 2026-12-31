@@ -67,6 +67,7 @@ members = [
     "apps/ipd",
     "apps/tcpd",
     "apps/tcp",
+    "apps/httpd",
     "apps/ip",
     "apps/arp",
     "apps/pcid",

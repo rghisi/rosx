@@ -40,6 +40,7 @@ protocol/ata/*	disk-and-blockd.md	5
 protocol/ip/*	network-and-ip.md	5
 protocol/net/*	network-and-ip.md	5
 protocol/tcp/*	network-and-ip.md	5
+protocol/http/*	network-and-ip.md	5
 protocol/pci/*	network-and-ip.md	5
 protocol/input/*	input.md	5
 ansi-input/*	input.md	1
@@ -57,6 +58,7 @@ apps/ne2k*	network-and-ip.md	1,2
 apps/ipd/*	network-and-ip.md	1,2
 apps/tcpd/*	network-and-ip.md	1,2
 apps/tcp/*	network-and-ip.md	1
+apps/httpd/*	network-and-ip.md	1
 apps/ip/*	network-and-ip.md	1
 apps/arp/*	network-and-ip.md	1
 apps/pcid/*	network-and-ip.md	1

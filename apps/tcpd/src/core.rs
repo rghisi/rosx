@@ -13,11 +13,12 @@ use crate::connection::{
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ConnId(u32);
 
-const CONN_GENERATION_MASK: u32 = 0x0FFF_FFFF;
+const CONN_SLOT_BITS: u32 = MAX_CONNECTIONS.ilog2();
+const CONN_GENERATION_MASK: u32 = (1 << (31 - CONN_SLOT_BITS)) - 1;
 
 impl ConnId {
     fn from_parts(generation: u32, slot: usize) -> ConnId {
-        ConnId(((generation & CONN_GENERATION_MASK) << 3) | slot as u32)
+        ConnId(((generation & CONN_GENERATION_MASK) << CONN_SLOT_BITS) | slot as u32)
     }
 
     pub fn bits(self) -> u32 {
@@ -29,11 +30,11 @@ impl ConnId {
     }
 
     fn slot(self) -> usize {
-        (self.0 & (MAX_CONNECTIONS as u32 - 1)) as usize
+        (self.0 & ((1 << CONN_SLOT_BITS) - 1)) as usize
     }
 
     fn generation(self) -> u32 {
-        self.0 >> 3
+        self.0 >> CONN_SLOT_BITS
     }
 }
 
@@ -101,8 +102,8 @@ pub enum Notice {
 }
 
 pub struct Core {
-    slots: [Option<Connection>; MAX_CONNECTIONS],
-    generations: [u32; MAX_CONNECTIONS],
+    slots: Vec<Option<Connection>>,
+    generations: Vec<u32>,
     listeners: [Option<Listener>; MAX_LISTENERS],
     listener_generations: [u32; MAX_LISTENERS],
     local: Option<[u8; 4]>,
@@ -120,8 +121,8 @@ fn held_origin(connection: &Connection) -> Option<u32> {
 impl Core {
     pub fn new(rng: Pcg32) -> Core {
         Core {
-            slots: core::array::from_fn(|_| None),
-            generations: [1; MAX_CONNECTIONS],
+            slots: (0..MAX_CONNECTIONS).map(|_| None).collect(),
+            generations: vec![1; MAX_CONNECTIONS],
             listeners: core::array::from_fn(|_| None),
             listener_generations: [1; MAX_LISTENERS],
             local: None,
@@ -244,7 +245,7 @@ impl Core {
         if self.local.is_none() {
             return Err(ConnectError::NotConfigured);
         }
-        let Some(slot) = self.free_slot() else {
+        let Some(slot) = self.free_slot().or_else(|| self.evict_time_wait()) else {
             return Err(ConnectError::TooManyConnections);
         };
         let source_port = self.next_port();
@@ -293,6 +294,20 @@ impl Core {
             }
             return Vec::new();
         };
+        if segment.flags.contains(Flags::SYN)
+            && !segment.flags.contains(Flags::ACK)
+            && self.state_of(slot) == State::TimeWait
+            && self.find_listener(segment.destination_port).is_some()
+            && tcp::seq_lt(self.rcv_nxt(slot), segment.sequence)
+        {
+            self.drop_queued(slot, self.generations[slot]);
+            self.slots[slot] = None;
+            self.generations[slot] += 1;
+            if !self.answer_listen(source, &segment, now_ms) {
+                self.answer_unknown(source, &segment);
+            }
+            return Vec::new();
+        }
         self.handle_known(slot, &segment, now_ms)
     }
 
@@ -507,6 +522,29 @@ impl Core {
         self.slots.iter().position(|slot| slot.is_none())
     }
 
+    fn evict_time_wait(&mut self) -> Option<usize> {
+        let mut oldest: Option<(usize, u64)> = None;
+        for slot in 0..MAX_CONNECTIONS {
+            let Some(connection) = self.slots[slot].as_ref() else {
+                continue;
+            };
+            if connection.state != State::TimeWait {
+                continue;
+            }
+            let Some(end) = connection.time_wait_end else {
+                continue;
+            };
+            if oldest.is_none_or(|(_, best)| end < best) {
+                oldest = Some((slot, end));
+            }
+        }
+        let (slot, _) = oldest?;
+        self.drop_queued(slot, self.generations[slot]);
+        self.slots[slot] = None;
+        self.generations[slot] += 1;
+        Some(slot)
+    }
+
     fn find_slot(
         &self,
         destination_port: u16,
@@ -653,7 +691,7 @@ impl Core {
         if self.backlog_full(segment.destination_port) {
             return true;
         }
-        let Some(slot) = self.free_slot() else {
+        let Some(slot) = self.free_slot().or_else(|| self.evict_time_wait()) else {
             return true;
         };
         let owner = self.listeners[listener_slot].as_ref().expect("found").owner;
@@ -847,7 +885,9 @@ impl Core {
         {
             return notices;
         }
-        self.acknowledge(slot, id, segment, now_ms, &mut notices);
+        if self.acknowledge(slot, id, segment, now_ms, &mut notices) {
+            return notices;
+        }
         self.deliver(slot, id, segment, now_ms, &mut notices);
         self.pump(now_ms);
         notices
@@ -901,18 +941,18 @@ impl Core {
         segment: &tcp::Segment<'_>,
         now_ms: u64,
         notices: &mut Vec<Notice>,
-    ) {
+    ) -> bool {
         if segment.acknowledgement == 0 {
-            return;
+            return false;
         }
         let progress = {
             let connection = self.slots[slot].as_ref().expect("found above");
             if connection.state == State::SynSent {
-                return;
+                return false;
             }
             let ack = segment.acknowledgement;
             if !tcp::seq_le(ack, connection.send_nxt) {
-                return;
+                return false;
             }
             if !tcp::seq_lt(connection.send_una, ack) {
                 None
@@ -923,7 +963,7 @@ impl Core {
         let Some(progress) = progress else {
             let connection = self.slots[slot].as_mut().expect("found above");
             connection.peer_window = segment.window;
-            return;
+            return false;
         };
         let (was_full, fin_newly_acked, state) = {
             let connection = self.slots[slot].as_mut().expect("found above");
@@ -955,7 +995,13 @@ impl Core {
                 }
                 State::Closing => {
                     self.send_ack(slot);
-                    self.enter_wait(slot, now_ms, State::LastAck);
+                    self.enter_wait(slot, now_ms, State::TimeWait);
+                }
+                State::LastAck => {
+                    self.drop_queued(slot, self.generations[slot]);
+                    self.slots[slot] = None;
+                    self.generations[slot] += 1;
+                    return true;
                 }
                 _ => {}
             }
@@ -963,6 +1009,7 @@ impl Core {
         let timer = self.refresh_timer(slot, now_ms);
         let connection = self.slots[slot].as_mut().expect("found above");
         connection.retransmit_at = timer;
+        false
     }
 
     fn deliver(
@@ -1333,7 +1380,7 @@ impl Core {
             connection.send_nxt = connection.send_nxt.wrapping_add(1);
             match connection.state {
                 State::Established => connection.state = State::FinWait1,
-                State::CloseWait => connection.state = State::Closing,
+                State::CloseWait => connection.state = State::LastAck,
                 _ => {}
             }
             (connection.destination, spec)
@@ -1469,8 +1516,46 @@ mod tests {
             id
         }
 
+        fn establish_to(&mut self, owner: u32, now_ms: u64) -> ConnId {
+            let id = self.core
+                .connect(owner, PEER, PEER_PORT, now_ms)
+                .expect("connect");
+            let (source_port, our_isn) = {
+                let our_syn = &self.received()[0];
+                (our_syn.source_port, our_syn.sequence)
+            };
+            let syn_ack = self.from_peer_to(
+                source_port,
+                PEER_PORT,
+                Flags::SYN | Flags::ACK,
+                PEER_ISN,
+                our_isn.wrapping_add(1),
+                PEER_WINDOW,
+                Some(MSS),
+                &[],
+            );
+            let notices = self.core.on_segment(PEER, &syn_ack, now_ms + 10);
+            assert_eq!(notices, vec![Notice::Connected(id)]);
+            self.core.output();
+            id
+        }
+
         fn from_peer(
             &self,
+            source_port: u16,
+            flags: Flags,
+            sequence: u32,
+            acknowledgement: u32,
+            window: u16,
+            mss: Option<u16>,
+            payload: &[u8],
+        ) -> Vec<u8> {
+            self.from_peer_to(self.port, source_port, flags, sequence, acknowledgement, window, mss, payload)
+        }
+
+        fn from_peer_to(
+            &self,
+            destination_port: u16,
             source_port: u16,
             flags: Flags,
             sequence: u32,
@@ -1485,7 +1570,7 @@ mod tests {
                 LOCAL,
                 &SegmentSpec {
                     source_port,
-                    destination_port: self.port,
+                    destination_port,
                     sequence,
                     acknowledgement,
                     flags,
@@ -1933,11 +2018,283 @@ mod tests {
         );
         harness.core.on_segment(PEER, &fin, 300);
         harness.core.output();
+        assert_eq!(harness.core.owner_of(id), Some(1));
         assert!(harness.core.tick(30_299).is_empty());
         assert_eq!(harness.core.next_deadline(), Some(30_300));
+        assert_eq!(harness.core.owner_of(id), Some(1));
         assert!(harness.core.tick(30_300).is_empty());
         assert_eq!(harness.core.next_deadline(), None);
         assert!(harness.core.recv(id, 64).is_none());
+    }
+
+    #[test]
+    fn a_passive_close_frees_its_slot_on_the_ack_of_its_fin() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.output();
+        let notices = harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(1),
+            PEER_WINDOW,
+            &[],
+            100,
+        );
+        assert_eq!(notices, vec![Notice::Readable(id)]);
+        harness.core.output();
+        assert!(harness.core.close(id, 200));
+        let segments = harness.received();
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].flags.contains(Flags::FIN));
+        let notices = harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 2,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            300,
+        );
+        assert!(notices.is_empty());
+        harness.core.output();
+        assert_eq!(harness.core.owner_of(id), None);
+        assert_eq!(harness.core.next_deadline(), None);
+        assert!(harness.core.recv(id, 64).is_none());
+        assert!(!harness.core.close(id, 400));
+    }
+
+    #[test]
+    fn a_simultaneous_close_reaches_time_wait() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.output();
+        assert!(harness.core.close(id, 100));
+        let segments = harness.received();
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(1),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 2,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            300,
+        );
+        let acks = harness.received();
+        assert_eq!(acks.len(), 1);
+        assert!(acks[0].flags.contains(Flags::ACK));
+        assert!(!acks[0].flags.contains(Flags::FIN));
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
+        assert!(harness.core.tick(30_299).is_empty());
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert!(harness.core.tick(30_300).is_empty());
+        assert_eq!(harness.core.owner_of(id), None);
+        assert_eq!(harness.core.next_deadline(), None);
+    }
+
+    #[test]
+    fn a_syn_on_a_time_wait_four_tuple_reuses_the_slot() {
+        let mut harness = Harness::new();
+        let listener = harness.listen(2, LISTEN_PORT, 0);
+        let syn = harness.peer_syn(1_234, LISTEN_PORT, 5_000);
+        harness.core.on_segment(PEER, &syn, 10);
+        let first_isn = harness.received()[0].sequence;
+        harness.core.output();
+        let final_ack = harness.listen_peer(
+            1_234,
+            Flags::ACK,
+            5_001,
+            first_isn.wrapping_add(1),
+            PEER_WINDOW,
+            None,
+            &[],
+        );
+        let notices = harness.core.on_segment(PEER, &final_ack, 20);
+        let first = match notices.as_slice() {
+            [Notice::Enqueued { id, .. }] => *id,
+            other => panic!("unexpected notices: {other:?}"),
+        };
+        assert_eq!(harness.core.accept(listener, 20), Some(first));
+        assert!(harness.core.close(first, 100));
+        let fin = harness.received();
+        assert!(fin[0].flags.contains(Flags::FIN));
+        let fin_seq = fin[0].sequence;
+        harness.core.output();
+        harness.core.on_segment(
+            PEER,
+            &harness.listen_peer(1_234, Flags::FIN, 5_001, first_isn.wrapping_add(1), PEER_WINDOW, None, &[]),
+            200,
+        );
+        harness.core.output();
+        harness.core.on_segment(
+            PEER,
+            &harness.listen_peer(1_234, Flags::ACK, 5_002, fin_seq.wrapping_add(1), PEER_WINDOW, None, &[]),
+            300,
+        );
+        harness.core.output();
+        assert!(harness.core.next_deadline().is_some());
+        assert_eq!(harness.core.owner_of(first), Some(2));
+        let reuse = harness.peer_syn(1_234, LISTEN_PORT, 6_000);
+        assert!(harness.core.on_segment(PEER, &reuse, 400).is_empty());
+        let segments = harness.received();
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].flags.contains(Flags::SYN));
+        assert!(segments[0].flags.contains(Flags::ACK));
+        assert_eq!(segments[0].source_port, LISTEN_PORT);
+        assert_eq!(segments[0].destination_port, 1_234);
+        assert_eq!(harness.core.owner_of(first), None);
+        assert_eq!(harness.core.recv(first, 64), None);
+        assert!(!harness.core.close(first, 500));
+        let second_isn = segments[0].sequence;
+        let notices = harness.core.on_segment(
+            PEER,
+            &harness.listen_peer(
+                1_234,
+                Flags::ACK,
+                6_001,
+                second_isn.wrapping_add(1),
+                PEER_WINDOW,
+                None,
+                &[],
+            ),
+            500,
+        );
+        let second = match notices.as_slice() {
+            [Notice::Enqueued { listener: queued, id }] if *queued == listener => *id,
+            other => panic!("unexpected notices: {other:?}"),
+        };
+        assert_eq!(harness.core.accept(listener, 500), Some(second));
+        assert_ne!(second, first);
+    }
+
+    #[test]
+    fn a_bare_syn_on_an_outbound_time_wait_draws_nothing_and_keeps_the_slot() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        harness.core.close(id, 100);
+        let segments = harness.received();
+        assert!(segments[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        harness.deliver_peer(
+            Flags::FIN | Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            300,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
+        let syn = harness.peer(Flags::SYN, PEER_ISN + 100, 0, PEER_WINDOW, Some(MSS), &[]);
+        assert!(harness.core.on_segment(PEER, &syn, 400).is_empty());
+        assert!(harness.received().is_empty());
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert_eq!(harness.core.next_deadline(), Some(30_300));
+    }
+
+    #[test]
+    fn a_full_table_evicts_the_oldest_time_wait_first() {
+        let mut harness = Harness::new();
+        let mut ids = Vec::new();
+        for index in 0..MAX_CONNECTIONS as u64 {
+            ids.push(harness.establish_to(1, 100 + index * 10));
+        }
+        for id in &ids {
+            assert!(harness.core.close(*id, 1_000));
+        }
+        let fins = harness.received();
+        assert_eq!(fins.len(), MAX_CONNECTIONS);
+        for (index, fin) in fins.iter().enumerate() {
+            assert!(fin.flags.contains(Flags::FIN));
+            harness.core.on_segment(
+                PEER,
+                &harness.from_peer_to(
+                    fin.source_port,
+                    PEER_PORT,
+                    Flags::FIN | Flags::ACK,
+                    PEER_ISN + 1,
+                    fin.sequence.wrapping_add(1),
+                    PEER_WINDOW,
+                    None,
+                    &[],
+                ),
+                2_000 + index as u64 * 10,
+            );
+        }
+        harness.core.output();
+        assert_eq!(harness.core.next_deadline(), Some(32_000));
+        assert!(harness.core.connect(1, PEER, PEER_PORT, 5_000).is_ok());
+        assert_eq!(harness.core.owner_of(ids[0]), None);
+        assert_eq!(harness.core.recv(ids[0], 64), None);
+        for id in &ids[1..] {
+            assert_eq!(harness.core.owner_of(*id), Some(1));
+        }
+    }
+
+    #[test]
+    fn eviction_never_touches_a_state_other_than_time_wait() {
+        let mut harness = Harness::new();
+        let mut live = Vec::new();
+        for index in 0..(MAX_CONNECTIONS as u64 - 1) {
+            live.push(harness.establish_to(1, 100 + index * 10));
+        }
+        let waiting = harness.establish_to(1, 200);
+        assert!(harness.core.close(waiting, 1_000));
+        let fin = harness.received();
+        assert!(fin[0].flags.contains(Flags::FIN));
+        harness.core.on_segment(
+            PEER,
+            &harness.from_peer_to(
+                fin[0].source_port,
+                PEER_PORT,
+                Flags::FIN | Flags::ACK,
+                PEER_ISN + 1,
+                fin[0].sequence.wrapping_add(1),
+                PEER_WINDOW,
+                None,
+                &[],
+            ),
+            2_000,
+        );
+        harness.core.output();
+        assert!(harness.core.connect(1, PEER, PEER_PORT, 5_000).is_ok());
+        assert_eq!(harness.core.owner_of(waiting), None);
+        for id in &live {
+            assert_eq!(harness.core.owner_of(*id), Some(1));
+        }
+    }
+
+    #[test]
+    fn conn_ids_carry_the_slot_and_generation_without_touching_the_listener_bit() {
+        assert_eq!(CONN_SLOT_BITS, MAX_CONNECTIONS.ilog2());
+        assert_eq!(CONN_GENERATION_MASK, (1 << 26) - 1);
+        for slot in 0..MAX_CONNECTIONS {
+            let id = ConnId::from_parts(u32::MAX, slot);
+            assert_eq!(id.slot(), slot);
+            assert_eq!(id.generation(), CONN_GENERATION_MASK);
+            assert_eq!(id.bits() & tcp_protocol::wire::LISTENER_BIT, 0);
+        }
+        let wrapped = ConnId::from_parts(CONN_GENERATION_MASK + 1, 7);
+        assert_eq!(wrapped.slot(), 7);
+        assert_eq!(ConnId::from_bits(wrapped.bits()).bits(), wrapped.bits());
     }
 
     #[test]
@@ -2314,21 +2671,21 @@ mod tests {
     }
 
     #[test]
-    fn a_fifth_pending_syn_is_ignored() {
+    fn a_seventeenth_pending_syn_is_ignored() {
         let mut harness = Harness::new();
         harness.listen(1, LISTEN_PORT, 0);
-        for peer_port in [1_234u16, 1_235, 1_236, 1_237] {
+        for peer_port in 1_234u16..=1_249 {
             let syn = harness.peer_syn(peer_port, LISTEN_PORT, 5_000);
             assert!(harness.core.on_segment(PEER, &syn, 10).is_empty());
         }
         let segments = harness.received();
-        assert_eq!(segments.len(), 4);
+        assert_eq!(segments.len(), 16);
         for (index, segment) in segments.iter().enumerate() {
             assert_eq!(segment.destination_port, 1_234 + index as u16);
             assert!(segment.flags.contains(Flags::SYN));
             assert!(segment.flags.contains(Flags::ACK));
         }
-        let syn = harness.peer_syn(1_238, LISTEN_PORT, 7_000);
+        let syn = harness.peer_syn(1_250, LISTEN_PORT, 7_000);
         assert!(harness.core.on_segment(PEER, &syn, 20).is_empty());
         assert!(harness.received().is_empty());
     }
@@ -2392,7 +2749,7 @@ mod tests {
             harness.core.on_segment(PEER, &syn, 10);
         }
         harness.core.output();
-        for owner in 2..8 {
+        for owner in 2..32 {
             harness.connect(owner, 10);
             harness.core.output();
         }
@@ -2960,12 +3317,12 @@ mod tests {
         assert_eq!(repeated[0].acknowledgement, first[0].acknowledgement);
         assert!(repeated[0].flags.contains(Flags::SYN));
         assert!(repeated[0].flags.contains(Flags::ACK));
-        for peer_port in [1_235u16, 1_236, 1_237] {
+        for peer_port in 1_235u16..=1_249 {
             let syn = harness.peer_syn(peer_port, LISTEN_PORT, 5_000);
             harness.core.on_segment(PEER, &syn, 10);
         }
         harness.core.output();
-        let syn = harness.peer_syn(1_238, LISTEN_PORT, 7_000);
+        let syn = harness.peer_syn(1_250, LISTEN_PORT, 7_000);
         assert!(harness.core.on_segment(PEER, &syn, 20).is_empty());
         assert!(harness.received().is_empty());
     }
