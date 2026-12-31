@@ -69,6 +69,17 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 **Check.** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check` → `PASS`, exit 0, head `158c5eaa830bd622cbfa53044045ddeb851cacbd`, 80 seconds, `DIRTY-TREE` because this is the pre-commit tree. After the documentation corrections, `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check-final cargo xtask check` → `PASS`, exit 0, same head, 42 seconds, `DIRTY-TREE`. Both logs end with `==> check: all stages green`. The design-review trigger for `system/` was checked against the real diff: only the two approved syscall numbers and the one approved error code changed; no `protocol/*` file or shared layout changed.
 
+**M1→M2 committed-footprint measurement (review 5113294924).** The M1 commit `6c357061a1c787e520338e8a8054e85ade1dbd40` and M2 commit `7bff4fb5181b9b853902f60fe49e45dfb56d7ff7` were each built in clean detached worktrees with `cargo xtask build x86_64` and `cargo xtask build x86_32`; `stat` and `size -A` produced these section sizes:
+
+| architecture | commit | file bytes | `.text` | `.rodata` | `.data` | `.got` | `.bss` | `size -A` total |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| x86_64 M1 | `6c357061` | 1,449,552 | 269,278 | 11,086 | 8,792 | 1,664 | 70,352 | 361,172 |
+| x86_64 M2 | `7bff4fb5` | 1,507,976 | 313,726 | 11,254 | 9,000 | 1,664 | 70,352 | 405,996 |
+| x86_32 M1 | `6c357061` | 333,100 | 212,875 | 8,082 | 4,860 | 104 | 67,968 | 294,117 |
+| x86_32 M2 | `7bff4fb5` | 382,116 | 248,315 | 8,214 | 4,944 | 104 | 67,968 | 329,773 |
+
+The M1→M2 deltas are x86_64 file **+58,424**, `.text` **+44,448**, `.rodata` **+168**, `.data` **+208**, total **+44,824**; x86_32 file **+49,016**, `.text` **+35,440**, `.rodata` **+132**, `.data` **+84**, total **+35,656**. `.bss` is unchanged on both architectures; x86_32's `.eh_frame_hdr`, `.eh_frame`, `.got.plt` and `.comment` sections are also unchanged. The growth is the M2 futex implementation, not M3/M4: `FutexTable` adds the `queues` and `by_future` `BTreeMap` indexes, and `nm -S -C` shows new generic B-tree insertion/removal instantiations for `FutexKey`, `u64 → FutexWaiter`, and `FutureHandle → (FutexKey, u64)`, together with the registry and syscall integration. Thus the x86_64 increase is code and read-only/data footprint, not a `.bss` leak; M3 and M4 x86_64 sections were subsequently measured identical to M2. Review answers: (1) this table is the section-level evidence for the architecture sentence; (2) no lower-layer type or dependency changed in this documentation fix; (3) no release route changed; (4) no runtime loop or allocation was added; (5) no `system`/`protocol/*` or wire change is involved; (6) the old M1-only size claim is superseded by this M1/M2 table and the existing ROM-pin correction; (7) x86_32's measured text delta is +35,440 bytes with unchanged `.bss`, and no instruction or atomic-width change is claimed.
+
 ### M3 — mutex, condition variable and the allocator
 
 **Pre-commit checks.** `cargo test -p usrlib` passed 137 tests. `cargo check -p usrlib --features runtime` passed so the runtime-gated allocator shim was type-checked. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check` → `PASS`, exit 0, head `7bff4fb5181b`, 67 seconds, `DIRTY-TREE` because the M3 edits were uncommitted. Both `cargo xtask build x86_64` and `cargo xtask build x86_32` completed successfully on that tree.
