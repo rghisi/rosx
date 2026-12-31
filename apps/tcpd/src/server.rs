@@ -1005,6 +1005,35 @@ mod tests {
     }
 
     #[test]
+    fn close_with_send_and_recv_pending_answers_one_closed() {
+        let mut fixture = Fixture::new();
+        let conn = fixture.establish(1, 0);
+        assert!(fixture.server.on_recv(1, conn, 64, 100).is_empty());
+        assert!(matches!(
+            fixture.server.on_send(1, conn, vec![7u8; 8_192], 110).as_slice(),
+            [Action::Reply { .. }]
+        ));
+        fixture.server.output();
+        assert!(fixture.server.on_send(1, conn, vec![9u8; 100], 120).is_empty());
+        assert_eq!(
+            fixture.server.on_close(1, conn, 200),
+            vec![
+                Action::Reply {
+                    owner: 1,
+                    reply: Reply::Ack { conn },
+                },
+                Action::Reply {
+                    owner: 1,
+                    reply: Reply::Closed {
+                        conn,
+                        reason: Reason::Local,
+                    },
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn a_clean_close_answers_only_the_ack() {
         let mut fixture = Fixture::new();
         let conn = fixture.establish(1, 0);

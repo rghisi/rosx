@@ -2028,6 +2028,41 @@ mod tests {
     }
 
     #[test]
+    fn a_detached_fin_wait_two_survives_the_idle_reap_while_attended() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        assert!(harness.core.close(id, 100));
+        let fin = harness.received();
+        assert_eq!(fin.len(), 1);
+        assert!(fin[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.state_of(id.slot()), State::FinWait2);
+        assert!(harness.core.slots[id.slot()].as_ref().expect("waiting").detached);
+        harness.core.set_attended(1, true, 200);
+        assert!(harness.core.tick(300_199).is_empty());
+        assert!(harness.core.tick(300_200).is_empty());
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert_eq!(harness.core.state_of(id.slot()), State::FinWait2);
+        harness.core.set_attended(1, false, 300_200);
+        assert!(harness.core.tick(600_199).is_empty());
+        assert_eq!(
+            harness.core.tick(600_200),
+            vec![Notice::Closed {
+                id,
+                reason: CloseReason::Timeout,
+            }]
+        );
+    }
+
+    #[test]
     fn a_passive_close_frees_its_slot_on_the_ack_of_its_fin() {
         let mut harness = Harness::new();
         let id = harness.establish(1, 0);
