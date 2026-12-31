@@ -897,6 +897,8 @@ mod tests {
             vec![SETLOC, READN, PAUSE, SETLOC, READN],
             "the foreign header aborts the read and re-seeks at the request"
         );
+        assert_eq!(drive.ports.count_commands(SETLOC), 2);
+        assert_eq!(drive.ports.count_commands(PAUSE), 1);
     }
 
     #[test]
@@ -930,6 +932,7 @@ mod tests {
         let fault = drive.read_block(16, &mut out).expect_err("media");
         assert_eq!(fault, Fault::Media);
         assert_eq!(drive.ports.count_commands(SETLOC), 1 + MAX_RETRIES as usize);
+        assert_eq!(drive.ports.count_commands(READN), 1 + MAX_RETRIES as usize);
         assert_eq!(drive.ports.count_commands(STOP), MAX_RETRIES as usize);
     }
 

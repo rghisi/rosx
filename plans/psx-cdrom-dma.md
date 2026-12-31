@@ -1,6 +1,6 @@
 # PSX CD-ROM DMA — `cdd` moves each sector with DMA channel 3
 
-> **Status:** planned (2026-12-31). Written against `main@d37bf19`. Nothing in this plan is built yet. **Depends on PR #259** (`plans/psx-cdrom-root.md`): `apps/cdd` is not on `main`. Do not start M0 until #259 is merged.
+> **Status:** planned (2026-12-31). Base: `main@b5c18168` (#259 merged; the draft was written against `main@d37bf19`). Nothing in this plan is built yet. **Depends on PR #259** (`plans/psx-cdrom-root.md`): satisfied at merge commit `b5c18168447d48c3c631cf2a887c21a81d2a954e`.
 > **Origin:** the maintainer's question during #259: how do open-source PSX libraries read the CD-ROM, and can RosX use DMA. The maintainer approved three choices: `cdd` programs the channel itself, completion is polled. Double speed was first left out; the maintainer then asked why, and approved M4, which measures it after DMA.
 > **Evidence base:** `apps/cdd/src/{lib,main}.rs` and `arch/mips/psx/src/main.rs` at `d4faedd7` (the #259 head); `usrlib/src/io.rs`; `docs/architecture/psx.md`; PCSX-Redux `b9df8e0d` (`src/core/cdrom.cc` `dma`, `src/core/psxhw.h` `dmaExec`, `src/core/psxmem.h` `setMADR`); the reference implementations below.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md`, `docs/architecture/psx.md` and `docs/architecture/disk-and-blockd.md` first.

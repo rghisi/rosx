@@ -1,18 +1,41 @@
 # PSX CD-ROM DMA — implementation evidence log
 
-Parent document: `plans/psx-cdrom-dma.md`. Base: `main@d37bf19`. Running log of every milestone gate: what was run, what it printed, what it proved.
+Parent document: `plans/psx-cdrom-dma.md`. Base: `main@b5c18168` (#259 merge commit `b5c18168447d48c3c631cf2a887c21a81d2a954e`; the draft was written against `main@d37bf19`). Running log of every milestone gate: what was run, what it printed, what it proved.
 
 Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10-02).
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- **M0 base:** PR #259 is merged at `b5c18168447d48c3c631cf2a887c21a81d2a954e`; that is the new base. The current measurement head is `af82f27f439c`, which contains the merged mainline and the plan-only commits.
+- **Reference implementations read before M0:** psyqo `93e03949615287fdd3298b42eb06d60e4caafab9` (`cdrom-device-readsectors.cpp`, `kernel.cpp`) and PSn00bSDK `5d9aa2d3dfc7d6e51c2eb942ab4cdbae5571a40a` (`misc.c`, `common.c`, `cdread.c`). Both use channel 3 with `MADR`, `BCR = words | 1 << 16`, `CHCR = 0x11000000`, and a busy-bit poll; psyqo enables the channel through `DPCR`.
+- **Design-review invariants:** keep `cdd` behind `CdPorts`; the kernel owns `DPCR`, and channel 3 is granted to user space only through `IO_POOL`. M0 changes no `system`, `protocol/*`, scheduler, kernel, 486 floor, dependency, ABI, or wire format. Every PSX behaviour claim is an emulator claim, not hardware evidence.
+- **M0 characterization:** the existing fake-drive tests already cover a foreign header causing a new seek and the retry cap. I strengthened them with explicit `SETLOC`/`PAUSE` counts and an initial-plus-`MAX_RETRIES` `READN` count instead of adding duplicate tests; the production driver is unchanged.
+- **Benchmark method:** the largest disc file is `/srv/vfsd` (334236 bytes). Guest time is the difference between the `mem` uptime samples immediately before and after `wc --checksum /srv/vfsd`; the existing `mem` report has one-second resolution. The baseline is tied to head `af82f27f439c`, not to a later tree.
+- **Temporary spike unsafe (not committed):** `arch/mips/psx/src/main.rs:88` — one volatile `DPCR` read and bit-15 write just after SIO initialization to enable channel 3 for the spike. The spike and this token are reverted before the M0 gate and commit; the permanent M1 unsafe will be recorded separately.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+- **Characterization:** the existing fake-drive tests were strengthened with explicit re-seek/pause and retry-count assertions. `cargo test -p cdd -- --test-threads=1` passed 27/27 before the temporary spike; the restored tree will be rerun for the final gate.
+- **No-load checksum:** `bash .claude/skills/xtask-verify/scripts/suite.sh m0-content-1 env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test -p tests-integration --test cd_rom_flow the_psx_disc_files_match_the_host_bytes -- --test-threads=1 --nocapture` → `PASS m0-content-1 exit=0 head=af82f27f439c seconds=127`. This proves the unchanged driver reads every disc file with the expected byte counts and checksums without load.
+- **Guest-time baseline:** on head `af82f27f439c`, the largest file is `/srv/vfsd` (334236 bytes). `m0-guest-time-baseline-5` passed with `exit=0 seconds=19` (temporary harness, `DIRTY-TREE`); the valid transcript reports `334236 21ef372f /srv/vfsd`, `mem` uptime 5 s before and 16 s after, so the baseline is **11 s** at the existing one-second `mem` resolution.
+- **Spike:** the temporary PIO/DMA implementation built with `cargo xtask build psx`. `m0-spike` passed (`exit=0 head=af82f27f439c seconds=11`), and the diagnostic `m0-spike-transcript-3` passed (`exit=0 seconds=6`). Its real guest transcript records `DPCR before 0x0`, `equal=true`, PIO address `0x80290374`, DMA address `0x80290c98`, and identical leading sector bytes; the comparison covered all 2340 bytes. Both addresses are KSEG0. The spike was then reverted, the unchanged image rebuilt, and `new-unsafe.sh --block main` reported zero added tokens.
+- **Load measurement:** five valid unchanged-driver trials on head `af82f27f439c` used `spinner busy &` and read every disc file with `wc --checksum`. `m0-load-1`, `m0-load-2b`, `m0-load-3c`, `m0-load-4`, and `m0-load-5` reported `failed_reads=30`, `18`, `27`, `24`, and `38`, respectively; every trial reported `wrong_checksums=0` and `spinner_launched=true`. No wrong checksum was observed. The invalid `m0-load-2` and host-contention attempts are in the friction log, not counted as trials.
+- **Final gate:** the restored-tree `cargo test -p cdd -- --test-threads=1` passed 27/27. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check-1 cargo xtask check` → `PASS m0-check-1 exit=0 head=af82f27f439c seconds=161 DIRTY-TREE`. A fresh `cargo xtask build psx` then stripped all 55 user ELFs. The full command `bash .claude/skills/xtask-verify/scripts/suite.sh m0-psx-suite-1 env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS m0-psx-suite-1 exit=0 head=af82f27f439c seconds=902 DIRTY-TREE`; every official PSX integration target passed on the unchanged driver. `DIRTY-TREE` reflects the M0 edits awaiting commit, not a skipped gate.
+- **Benchmark bookkeeping:** the valid baseline is 11 s on head `af82f27f439c`; its difference against itself is 0.0%. No M2 comparison tree exists yet. The five load counts and their common head are recorded above.
+
+**M0 checklist answers:**
+
+1. **Documents:** the plan and evidence log now name the #259 merge base. The temporary spike and its diagnostics were reverted; no architecture claim was left false. `docs-for.sh` lists `disk-and-blockd.md`, whose existing contract remains unchanged in M0.
+2. **Layers:** no production layer or dependency changed. `cdd` remains behind `CdPorts`; only its fake-drive tests were strengthened.
+3. **Routing and release:** M0 adds no resource route or grant. The temporary DMA window and channel enable were removed, and the restored tree passed the full PSX suite.
+4. **Cost:** the added assertions inspect a fixed command sequence; they add no guest runtime cost. The measurements use the existing `mem` and `wc` paths, with the one-second `mem` resolution stated above.
+5. **Contracts:** no `system`, `protocol/*`, ABI, wire format, third-party dependency, scheduler, or 486-floor change was made.
+6. **Numbers:** the baseline is 11 s at head `af82f27f439c`; `DPCR` before the spike was `0x0`; the five load counts are recorded. No memory pin or roster count changed.
+7. **x86_32:** no x86_32 runtime code changed. The gate's x86_32 ISA stage passed; all runtime evidence in this milestone is PSX-emulator evidence, not hardware evidence.
+
+**Not run at M0:** x86 and other-architecture integration suites and real-hardware validation. The full PSX integration suite and `cargo xtask check` passed as named above.
 
 ## V — merge evidence
 
@@ -21,3 +44,9 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | the first temporary guest-time helper returned at a stale prompt and captured only the echoed command | ENV-TRAP | 3 measurement reruns
+M0 | load trial 2 asserted spinner liveness through ps, which itself failed under load | ENV-TRAP | 1 invalid trial; removed the assertion
+M0 | load trial 3 was cancelled while its wrapper waited for another worktree's verify | ENV-TRAP | trial not run; rerun required
+M0 | the first spike transcript test failed to compile because of an unused mut binding | UNGUARDED | 1 compile fix
+M0 | the first DPCR transcript was emitted before SIO initialization and was invisible to the harness | ENV-TRAP | moved the temporary enable after sio::init and reran
+M0 | load trial 3b returned exit 4 because another xtask verify was live | ENV-TRAP | trial not run; queued again
