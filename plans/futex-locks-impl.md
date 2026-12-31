@@ -98,7 +98,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`final-verify-2` → `PASS`, exit 0, head `94fb6d0576ed29e6e31ccf364c3345dc4e982a9e`, 2478 seconds, clean tree. `target/suite-logs/final-verify-2.log` ends with `==> verify: gate, build, integration on every arch, and boot-test all green`; boot-test reports 26 checkpoints, 0 failures and 0 skipped. M4 code commit: `07449cfd`; ROM-pin correction commit: `94fb6d05`.
+
+A documentation-only evidence commit will be followed by a final-head rerun; its verdict will be recorded in the PR description as well as in the suite log.
 
 ## Friction log
 
