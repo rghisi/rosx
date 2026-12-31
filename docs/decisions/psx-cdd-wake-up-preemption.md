@@ -12,7 +12,7 @@ Can `cdd` wait for the CD-ROM interrupt instead of polling HINTSTS and DRQSTS wh
 
 Keep the bounded polling loop for this PR. The read path must first reject stale and spliced sectors; the scheduler is not changed in this PR.
 
-The recorded wake latency is near 20 ms, while a single-speed sector period is about 13.3 ms. `MlfqStrategy::should_preempt` only counts down the quantum, so a woken driver can wait for the running task. Polling is therefore a correctness choice for the current emulator, not a performance claim.
+The recorded wake latency is near 20 ms, while a single-speed sector period is about 13.3 ms. `MlfqStrategy::should_preempt` only counts down the quantum, so a woken driver can wait for the running task. Polling is therefore a bounded integrity choice for the current emulator: fresh-`DataReady` and post-copy checks reject stale or spliced sectors, while a late wake-up can still cost a retry. No measurement shows that polling avoids retries, and this is not a performance claim.
 
 ## Alternatives
 

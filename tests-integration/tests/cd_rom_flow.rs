@@ -150,13 +150,14 @@ fn the_psx_disc_files_match_the_host_bytes_under_cpu_contention() {
     session.expect_output("rose>", BOOT_BUDGET);
 
     let contention_mark = session.mark();
-    session.send_line("/bench/bench yield &");
-    session.expect_output_since(
-        contention_mark,
-        "bench.start suite=yield shape=voluntary",
-        OP_BUDGET,
-    );
+    session.send_line("spinner busy &");
+    session.expect_output_since(contention_mark, "spinner started", OP_BUDGET);
     session.expect_output_since(contention_mark, "rose>", OP_BUDGET);
+    let launch = session.content_since(contention_mark);
+    assert!(
+        !launch.contains("spinner ready") && !launch.contains("spinner tick"),
+        "the busy load must be silent:\n{launch}"
+    );
     let ready_mark = session.mark();
     session.send_key('\n');
     session.expect_output_since(ready_mark, "rose>", OP_BUDGET);
@@ -168,6 +169,18 @@ fn the_psx_disc_files_match_the_host_bytes_under_cpu_contention() {
         session.expect_output_since(mark, "rose>", OP_BUDGET);
         report.push_str(&session.content_since(mark));
     }
+
+    let ps_mark = session.mark();
+    session.send_line("ps");
+    session.expect_output_since(ps_mark, "rose>", OP_BUDGET);
+    let processes = session.content_since(ps_mark);
+    assert!(
+        processes.lines().any(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields.len() == 5 && fields[4] == "spinner"
+        }),
+        "the contention load must still run after the last checksum batch:\n{processes}"
+    );
 
     for (guest, expected_bytes, expected_checksum) in expected {
         let fields: Vec<&str> = report
