@@ -286,6 +286,9 @@ fn integration_arch() -> &'static ArchSpec {
 fn run_tests(arch: &ArchSpec, skip_integration: bool) {
     build_apps(arch);
     pack_rom(arch);
+    if !skip_integration && arch.name == "psx" {
+        write_disc(arch);
+    }
     let mut cmd = cargo();
     cmd.env("ROSX_ARCH", arch.name);
     if !skip_integration && env::var_os("ROSX_KERNEL_ELF").is_none_or(|value| value.is_empty()) {

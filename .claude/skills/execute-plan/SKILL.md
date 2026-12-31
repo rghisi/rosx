@@ -47,6 +47,6 @@ Repeat for the milestone that `plan-status.sh` names, in plan order. M0 comes fi
 
 ## Rules
 
-- Do not merge, approve or resolve a thread of someone else.
+- Do not merge, approve or resolve a thread of someone else, except through an explicit `pr-review-check` invocation for that PR.
 - Do not start a second milestone before the first has its commit and its impl entry.
 - A review comment on the PR is a new round of work. Record it in the impl log and apply the same rules.
