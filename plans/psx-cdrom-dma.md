@@ -138,8 +138,10 @@ Start this only after the M3 values are recorded.
 
 The risk: `cdd` polls, and a woken task does not preempt the running one. A sector arrives every 6.7 ms at double speed (13.3 ms at single). If `cdd` misses one, the header check catches it and `cdd` seeks again. Data stays correct, but each miss costs a pause and a seek.
 
-1. Set bit `0x80` in the `SETMODE` parameter that `cdd` sends. psyqo does this in `cdrom-device-readsectors.cpp`.
-2. **Unverified:** the pinned emulator delivers sectors twice as fast with this bit. Settle it in `src/core/cdrom.cc` and with the idle measurement.
+**Tried before, and it crashed.** #259 tried double speed in its M5 (`plans/psx-cdrom-root-impl.md`, "Double speed: measured, rejected"). The mode byte was `0xA0` and the `cdd` unit tests passed. On the emulator, the first doubled read ended in a kernel panic: `exception code 10`, after the emulator logged a reserved opcode at `0x8007896c`. The ROM shell took over, and single speed stayed. #259 suspected corrupt bytes in the loaded program; that was not proven. The run used the driver before its sector integrity fix (`aecdb8d1`) and before DMA, so a new try can behave differently. Read that entry first.
+
+1. Set bit `0x80` in the `SETMODE` parameter that `cdd` sends (`0x20` becomes `0xA0`). psyqo sets the same bit in `cdrom-device-readsectors.cpp`. Then, before any timing, boot and run the disc checksum test. A panic, a fault in a loaded program or a wrong checksum rejects double speed: record it, stay at single speed and skip steps 3 and 4.
+2. **Unverified:** the pinned emulator delivers sectors twice as fast with this bit. #259 found that `applyMode` in `src/core/cdrom.cc` reads bit 7 as double speed; settle the rate with the idle measurement.
 3. Time the same large read at single and at double speed, on the same head, idle. Do the load measurement at both speeds. Run each timed case at least three times. Count the re-seeks in each case with a temporary print that is not committed.
 4. Keep double speed only if it is clearly faster when idle (outside the spread of the runs) and has no more failed reads under load than single speed. Any wrong checksum rejects it. Otherwise stay at single speed.
 5. Record the values and the choice in the impl log, the PR body and `docs/decisions/psx-cdd-drive-speed.md`.
