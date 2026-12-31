@@ -5,6 +5,25 @@ extern crate std as core;
 
 pub const COUNT_CHUNK_BYTES: usize = 4096;
 
+#[derive(Debug, Copy, Clone)]
+pub struct Checksum(u32);
+
+impl Checksum {
+    pub fn new() -> Checksum {
+        Checksum(2_166_136_261)
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u32::from(byte)).wrapping_mul(16_777_619);
+        }
+    }
+
+    pub fn value(&self) -> u32 {
+        self.0
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Counts {
     pub lines: usize,
@@ -139,5 +158,13 @@ mod tests {
                 bytes: 4
             }
         );
+    }
+
+    #[test]
+    fn checksum_is_fnv1a_across_chunks() {
+        let mut checksum = Checksum::new();
+        checksum.feed(b"a");
+        checksum.feed(b"bc");
+        assert_eq!(checksum.value(), 0x1a47e90b);
     }
 }

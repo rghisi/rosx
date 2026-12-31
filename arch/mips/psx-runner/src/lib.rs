@@ -76,7 +76,7 @@ fn bios_path(binary: &Path) -> PathBuf {
         .join("openbios.bin")
 }
 
-fn psx_command(binary: &Path, psexe: &Path, portable_dir: &Path) -> Command {
+fn psx_command(binary: &Path, psexe: &Path, disc: &Path, portable_dir: &Path) -> Command {
     let mut command = Command::new(binary);
     command
         .arg("-no-gui-log")
@@ -87,10 +87,30 @@ fn psx_command(binary: &Path, psexe: &Path, portable_dir: &Path) -> Command {
         .arg(bios_path(binary))
         .arg("-loadexe")
         .arg(psexe)
+        .arg("-iso")
+        .arg(disc)
         .arg("-run")
         .arg("-portable")
         .arg(portable_dir);
     command
+}
+
+fn disc_image(facts: &PlatformFacts) -> PathBuf {
+    workspace_root()
+        .join("target")
+        .join(facts.user_dir_name)
+        .join("disc.iso")
+}
+
+fn require_disc_image(disc: &Path) -> Result<(), String> {
+    if disc.is_file() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the psx disc {} does not exist; run `cargo xtask build psx` first",
+            disc.display()
+        ))
+    }
 }
 
 fn sio_portable_dir(port: u16) -> PathBuf {
@@ -432,6 +452,8 @@ impl PlatformRunner for PsxRunner {
         }
         let port = sio_port(std::env::var_os("ROSX_PCSX_SIO1_PORT").as_deref())
             .map_err(UnsupportedRequest::new)?;
+        let disc = disc_image(self.facts());
+        require_disc_image(&disc).map_err(UnsupportedRequest::new)?;
         let portable_dir = sio_portable_dir(port);
         write_sio_config(&portable_dir, port).map_err(|err| {
             UnsupportedRequest::new(format!(
@@ -439,7 +461,7 @@ impl PlatformRunner for PsxRunner {
                 portable_dir.display()
             ))
         })?;
-        Ok(psx_command(&binary, psexe, &portable_dir))
+        Ok(psx_command(&binary, psexe, &disc, &portable_dir))
     }
 
     fn resolve_boot_medium(&self, kernel_elf: &Path) -> Result<BootMedium, ImageError> {
@@ -588,6 +610,7 @@ mod tests {
         let command = psx_command(
             &emulator_binary(install),
             Path::new("/tmp/boot.psexe"),
+            Path::new("/tmp/disc.iso"),
             Path::new("/tmp/pcsx-portable"),
         );
         assert_eq!(
@@ -605,11 +628,21 @@ mod tests {
                 "/opt/pcsx-redux/usr/share/pcsx-redux/resources/openbios.bin",
                 "-loadexe",
                 "/tmp/boot.psexe",
+                "-iso",
+                "/tmp/disc.iso",
                 "-run",
                 "-portable",
                 "/tmp/pcsx-portable",
             ]
         );
+    }
+
+    #[test]
+    fn a_missing_disc_is_refused_by_name() {
+        let err = require_disc_image(Path::new("/nonexistent/rosx-psx-user/disc.iso"))
+            .expect_err("refuses");
+        assert!(err.contains("/nonexistent/rosx-psx-user/disc.iso"), "{err}");
+        assert!(err.contains("cargo xtask build psx"), "{err}");
     }
 
     #[test]

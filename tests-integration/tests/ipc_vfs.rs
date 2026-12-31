@@ -70,7 +70,11 @@ fn shell_vfs_filesystem_roundtrip() {
     session.expect_output(BOOT_LINE, READY_TIMEOUT);
     session.expect_output(PROMPT, READY_TIMEOUT);
 
-    session.send_line(COMMAND);
+    let command = match tests_integration::arch::current().facts().name {
+        "psx" => "vfs /tmp",
+        _ => COMMAND,
+    };
+    session.send_line(command);
 
     if let Err(output_tail) =
         session.wait_until_since(mark, |delta| delta.contains(DONE_LINE), SWEEP_TIMEOUT)

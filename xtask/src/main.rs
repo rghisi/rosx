@@ -13,6 +13,7 @@ mod check_isa;
 mod check_modes;
 mod check_skills;
 mod check_style;
+mod disc;
 mod json;
 mod records;
 mod rom_recipe;
@@ -98,6 +99,9 @@ fn build_platform(debug: bool, spec: &ArchSpec) {
     let runner = runner_registry::find(spec.name).expect("registered arches are runnable");
     build_apps(spec);
     pack_rom(spec);
+    if spec.name == "psx" {
+        write_disc(spec);
+    }
     build_kernel(debug, spec);
     if runner.flow_support().boot_disk {
         create_boot_disk(debug, spec);
@@ -121,6 +125,7 @@ fn read_init_cfg(spec: &ArchSpec) -> Result<Vec<u8>, String> {
 }
 
 fn collect_rom_files(
+    spec: &ArchSpec,
     roster: &[&'static str],
     init_cfg: Vec<u8>,
     mut read: impl FnMut(&str) -> Option<Vec<u8>>,
@@ -131,7 +136,7 @@ fn collect_rom_files(
             files.push((name, bytes));
         }
     }
-    if rom_recipe::carries_ramdisk(roster, &arch::BOOTSTRAP_APPS) {
+    if rom_recipe::carries_ramdisk(roster, &arch::BOOTSTRAP_APPS) && spec.disc_apps.is_empty() {
         let recipe = rom_recipe::unpack_recipe(roster);
         files.push((rom_recipe::RECIPE_NAME, recipe.into_bytes()));
     }
@@ -181,7 +186,7 @@ fn pack_rom_with(roster: &[&'static str], spec: &ArchSpec) {
         eprintln!("{error}; every platform ships src/init.cfg beside its kernel manifest");
         process::exit(1);
     });
-    let mut files = collect_rom_files(roster, init_cfg, |name| {
+    let mut files = collect_rom_files(spec, roster, init_cfg, |name| {
         let path = release_dir.join(name);
         match std::fs::read(&path) {
             Ok(bytes) => Some(bytes),
@@ -211,6 +216,56 @@ fn pack_rom_with(roster: &[&'static str], spec: &ArchSpec) {
 
 fn create_boot_disk(debug: bool, spec: &ArchSpec) {
     boot_disk::create_boot_disk(debug, spec);
+}
+
+fn write_disc(spec: &ArchSpec) {
+    let mut directories: Vec<(&'static str, Vec<disc::Entry>)> = system::boot_disk::ALL_DIRECTORIES
+        .iter()
+        .map(|directory| (directory.name(), Vec::new()))
+        .collect();
+    directories.push(("tmp", Vec::new()));
+    let release_dir = spec.user_release_dir();
+    for name in spec.disc_apps {
+        let directory = system::boot_disk::directory_of(name).unwrap_or_else(|| {
+            eprintln!("app {name} is missing from the system::boot_disk treaty");
+            process::exit(1);
+        });
+        let path = release_dir.join(name);
+        let data = std::fs::read(&path).unwrap_or_else(|_| {
+            eprintln!(
+                "missing user ELF {}; run `cargo xtask build {}` first",
+                path.display(),
+                spec.name
+            );
+            process::exit(1);
+        });
+        directories
+            .iter_mut()
+            .find(|(dir, _)| *dir == directory.name())
+            .expect("every app directory is on the disc")
+            .1
+            .push(disc::Entry::File {
+                name: name.to_string(),
+                data,
+            });
+    }
+    let root = disc::Entry::Dir {
+        name: "root".to_string(),
+        children: directories
+            .into_iter()
+            .map(|(name, children)| disc::Entry::Dir {
+                name: name.to_string(),
+                children,
+            })
+            .collect(),
+    };
+    let image = disc::write(&root).unwrap_or_else(|error| {
+        eprintln!("error: {error}");
+        process::exit(1);
+    });
+    let path = spec.disc_path();
+    std::fs::write(&path, image).expect("failed to write the disc image");
+    println!("==> wrote the psx disc image {}", path.display());
 }
 
 fn create_flashable_image(debug: bool, spec: &ArchSpec) {
@@ -787,7 +842,13 @@ mod tests {
 
     #[test]
     fn a_roster_beyond_the_bootstrap_packs_a_recipe_of_mkdir_and_copy_lines() {
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &BEYOND_BOOTSTRAP,
+            disc_apps: &[],
+        };
         let files = collect_rom_files(
+            &spec,
             &BEYOND_BOOTSTRAP,
             b"service rom:vfsd VFS\n".to_vec(),
             |name| Some(name.as_bytes().to_vec()),
@@ -825,7 +886,13 @@ mod tests {
 
     #[test]
     fn a_bootstrap_only_roster_packs_no_recipe() {
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &arch::BOOTSTRAP_APPS,
+            disc_apps: &[],
+        };
         let files = collect_rom_files(
+            &spec,
             &arch::BOOTSTRAP_APPS,
             b"service rom:vfsd VFS\n".to_vec(),
             |name| Some(name.as_bytes().to_vec()),
@@ -834,8 +901,29 @@ mod tests {
     }
 
     #[test]
+    fn a_disc_booting_port_packs_no_recipe_even_beyond_the_bootstrap() {
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &["init", "sio1d"],
+            disc_apps: &["init", "sio1d", "shell"],
+        };
+        let files = collect_rom_files(
+            &spec,
+            spec.rom_apps,
+            b"handoff rom:shell\n".to_vec(),
+            |name| Some(name.as_bytes().to_vec()),
+        );
+        assert!(files.iter().all(|(name, _)| *name != rom_recipe::RECIPE_NAME));
+    }
+
+    #[test]
     fn a_roster_only_rom_carries_the_init_cfg_entry() {
-        let files = collect_rom_files(&[], b"handoff rom:shell\n".to_vec(), |_| None);
+        let spec = arch::ArchSpec {
+            facts: &ABSENT_PLATFORM,
+            rom_apps: &[],
+            disc_apps: &[],
+        };
+        let files = collect_rom_files(&spec, &[], b"handoff rom:shell\n".to_vec(), |_| None);
         let pairs: Vec<(&str, &[u8])> = files
             .iter()
             .map(|(name, bytes)| (*name, bytes.as_slice()))
@@ -858,6 +946,7 @@ mod tests {
         let spec = arch::ArchSpec {
             facts: &ABSENT_PLATFORM,
             rom_apps: &[],
+            disc_apps: &[],
         };
         let error = read_init_cfg(&spec).expect_err("arch/absent has no src/init.cfg");
         assert!(
