@@ -21,8 +21,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M3 design review (checklist sections 1, 2, 5, 6 and 7): `evhttpd` depends only on `http-protocol`, `tcp-protocol`, `usrlib` and `vfs-protocol`; `EventState` remains pure and the thin driver keeps the existing `Channel` pattern. `tcpd` remains the L4 authority, and `Core::abort` uses the existing `reset_slot` RST route before the generation-checked slot release. No frame layout, kernel item, third-party dependency, `unsafe`, or 486-floor change is made; the only `system` change is the approved `APP_DIRECTORIES` row and its pinned tests. The plan approves the `protocol/tcp` behavior changes. `Channel::release` treats `DataError::NotFound` as an already-released token because `tcpd`'s `read_data` owns a `DataObject` whose drop releases it; every other release error still propagates. `EventListener` records at most one write-progress timestamp per live connection and clears it on `Written`, `Failed`, `close` and `abort`.
 - M3 cost and ownership: the event client retains the 24-open-connection and 32-in-flight-request bounds, with linear scans over those bounds and at most 32 parked outgoing tokens. The progress vector is bounded by live connections (24), and each send owns one chunk token until its reply completes. `evhttpd` retains at most 24 full response bodies in `EventState` and no separate per-connection response copy; its blocking `vfs.read_whole` remains the documented limitation rather than a new non-blocking VFS design.
 - M3 review questions: (1) `network-and-ip.md` describes the event client and `evhttpd`, and the serial todo is replaced by the channel-per-connection todo; (2) the new app names only lower-layer protocol/user-library types, while the pure state machine names no channel or transport; (3) `tcpd` retains ownership of connection release, `reset_slot` emits the RST before `abort_slot`, and `Channel::release` is confined to tokens parked by `send_holding`; (4) the bounded costs are recorded above, with no unbounded progress or response loop; (5) the maintainer approved the `protocol/tcp` behavior in the plan, and no wire layout or other `system` item changed; (6) the plan's 24/32 limits, 5 s head and 30 s write deadlines are implemented, while M4 measurements and V remain pending; (7) x86_32 builds the same code, passes the 486 ISA gate, and passes the real guest matrix. The independent reviewer process exited without a report; the direct audit and real QEMU runs are the evidence.
-- M4 design review (checklist sections 1, 2, 5, 6 and 7; `boot-media-and-harness.md`): the load harness remains host-side test code and names no production lower-layer type. `ROSX_LOAD_SERVER` selects only the planned `httpd`/`evhttpd` command, with `httpd` unchanged as the default; the existing guest session, console seams, request timeouts and measurement defaults stay intact. The new mixed case owns its file-loop worker, joins it before reading the console, and records its completion rate as well as p50/p99; every `ab` cell, including the stall case, uses the diagnostic scanner that counts only `tcpd` lines containing both `segment to ` and ` not sent:` plus lines containing `Congested`. No wire, kernel, `system`, dependency, `unsafe` or 486-floor change is made. A measurement is valid only for its commit, so the harness was committed and the full comparison ran from clean commit `13250949df1cf872922505f6b89889f0b4da3d92` for both servers; the earlier dirty-tree smoke and discarded diagnostic runs are not final comparison evidence.
-- M4 review questions: (1) the existing load-test documentation remains accurate because the default server and cases are unchanged; (2) no new production module or dependency arrow is introduced; (3) the worker has one stop flag and is joined before session teardown, with no release path added; (4) each mixed run has one host file-loop client and one `ab` client, with samples bounded by completed requests during the run; (5) nothing is added to `system` or `protocol/*`; (6) all final figures name the harness commit and the results commit updates the plan and PR in the same series; (7) M4 is x86_64-only as the plan specifies, and no x86_32 performance claim is made.
+- M4 design review (checklist sections 1, 2, 5, 6 and 7; `boot-media-and-harness.md`): the load harness remains host-side test code and names no production lower-layer type. `ROSX_LOAD_SERVER` selects only the planned `httpd`/`evhttpd` command, with `httpd` unchanged as the default; the existing guest session, console seams, request timeouts and measurement defaults stay intact. The new mixed case owns its file-loop worker, joins it before reading the console, and records its completion rate as well as p50/p99; every `ab` cell, including the stall case, uses the diagnostic scanner that counts only `tcpd` lines containing both `segment to ` and ` not sent:` plus lines containing `Congested`. No wire, kernel, `system`, dependency, `unsafe` or 486-floor change is made. A measurement is valid only for its commit, so the post-review comparison ran from clean commit `76edaf52a2cc3984fb3cdf5cfe07646413bbf0a1` for both servers; the earlier `13250949` series is superseded and is not final comparison evidence.
+- M4 review questions: (1) the results document and PR description use the same post-review commit and values; (2) no new production module or dependency arrow is introduced; (3) the worker has one stop flag and is joined before session teardown, with no release path added; (4) each mixed run has one host file-loop client and one `ab` client, with samples bounded by completed requests during the run; (5) nothing is added to `system` or `protocol/*` by the documentation-only results commit; (6) the old `13250949` figures are superseded, and two aborted `ab` cells are named rather than assigned invented rates; (7) M4 is x86_64-only as the plan specifies, and no x86_32 performance claim is made; the same code passed the x86_32 guest case and 486 gate.
 
 ## Milestones
 
@@ -120,86 +120,80 @@ M3 commit: `ef6f1b6a7596f02b152729baebd46dcf303e5823` (pushed to `plan-tcp-event
 Edits:
 
 - Extended `tests-integration/tests/tcp_load.rs` with `ROSX_LOAD_SERVER=httpd|evhttpd` (default `httpd`), precise `segment ... not sent` and `Congested` scans for every `ab` cell including stall, and the planned mixed `/` + `/file` case with file-loop completion rate and p50/p99.
-- Added `plans/tcp-event-loop-server-results.md` with the complete median/spread, failure, latency, memory, content and diagnostic record. Updated the plan status through M4; V remains pending.
-- Harness commits: `1e45da8afb6f1c4ad78761ce098caa379d7b28cc`, `70544da0677f0ce5bbb6e4a7b8bed6dff83f094b`, and measurement commit `13250949df1cf872922505f6b89889f0b4da3d92`. Both server measurements used the last commit; only `ROSX_LOAD_SERVER` differed.
-- M4 results review: the plan, implementation log and results document now agree on the measurement commit, commands, architecture, host and acceleration. The M4 series changes documentation and the load harness only, and this results commit changes documentation only; it adds no lower-layer type, release route, `system`/`protocol/*` item, dependency, `unsafe` or x86_32 footprint. The benchmark loops are bounded by the three explicit runs and the existing request counts. The PR description will carry the same values and warnings; M4 makes no x86_32 performance claim, and V supplies the architecture-wide merge evidence.
+- Refreshed `plans/tcp-event-loop-server-results.md` after the PR review fixes. Both servers were measured on clean commit `76edaf52a2cc3984fb3cdf5cfe07646413bbf0a1`; only `ROSX_LOAD_SERVER` differed. This commit has the same code as the verified `bb987766fcac0cfc5c362bb0b2a2fca5923c842c`, with later commits documentation-only. The earlier `13250949` series is superseded.
+- The results document contains the complete median/spread, failure, latency, memory, content and diagnostic record, including the two aborted `ab` cells. The benchmark loops are bounded by the three explicit runs and the existing request counts. This results update changes documentation only and adds no lower-layer type, release route, `system`/`protocol/*` item, dependency, `unsafe` or x86_32 footprint.
 
 Gate and build:
 
 - `cargo test -p tests-integration --test tcp_load --no-run`: exit=0 after the final harness edit.
 - `cargo xtask build x86_64`: exit=0 before the series; it staged the kernel, ROM, chain binaries and unified boot disk.
-- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-complete-harness-check cargo xtask check`: PASS, exit=0, head `70544da0677f`, 40 s, dirty tree. The commit hook also ran the full gate for each harness commit, including `13250949`.
-- The six benchmark suites below are clean-tree verdicts on head `13250949df1cf872922505f6b89889f0b4da3d92`; each ran all seven `tcp_load` cases with 7 passed and 0 failed.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-review-results-check cargo xtask check`: PASS, exit=0, head `76edaf52a2cc`, 42 s, dirty tree for the documentation-only results update.
+- The six benchmark suites below are clean-tree verdicts on head `76edaf52a2cc3984fb3cdf5cfe07646413bbf0a1`; each ran all seven `tcp_load` cases with 7 passed and 0 failed.
 
 | Suite | Exit | Seconds |
 |---|---:|---:|
-| `m4-final-httpd-r1` | 0 | 703 |
-| `m4-final-httpd-r2` | 0 | 701 |
-| `m4-final-httpd-r3` | 0 | 730 |
-| `m4-final-evhttpd-r1` | 0 | 635 |
-| `m4-final-evhttpd-r2` | 0 | 639 |
-| `m4-final-evhttpd-r3` | 0 | 638 |
+| `m4-review-httpd-r1` | 0 | 722 |
+| `m4-review-httpd-r2` | 0 | 704 |
+| `m4-review-httpd-r3` | 0 | 798 |
+| `m4-review-evhttpd-r1` | 0 | 637 |
+| `m4-review-evhttpd-r2` | 0 | 633 |
+| `m4-review-evhttpd-r3` | 0 | 699 |
 
-The exact command, host CPU, explicit TCG/no-icount context and all run details are in `plans/tcp-event-loop-server-results.md`. Benchmark values below are median `[minimum–maximum]` over three runs; `Δ` is evhttpd versus the `httpd` baseline on the same commit. The results document also contains every matrix p50/p99 and failure/elapsed spread.
+The exact command, host CPU, explicit TCG/no-icount context and all run details are in `plans/tcp-event-loop-server-results.md`. Values below are median `[minimum–maximum]` over the available summaries; `Δ` is evhttpd versus the `httpd` baseline on the same commit. The results document also contains every matrix p50/p99 and failure/elapsed spread.
 
 | Case | httpd req/s | evhttpd req/s | Δ |
 |---|---:|---:|---:|
-| limit `/` `-c 1` | 13.64 [13.43–13.86] | 32.10 [31.88–32.13] | +135.3% |
-| limit `/file` `-c 1` | 6.09 [6.03–6.18] | 7.45 [7.42–7.46] | +22.3% |
-| limit `/` `-c 8` | 139.45 [110.39–143.30] | 189.27 [125.98–190.42] | +35.7% |
-| limit `/file` `-c 8` | 7.90 [7.69–7.94] | 4.93 [4.71–6.87] | -37.6% |
-| matrix `-c 1` `/` | 13.93 [13.90–13.99] | 33.66 [32.90–33.76] | +141.6% |
-| matrix `-c 1` `/file` | 6.13 [6.04–6.17] | 7.50 [7.44–7.59] | +22.3% |
-| matrix `-c 4` `/` | 55.11 [48.85–98.60] | 113.79 [106.38–126.40] | +106.5% |
-| matrix `-c 4` `/file` | 7.95 [7.83–8.01] | 5.10 [4.04–5.58] | -35.8% |
-| matrix `-c 8` `/` | 174.97 [109.23–187.65] | 197.39 [191.02–198.52] | +12.8% |
-| matrix `-c 8` `/file` | 7.72 [7.68–7.80] | 5.19 [5.03–7.39] | -32.8% |
-| matrix `-c 16` `/` | 10.64 [6.17–10.82] | 10.33 [10.12–10.80] | -2.9% |
-| matrix `-c 16` `/file` | 5.91 [5.71–6.86] | 5.38 [5.14–5.95] | -9.0% |
-| matrix `-c 32` `/` | 3.28 [3.02–3.31] | 10.33 [10.28–10.34] | +214.9% |
-| matrix `-c 32` `/file` | 3.21 [3.21–3.23] | 5.34 [5.20–6.22] | +66.4% |
-| matrix `-c 64` `/` | 1.95 [1.46–2.01] | 2.14 [2.13–2.14] | +9.7% |
-| matrix `-c 64` `/file` | 1.45 [1.17–1.46] | 1.82 [1.51–1.88] | +25.5% |
-| stall K=1 | 14.54 [14.20–14.80] | 33.44 [32.68–35.32] | +130.0% |
-| stall K=4 | 8.10 [8.09–8.14] | 34.88 [34.71–36.22] | +330.6% |
-| stall K=16 | 1.57 [1.35–1.57] | 35.07 [35.02–36.06] | +2133.8% |
-| mixed root `ab` | 7.38 [7.27–7.38] | 20.38 [20.27–21.79] | +176.2% |
-| mixed file-loop | 7.39 [7.11–7.40] | 6.42 [6.39–6.44] | -13.1% |
+| limit `/` `-c 1` | 13.63 [13.61–13.63] | 32.23 [31.86–32.30] | +136.5% |
+| limit `/file` `-c 1` | 6.03 [5.91–6.14] | 7.49 [7.46–7.50] | +24.2% |
+| limit `/` `-c 8` | 130.90 [104.94–134.61] | 183.52 [174.08–187.91] | +40.2% |
+| limit `/file` `-c 8` | 7.67 [7.63–7.76] | 4.10 [4.02–4.38] | -46.5% |
+| matrix `-c 1` `/` | 13.88 [12.10–13.90] | 33.67 [33.45–33.76] | +142.6% |
+| matrix `-c 1` `/file` | 6.06 [5.27–6.18] | 7.53 [7.46–7.54] | +24.3% |
+| matrix `-c 4` `/` | 84.57 [75.86–101.46] | 140.23 [97.13–156.66] | +65.8% |
+| matrix `-c 4` `/file` | 7.69 [7.60–7.90] | 7.39 [6.27–8.02] | -3.9% |
+| matrix `-c 8` `/` | 187.04 [52.82–213.85] | 199.01 [192.65–204.09] | +6.4% |
+| matrix `-c 8` `/file` | 7.57 [5.94–7.80] | 5.47 [4.88–5.81] | -27.7% |
+| matrix `-c 16` `/` | 10.57 [8.40–55.17] | 10.79 [10.74–10.86] | +2.1% |
+| matrix `-c 16` `/file` | 6.73 [4.61–6.81] | 5.44 [5.42–5.53] | -19.2% |
+| matrix `-c 32` `/` | 8.55 [3.32–8.61] | 10.27 [10.27–10.31] | +20.1% |
+| matrix `-c 32` `/file` | 3.21 [2.06–3.22] | 4.64 [4.46–4.82] (2/3 summaries) | n/a |
+| matrix `-c 64` `/` | 2.01 [1.51–2.01] | 2.12 [2.12–2.13] | +5.5% |
+| matrix `-c 64` `/file` | 1.34 [1.28–1.41] (2/3 summaries) | 1.92 [1.87–1.97] | n/a |
+| stall K=1 | 14.25 [14.18–14.27] | 35.75 [32.94–35.75] | +150.9% |
+| stall K=4 | 8.07 [8.07–8.10] | 36.21 [35.57–36.27] | +348.7% |
+| stall K=16 | 1.35 [1.35–1.40] | 35.11 [33.81–36.04] | +2500.7% |
+| mixed root `ab` | 7.21 [6.82–7.81] | 20.72 [20.49–21.15] | +187.4% |
+| mixed file-loop | 7.23 [6.68–7.63] | 6.57 [6.41–6.75] | -9.1% |
 
-Additional mixed and other measurements: file-loop p50 `126.4 [125.3–130.5]` ms versus `144.8 [143.3–145.3]` ms (`+14.6%`); p99 `254.8 [253.1–260.0]` ms versus `282.0 [274.7–282.5]` ms (`+10.7%`); completed file loops `41 [40–41]` versus `13 [12–13]`, with zero failures in both. Half-close elapsed was `2.08 [2.07–2.17]` s versus `0.51 [0.51–0.58]` s (`-75.2%`), with 40/40 answered and zero timeouts/failures in both. Memory delta was `72 [72–72]` KiB versus `48 [48–48]` KiB (`-33.3%`). Both `/file` bodies were 70048 bytes and identical to the host `cat` ELF in 3/3 runs.
+Additional mixed and other measurements: file-loop p50 `127.4 [124.5–130.4]` ms versus `146.3 [144.6–147.2]` ms (`+14.8%`); p99 `253.9 [253.3–261.3]` ms versus `233.8 [189.2–285.4]` ms (`-7.9%`); completed file loops `40 [40–41]` versus `13 [13–13]`, with zero failures in both. Half-close elapsed was `2.17 [2.06–2.17]` s versus `0.52 [0.51–0.54]` s (`-76.0%`), with 40/40 answered and zero timeouts/failures in both. Memory delta was `72 [72–72]` KiB versus `48 [48–48]` KiB (`-33.3%`). Both `/file` bodies were 70048 bytes and identical to the host `cat` ELF in 3/3 runs.
 
 Warnings:
 
-WARNING: threshold exceeded: limit / -c 1, x86_64, +135.3% (limit 5%)
-WARNING: threshold exceeded: limit /file -c 1, x86_64, +22.3% (limit 5%)
-WARNING: threshold exceeded: limit / -c 8, x86_64, +35.7% (limit 5%)
-WARNING: threshold exceeded: limit /file -c 8, x86_64, -37.6% (limit 5%)
-WARNING: threshold exceeded: matrix -c 1 /, x86_64, +141.6% (limit 5%)
-WARNING: threshold exceeded: matrix -c 1 /file, x86_64, +22.3% (limit 5%)
-WARNING: threshold exceeded: matrix -c 4 /, x86_64, +106.5% (limit 5%)
-WARNING: threshold exceeded: matrix -c 4 /file, x86_64, -35.8% (limit 5%)
-WARNING: threshold exceeded: matrix -c 8 /, x86_64, +12.8% (limit 5%)
-WARNING: threshold exceeded: matrix -c 8 /file, x86_64, -32.8% (limit 5%)
-WARNING: threshold exceeded: matrix -c 16 /file, x86_64, -9.0% (limit 5%)
-WARNING: threshold exceeded: matrix -c 32 /, x86_64, +214.9% (limit 5%)
-WARNING: threshold exceeded: matrix -c 32 /file, x86_64, +66.4% (limit 5%)
-WARNING: threshold exceeded: matrix -c 64 /, x86_64, +9.7% (limit 5%)
-WARNING: threshold exceeded: matrix -c 64 /file, x86_64, +25.5% (limit 5%)
-WARNING: threshold exceeded: stall K=1, x86_64, +130.0% (limit 5%)
-WARNING: threshold exceeded: stall K=4, x86_64, +330.6% (limit 5%)
-WARNING: threshold exceeded: stall K=16, x86_64, +2133.8% (limit 5%)
-WARNING: threshold exceeded: mixed root req/s, x86_64, +176.2% (limit 5%)
-WARNING: threshold exceeded: mixed file-loop req/s, x86_64, -13.1% (limit 5%)
-WARNING: threshold exceeded: mixed file-loop p50 ms, x86_64, +14.6% (limit 5%)
-WARNING: threshold exceeded: mixed file-loop p99 ms, x86_64, +10.7% (limit 5%)
-WARNING: threshold exceeded: client-closes-first elapsed, x86_64, -75.2% (limit 5%)
+WARNING: threshold exceeded: limit / -c 1, x86_64, +136.5% (limit 5%)
+WARNING: threshold exceeded: limit /file -c 1, x86_64, +24.2% (limit 5%)
+WARNING: threshold exceeded: limit / -c 8, x86_64, +40.2% (limit 5%)
+WARNING: threshold exceeded: limit /file -c 8, x86_64, -46.5% (limit 5%)
+WARNING: threshold exceeded: matrix -c 1 /, x86_64, +142.6% (limit 5%)
+WARNING: threshold exceeded: matrix -c 1 /file, x86_64, +24.3% (limit 5%)
+WARNING: threshold exceeded: matrix -c 4 /, x86_64, +65.8% (limit 5%)
+WARNING: threshold exceeded: matrix -c 8 /, x86_64, +6.4% (limit 5%)
+WARNING: threshold exceeded: matrix -c 8 /file, x86_64, -27.7% (limit 5%)
+WARNING: threshold exceeded: matrix -c 16 /file, x86_64, -19.2% (limit 5%)
+WARNING: threshold exceeded: matrix -c 32 /, x86_64, +20.1% (limit 5%)
+WARNING: threshold exceeded: matrix -c 64 /, x86_64, +5.5% (limit 5%)
+WARNING: threshold exceeded: stall K=1, x86_64, +150.9% (limit 5%)
+WARNING: threshold exceeded: stall K=4, x86_64, +348.7% (limit 5%)
+WARNING: threshold exceeded: stall K=16, x86_64, +2500.7% (limit 5%)
+WARNING: threshold exceeded: mixed root req/s, x86_64, +187.4% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop req/s, x86_64, -9.1% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p50 ms, x86_64, +14.8% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p99 ms, x86_64, -7.9% (limit 5%)
+WARNING: threshold exceeded: client-closes-first elapsed, x86_64, -76.0% (limit 5%)
 WARNING: threshold exceeded: memory delta, x86_64, -33.3% (limit 5%)
 
-Every `ab` cell was scanned: 60 cells per server across the three runs, with zero `segment ... not sent` and zero `Congested` lines and no missing scan. The silent-stall case does not meet the non-blocking-VFS trigger by itself; the mixed file-load case does meet the performance-stall trigger through its lower file-loop rate and higher p50/p99, without a correctness failure. High-concurrency failure causes remain unverified.
+Every `ab` cell was scanned: 60 cells per server across the three runs, with zero `segment ... not sent` and zero `Congested` lines and no missing scan. Two matrix `ab` invocations timed out without a summary: `m4-review-evhttpd-r3` at `-c 32 /file` after 79.0 s and `m4-review-httpd-r3` at `-c 64 /file` after 152.3 s. They are recorded as aborted cells, not hidden by the suite exit status or assigned invented rates. The silent-stall case does not meet the non-blocking-VFS trigger by itself; the mixed file-load case meets the median/throughput performance-stall trigger through its lower file-loop rate and higher p50. Its lower p99 is a counterexample to a uniform latency claim. High-concurrency failure causes remain unverified.
 
-What it proves: both servers were measured on one clean commit and one host with three complete runs each. The results document records the comparison and its limitations; it is not a pass/fail threshold or V merge evidence.
-
-M4 results commit: `1b5b998868d0d6ba74e651aff8d7c64d62bee07d` (pushed to `plan-tcp-event-loop-server`).
+What it proves: both servers were measured on one clean commit and one host. Six suites passed, but two individual `ab` cells have only two summaries; the results document records that limitation explicitly. It is not a pass/fail threshold or V merge evidence.
 
 ## Review fixes — PR #263 comments
 
@@ -209,7 +203,7 @@ M4 results commit: `1b5b998868d0d6ba74e651aff8d7c64d62bee07d` (pushed to `plan-t
 - Terminal events: `ConnectionState::failed` makes the first reported failure terminal for event notification, while later replies still complete cleanup without another `Failed`. The new `a_reset_reports_one_failure_and_drops_later_replies` test covers two `Closed` replies followed by the cleanup `Err(BadConnection)`.
 - Error visibility: `evhttpd` prints `evhttpd event wait failed: ...` for a `wait` error and `evhttpd accept failed: ...` for `Failed { conn: 0 }` before ending the loop.
 - Response ownership: removed `Connection::response`; the local response is passed directly to `listener.send`, leaving the full response owned by `EventState` rather than retained twice. The plan and cost note now state the single retained-buffer bound.
-- Review design questions: the network document now records one terminal failure per connection; no lower-layer type, wire layout, kernel item, dependency, `unsafe`, or 486-floor change is introduced. The existing request/connection bounds still bound the scans, and the response buffer remains bounded by the 24 live connections. The x86_32 guest case passes; no new performance claim is made.
+- Review design questions: the network document now records one terminal failure per connection; no lower-layer type, wire layout, kernel item, dependency, `unsafe`, or 486-floor change is introduced. The existing request/connection bounds still bound the scans, and the response buffer remains bounded by the 24 live connections. The x86_32 guest case passes; no x86_32 performance claim is made, and the x86_64 post-review comparison is recorded under M4.
 
 Review-fix gates on head `0adff7000e80f7bc63c26ad78d56216da4f2f752` with these edits uncommitted (dirty tree):
 
@@ -223,7 +217,7 @@ Review-fix gates on head `0adff7000e80f7bc63c26ad78d56216da4f2f752` with these e
 ## V — merge evidence
 
 - Review-fix commit: `bb987766fcac0cfc5c362bb0b2a2fca5923c842c` (pushed to `plan-tcp-event-loop-server`).
-- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-review-fixes cargo xtask verify`: **PASS**, exit=0, head `bb987766fcac0cfc5c362bb0b2a2fca5923c842c`, 2025 s, clean tree. The log `target/suite-logs/verify-review-fixes.log` ends with `verify: gate, build, integration on every arch, and boot-test all green`: x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx all ran, and boot-test reported 26 checkpoints, 0 failures and 0 skipped. The earlier `verify-final` verdict on `1b5b9988` is superseded; the following commit records this verdict and touches `plans/` only.
+- `bash .claude/skills/xtask-verify/scripts/suite.sh verify-review-fixes cargo xtask verify`: **PASS**, exit=0, head `bb987766fcac0cfc5c362bb0b2a2fca5923c842c`, 2025 s, clean tree. The log `target/suite-logs/verify-review-fixes.log` ends with `verify: gate, build, integration on every arch, and boot-test all green`: x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx all ran, and boot-test reported 26 checkpoints, 0 failures and 0 skipped. The earlier `verify-final` verdict on `1b5b9988` is superseded; subsequent commits record this verdict and the post-review M4 evidence and touch `plans/` only.
 
 ## Friction log
 
@@ -244,3 +238,5 @@ M4 | the first full series started with uncommitted harness edits; stopped it be
 M4 | the first clean series exposed that the diagnostic counter also matched non-segment not-sent lines; narrowed it to tcpd segment output and stopped that run | UNGUARDED | 1 discarded clean diagnostic run and 1 counter fix
 M4 | the first complete log showed that the stall case lacked the required console scan; added per-cell segment and Congested counts there and restarted the clean series | UNGUARDED | 1 discarded series and 1 stall-scan fix
 M3 | the new reset regression initially expected Accept before the cleanup Close; corrected the fixture to dispatch the actual Close and reran all 38 TCP tests | UNGUARDED | 1 test-fixture fix
+M4 | two refreshed ab cells timed out without summaries; preserved them as aborted measurements instead of inventing rates | UNGUARDED | 2 partial benchmark cells
+M4 | the first summary script assumed every cell had a rate; handled missing summaries and regenerated the tables | UNGUARDED | 1 parser fix
