@@ -9,6 +9,7 @@
 - The pipeline controller is pure: it orchestrates a `StageLauncher` seam and returns report lines and outcomes; only `shell.rs` prints, and the kernel launcher prints its own stage errors.
 - Teardown is total: every link's both ends are closed once every stage has completed, a launch failure kills the started stages in reverse and closes every link, and each completed stage backstops its own two ends so a dead neighbour can never park a live one.
 - `^C` during a foreground pipeline kills every stage still running and reports once; the pipeline status is the rightmost stage's.
+- The control watcher is registered before the first foreground stage is launched, so a `^C` pressed during a launch load reaches the watcher instead of being buffered as an ordinary char; a failed watcher open leaves the launch on its wait without control.
 - The apps the shell runs answer `help`; the rule and its gate live in `docs/architecture/cli-help.md`.
 
 ## Detail

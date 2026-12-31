@@ -1,4 +1,4 @@
-use crate::provider::{Provider, ProviderGeometry, ATA_SERVICE, ATA_SOURCE};
+use crate::provider::{Provider, ProviderGeometry, ATA_SERVICE, ATA_SOURCE, CD_SERVICE, CD_SOURCE};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -14,6 +14,7 @@ const MAX_DRIVES: usize = 8;
 pub fn provider_source(service: &str) -> Option<&'static str> {
     match service {
         ATA_SERVICE => Some(ATA_SOURCE),
+        CD_SERVICE => Some(CD_SOURCE),
         _ => None,
     }
 }
@@ -594,6 +595,7 @@ mod tests {
     #[test]
     fn provider_source_maps_only_known_services() {
         assert_eq!(provider_source("ata"), Some("ata0"));
+        assert_eq!(provider_source("cd"), Some("cd0"));
         assert_eq!(provider_source("SCSI"), None);
         assert_eq!(provider_source(""), None);
     }

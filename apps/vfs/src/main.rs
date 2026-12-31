@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -23,13 +24,24 @@ fn listed(names: &[String], name: &str) -> bool {
     names.iter().any(|entry| entry == name)
 }
 
+fn under(dir: &str, name: &str) -> String {
+    if dir == "/" {
+        format!("/{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
 fn failed(check: &str) -> bool {
     println!("vfs error: {check}");
     false
 }
 
-fn run(vfs: &Vfs) -> bool {
-    match vfs.stat("/notes.txt") {
+fn run(vfs: &Vfs, dir: &str) -> bool {
+    let notes_path = under(dir, "notes.txt");
+    let blob_path = under(dir, "blob.bin");
+    let missing_path = under(dir, "missing.txt");
+    match vfs.stat(&notes_path) {
         Err(ClientError::Vfs(VfsError::NotFound)) => {}
         _ => return failed("stat ghost denied"),
     }
@@ -41,7 +53,7 @@ fn run(vfs: &Vfs) -> bool {
     }
     println!("vfs ok: stat randomd present");
 
-    let Ok(mut notes) = vfs.open("/notes.txt", MODE_WRITE | MODE_CREATE) else {
+    let Ok(mut notes) = vfs.open(&notes_path, MODE_WRITE | MODE_CREATE) else {
         return failed("create notes.txt");
     };
     println!("vfs ok: create notes.txt");
@@ -55,7 +67,7 @@ fn run(vfs: &Vfs) -> bool {
         return failed("write 4096 at 0");
     }
 
-    let Ok(mut notes) = vfs.open("/notes.txt", MODE_WRITE) else {
+    let Ok(mut notes) = vfs.open(&notes_path, MODE_WRITE) else {
         return failed("write 1024 at 8192");
     };
     notes.seek(HOLE_END as u64);
@@ -68,7 +80,7 @@ fn run(vfs: &Vfs) -> bool {
         return failed("write 1024 at 8192");
     }
 
-    let Ok(mut notes) = vfs.open("/notes.txt", 0) else {
+    let Ok(mut notes) = vfs.open(&notes_path, 0) else {
         return failed("read 9216 hole zeroed");
     };
     let mut whole = vec![0u8; NOTES_BYTES];
@@ -103,13 +115,13 @@ fn run(vfs: &Vfs) -> bool {
         return failed("eof at 9216");
     }
 
-    match vfs.stat("/notes.txt") {
+    match vfs.stat(&notes_path) {
         Ok(entity) if entity.kind == EntityKind::File && entity.size == NOTES_BYTES as u64 => {}
         _ => return failed("stat notes.txt 9216"),
     }
     println!("vfs ok: stat notes.txt 9216");
 
-    let Ok(mut notes) = vfs.open("/notes.txt", MODE_WRITE) else {
+    let Ok(mut notes) = vfs.open(&notes_path, MODE_WRITE) else {
         return failed("zero write accepted");
     };
     if notes.write(&[]).is_err() {
@@ -120,7 +132,7 @@ fn run(vfs: &Vfs) -> bool {
         return failed("zero write accepted");
     }
 
-    let Ok(mut notes) = vfs.open("/notes.txt", 0) else {
+    let Ok(mut notes) = vfs.open(&notes_path, 0) else {
         return failed("write denied mode 0");
     };
     match notes.write(&[vfs_byte(0)]) {
@@ -132,7 +144,7 @@ fn run(vfs: &Vfs) -> bool {
         return failed("write denied mode 0");
     }
 
-    let Ok(mut notes) = vfs.open("/notes.txt", 0) else {
+    let Ok(mut notes) = vfs.open(&notes_path, 0) else {
         return failed("reopen kept 9216");
     };
     match notes.read(&mut whole) {
@@ -144,7 +156,7 @@ fn run(vfs: &Vfs) -> bool {
         return failed("reopen kept 9216");
     }
 
-    match vfs.list("/") {
+    match vfs.list(dir) {
         Ok(names) if listed(&names, "notes.txt") => {
             println!("  list: {}", names.iter().fold(String::new(), |acc, x| acc + &x.to_string() + ", "));
         }
@@ -152,19 +164,19 @@ fn run(vfs: &Vfs) -> bool {
     }
     println!("vfs ok: list got notes.txt");
 
-    match vfs.open("/notes.txt", MODE_CREATE) {
+    match vfs.open(&notes_path, MODE_CREATE) {
         Err(ClientError::Vfs(VfsError::AlreadyExists)) => {}
         _ => return failed("create existing denied"),
     }
     println!("vfs ok: create existing denied");
 
-    match vfs.open("/missing.txt", 0) {
+    match vfs.open(&missing_path, 0) {
         Err(ClientError::Vfs(VfsError::NotFound)) => {}
         _ => return failed("open missing denied"),
     }
     println!("vfs ok: open missing denied");
 
-    let Ok(mut blob) = vfs.open("/blob.bin", MODE_WRITE | MODE_CREATE) else {
+    let Ok(mut blob) = vfs.open(&blob_path, MODE_WRITE | MODE_CREATE) else {
         return failed("chunked write 131072");
     };
     let data: Vec<u8> = (0..BLOB_BYTES).map(vfs_byte).collect();
@@ -178,7 +190,7 @@ fn run(vfs: &Vfs) -> bool {
         return failed("chunked write 131072");
     }
 
-    let Ok(mut blob) = vfs.open("/blob.bin", 0) else {
+    let Ok(mut blob) = vfs.open(&blob_path, 0) else {
         return failed("chunked read 131072 verified");
     };
     let mut readback = vec![0u8; BLOB_BYTES];
@@ -196,13 +208,13 @@ fn run(vfs: &Vfs) -> bool {
         return failed("chunked read 131072 verified");
     }
 
-    match vfs.stat("/blob.bin") {
+    match vfs.stat(&blob_path) {
         Ok(entity) if entity.kind == EntityKind::File && entity.size == BLOB_BYTES as u64 => {}
         _ => return failed("stat blob.bin 131072"),
     }
     println!("vfs ok: stat blob.bin 131072");
 
-    match vfs.list("/") {
+    match vfs.list(dir) {
         Ok(names) if listed(&names, "blob.bin") && listed(&names, "notes.txt") => {
             println!("  list: {}", names.iter().fold(String::new(), |acc, x| acc + &x.to_string() + ", "));
         }
@@ -210,24 +222,24 @@ fn run(vfs: &Vfs) -> bool {
     }
     println!("vfs ok: list got blob.bin notes.txt");
 
-    if vfs.delete("/notes.txt").is_err() {
+    if vfs.delete(&notes_path).is_err() {
         return failed("delete notes.txt");
     }
     println!("vfs ok: delete notes.txt");
 
-    match vfs.delete("/notes.txt") {
+    match vfs.delete(&notes_path) {
         Err(ClientError::Vfs(VfsError::NotFound)) => {}
         _ => return failed("delete twice denied"),
     }
     println!("vfs ok: delete twice denied");
 
-    match vfs.stat("/notes.txt") {
+    match vfs.stat(&notes_path) {
         Err(ClientError::Vfs(VfsError::NotFound)) => {}
         _ => return failed("stat after delete denied"),
     }
     println!("vfs ok: stat after delete denied");
 
-    match vfs.list("/") {
+    match vfs.list(dir) {
         Ok(names) if listed(&names, "blob.bin") && !listed(&names, "notes.txt") => {
             println!("  list: {}", names.iter().fold(String::new(), |acc, x| acc + &x.to_string() + ", "));
         }
@@ -235,12 +247,12 @@ fn run(vfs: &Vfs) -> bool {
     }
     println!("vfs ok: list got blob.bin");
 
-    if vfs.delete("/blob.bin").is_err() {
+    if vfs.delete(&blob_path).is_err() {
         return failed("delete blob.bin");
     }
     println!("vfs ok: delete blob.bin");
 
-    match vfs.list("/") {
+    match vfs.list(dir) {
         Ok(names) if !listed(&names, "notes.txt") && !listed(&names, "blob.bin") => {
             println!("  list: {}", names.iter().fold(String::new(), |acc, x| acc + &x.to_string() + ", "));
         }
@@ -253,10 +265,10 @@ fn run(vfs: &Vfs) -> bool {
 
 const SPEC: Spec = Spec {
     name: "vfs",
-    summary: "the VFS client smoke test; takes no arguments",
-    usage: &["vfs"],
+    summary: "the VFS client smoke test; writes its files under the given directory (default /)",
+    usage: &["vfs", "vfs [dir]"],
     commands: &[],
-    examples: &["vfs"],
+    examples: &["vfs", "vfs /tmp"],
 };
 
 fn main() {
@@ -265,12 +277,13 @@ fn main() {
         println!("{}", help::render(&SPEC, topic));
         return;
     }
+    let dir = arguments.get(1).copied().unwrap_or("/");
     println!("[ELF] VFS Client");
     let Ok(vfs) = Vfs::connect() else {
         println!("vfs error: connect");
         return;
     };
-    let passed = run(&vfs);
+    let passed = run(&vfs, dir);
     vfs.disconnect();
     if passed {
         println!("vfs done");
