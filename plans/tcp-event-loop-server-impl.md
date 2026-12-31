@@ -57,6 +57,8 @@ Gate, on head `06ef64e1c39ac587d40649214beea6cc1a3003f6` with these edits uncomm
 
 What it proves: the per-connection request, reply, error-id and attendance behavior is pinned on the host, the detached `FinWait2` idle deadline is scheduled and reaped, and the required guest TCP behavior passes on both x86 architectures. No integration case was skipped. The full `cargo xtask verify` merge evidence remains for V; M2–M4 were not run.
 
+M1 commit: `278de0c74d5f2ca443d846f3d3f4eed9ecd81b04` (pushed to `plan-tcp-event-loop-server`).
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
