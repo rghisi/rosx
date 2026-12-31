@@ -17,6 +17,7 @@ kernel/src/syscall/*	syscall-edge.md	1,5
 kernel/src/future/futex.rs	futex-and-locks.md,ipc-and-futures.md,exit-status-and-ownership.md	2,3
 kernel/src/future/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3
 usrlib/src/syscall.rs	futex-and-locks.md,syscall-edge.md	2,5
+usrlib/src/sync.rs	futex-and-locks.md,memory.md	2,3,4,7
 kernel/src/ipc/*	ipc-and-futures.md,exit-status-and-ownership.md	2,3,5
 kernel/src/kpiped.rs	pipes.md	2,3
 kernel/src/handle.rs	ipc-and-futures.md,exit-status-and-ownership.md	2,5

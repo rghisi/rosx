@@ -157,6 +157,22 @@ impl Syscall {
         }
     }
 
+    pub fn futex_wait_blocking(address: *const u32, expected: u32) -> Result<(), FutexError> {
+        let handle = Self::futex_wait(address, expected)?;
+        let raw = arch::raw_syscall(
+            SyscallNum::WaitFuture as usize,
+            handle.value(),
+            0,
+            0,
+            0,
+        );
+        if is_token(raw) {
+            Ok(())
+        } else {
+            Err(FutexError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
     pub fn futex_wake(address: *const u32, count: usize) -> Result<usize, FutexError> {
         let raw = arch::raw_syscall(
             SyscallNum::FutexWake as usize,

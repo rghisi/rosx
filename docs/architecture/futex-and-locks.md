@@ -18,7 +18,17 @@
 
 `usrlib::Syscall::futex_wait` returns an opaque `UserFutureHandle` or `FutexError`. `usrlib::Syscall::futex_wake` returns the wake count or `FutexError`. The wrappers carry no kernel identity or validation policy. The mutex, condition variable and allocator integration are the next milestone and use this interface.
 
+## Mutex and condition variable
+
+`usrlib::sync::Mutex<T, F = SyscallFutex>` stores its protected value in `UnsafeCell` and its state in one `AtomicU32`: `FREE = 0`, `HELD = 1`, and `CONTENDED = 2`. The uncontended `FREE → HELD` compare-exchange returns a guard without a syscall. A waiter changes `HELD → CONTENDED` before waiting with expected value `CONTENDED`; a changed value retries the acquisition. A contended release changes the word to `FREE` and wakes all registered waiters. Waking all closes the race where a new fast-path locker could take the free word before a single awakened waiter runs. An uncontended release makes no futex call. The guard is the only mutable reference to the value; `docs/rationale/user-mutex-guard.md` records the two minimal unsafe operations and their evidence.
+
+`Condvar` has an `AtomicU32` sequence word. `wait(guard)` loads the sequence, drops the guard, waits on that word, and reacquires the guard before returning. A changed sequence ends the wait so the caller can re-check its condition; registration-capacity and other wait failures yield and retry. `notify_one` advances the sequence and wakes one; `notify_all` advances it and wakes all. Callers must loop on their condition, as condition variables may wake spuriously or after a sequence change.
+
+The user allocator stores `Binner` directly in `Mutex<Binner>`. Its old spinlock and separate `SharedBins` sync wrapper are gone. The allocation/free critical sections hold the guard; a futex registration-capacity failure yields and retries without calling the user allocator recursively.
+
 ## Cost and bounds
+
+The mutex fast path is O(1) atomics with no futex call. A contended acquisition performs the futex wait cost above; a contended release performs one wake-all operation, O(W) table removals plus the existing wake cascade. A condition-variable wait is one sequence load plus the futex wait, and each notification is one atomic increment plus one or all wake operations. The allocator's create/release loop holds one guard and performs no futex operation while uncontended. x86_32 uses only 32-bit atomics and the same bounded algorithms; no new user-space instruction or atomic width is introduced.
 
 The future arena has `FUTURE_SLOTS = 1024` entries and the task arena has at most 1024 slots. A wait performs an O(1) user-word read, an O(log F) future-arena registration and O(log F + log K + log W) table insertion, where F is the future-arena capacity, K is the number of occupied futex keys and W is the number of waiters at that key. A wake performs O(log F + log K + count (log F + log W)) table work, plus the existing notification and waitset cascade; stale entries are removed without increasing the answer. Handle removal is O(log F + log W). Task and owner bulk cleanup collect at most the live waiter set and remove each entry once, O(W log W), with W bounded by the future registry capacity.
 
