@@ -1,5 +1,5 @@
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,10 @@ fn free_host_port() -> u16 {
 
 fn listening_needle() -> String {
     format!("httpd listening on {GUEST_PORT}")
+}
+
+fn ev_listening_needle() -> String {
+    format!("evhttpd listening on {GUEST_PORT}")
 }
 
 fn content_length(head: &[u8]) -> Option<u64> {
@@ -77,6 +81,26 @@ fn http_get(host_port: u16, path: &str) -> Vec<u8> {
     response
 }
 
+fn assert_file_response(response: &[u8]) {
+    assert!(
+        response.starts_with(b"HTTP/1.0 200 OK\r\n"),
+        "the file request did not answer 200"
+    );
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("the file response carries a head");
+    let body = &response[split + 4..];
+    let declared =
+        content_length(&response[..split]).expect("the file response carries Content-Length");
+    assert_eq!(
+        declared as usize,
+        body.len(),
+        "Content-Length disagrees with the body"
+    );
+    assert!(!body.is_empty(), "the file came back empty");
+}
+
 #[test]
 fn httpd_serves_the_root_the_file_and_a_404() {
     if !tests_integration::arch::requires_ne2k("httpd_serves") {
@@ -111,24 +135,93 @@ fn httpd_serves_the_root_the_file_and_a_404() {
     assert_eq!(root, ROOT_RESPONSE, "the fixed body came back wrong");
 
     let file = http_get(host_port, "/file");
-    assert!(
-        file.starts_with(b"HTTP/1.0 200 OK\r\n"),
-        "the file request did not answer 200"
-    );
-    let split = file
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .expect("the file response carries a head");
-    let body = &file[split + 4..];
-    let declared = content_length(&file[..split])
-        .expect("the file response carries Content-Length");
-    assert_eq!(
-        declared as usize,
-        body.len(),
-        "Content-Length disagrees with the body"
-    );
-    assert!(!body.is_empty(), "the file came back empty");
+    assert_file_response(&file);
 
     let missing = http_get(host_port, "/nope");
-    assert_eq!(missing, NOT_FOUND_RESPONSE, "the unknown path did not answer 404");
+    assert_eq!(
+        missing, NOT_FOUND_RESPONSE,
+        "the unknown path did not answer 404"
+    );
+}
+
+#[test]
+fn evhttpd_serves_concurrently_and_expires_a_silent_head() {
+    if !tests_integration::arch::requires_ne2k("evhttpd_serves") {
+        return;
+    }
+    let host_port = free_host_port();
+    let mut session = QemuSession::spawn_ne2k_pci_forward(host_port, GUEST_PORT);
+    session.expect_output("rose>", BOOT_BUDGET);
+    start_ipd(&mut session);
+    start_tcpd(&mut session);
+    session.run_command(
+        "ip config 10.0.2.15/24 gw 10.0.2.2",
+        |delta| delta.contains("ip configured 10.0.2.15/24 gw 10.0.2.2"),
+        INPUT_ATTEMPTS,
+        COMMAND_BUDGET,
+    );
+
+    let mark = session.mark();
+    let output = session.run_command(
+        &format!("/bin/evhttpd {GUEST_PORT} /bin/cat &"),
+        |delta| delta.contains(&ev_listening_needle()),
+        INPUT_ATTEMPTS,
+        STARTUP_BUDGET,
+    );
+    assert!(
+        output.contains(&ev_listening_needle()),
+        "evhttpd never came up\ntranscript:\n{}",
+        session.content_since(mark)
+    );
+
+    assert_eq!(http_get(host_port, "/"), ROOT_RESPONSE);
+    assert_file_response(&http_get(host_port, "/file"));
+    assert_eq!(http_get(host_port, "/nope"), NOT_FOUND_RESPONSE);
+
+    let silent = TcpStream::connect(("127.0.0.1", host_port)).expect("connect a silent client");
+    silent
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("set the silent client timeout");
+    let started = Instant::now();
+    let root = http_get(host_port, "/");
+    let elapsed = started.elapsed();
+    assert_eq!(root, ROOT_RESPONSE);
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "the held silent connection delayed GET /: {elapsed:?}"
+    );
+    drop(silent);
+
+    let mut clients = Vec::new();
+    for _ in 0..8 {
+        clients.push(thread::spawn(move || http_get(host_port, "/file")));
+    }
+    for client in clients {
+        assert_file_response(&client.join().expect("a concurrent client panicked"));
+    }
+
+    let mut deadline_silent = TcpStream::connect(("127.0.0.1", host_port))
+        .expect("connect a client for the head deadline");
+    deadline_silent
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("set the deadline client timeout");
+    let started = Instant::now();
+    let mut chunk = [0u8; 1024];
+    loop {
+        match deadline_silent.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(_) => panic!("a silent connection sent data"),
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => break,
+            Err(error) => panic!("the silent connection did not close: {error}"),
+        }
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(3),
+        "the silent connection closed before the head deadline: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "the silent connection outlived the head deadline: {elapsed:?}"
+    );
 }

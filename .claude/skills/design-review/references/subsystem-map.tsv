@@ -59,6 +59,7 @@ apps/ipd/*	network-and-ip.md	1,2
 apps/tcpd/*	network-and-ip.md	1,2
 apps/tcp/*	network-and-ip.md	1
 apps/httpd/*	network-and-ip.md	1
+apps/evhttpd/*	network-and-ip.md	1
 apps/ip/*	network-and-ip.md	1
 apps/arp/*	network-and-ip.md	1
 apps/pcid/*	network-and-ip.md	1
