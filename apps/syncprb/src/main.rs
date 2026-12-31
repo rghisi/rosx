@@ -80,7 +80,6 @@ struct SmokerState {
     table: u8,
     served: [usize; 3],
     smoked: [usize; 3],
-    failed: bool,
 }
 
 impl SmokerState {
@@ -89,7 +88,6 @@ impl SmokerState {
             table: 0,
             served: [0; 3],
             smoked: [0; 3],
-            failed: false,
         }
     }
 }
@@ -304,8 +302,7 @@ fn smokers() -> bool {
         return false;
     }
     let state = SMOKER_STATE.lock();
-    !state.failed
-        && state.table == 0
+    state.table == 0
         && (0..3).all(|id| {
             state.served[id] == SMOKER_ROUNDS && state.smoked[id] == SMOKER_ROUNDS
         })
