@@ -1,4 +1,5 @@
 use crate::elf::ElfError;
+use crate::future::futex::{FutexFuture, FutexKey};
 use crate::future::waitset::{AttachError, WaitsetFuture};
 use crate::future::{Future, FutureOwner};
 use crate::handle::{FutureHandle, IpcBindingHandle, IpcConnectionHandle, IpcDataHandle};
@@ -19,6 +20,7 @@ use super::memory::MemoryHost;
 use super::port::PortHost;
 use super::process::ProcessHost;
 use super::rom::RomHost;
+use super::user_memory::UserAddr;
 use alloc::boxed::Box;
 use core::alloc::Layout;
 use core::ptr::NonNull;
@@ -83,6 +85,23 @@ impl FuturesHost for KernelFuturesHost {
 
     fn timer_start(&self, millis: u64) -> Option<FutureHandle> {
         kernel().timer_start(millis, current_group_owner())
+    }
+
+    fn futex_wait(&self, at: UserAddr) -> Option<FutureHandle> {
+        let caller = kernel().execution_state.current_task();
+        let owner = current_group_owner();
+        let key = FutexKey::new(owner, at.0);
+        services()
+            .future_registry
+            .borrow_mut()
+            .register_futex(FutexFuture::owned_by(caller), owner, key)
+    }
+
+    fn futex_wake(&self, at: UserAddr, count: usize) -> usize {
+        services()
+            .future_registry
+            .borrow_mut()
+            .futex_wake(current_group_owner(), at.0, count)
     }
 
     fn cancel(&self, handle: FutureHandle) -> Result<(), CancelError> {

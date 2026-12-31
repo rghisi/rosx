@@ -1,6 +1,6 @@
 use crate::arch;
 use crate::error::{
-    CancelError, DataError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcRegistryError,
+    CancelError, DataError, FutexError, IpcBindingError, IpcConnectionError, IpcReceiveError, IpcRegistryError,
     IpcSendError, IoError, IrqError, RomMapError, RomReleaseError, TaskExitError, TaskKillError,
     WaitsetError,
 };
@@ -140,6 +140,35 @@ impl Syscall {
             Ok(())
         } else {
             Err(CancelError::from(ErrorCode::from_code(raw)))
+        }
+    }
+
+    pub fn futex_wait(address: *const u32, expected: u32) -> Result<UserFutureHandle, FutexError> {
+        let raw = arch::raw_syscall(
+            SyscallNum::FutexWait as usize,
+            address as usize,
+            expected as usize,
+            0,
+            0,
+        );
+        match UserFutureHandle::from_token(raw) {
+            Some(handle) => Ok(handle),
+            None => Err(FutexError::from(ErrorCode::from_code(raw))),
+        }
+    }
+
+    pub fn futex_wake(address: *const u32, count: usize) -> Result<usize, FutexError> {
+        let raw = arch::raw_syscall(
+            SyscallNum::FutexWake as usize,
+            address as usize,
+            count,
+            0,
+            0,
+        );
+        if is_token(raw) {
+            Ok(raw)
+        } else {
+            Err(FutexError::from(ErrorCode::from_code(raw)))
         }
     }
 

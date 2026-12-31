@@ -30,7 +30,7 @@ enum Domain {
 
 fn domain(num: SyscallNum) -> Domain {
     match num {
-        SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop | SyscallNum::TimerStart | SyscallNum::FutureCancel => Domain::Futures,
+        SyscallNum::WaitFuture | SyscallNum::IsFutureCompleted | SyscallNum::WaitsetCreate | SyscallNum::WaitsetAttach | SyscallNum::WaitsetDetach | SyscallNum::WaitsetWait | SyscallNum::WaitsetDrop | SyscallNum::TimerStart | SyscallNum::FutexWait | SyscallNum::FutexWake | SyscallNum::FutureCancel => Domain::Futures,
         SyscallNum::Print | SyscallNum::Now | SyscallNum::Spawn | SyscallNum::Yield | SyscallNum::Exit | SyscallNum::LoadElf | SyscallNum::Kill => Domain::Process,
         SyscallNum::Alloc | SyscallNum::Dealloc => Domain::Memory,
         SyscallNum::IpcConnect | SyscallNum::IpcDisconnect | SyscallNum::IpcBind | SyscallNum::IpcSendMessage | SyscallNum::IpcReceiveMessage | SyscallNum::IpcAcceptMessage | SyscallNum::IpcDataWrite | SyscallNum::IpcDataRead | SyscallNum::IpcDataRelease | SyscallNum::IpcListClasses | SyscallNum::IpcListServices => Domain::Ipc,
@@ -167,6 +167,8 @@ mod tests {
             SyscallNum::WaitsetWait,
             SyscallNum::WaitsetDrop,
             SyscallNum::TimerStart,
+            SyscallNum::FutexWait,
+            SyscallNum::FutexWake,
             SyscallNum::FutureCancel,
         ] {
             assert_eq!(domain(num), Domain::Futures, "{num:?}");

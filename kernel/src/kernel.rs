@@ -226,13 +226,20 @@ impl Kernel {
             if services().future_registry.borrow_mut().get(handle) == Some(true) {
                 return Err(CancelError::AlreadyCompleted);
             }
+            let futex_with_waiters = matches!(class, CancelClass::Futex) && {
+                let registry = services().future_registry.borrow_mut();
+                registry.has_waiter(handle) || registry.has_parents(handle)
+            };
             match class {
                 CancelClass::Timer => services().timer_manager.borrow_mut().discard_futures(&[handle]),
                 CancelClass::Parked => services().ipc_manager.borrow_mut().discard_parked_futures(&[handle]),
+                CancelClass::Futex => {}
                 CancelClass::Refused => return Err(CancelError::NotCancellable),
             }
             let registry = services().future_registry.borrow_mut();
-            if registry.has_waiter(handle) {
+            if futex_with_waiters {
+                registry.cancel_futex(handle);
+            } else if registry.has_waiter(handle) {
                 registry.cancel(handle);
             } else {
                 let _ = registry.consume(handle);
@@ -1475,6 +1482,61 @@ pub(crate) mod tests {
             .consume(handle)
             .expect("the cancelled future stays for its waiter");
         assert_eq!(consumed.report(), FutureReport::Failed(ErrorCode::FutureCancelled));
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancel_a_pending_futex_releases_its_slot_and_waiter() {
+        install_kill_stage();
+        let ghost = crate::task::TaskHandle::new(u16::MAX, 0);
+        let owner = FutureOwner::Kernel;
+        let key = crate::future::futex::FutexKey::new(owner, 0x2000);
+        let handle = services()
+            .future_registry
+            .borrow_mut()
+            .register_futex(crate::future::futex::FutexFuture::owned_by(ghost), owner, key)
+            .expect("register the futex");
+
+        assert_eq!(kernel().cancel_future(handle), Ok(()));
+
+        assert_eq!(services().future_registry.borrow_mut().get(handle), None);
+        assert_eq!(services().future_registry.borrow_mut().futex_wake(owner, 0x2000, 1), 0);
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn cancelling_a_futex_waitset_child_wakes_the_set() {
+        install_kill_stage();
+        let ghost = crate::task::TaskHandle::new(u16::MAX, 0);
+        let owner = FutureOwner::Kernel;
+        let key = crate::future::futex::FutexKey::new(owner, 0x2000);
+        let set;
+        let child;
+        {
+            let registry = services().future_registry.borrow_mut();
+            set = registry
+                .register(Box::new(WaitsetFuture::owned_by(ghost)), owner)
+                .expect("register the waitset");
+            child = registry
+                .register_futex(crate::future::futex::FutexFuture::owned_by(ghost), owner, key)
+                .expect("register the futex");
+            registry.attach(set, child, 7).expect("attach the futex");
+        }
+        let waiter = add_created_task("[T] cancel-futex-set-waiter");
+        services().task_manager.borrow_mut().set_state(waiter, crate::task::TaskState::Blocked);
+        services().future_registry.borrow_mut().register_waiter(set, waiter);
+
+        assert_eq!(kernel().cancel_future(child), Ok(()));
+
+        assert_eq!(services().task_manager.borrow().get_state(waiter), crate::task::TaskState::Ready);
+        assert_eq!(services().future_registry.borrow_mut().get(child), Some(true));
+        match services().future_registry.borrow_mut().take_pending(set) {
+            WaitsetTake::Event(event) => {
+                assert_eq!(event.child, child.pack() as u32);
+                assert_eq!(event.tag, 7);
+            }
+            other => panic!("expected the cancelled futex event, got {other:?}"),
+        }
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
