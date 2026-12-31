@@ -24,21 +24,21 @@ fn the_returned_apps_launch_from_the_disc() {
     let mark = session.mark();
     session.send_line("snake");
     session.expect_output_since(mark, "+", LAUNCH_BUDGET);
-    session.send_line("q");
+    session.send_line_unacked("q");
     session.expect_output_since(mark, "Goodbye!", LAUNCH_BUDGET);
     session.expect_output_since(mark, "rose>", LAUNCH_BUDGET);
 
     let mark = session.mark();
     session.send_line("tetris");
     session.expect_output_since(mark, "TETRIS", LAUNCH_BUDGET);
-    session.send_line("Q");
+    session.send_line_unacked("Q");
     session.expect_output_since(mark, "Goodbye!", LAUNCH_BUDGET);
     session.expect_output_since(mark, "rose>", LAUNCH_BUDGET);
 
     let mark = session.mark();
     session.send_line("conway");
     session.expect_output_since(mark, "CONWAY", LAUNCH_BUDGET);
-    session.send_line("Q");
+    session.send_line_unacked("Q");
     session.expect_output_since(mark, "rose>", LAUNCH_BUDGET);
 
     run(&mut session, "stress align", "=== Main Thread Finished ===");

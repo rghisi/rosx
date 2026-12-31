@@ -20,4 +20,4 @@ Use the IRQ event source as the primary wait and retain a timer backstop. That a
 
 ## Consequences
 
-The driver uses CPU while the drive is idle, with the existing spin and IRQ-backstop bounds. A future interrupt-driven version must preserve the fresh-DataReady, BFRD, and post-copy integrity checks and must not change the scheduler as a side effect.
+The driver uses CPU while the drive is idle, with the existing spin and IRQ-backstop bounds. A disc read can still fail while another task uses the CPU all the time; the bounded polling and wake-up path does not guarantee completion under that load. This is a known limitation, not a claim that polling avoids retries. A future interrupt-driven version must preserve the fresh-DataReady, BFRD, and post-copy integrity checks and must not change the scheduler as a side effect. The follow-up load case is tracked in `docs/todo/psx-disc-reads-fail-under-cpu-load.md`.
