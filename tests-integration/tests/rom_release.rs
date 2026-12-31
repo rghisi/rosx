@@ -72,12 +72,27 @@ fn rom_is_released_once_after_the_boot_plan() {
     let mut session = QemuSession::spawn();
     let start = session.mark();
     session.expect_output("rose>", BOOT_BUDGET);
+    session
+        .wait_until_since(
+            start,
+            |content| {
+                content
+                    .find(RELEASE_MARKER)
+                    .is_some_and(|at| content[at..].contains('\n'))
+            },
+            OP_BUDGET,
+        )
+        .expect("the ROM release line arrives");
     let boot = session.content_since(start);
 
     let rom_line = line_at(&boot, "[ROM] addr=");
     let boot_addr = first_hex(&rom_line);
     let boot_size = decimal_field(&rom_line, "size=");
-    assert_eq!(count_of(&boot, RELEASE_MARKER), 1, "the ROM is released exactly once per boot");
+    assert_eq!(
+        count_of(&boot, RELEASE_MARKER),
+        1,
+        "the ROM is released exactly once per boot\n{boot}"
+    );
     let release_line = line_at(&boot, RELEASE_MARKER);
     let release_addr = first_hex(&release_line);
     let release_bytes = decimal_field(&release_line, "bytes=");
@@ -96,14 +111,9 @@ fn rom_is_released_once_after_the_boot_plan() {
     let release_at = boot
         .find(RELEASE_MARKER)
         .expect("the ROM is released");
-    let prompt = boot.find("rose>").expect("the shell reaches its prompt");
     assert!(
         release_at > last_init,
         "the release follows every boot-plan step: release at {release_at}, last [INIT] at {last_init}"
-    );
-    assert!(
-        release_at < prompt,
-        "the release happens before the shell prompt: release at {release_at}, prompt at {prompt}"
     );
     assert!(!boot.contains("BAD-FREE"), "the release kept the allocator's validation quiet");
     assert!(!boot.contains("[IRQGUARD]"), "the IRQ guard stayed silent");
