@@ -118,6 +118,8 @@ The M1→M2 deltas are x86_64 file **+58,424**, `.text` **+44,448**, `.rodata` *
 
 **PR review 5113294932 — smoker failure flag.** Removed `SmokerState::failed`, its initializer and the `!state.failed` predicate because no code ever set the field; the served/smoked counts, empty-table check and the independent buffer out-of-range flag remain the actual checks. `cargo xtask build x86_64` and `cargo xtask build x86_32` passed, and `review-smoker-x86_64` plus `review-smoker-x86_32` passed `sync_probe` with exit 0 in 5 seconds each. Hang-assertion commit: `673c154039c6ab21caed26805693aae176384e03`.
 
+**PR review 5113294928 — current design wording.** Replaced the pre-M3 sentence saying that the mutex, condition variable and allocator integration were the next milestone with a statement that `usrlib::sync` and the allocator integration use the futex wrappers. This is a documentation-only correction; no type, dependency, release route, runtime cost, `system`/`protocol/*` or wire change is involved, and the x86_32 cost is unchanged. Footprint-documentation commit: `e5c884171d0f9c0e8b5f1a5ff391e841a057f731`.
+
 ## V — merge evidence
 
 `final-verify-2` → `PASS`, exit 0, head `94fb6d0576ed29e6e31ccf364c3345dc4e982a9e`, 2478 seconds, clean tree. `target/suite-logs/final-verify-2.log` ends with `==> verify: gate, build, integration on every arch, and boot-test all green`; boot-test reports 26 checkpoints, 0 failures and 0 skipped. M4 code commit: `07449cfd`; ROM-pin correction commit: `94fb6d05`.

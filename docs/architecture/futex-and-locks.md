@@ -16,7 +16,7 @@
 
 `FutexFuture` reports `Nothing` after a wake and `FutureCancelled` after cancellation. Its cancel class is `Futex`, so cancellation does not pass through the timer or IPC unlink routes. If a task is directly waiting on the future, cancellation stamps it and wakes that task. If it is attached to a waitset, cancellation also records the child event and wakes the set; an unattached, unwaited future is consumed immediately.
 
-`usrlib::Syscall::futex_wait` returns an opaque `UserFutureHandle` or `FutexError`. `usrlib::Syscall::futex_wake` returns the wake count or `FutexError`. The wrappers carry no kernel identity or validation policy. The mutex, condition variable and allocator integration are the next milestone and use this interface.
+`usrlib::Syscall::futex_wait` returns an opaque `UserFutureHandle` or `FutexError`. `usrlib::Syscall::futex_wake` returns the wake count or `FutexError`. The wrappers carry no kernel identity or validation policy. The `usrlib::sync` mutex and condition variable, and the allocator's mutex integration, use this interface.
 
 ## Mutex and condition variable
 
