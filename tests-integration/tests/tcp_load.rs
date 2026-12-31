@@ -206,11 +206,15 @@ fn host_facts() {
 
 fn guest_diagnostics(session: &QemuSession, mark: usize) -> (usize, usize, usize) {
     let console = session.content_since(mark);
-    (
-        console.matches("not sent").count(),
-        console.matches("Congested").count(),
-        session.mark(),
-    )
+    let not_sent = console
+        .lines()
+        .filter(|line| line.contains("segment to ") && line.contains(" not sent:"))
+        .count();
+    let congested = console
+        .lines()
+        .filter(|line| line.contains("Congested"))
+        .count();
+    (not_sent, congested, session.mark())
 }
 
 #[test]
@@ -229,7 +233,7 @@ fn limit_probe_measures_the_slot_limit() {
             let (lines, congested, next) = guest_diagnostics(&session, mark);
             mark = next;
             eprintln!(
-                "LOAD   guest console: {lines} \"not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+                "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
             );
         }
     }
@@ -352,7 +356,7 @@ fn the_matrix_measures_throughput_at_every_concurrency() {
             let (lines, congested, next) = guest_diagnostics(&session, mark);
             mark = next;
             eprintln!(
-                "LOAD   guest console: {lines} \"not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+                "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
             );
         }
     }
@@ -405,7 +409,7 @@ fn mixed_root_and_file_load() {
     }
     let (lines, congested, _) = guest_diagnostics(&session, mark);
     eprintln!(
-        "LOAD   guest console: {lines} \"not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+        "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
     );
 }
 
