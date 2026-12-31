@@ -16,6 +16,8 @@ pub const PORT_ENV: &str = "ROSX_PCSX_SIO1_PORT";
 
 const CONNECT_CAP: Duration = Duration::from_secs(30);
 const CONNECT_POLL: Duration = Duration::from_millis(100);
+const SIO_KEY_ATTEMPTS: usize = 1;
+const SIO_ECHO_ACK_CAP: Duration = Duration::from_secs(2);
 
 pub fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|err| {
@@ -118,16 +120,24 @@ impl KeyInjector for SioKeys {
     }
 
     fn delivery(&self) -> Delivery {
-        Delivery::Direct
+        Delivery::Acked {
+            attempts: SIO_KEY_ATTEMPTS,
+            cap: SIO_ECHO_ACK_CAP,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::console::io::ConsoleIo;
     use std::io::Read;
 
     fn fake_server() -> (u16, thread::JoinHandle<Vec<u8>>) {
+        fake_server_with_delay(Duration::ZERO)
+    }
+
+    fn fake_server_with_delay(delay: Duration) -> (u16, thread::JoinHandle<Vec<u8>>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("the fake server must bind");
         let port = listener
             .local_addr()
@@ -137,10 +147,15 @@ mod tests {
             let (mut stream, _) = listener.accept().expect("the console must connect");
             let mut received = Vec::new();
             let mut chunk = [0u8; 64];
+            let mut first = true;
             loop {
                 match stream.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(n) => {
+                        if first {
+                            thread::sleep(delay);
+                            first = false;
+                        }
                         stream
                             .write_all(&chunk[..n])
                             .expect("the echo must write");
@@ -168,6 +183,19 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", port))
             .unwrap_or_else(|err| panic!("the freed port {port} must rebind: {err}"));
         drop(listener);
+    }
+
+    #[test]
+    fn sio_input_uses_echo_acknowledged_delivery() {
+        let link = Arc::new(Mutex::new(None));
+        let injector = SioKeys::new(link);
+        match injector.delivery() {
+            Delivery::Acked { attempts, cap } => {
+                assert_eq!(attempts, SIO_KEY_ATTEMPTS);
+                assert!(cap > keys::ECHO_ACK_CAP);
+            }
+            Delivery::Direct => panic!("the SIO injector must wait for shell-command echoes"),
+        }
     }
 
     #[test]
@@ -201,6 +229,31 @@ mod tests {
         }
         let received = server.join().expect("the fake server must finish");
         assert_eq!(received, b"hi\n");
+    }
+
+    #[test]
+    fn sio_input_waits_for_a_late_echo_without_resending() {
+        let (port, server) = fake_server_with_delay(Duration::from_millis(750));
+        let link: Arc<Mutex<Option<TcpStream>>> = Arc::new(Mutex::new(None));
+        let stdio = SioStdio::new(port, link.clone());
+        let sink = SharedOutput::new();
+        let stream = stdio.connect();
+        let reader = stream.try_clone().expect("the reader clone");
+        *link.lock().unwrap() = Some(stream);
+        output::spawn_reader(reader, sink.clone());
+
+        let mut io = ConsoleIo::new(
+            sink.clone(),
+            Box::new(SioKeys::new(link)),
+            Arc::new(Mutex::new(String::new())),
+        );
+        let mut control = control();
+        io.send_line(&mut control, "x");
+
+        let received = server.join().expect("the fake server must finish");
+        assert_eq!(received, b"x\n");
+        sink.wait_for(|content| content.contains("x\n"), Duration::from_secs(2))
+            .expect("the delayed echo must arrive");
     }
 
     #[test]

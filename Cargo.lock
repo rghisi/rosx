@@ -111,6 +111,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cdd"
+version = "0.1.0"
+dependencies = [
+ "block-protocol",
+ "system",
+ "usrlib",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -999,9 +1008,11 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fs-core",
  "libc",
  "runner-core",
  "runner-registry",
+ "rxiso",
  "rxpart",
  "system",
 ]

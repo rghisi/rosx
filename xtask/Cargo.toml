@@ -11,5 +11,9 @@ runner-registry = { path = "../arch/runner-registry" }
 rxpart = { path = "../fs/partition" }
 system = { path = "../system" }
 
+[dev-dependencies]
+fs-core = { path = "../fs/core" }
+rxiso = { path = "../fs/iso9660" }
+
 [lints]
 workspace = true
