@@ -118,7 +118,10 @@ impl KeyInjector for SioKeys {
     }
 
     fn delivery(&self) -> Delivery {
-        Delivery::Direct
+        Delivery::Acked {
+            attempts: keys::KEY_ATTEMPTS,
+            cap: keys::ECHO_ACK_CAP,
+        }
     }
 }
 
@@ -168,6 +171,19 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", port))
             .unwrap_or_else(|err| panic!("the freed port {port} must rebind: {err}"));
         drop(listener);
+    }
+
+    #[test]
+    fn sio_input_uses_echo_acknowledged_delivery() {
+        let link = Arc::new(Mutex::new(None));
+        let injector = SioKeys::new(link);
+        assert!(matches!(
+            injector.delivery(),
+            Delivery::Acked {
+                attempts: keys::KEY_ATTEMPTS,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -165,7 +165,6 @@ impl<P: CdPorts> CdDrive<P> {
 
     fn transfer(&mut self, block: u64, out: &mut [u8]) -> Result<(), Fault> {
         if self.stream_next == Some(block) {
-            self.ports.set_bfrd(true)?;
             self.wait_sector()?;
             self.drain_sector()?;
             if &self.scratch[0..3] == &lba_to_msf(block) && out.len() == BLOCK_BYTES as usize {
@@ -188,7 +187,6 @@ impl<P: CdPorts> CdDrive<P> {
         self.stream_active = true;
         self.expect_cause(CAUSE_ACK)?;
         self.drain_result()?;
-        self.ports.set_bfrd(true)?;
         self.wait_sector()?;
         self.drain_sector()?;
         if &self.scratch[0..3] != &seek {
@@ -284,7 +282,6 @@ impl<P: CdPorts> CdDrive<P> {
     fn wait_sector(&mut self) -> Result<(), Fault> {
         let mut spins = 0u32;
         let mut causes = 0u32;
-        let mut sector = false;
         loop {
             let hintsts = self.ports.read_hintsts()?;
             let cause = hintsts & 0x07;
@@ -296,7 +293,7 @@ impl<P: CdPorts> CdDrive<P> {
                     return Err(Fault::Media);
                 }
                 if cause == CAUSE_DATA_READY {
-                    sector = true;
+                    return Ok(());
                 }
                 causes += 1;
                 if causes > MAX_SKIPPED_CAUSES {
@@ -305,7 +302,20 @@ impl<P: CdPorts> CdDrive<P> {
                 spins = 0;
                 continue;
             }
-            if sector && self.ports.read_status()? & DRQSTS != 0 {
+            spins += 1;
+            if spins > SPIN_BUDGET {
+                return Err(Fault::Timeout);
+            }
+            if spins % SPINS_PER_IRQ_BACKSTOP == 0 {
+                self.ports.wait_irq()?;
+            }
+        }
+    }
+
+    fn wait_data(&mut self) -> Result<(), Fault> {
+        let mut spins = 0u32;
+        loop {
+            if self.ports.read_status()? & DRQSTS != 0 {
                 return Ok(());
             }
             spins += 1;
@@ -364,17 +374,35 @@ impl<P: CdPorts> CdDrive<P> {
     }
 
     fn drain_sector(&mut self) -> Result<(), Fault> {
+        self.ports.set_bfrd(false)?;
+        self.ports.set_bfrd(true)?;
+        if let Err(fault) = self.wait_data() {
+            self.ports.set_bfrd(false)?;
+            return Err(fault);
+        }
         let ports = &mut self.ports;
         let scratch = &mut self.scratch;
         if scratch.len() != SECTOR_BYTES {
             scratch.clear();
             scratch.resize(SECTOR_BYTES, 0);
         }
-        ports.set_bfrd(true)?;
         for slot in scratch.iter_mut() {
-            *slot = ports.read_data()?;
+            match ports.read_data() {
+                Ok(byte) => *slot = byte,
+                Err(fault) => {
+                    ports.set_bfrd(false)?;
+                    return Err(fault);
+                }
+            }
         }
+        let status = ports.read_status();
+        let hintsts = ports.read_hintsts();
         ports.set_bfrd(false)?;
+        let status = status?;
+        let hintsts = hintsts?;
+        if status & DRQSTS != 0 || hintsts & 0x07 == CAUSE_DATA_READY {
+            return Err(Fault::Media);
+        }
         Ok(())
     }
 }
@@ -437,7 +465,8 @@ mod tests {
         busy: u32,
         latched: u8,
         data_ready: bool,
-        latch_on_arm: Option<u8>,
+        fail_data: bool,
+        latch_on_drain: Option<u8>,
         sticky_pending: bool,
         causes: VecDeque<u8>,
         results: Vec<u8>,
@@ -454,7 +483,8 @@ mod tests {
                 busy: 0,
                 latched: 0,
                 data_ready: false,
-                latch_on_arm: None,
+                fail_data: false,
+                latch_on_drain: None,
                 sticky_pending: false,
                 causes: VecDeque::new(),
                 results: Vec::new(),
@@ -526,8 +556,21 @@ mod tests {
 
         fn read_data(&mut self) -> Result<u8, Fault> {
             self.steps.push(Step::Data);
+            if self.fail_data {
+                return Err(Fault::Bus);
+            }
             let byte = *self.sector.get(self.sector_position).ok_or(Fault::Bus)?;
             self.sector_position += 1;
+            if let Some(cause) = self.latch_on_drain {
+                if self.sector_position == SECTOR_BYTES / 2 {
+                    if cause != 0 {
+                        self.latched = cause;
+                    }
+                    self.latch_on_drain = None;
+                    self.data_ready = true;
+                    self.deliver_next_sector();
+                }
+            }
             if self.sector_position >= self.sector.len() {
                 self.data_ready = false;
             }
@@ -566,13 +609,6 @@ mod tests {
                 self.sector_position = 0;
                 if self.sticky_pending {
                     self.data_ready = true;
-                }
-                if let Some(cause) = self.latch_on_arm.take() {
-                    self.latched = cause;
-                    if cause == CAUSE_DATA_READY {
-                        self.data_ready = true;
-                        self.deliver_next_sector();
-                    }
                 }
             }
             Ok(())
@@ -847,8 +883,8 @@ mod tests {
             lba_to_msf(17),
             &vec![0xa5; BLOCK_BYTES as usize],
         ));
-        drive.ports.latch_on_arm = Some(CAUSE_DATA_READY);
         drive.ports.queue_causes(&[
+            CAUSE_DATA_READY,
             CAUSE_ACK,
             CAUSE_ACK,
             CAUSE_ACK,
@@ -935,9 +971,8 @@ mod tests {
     fn the_sector_wait_returns_on_data_ready_without_waiting_for_an_irq() {
         let mut fake = FakeDrive::new();
         let seek = lba_to_msf(16);
-        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK]);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
         fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
-        fake.latch_on_arm = Some(CAUSE_DATA_READY);
         let mut drive = CdDrive::new(fake);
         let mut out = [0u8; BLOCK_BYTES as usize];
         drive.read_block(16, &mut out).expect("read with data already pending");
@@ -952,6 +987,79 @@ mod tests {
             .position(|step| *step == Step::Data)
             .expect("the sector is drained");
         assert!(!steps[armed..first_data].contains(&Step::WaitIrq));
+    }
+
+    fn assert_mid_drain_splice_retries(cause: u8) {
+        let mut fake = FakeDrive::new();
+        let seek = lba_to_msf(16);
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
+        fake.offer_sector(&wrapped(seek, &vec![0xa5; BLOCK_BYTES as usize]));
+        fake.offer_sector(&wrapped(seek, &vec![0xa5; BLOCK_BYTES as usize]));
+        fake.latch_on_drain = Some(cause);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("read after the mid-drain retry");
+        assert_eq!(out[0], 0xa5, "the retried read delivers the requested block");
+        assert!(out.iter().all(|byte| *byte == 0xa5), "no spliced bytes survive");
+        assert_eq!(drive.ports.count_commands(STOP), 1);
+        assert_eq!(drive.ports.count_commands(SETLOC), 2);
+    }
+
+    #[test]
+    fn a_data_ready_cause_that_lands_mid_drain_reports_media_and_retries() {
+        assert_mid_drain_splice_retries(CAUSE_DATA_READY);
+    }
+
+    #[test]
+    fn unread_data_that_lands_mid_drain_reports_media_and_retries() {
+        assert_mid_drain_splice_retries(0);
+    }
+
+    #[test]
+    fn a_data_read_error_disarms_the_buffer() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        fake.fail_data = true;
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        assert_eq!(drive.read_block(16, &mut out), Err(Fault::Bus));
+        assert_eq!(drive.ports.steps.last(), Some(&Step::Bfrd(false)));
+    }
+
+    #[test]
+    fn sector_drain_arms_after_the_fresh_cause_and_checks_before_disarming() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("read");
+        let steps = &drive.ports.steps;
+        let armed = steps
+            .iter()
+            .position(|step| *step == Step::Bfrd(true))
+            .expect("the buffer read is armed");
+        let first_data = steps
+            .iter()
+            .position(|step| *step == Step::Data)
+            .expect("the sector is drained");
+        assert!(steps[..armed].contains(&Step::ClearKernel));
+        assert!(!steps[armed..first_data].contains(&Step::ClearKernel));
+        assert_eq!(steps[armed - 1], Step::Bfrd(false));
+        let disarmed = steps
+            .iter()
+            .rposition(|step| *step == Step::Bfrd(false))
+            .expect("the buffer read is disarmed");
+        let status = steps[..disarmed]
+            .iter()
+            .rposition(|step| *step == Step::Status)
+            .expect("status is read after the copy");
+        assert!(status > first_data);
+        let hintsts = steps[..disarmed]
+            .iter()
+            .rposition(|step| *step == Step::Hintsts)
+            .expect("the pending cause is checked after the copy");
+        assert!(hintsts > first_data);
     }
 
     #[test]
@@ -975,8 +1083,12 @@ mod tests {
             .position(|step| *step == Step::Data)
             .expect("the sector is drained");
         assert!(
-            steps[armed..first_data].contains(&Step::WaitIrq),
-            "the wait must not end on a stale data request alone"
+            steps[..armed].contains(&Step::WaitIrq),
+            "a stale data request cannot satisfy the fresh-cause wait"
+        );
+        assert!(
+            !steps[armed..first_data].contains(&Step::WaitIrq),
+            "once the fresh sector is armed, its data is copied without another wait"
         );
     }
 
