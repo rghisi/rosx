@@ -1,7 +1,7 @@
 # PSX CD-ROM DMA — `cdd` moves each sector with DMA channel 3
 
 > **Status:** planned (2026-12-31). Written against `main@d37bf19`. Nothing in this plan is built yet. **Depends on PR #259** (`plans/psx-cdrom-root.md`): `apps/cdd` is not on `main`. Do not start M0 until #259 is merged.
-> **Origin:** the maintainer's question during #259: how do open-source PSX libraries read the CD-ROM, and can RosX use DMA. The maintainer approved three choices: `cdd` programs the channel itself, completion is polled, double speed stays out.
+> **Origin:** the maintainer's question during #259: how do open-source PSX libraries read the CD-ROM, and can RosX use DMA. The maintainer approved three choices: `cdd` programs the channel itself, completion is polled. Double speed was first left out; the maintainer then asked why, and approved M4, which measures it after DMA.
 > **Evidence base:** `apps/cdd/src/{lib,main}.rs` and `arch/mips/psx/src/main.rs` at `d4faedd7` (the #259 head); `usrlib/src/io.rs`; `docs/architecture/psx.md`; PCSX-Redux `b9df8e0d` (`src/core/cdrom.cc` `dma`, `src/core/psxhw.h` `dmaExec`, `src/core/psxmem.h` `setMADR`); the reference implementations below.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md`, `docs/architecture/psx.md` and `docs/architecture/disk-and-blockd.md` first.
 
@@ -10,6 +10,7 @@
 - A. `cdd` moves a sector from the controller to memory with one DMA transfer, not 2340 byte reads.
 - B. A task switch can no longer happen in the middle of a sector copy.
 - C. The cost of a disc read is measured before and after.
+- D. The drive runs at double speed, only if a measurement shows that it helps (M4).
 
 No change to `system/`, `protocol/*`, `kernel/` or the 486 floor. No new dependency. `cdd` gains no `unsafe`; the psx arch crate gains a small amount to enable the channel.
 
@@ -119,13 +120,26 @@ Repeat the M0 measurement on the M2 head. Record both values and both SHAs in th
 
 Gate: the impl log holds the two values; `cargo xtask check`.
 
+### M4 — measure double speed
+
+Start this only after the M3 values are recorded.
+
+The risk: `cdd` polls, and a woken task does not preempt the running one. A sector arrives every 6.7 ms at double speed (13.3 ms at single). If `cdd` misses one, the header check catches it and `cdd` seeks again. Data stays correct, but each miss costs a pause and a seek.
+
+1. Set bit `0x80` in the `SETMODE` parameter that `cdd` sends. psyqo does this in `cdrom-device-readsectors.cpp`.
+2. **Unverified:** the pinned emulator delivers sectors twice as fast with this bit. Settle it in `src/core/cdrom.cc` and with the idle measurement.
+3. Time the same large read at single and at double speed, on the same head, idle and under the M0 load. Run each case at least three times. Count the re-seeks in each case with a temporary print that is not committed.
+4. Keep double speed only if it is clearly faster when idle (outside the spread of the runs) and not slower under load. Otherwise stay at single speed.
+5. Record the values and the choice in the impl log, the PR body and `docs/decisions/psx-cdd-drive-speed.md`.
+
+Gate: `cargo test -p cdd`; `cargo xtask check`; the psx integration suite, including the contention test, when double speed stays. The result is an emulator result.
+
 ### V — merge evidence
 
 `cargo xtask verify` through the `xtask-verify` skill on the final head, plus the psx suite.
 
 ## Out of scope
 
-- Double speed: `docs/todo/psx-cdd-double-speed.md`.
 - Interrupt-driven completion (`DICR`).
 - Bus timing registers, and any real-hardware claim.
 - DMA for other devices, and a kernel DMA interface.
