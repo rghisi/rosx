@@ -25,6 +25,7 @@ pub struct EventListener {
     channel: Channel,
     state: EventState,
     held: Vec<(u64, u32)>,
+    progress: Vec<(u32, u64)>,
 }
 
 impl EventListener {
@@ -53,6 +54,7 @@ impl EventListener {
             channel,
             state: EventState::new(listener, Syscall::now()),
             held: Vec::new(),
+            progress: Vec::new(),
         })
     }
 
@@ -64,6 +66,13 @@ impl EventListener {
             let now = Syscall::now();
             self.pump(now)?;
             if let Some(event) = self.state.pop_event() {
+                let terminal = match &event {
+                    Event::Written { conn } | Event::Failed { conn, .. } => Some(*conn),
+                    _ => None,
+                };
+                if let Some(conn) = terminal {
+                    self.clear_progress(conn);
+                }
                 return Ok(Some(event));
             }
             let now = Syscall::now();
@@ -87,6 +96,7 @@ impl EventListener {
                 return Err(TcpClientError::Transport);
             }
             let reply = Reply::decode(message.data()).map_err(|_| TcpClientError::Protocol)?;
+            let sent = matches!(&reply, Reply::Sent { .. });
             let data = match reply {
                 Reply::Data { token, length, .. } if length > 0 => {
                     let bytes = read_data(token).map_err(TcpClientError::from)?;
@@ -97,9 +107,17 @@ impl EventListener {
                 }
                 _ => Vec::new(),
             };
+            if let Reply::Sent { conn, .. } = reply {
+                let at = Syscall::now();
+                self.progress.retain(|(id, _)| *id != conn);
+                self.progress.push((conn, at));
+            }
             let result = self.state.reply(reply, data);
             self.release_completed()?;
             result?;
+            if sent {
+                return Ok(None);
+            }
         }
     }
 
@@ -108,15 +126,34 @@ impl EventListener {
     }
 
     pub fn send(&mut self, conn: u32, bytes: &[u8]) -> Result<(), TcpClientError> {
-        self.state.send(conn, bytes)
+        let result = self.state.send(conn, bytes);
+        if result.is_ok() {
+            self.clear_progress(conn);
+        }
+        result
     }
 
     pub fn close(&mut self, conn: u32) -> Result<(), TcpClientError> {
-        self.state.close(conn, false)
+        let result = self.state.close(conn, false);
+        self.clear_progress(conn);
+        result
     }
 
     pub fn abort(&mut self, conn: u32) -> Result<(), TcpClientError> {
-        self.state.close(conn, true)
+        let result = self.state.close(conn, true);
+        self.clear_progress(conn);
+        result
+    }
+
+    fn clear_progress(&mut self, conn: u32) {
+        self.progress.retain(|(id, _)| *id != conn);
+    }
+
+    pub fn write_progress(&self, conn: u32) -> Option<u64> {
+        self.progress
+            .iter()
+            .find(|(id, _)| *id == conn)
+            .map(|(_, at)| *at)
     }
 
     fn pump(&mut self, now_ms: u64) -> Result<(), TcpClientError> {

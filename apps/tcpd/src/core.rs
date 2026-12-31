@@ -198,7 +198,7 @@ impl Core {
         self.listener_generations[slot] += 1;
         for id in queue {
             if let Some((connection_slot, _)) = self.resolve(id) {
-                self.reset_slot(connection_slot);
+                let _ = self.reset_slot(connection_slot);
             }
         }
         for connection_slot in 0..MAX_CONNECTIONS {
@@ -206,7 +206,7 @@ impl Core {
                 connection.state == State::SynReceived && connection.source_port == port
             });
             if pending {
-                self.reset_slot(connection_slot);
+                let _ = self.reset_slot(connection_slot);
             }
         }
         true
@@ -380,7 +380,7 @@ impl Core {
         if let Some(origin) = held_origin(connection) {
             self.renew_origin_lease(origin, now_ms);
         }
-        Some(self.abort_slot(slot, CloseReason::Local))
+        Some(self.reset_slot(slot))
     }
 
     pub fn abort_owner(&mut self, owner: u32) -> Vec<Notice> {
@@ -784,7 +784,7 @@ impl Core {
         true
     }
 
-    fn reset_slot(&mut self, slot: usize) {
+    fn reset_slot(&mut self, slot: usize) -> Notice {
         let (destination, spec) = {
             let connection = self.slots[slot].as_ref().expect("resetting");
             let spec = SegmentSpec {
@@ -800,7 +800,7 @@ impl Core {
             (connection.destination, spec)
         };
         self.emit(destination, &spec);
-        self.abort_slot(slot, CloseReason::Local);
+        self.abort_slot(slot, CloseReason::Local)
     }
 
     fn free_listener_slot(&self) -> Option<usize> {
@@ -3105,6 +3105,17 @@ mod tests {
             .accept(listener, 60_200)
             .expect("the listener survived the close-to-accept gap");
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn aborting_an_established_connection_emits_a_reset() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        assert!(harness.core.abort(id, 10).is_some());
+        let reset = harness.received();
+        assert_eq!(reset.len(), 1);
+        assert!(reset[0].flags.contains(Flags::RST));
+        assert!(harness.core.owner_of(id).is_none());
     }
 
     #[test]

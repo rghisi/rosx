@@ -1,4 +1,5 @@
 use crate::error::CancelError;
+use crate::error::DataError;
 use crate::handle::UserFutureHandle;
 use crate::ipc::connection::Connection;
 use crate::ipc::select::Waitable;
@@ -65,10 +66,11 @@ impl<T: Transport> Channel<T> {
 
     pub fn release(&self, token: u32) -> Result<(), IpcError> {
         let result = self.connection.transport().borrow_mut().release(token);
-        if result.is_ok() {
+        let already_released = matches!(&result, Err(IpcError::Data(DataError::NotFound)));
+        if result.is_ok() || already_released {
             self.held.borrow_mut().retain(|held| *held != token);
         }
-        result
+        if already_released { Ok(()) } else { result }
     }
 
     pub fn receive(&self) -> Result<Message, IpcError> {
@@ -176,6 +178,7 @@ mod tests {
         wait_results: VecDeque<Result<[u8; MESSAGE_PAYLOAD_BYTES], IpcError>>,
         cancel_results: VecDeque<Result<(), CancelError>>,
         send_results: VecDeque<Result<(), IpcError>>,
+        release_results: VecDeque<Result<(), IpcError>>,
     }
 
     thread_local! {
@@ -322,7 +325,11 @@ mod tests {
 
         fn release(&mut self, token: u32) -> Result<(), IpcError> {
             self.script.borrow_mut().events.push(Event::Release(token));
-            Ok(())
+            self.script
+                .borrow_mut()
+                .release_results
+                .pop_front()
+                .unwrap_or(Ok(()))
         }
     }
 
@@ -600,6 +607,24 @@ mod tests {
                     })
                     .collect();
                 assert_eq!(releases, vec![0x3000]);
+            },
+        );
+    }
+
+    #[test]
+    fn release_treats_an_already_consumed_token_as_released() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                release_results: VecDeque::from([Err(IpcError::Data(DataError::NotFound))]),
+                ..Script::default()
+            },
+            |_script| {
+                let channel = connected_channel();
+                let frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+                channel.send_holding(&frame, held_object(0x3000)).unwrap();
+                channel.release(0x3000).unwrap();
+                assert!(channel.held.borrow().is_empty());
             },
         );
     }

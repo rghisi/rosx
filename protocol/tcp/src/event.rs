@@ -377,6 +377,7 @@ impl EventState {
             }
             return Err(TcpClientError::Protocol);
         };
+        let expected = self.requests[index].payload.len();
         self.complete_request(index);
         let Some(connection_index) = self.connection_index(conn) else {
             return Err(TcpClientError::Protocol);
@@ -384,8 +385,7 @@ impl EventState {
         let Some(operation) = self.connections[connection_index].send.as_mut() else {
             return Err(TcpClientError::Protocol);
         };
-        let remaining = operation.bytes.len() - operation.offset;
-        if accepted == 0 || accepted > remaining {
+        if accepted == 0 || accepted > expected {
             self.connections[connection_index].send = None;
             return Err(TcpClientError::Protocol);
         }
@@ -980,6 +980,27 @@ mod tests {
             .unwrap();
         state.take_completed();
         assert_eq!(state.pop_event(), Some(Event::Written { conn: 1 }));
+    }
+
+    #[test]
+    fn a_sent_reply_cannot_accept_beyond_its_chunk() {
+        let mut state = state();
+        accept_all(&mut state, 1);
+        state.send(1, &[9u8; 5000]).unwrap();
+        let first = dispatch_sent(&mut state, 0);
+        let Outbound::Send { .. } = first else {
+            panic!("expected a send")
+        };
+        assert_eq!(
+            state.reply(
+                Reply::Sent {
+                    conn: 1,
+                    accepted: (MAX_PAYLOAD_BYTES + 1) as u16,
+                },
+                Vec::new(),
+            ),
+            Err(TcpClientError::Protocol)
+        );
     }
 
     #[test]
