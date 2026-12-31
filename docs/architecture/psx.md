@@ -92,12 +92,18 @@ lives in `plans/mips-psx-port-impl.md`.
   only `-8mb` and `-2mb`) and the port's chosen setting
   (`docs/decisions/mips-psx-develops-with-8-mib.md`); fitting the 2 MiB
   retail machine is out of scope (`docs/todo/mips-psx-fit-in-2-mib.md`).
+- The kernel owns `DPCR` (`0x1f80_10f0`) and enables CD-ROM DMA channel 3
+  at boot, preserving every other field. `cdd` programs channel 3 only
+  through its granted `MADR`/`BCR`/`CHCR` window (`0x1f80_10b0`, len `0x0c`);
+  no user task can write `DPCR`.
 - MMIO device windows are granted through `IoAcquire` against the arch's
-  fixed `Platform::IO_POOL`, whose two entries name the SIO1 window
-  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`) and the CD-ROM register
-  window (`0x1f80_1800`, len `0x4`, `IoSpace::Memory`); `sio1d` and `cdd`
-  hold theirs for the daemon's life via `IoWindow::acquire_memory`, so a
-  probe of either answers busy.
+  fixed `Platform::IO_POOL`, whose three entries name the SIO1 window
+  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`), the CD-ROM register
+  window (`0x1f80_1800`, len `0x4`, `IoSpace::Memory`), and the channel 3
+  window (`0x1f80_10b0`, len `0x0c`, `IoSpace::Memory`); `sio1d` and `cdd`
+  hold their SIO1/CD windows for the daemon's life via
+  `IoWindow::acquire_memory`, so a probe of either answers busy. The channel
+  3 window is reserved for `cdd`'s DMA path.
 - Real hardware is untested: the HI/LO one-instruction-late commit hazard
   is accepted (`docs/decisions/mips-psx-hilo-hazard-accepted.md`), and
   controllers, graphics and sound are out of scope

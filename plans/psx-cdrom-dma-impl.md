@@ -11,7 +11,10 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **Design-review invariants:** keep `cdd` behind `CdPorts`; the kernel owns `DPCR`, and channel 3 is granted to user space only through `IO_POOL`. M0 changes no `system`, `protocol/*`, scheduler, kernel, 486 floor, dependency, ABI, or wire format. Every PSX behaviour claim is an emulator claim, not hardware evidence.
 - **M0 characterization:** the existing fake-drive tests already cover a foreign header causing a new seek and the retry cap. I strengthened them with explicit `SETLOC`/`PAUSE` counts and an initial-plus-`MAX_RETRIES` `READN` count instead of adding duplicate tests; the production driver is unchanged.
 - **Benchmark method:** the largest disc file is `/srv/vfsd` (334236 bytes). Guest time is the difference between the `mem` uptime samples immediately before and after `wc --checksum /srv/vfsd`; the existing `mem` report has one-second resolution. The baseline is tied to head `af82f27f439c`, not to a later tree.
-- **Temporary spike unsafe (not committed):** `arch/mips/psx/src/main.rs:88` — one volatile `DPCR` read and bit-15 write just after SIO initialization to enable channel 3 for the spike. The spike and this token are reverted before the M0 gate and commit; the permanent M1 unsafe will be recorded separately.
+- **M0 commit:** `f910ea50` is recorded here in M1, as required by the next-commit rule.
+- **M1 unsafe:** `arch/mips/psx/src/main.rs:81` — one volatile `DPCR` read and bit-15 write at boot to enable channel 3 while preserving every other field. Kernel-owned MMIO has no safe Rust register API; the wrapper's doc comment links `docs/rationale/mips-psx-machine-seams.md`, and the baseline raise and decision record land in this commit.
+- **M1 invariants:** the kernel alone writes `DPCR`; channel 3 is available to `cdd` only through the `IO_POOL` grant. Enable happens after SIO initialization and before any user task starts, with no scheduler, `system`, `protocol/*`, ABI, wire, dependency, or 486-floor change.
+- **Temporary spike unsafe (not committed):** `arch/mips/psx/src/main.rs:88` — one volatile `DPCR` read and bit-15 write just after SIO initialization to enable channel 3 for the spike. The spike and this token are reverted before the M0 gate and commit; the permanent M1 unsafe is recorded separately above.
 
 ## Milestones
 
@@ -37,6 +40,24 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 **Not run at M0:** x86 and other-architecture integration suites and real-hardware validation. The full PSX integration suite and `cargo xtask check` passed as named above.
 
+### M1 — enable and grant the channel
+
+- **Edits:** `arch/mips/psx/src/virt.rs` now names `DPCR` (`0x1f80_10f0`) and the channel 3 block (`0x1f80_10b0`, len `0x0c`). `arch/mips/psx/src/main.rs` adds the pool entry and a small `enable_cd_dma` wrapper that reads `DPCR`, sets bit 15, and writes the other fields back unchanged after SIO initialization and before user tasks start. `docs/architecture/psx.md` records kernel ownership of `DPCR` and user programming through the grant; `docs/rationale/mips-psx-machine-seams.md` records the volatile-access invariant and the M0 spike evidence.
+- **Unsafe record:** `new-unsafe.sh --block main` reported `arch/mips/psx/src/main.rs:81`; the reason is recorded under **Decisions taken**, and `new-unsafe.sh --check plans/psx-cdrom-dma-impl.md main` passed. The first `cargo xtask check-style` correctly failed with `arch/mips/psx has 30, baseline allows 29`. `cargo xtask check-style --update-baseline --allow-increase "Enable PSX CD-ROM DMA channel 3 at boot with one volatile DPCR read/write; the kernel owns DPCR and cdd uses only the granted channel window."` raised the count to 30 and wrote `docs/decisions/gate-baseline-unsafe-raised-2026-12-31.md`; the following `cargo xtask check-style` passed.
+- **Gate:** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check-1 cargo xtask check` → `PASS m1-check-1 exit=0 head=f910ea5056ab seconds=46 DIRTY-TREE`. A fresh `cargo xtask build psx` stripped all 55 user ELFs. The full command `bash .claude/skills/xtask-verify/scripts/suite.sh m1-psx-suite-1 env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS m1-psx-suite-1 exit=0 head=f910ea5056ab seconds=906 DIRTY-TREE`; the unchanged PSX integration suite passed with the channel enabled and the new grant present.
+
+**M1 checklist answers:**
+
+1. **Documents:** the PSX invariant and the machine-seam rationale changed in the same commit as the code; the generated unsafe decision record is included.
+2. **Layers:** the arch crate owns the hardware register operation; no kernel, user-space, or lower-layer concrete type was added. `cdd` remains unchanged until M2.
+3. **Routing and release:** the existing `IoAcquire` pool admits the new range; there is no new user release route. `DPCR` has no user grant or release path.
+4. **Cost:** one volatile read and one volatile write occur once at boot. The pool gains one entry; admission and release costs are otherwise unchanged, and there is no per-sector DMA cost in M1.
+5. **Contracts:** no `system`, `protocol/*`, ABI, wire format, third-party dependency, scheduler, or 486-floor change was made.
+6. **Numbers:** the unsafe baseline is 29 → 30 with its decision record; the register addresses are the plan's values. No memory pin or roster count changed.
+7. **x86_32:** no x86_32 runtime code changed; the gate's x86_32 ISA stage passed. The M1 runtime evidence is PSX-emulator evidence only.
+
+**Not run at M1:** the M2 user-space DMA transfer and real-hardware validation. The full PSX integration suite and `cargo xtask check` passed as named above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -50,3 +71,4 @@ M0 | load trial 3 was cancelled while its wrapper waited for another worktree's 
 M0 | the first spike transcript test failed to compile because of an unused mut binding | UNGUARDED | 1 compile fix
 M0 | the first DPCR transcript was emitted before SIO initialization and was invisible to the harness | ENV-TRAP | moved the temporary enable after sio::init and reran
 M0 | load trial 3b returned exit 4 because another xtask verify was live | ENV-TRAP | trial not run; queued again
+M1 | initial check-style reported arch/mips/psx unsafe count 30 against baseline 29 | TASK | recorded the planned baseline raise and decision record
