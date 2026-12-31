@@ -1,7 +1,8 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 use tests_integration::arch::requires_roster_app;
 use tests_integration::qemu::QemuSession;
-use tests_integration::shared::{process_names, SharedSession};
+use tests_integration::shared::{process_names, process_set_drift, SharedSession};
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const INTERRUPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -47,10 +48,18 @@ fn buffer(session: &mut QemuSession) {
     run_case(session, "buffer");
 }
 
+fn process_set(session: &mut QemuSession) -> BTreeSet<String> {
+    let mark = session.mark();
+    let report = session.run_command("ps", |delta| delta.contains("processes,"), 1, CASE_TIMEOUT);
+    session.expect_output_since(mark, "rose>", CASE_TIMEOUT);
+    process_names(&report)
+}
+
 fn hang_then_ctrl_c(session: &mut QemuSession) {
     if !requires_roster_app("syncprb", "sync_probe.hang") {
         return;
     }
+    let baseline = process_set(session);
     let mark = session.mark();
     session.send_line("syncprb hang");
     session.expect_output_since(mark, "SYNCPROBE hang PASS", CASE_TIMEOUT);
@@ -63,8 +72,8 @@ fn hang_then_ctrl_c(session: &mut QemuSession) {
     session.expect_output_since(ps_mark, "processes,", CASE_TIMEOUT);
     session.expect_output_since(ps_mark, "rose>", CASE_TIMEOUT);
     let report = session.content_since(ps_mark);
-    assert!(
-        !process_names(&report).contains("syncprb"),
-        "Ctrl-C left syncprb threads alive:\n{report}"
-    );
+    let current = process_names(&report);
+    if let Some(drift) = process_set_drift(&baseline, &current) {
+        panic!("Ctrl-C changed the process set:\n{drift}\n{report}");
+    }
 }
