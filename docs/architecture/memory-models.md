@@ -37,7 +37,7 @@ Each step adds only what it uses. An operation with no caller is not added.
 | R5 | copy in and copy out through a translation |
 | R6 | resolve a fault: done, waiting for a page, or kill |
 
-A flat model implements the later operations trivially. `kernel/` still handles every answer, so it needs no test for the mode: a flat port without port-level fault handlers never reports a fault. The x86_64-mmu twin uses the flat model but its port installs fault handlers that report and halt faults; ending a faulting program remains a later milestone.
+A flat model implements the later operations trivially. `kernel/` still handles every answer, so it needs no test for the mode: a flat port without port-level fault handlers never reports a fault. The x86_64-mmu twin uses the flat model but its port installs fault handlers that report and halt faults; ending a faulting program remains a later milestone. M2 refuses boot maps with dropped regions, reserves kernel-owned tables before bootstrap, maps RAM with 4 KiB leaves, leaves page 0 absent and addresses above RAM on 2 MiB pages, marks `.text` and `.rodata` read-only, and sets `CR0.WP`.
 
 ## Requirements that R6 places on earlier steps
 

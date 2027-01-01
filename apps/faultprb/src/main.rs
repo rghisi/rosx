@@ -5,11 +5,12 @@ use usrlib::help::{Command, Spec};
 use usrlib::println;
 
 const KERNEL_TEXT: u64 = 0xFFFF_8000_0010_0000;
+const KERNEL_RODATA: u64 = 0xFFFF_8000_0014_2000;
 
 const SPEC: Spec = Spec {
     name: "faultprb",
     summary: "probe CPU faults on the x86_64-mmu port",
-    usage: &["faultprb <null|text|high>"],
+    usage: &["faultprb <null|text|high|rodata>"],
     commands: &[
         Command {
             name: "null",
@@ -26,8 +27,13 @@ const SPEC: Spec = Spec {
             usage: "",
             summary: "write to 4 GiB",
         },
+        Command {
+            name: "rodata",
+            usage: "",
+            summary: "write to the start of kernel read-only data",
+        },
     ],
-    examples: &["faultprb null", "faultprb text", "faultprb high"],
+    examples: &["faultprb null", "faultprb text", "faultprb high", "faultprb rodata"],
 };
 
 fn main() {
@@ -53,6 +59,10 @@ fn main() {
         ["high"] => {
             write_probe(0x1_0000_0000, false);
             println!("faultprb high: write returned");
+        }
+        ["rodata"] => {
+            write_probe(KERNEL_RODATA, true);
+            println!("faultprb rodata: write returned");
         }
         [] => println!("{}", help::render(&SPEC, help::Topic::Overview)),
         _ => println!("{}", help::usage_error(&SPEC)),

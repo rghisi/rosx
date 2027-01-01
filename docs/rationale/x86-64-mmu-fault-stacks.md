@@ -25,7 +25,8 @@ report path because its saved frame cannot reliably classify the original fault.
 M1 installs the handlers before bootstrap and tests `faultprb high` in a fresh
 x86_64-mmu VM. The integration case requires vector 14, error `0x2`, address
 `0x100000000`, the app task name, and the halting report, with no returned write
-or later shell prompt. The focused M1 QEMU run passed all three probe cases.
+or later shell prompt. The focused M1 QEMU run passed all three probe cases;
+M2's `null` and `text` cases now require their page-fault reports and halts too.
 
 ## Status
 verified in QEMU; unverified on hardware

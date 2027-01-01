@@ -1006,6 +1006,7 @@ version = "0.1.0"
 dependencies = [
  "kernel",
  "pic8259",
+ "rosx-boot-common",
  "spin",
  "system",
  "x86-generic",

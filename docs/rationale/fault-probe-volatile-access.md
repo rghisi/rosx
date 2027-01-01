@@ -18,10 +18,16 @@ kernel text would corrupt the kernel instead of only testing its permissions. Mo
 probe into a production path would expose an intentional invalid access outside the test.
 
 ## Evidence
-`tests-integration/tests/fault_probe.rs` runs `faultprb null` and `faultprb text` on the
-unprotected twin and requires a returned write plus a clean shell prompt. M1 adds
-`faultprb high` in a separate fresh VM and requires the fault report and halt. The M0
-gate is `ROSX_ARCH=x86_64-mmu cargo xtask test`; the M1 gate is the same twin suite.
+`tests-integration/tests/fault_probe.rs` characterizes `faultprb null` and
+`faultprb text` on the unprotected M0 twin with returned writes and clean shell
+prompts. M1 adds `faultprb high` in a separate fresh VM and requires the fault
+report and halt. M2 changes the expected behavior: `null` reports vector 14,
+error `0x2`, address `0x0`; `text` reports vector 14, error `0x3`, at kernel
+text; `high` retains error `0x2` at 4 GiB. M2 also adds `faultprb rodata`, whose
+address is the measured `rodata_start` symbol `0xFFFF_8000_0014_2000`; it requires
+error `0x3` at that real `.rodata` page. Each case requires the app-fault halting
+line, no returned write or later prompt, and a still-running VM. The M0, M1 and
+M2 gates are `ROSX_ARCH=x86_64-mmu cargo xtask test`.
 
 ## Status
 verified
