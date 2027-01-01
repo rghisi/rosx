@@ -20,6 +20,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M3 load follow-up:** all five primary M3 trials had zero failed reads and zero wrong checksums. This is a proposal to close `docs/todo/psx-disc-reads-fail-under-cpu-load.md` for the maintainer, not a unilateral closure or a hardware claim; the todo remains open pending that decision.
 - **M3 commit and M4 invariants:** M3 is commit `e2ff02e15c39`. M4 keeps the existing DMA ownership and polling boundaries, changes only the drive-speed mode after the required A/B, and removes every temporary re-seek print and measurement harness before the gate. Double speed is an emulator decision in `docs/decisions/psx-cdd-drive-speed.md`; no bus-timing, scheduler, retry, wire, dependency, or hardware claim is added.
 - **Main reconciliation:** merge `origin/main@c2162a0d` without changing the M0–M4 implementation or recorded measurements. The shared decision record keeps both independent baseline raises (`arch/mips/psx` 29 → 30 for DPCR and `usrlib` 73 → 74 for the mutex guard), and the style baseline keeps both counts. This reconciliation adds no unsafe token, dependency, scheduler/retry/bus-timing change, or hardware claim; it adds no `system`/`protocol/*` ABI or wire change beyond the incoming mainline commits. `CdPorts`, kernel-owned `DPCR`, the `IO_POOL` grant, polled DMA completion, and exact checksum acceptance remain unchanged.
+- **Review 6583688405 trial-count deviation:** the general load-limit section asks for at least five trials, while M4 step 3 specifically asks for at least three runs per timed case. The M4 single/double A/B used three runs per speed as M4 step 3 states; the separate M3 primary load comparison used five original-harness trials on each head. No additional M4 trials were run, and the recorded values remain unchanged.
 
 ## Milestones
 
@@ -150,6 +151,13 @@ PASS merge-verify-1 exit=0 head=d8476a11e683 seconds=2572
 5. **Contracts:** the reconciliation adds no `system`/`protocol/*` ABI or wire change, third-party dependency, scheduler/retry change, bus-timing change, or 486-floor change beyond the incoming `main` commits.
 6. **Numbers:** all M0–M4 benchmark SHAs, values, percent differences, and threshold warnings remain unchanged. The new exact-head gate and suite verdicts are listed above; no final-head timing measurement is claimed.
 7. **x86_32:** the branch adds no x86_32 runtime code. The fresh full verification on `d8476a11` includes the x86_32 gate and integration coverage.
+
+## Review 6583688405
+
+- **5116855115 (`apps/cdd/src/main.rs`):** replaced the shared `as_ptr()` DMA target with `buffer.0.as_mut_ptr() as usize as u32`; the transfer still uses the existing aligned buffer and compiler fences, and this adds no `unsafe` token.
+- **5116855119 (`apps/cdd/src/lib.rs`):** updated `docs/decisions/psx-cdd-wake-up-preemption.md` to describe whole-sector DMA, BFRD disarming, the retained header check, removed post-copy checks, and the 6.7 ms double-speed period.
+- **5116855122 (`plans/psx-cdrom-dma-impl.md`):** recorded the M4 three-run A/B choice as a deviation from the general five-trial load measurement; no additional benchmark runs were made.
+- **5116855126 (`docs/architecture/psx.md`):** now says `cdd` holds the CD and channel 3 windows for the daemon's life and removes the incorrect “reserved” wording.
 
 ## Friction log
 

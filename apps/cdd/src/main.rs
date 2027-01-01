@@ -84,7 +84,7 @@ impl CdPorts for RegisterPorts {
     fn dma_sector(&mut self, buffer: &mut SectorBuffer) -> Result<(), Fault> {
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.dma_window
-            .write32(0, buffer.0.as_ptr() as usize as u32)
+            .write32(0, buffer.0.as_mut_ptr() as usize as u32)
             .map_err(|_| Fault::Bus)?;
         self.dma_window
             .write32(4, (SECTOR_BYTES / 4) as u32 | (1 << 16))

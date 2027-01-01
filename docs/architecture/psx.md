@@ -102,10 +102,9 @@ lives in `plans/mips-psx-port-impl.md`.
   fixed `Platform::IO_POOL`, whose three entries name the SIO1 window
   (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`), the CD-ROM register
   window (`0x1f80_1800`, len `0x4`, `IoSpace::Memory`), and the channel 3
-  window (`0x1f80_10b0`, len `0x0c`, `IoSpace::Memory`); `sio1d` and `cdd`
-  hold their SIO1/CD windows for the daemon's life via
-  `IoWindow::acquire_memory`, so a probe of either answers busy. The channel
-  3 window is reserved for `cdd`'s DMA path.
+  window (`0x1f80_10b0`, len `0x0c`, `IoSpace::Memory`); `sio1d` holds its
+  SIO1 window and `cdd` holds its CD and channel 3 windows for the daemon's
+  life via `IoWindow::acquire_memory`, so a probe of a held window answers busy.
 - Real hardware is untested: the HI/LO one-instruction-late commit hazard
   is accepted (`docs/decisions/mips-psx-hilo-hazard-accepted.md`), and
   controllers, graphics and sound are out of scope
