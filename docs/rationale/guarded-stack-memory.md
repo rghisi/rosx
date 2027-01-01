@@ -38,11 +38,12 @@ an alias can permit the overflow write to continue through that alias.
 
 Host tests in `memory-guarded` cover allocation, typed release, ordinary release,
 failed guard operations, and alignment refusal. Pure `x86_64-generic` tests cover
-leaf-entry validation and guard restoration. The real-twin `review-fix-twin-probes`
-and `review-fix-final-verify-2` runs compared CR2 with the fault-time guard
-diagnostic and checked the recursive function RIP; they also required no guard
-diagnostic before the probe starts. Those runs predate the PTE-based classifier;
-the current post-thread case and its verdict are recorded in the implementation log.
+leaf-entry validation and guard restoration. The real-twin `review2-twin-probes-4`
+run passed all nine fault-probe tests on clean head `dab49d0e`: it compared CR2
+with the PTE-derived fault-time diagnostic, checked the recursive function RIP,
+required no diagnostic before the probe, and passed `overflow-after-thread`.
+The earlier `review-fix-twin-probes` and `review-fix-final-verify-2` runs are the
+evidence for the preceding last-unmap implementation.
 
 ## Status
 

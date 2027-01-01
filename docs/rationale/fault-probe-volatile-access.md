@@ -41,9 +41,11 @@ fault-time guard classification after stack release. App-classified cases requir
 line, `faultprb faulted`, a later shell prompt and a still-running VM; the syscall
 case requires a kernel-classified halt and no later prompt on the twin. The optimized x86_64
 ELF disassembly shows a `0x408`-byte frame and an indirect recursive call, rather
-than a single-frame loop. The M0–M4 gates are `ROSX_ARCH=x86_64-mmu cargo xtask test`;
-M3's `m3-fault-probe-kernel-guard` and `m3-twin-test-review2` runs passed the five
-then-existing cases, and M4's focused runs are recorded in the implementation log.
+than a single-frame loop. The current `review2-twin-probes-4`,
+`review2-flat64-probe-2`, and `review2-flat32-probe-2` runs each passed all nine
+test functions on clean head `dab49d0e`, including post-thread overflow and the
+flat read-back/restoration case. Earlier M3/M4 runs and gates remain historical
+in the implementation log.
 
 ## Status
 verified in QEMU; unverified on hardware
