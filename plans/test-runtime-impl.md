@@ -16,7 +16,8 @@ The plan PR #272 was merged before the work finished. The execution continues on
 - The boot-media and harness invariants remain unchanged: release kernels still come through absolute `ROSX_KERNEL_ELF`, chain-boot media and console channels are untouched, and `xtask::run_tests` only adds per-port log setup and printing.
 - Checklist section 7: this is host-side test tooling, so there is no guest or x86_32 binary footprint. M1 measured the TCP behavior on both x86 ports; M2's old-order proof is x86_64, and the final cross-architecture verification remains V rather than being claimed here.
 - The ROM invariants remain unchanged: `pack_rom`, `write_disc`, the per-port rosters and `INITRD.BIN` lifecycle are untouched, and no kstats wire or consumer changed. Checklist section 6 is unaffected because the new wait log is a host diagnostic file, not a guest memory tier.
-- M3 used temporary, environment-gated timestamps in `ConsoleIo` and `cd_rom_flow`; they were reverted before the fix. The fix changes only the background-pipeline test's wait boundary, not its assertions, retry count, guest code or wire contract.
+- M3 used temporary, environment-gated timestamps in `ConsoleIo` and `cd_rom_flow`; they were reverted before the fix. The fix changes only the background-pipeline test's wait boundary, not its assertions, guest code or wire contract.
+- M4 uses the shell's documented `arp started` announcement and prompt as the injector barrier. It does not change the ARP client, frame count, watch duration or assertion; intentional network stalls, lease expiry and settling delays remain.
 
 ## Milestones
 
@@ -258,7 +259,7 @@ The audit used `ROSX_SHARED_TIMING=1 ROSX_STEP_TIMING=1` and the same three test
 
 The three checksum batches took 37.636 s, 29.399 s and 21.132 s of output wait. In `psx_returned_apps`, `stress align` alone took 174.008 s of output wait; `bench yield` took 9.661 s and `fsbench` took 7.676 s. The alignment scenario intentionally performs 2,000 allocation and payload-verification operations, so this is guest work rather than an idle harness wait and the test remains unchanged. The repeated pipelines and checksum batches likewise remain intact.
 
-The clear test/harness cause is in `a_background_pipeline_reports_finished_once`: the first `sleep` was followed by a 60.000 s wait for `cat | wc finished`, then a second `sleep` and a 1.014 s successful wait. The shell reaps background jobs only while processing another command, so the first wait cannot observe an announcement that has not yet been reaped. The first revision waited for the prompt after each of five `sleep` commands, but `m3-after-focused-1ac0de2f` failed because five 1 s sleeps did not give the background pipeline enough time to finish. The corrected revision uses a 120 s deadline, waits for the prompt after each `sleep`, and checks the accumulated output for the announcement. It preserves the exactly-one-announcement assertion and the original two-times-60-s worst-case window, while making every wait observable at a prompt boundary. The preliminary targeted run `m3-pipes-deadline-precommit-1ac0de2f` passed with exit 0 in 250 s on the dirty revision; its background body was 10.730 s, down from 66.059 s in the audit. The full after-fix suite measurement is recorded below after it runs on the committed head.
+The clear test/harness cause is in `a_background_pipeline_reports_finished_once`: the first `sleep` was followed by a 60.000 s wait for `cat | wc finished`, then a second `sleep` and a 1.014 s successful wait. The shell reaps background jobs only while processing another command, so the first wait cannot observe an announcement that has not yet been reaped. The first revision waited for the prompt after each of five `sleep` commands, but `m3-after-focused-1ac0de2f` failed because five 1 s sleeps did not give the background pipeline enough time to finish. The corrected revision uses a 120 s deadline, waits for the prompt after each `sleep`, and checks the accumulated output for the announcement. It preserves the exactly-one-announcement assertion and the original two-times-60-s worst-case window, while making every wait observable at a prompt boundary. The preliminary targeted run `m3-pipes-deadline-precommit-1ac0de2f` passed with exit 0 in 250 s on the dirty revision; its background body was 10.730 s, down from 66.059 s in the audit. The full after-fix suite measurement is recorded below.
 
 Design-review answers: the test-only edit leaves the pipe wire contract, boot media, ROM rosters and all assertions unchanged; no lower-layer type or release route was added; the create/release loop has no new resource; nothing was added to `system` or `protocol/*`; M0 and the audit remain separate baselines rather than being replaced by the after measurement; and the x86_32 guest footprint and instruction cost are zero because only a PSX integration test changed. The host-side cost of the new wait is one output wait and one content scan per `sleep`, bounded by the 120 s deadline and the existing 60 s per-command budget.
 
@@ -276,6 +277,29 @@ WARNING: threshold exceeded: `pipes_cases_share_one_session`, psx, -21.794% (lim
 WARNING: threshold exceeded: full PSX integration suite, psx, -7.317% (limit 5%).
 
 The full PSX integration gate passed on the committed head. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check-final-848020cc cargo xtask check` printed `PASS m3-check-final-848020cc exit=0 head=848020ccee14 seconds=42`; its raw log ends with `==> check: all stages green` and `exit=0`. The evidence-only rerun `m3-check-evidence-848020cc` also printed `PASS m3-check-evidence-848020cc exit=0 head=848020ccee14 seconds=43`. The earlier pre-commit gate passed, and no `unsafe` lines were added or removed.
+
+### M4 — remove the remaining blind waits
+
+Committed test head: `3b58a2df44faa15b84eb65ca35a35f2ebe47d682`. The only code change is `tests-integration/tests/arp_watch.rs`: launch `arp watch 8 &`, wait for the shell's `arp started` announcement and the prompt, and only then start the host injector. The injector still sends the same ten frames at one-second intervals, the watch still runs for eight seconds, and the original frame assertion and transcript check remain. The five-second blind initial delay and its 500 ms polling loop are gone. No product, ABI, wire, assertion or test-ignore change was made.
+
+The M0 x86_64 case time was 16.794 s at `209a96bc95b9c579a9328908c615e8a9b0991b50`. The final committed-head runs used the same targeted command with `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/stellar-cabin/target/rosx/release/rosx` and suite names `m4-final-arp-x86_64-1` through `-3`; all printed `PASS ... exit=0 head=3b58a2df44fa`. Their case times and differences from M0 are:
+
+| Run | Seconds | Difference from M0 |
+|---|---:|---:|
+| `m4-final-arp-x86_64-1` | 12.182 | -27.462% |
+| `m4-final-arp-x86_64-2` | 12.118 | -27.843% |
+| `m4-final-arp-x86_64-3` | 12.139 | -27.718% |
+| Mean | 12.146 | -27.675% |
+
+WARNING: threshold exceeded: `arp_watch_decodes_injected_frame` mean, x86_64, -27.675% (limit 5%).
+
+The same three-run gate on x86_32 used `ROSX_ARCH=x86_32 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/stellar-cabin/target/rosx-i486/release/rosx-x86_32` and suite names `m4-final-arp-x86_32-1` through `-3`; all printed `PASS ... exit=0 head=3b58a2df44fa`. The case times were 12.174 s, 12.160 s and 12.009 s. There is no per-case x86_32 arp_watch baseline in M0, so no percentage improvement is claimed for that port. The x86_64-mmu repetition gate was not run separately; it remains covered by V rather than being claimed here.
+
+The other fixed delays were reviewed and intentionally retained: the 32 s TCP lease is the behavior under test and is out of scope; the TCP hold-open and stall intervals exercise connection behavior; the early-server delay exercises a delayed reply; the conditional kstats delay is a settling path rather than a fixed startup wait; and the network retry backoffs are host retry policy. M0 found no additional expired command/key waits beyond the four TCP cases already fixed in M1, and M3's full PSX suite passed.
+
+Design-review answers: the shell invariant that background jobs are reaped at prompt boundaries is preserved; the test waits for the documented `arp started` output rather than adding a product message; no lower-layer type, resource route, `system` or `protocol/*` item was added; the create/release loop has no new resource; M0 and the final measurements remain separate; and the x86_32 guest footprint and instruction cost are zero because only a host integration test changed. The host cost is one background launch, one prompt wait and one completion wait instead of the former blind delay and polling loop.
+
+Gate: all three final runs passed on each of x86_64 and x86_32 at the recorded head. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check-final-3b58a2df cargo xtask check` printed `PASS m4-check-final-3b58a2df exit=0 head=3b58a2df44fa seconds=40`; its raw log ends with `==> check: all stages green` and `exit=0`. The evidence-only rerun `m4-check-evidence-3b58a2df` also printed `PASS m4-check-evidence-3b58a2df exit=0 head=3b58a2df44fa seconds=40`. The pre-commit gate and the commit hook also passed, and `new-unsafe.sh` reported zero added or removed unsafe lines.
 
 ## V — merge evidence
 
