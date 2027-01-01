@@ -28,7 +28,7 @@ Files to change, the exact change and why. Each step leaves `cargo xtask check` 
 Gate: the commands and their expected output.
 
 ### V — merge evidence
-`cargo xtask verify` through the `xtask-verify` skill, on the final head.
+Run the default `cargo xtask verify` through the `xtask-verify` skill on the final head, plus the ports required by the skill's "When to add a port" table for this plan's changes. Record the scope and anything left to CI.
 
 ## Out of scope
 

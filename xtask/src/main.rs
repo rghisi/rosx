@@ -556,7 +556,79 @@ fn check_command() {
     println!("==> check: all stages green");
 }
 
-fn verify_command() {
+const DEFAULT_VERIFY_PORTS: [&str; 2] = ["x86_64", "x86_64-mmu"];
+
+struct VerifySelection {
+    ports: Vec<&'static ArchSpec>,
+    boot_test: bool,
+}
+
+fn parse_verify_args(args: &[String]) -> Result<VerifySelection, String> {
+    let mut all = false;
+    let mut boot_test = false;
+    let mut named_ports = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "all" => all = true,
+            "--boot-test" => boot_test = true,
+            _ => {
+                let spec = arch::find(arg).ok_or_else(|| arg.clone())?;
+                named_ports.push(spec.name);
+            }
+        }
+    }
+    if all {
+        boot_test = true;
+    }
+    let ports = arch::all_specs()
+        .iter()
+        .filter(|spec| {
+            all || DEFAULT_VERIFY_PORTS.contains(&spec.name) || named_ports.contains(&spec.name)
+        })
+        .collect();
+    Ok(VerifySelection { ports, boot_test })
+}
+
+fn build_verify_port(spec: &ArchSpec) {
+    println!("==> verify stage: build {}", spec.name);
+    build_apps(spec);
+    pack_rom(spec);
+    build_kernel(false, spec);
+    if runner_registry::find(spec.name)
+        .expect("registered arches are runnable")
+        .flow_support()
+        .boot_disk
+    {
+        create_boot_disk(false, spec);
+        boot_disk::prepare_medium(false, spec);
+    }
+}
+
+fn verify_scope_line(selection: &VerifySelection) -> String {
+    let mut ran = vec!["gate"];
+    ran.extend(selection.ports.iter().map(|spec| spec.name));
+    if selection.boot_test {
+        ran.push("boot-test");
+    }
+    let mut left: Vec<&'static str> = arch::all_specs()
+        .iter()
+        .map(|spec| spec.name)
+        .filter(|name| !selection.ports.iter().any(|spec| spec.name == *name))
+        .collect();
+    if !selection.boot_test {
+        left.push("boot-test");
+    }
+    if left.is_empty() {
+        left.push("none");
+    }
+    format!(
+        "==> verify scope: ran {}; left to CI: {}",
+        ran.join(", "),
+        left.join(", ")
+    )
+}
+
+fn verify_command(selection: VerifySelection) {
     if env::var_os("ROSX_KERNEL_ELF").is_some_and(|value| !value.is_empty()) {
         eprintln!(
             "verify builds each arch's kernel itself; unset ROSX_KERNEL_ELF (it exists for the by-hand cargo test flow)"
@@ -564,25 +636,28 @@ fn verify_command() {
         process::exit(2);
     }
     gate_stages();
-    for spec in arch::all_specs() {
-        println!("==> verify stage: build {}", spec.name);
-        build_apps(spec);
-        pack_rom(spec);
-        build_kernel(false, spec);
-        if runner_registry::find(spec.name)
-            .expect("registered arches are runnable")
-            .flow_support()
-            .boot_disk
-        {
-            create_boot_disk(false, spec);
-            boot_disk::prepare_medium(false, spec);
+    if selection.boot_test {
+        for name in ["x86_32", "x86_64"] {
+            if selection.ports.iter().any(|spec| spec.name == name) {
+                continue;
+            }
+            build_verify_port(arch::find(name).expect("boot-test ports are registered"));
         }
+    }
+    for spec in &selection.ports {
+        build_verify_port(spec);
         println!("==> verify stage: integration {}", spec.name);
         run_tests(spec, false);
     }
-    println!("==> verify stage: boot-test");
-    boot_test::run_boot_test();
-    println!("==> verify: gate, build, integration on every arch, and boot-test all green");
+    if selection.boot_test {
+        println!("==> verify stage: boot-test");
+        let skipped = boot_test::run_boot_test();
+        if skipped > 0 {
+            eprintln!("verify: boot-test skipped {skipped} checkpoint(s)");
+            process::exit(1);
+        }
+    }
+    println!("{}", verify_scope_line(&selection));
 }
 
 fn check_isa_command(spec: &ArchSpec) {
@@ -665,7 +740,7 @@ fn check_isa_bootloader_command() {
 
 fn usage() {
     eprintln!(
-        "usage: cargo xtask <build [x86_64|x86_64-mmu|x86_32|riscv64|riscv32|psx] [--debug] | run [x86_64|x86_64-mmu|x86_32|riscv64|riscv32|psx] [--debug] | image [x86_64|x86_64-mmu|x86_32] [--debug] | apps [x86_64|x86_32|riscv64|riscv32|psx] | rom [x86_64|x86_32|riscv64|riscv32|psx] | check-isa [x86_32|psx] | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_64-mmu|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
+        "usage: cargo xtask <build [x86_64|x86_64-mmu|x86_32|riscv64|riscv32|psx] [--debug] | run [x86_64|x86_64-mmu|x86_32|riscv64|riscv32|psx] [--debug] | image [x86_64|x86_64-mmu|x86_32] [--debug] | apps [x86_64|x86_32|riscv64|riscv32|psx] | rom [x86_64|x86_32|riscv64|riscv32|psx] | check-isa [x86_32|psx] | check-isa bootloader | check-arch | check-modes | check-skills | check-style [--update-baseline [--allow-increase <reason>]] | kernel-shuffle <seed> | decisions | install-hooks | check | verify [all | <port>...] [--boot-test] | test [--skip-integration] | boot-image [32|64|floppy] | boot-test | boot-artifacts [x86_64|x86_64-mmu|x86_32] | bench-ab [--rounds <n> (default 1 under icount, else 3; minimum 2 outside icount)] [--accel kvm|tcg] [--icount|--no-icount] [--expect <pct>] <elf-a> <elf-b>>"
     );
 }
 
@@ -792,8 +867,12 @@ fn main() {
             check_command();
         }
         "verify" => {
-            require_no_extras(extras);
-            verify_command();
+            let selection = parse_verify_args(extras).unwrap_or_else(|arg| {
+                eprintln!("unknown argument: {arg}");
+                usage();
+                process::exit(2);
+            });
+            verify_command(selection);
         }
         "boot-image" => {
             if extras.len() != 1 {
@@ -825,8 +904,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::collect_rom_files;
+    use super::parse_verify_args;
     use super::read_init_cfg;
     use super::rom_recipe;
+    use super::verify_scope_line;
+    use super::VerifySelection;
     use crate::arch;
     use runner_core::PlatformFacts;
 
@@ -842,6 +924,15 @@ mod tests {
         kernel_binary: "absent",
         user_dir_name: "absent-user",
     };
+
+    fn parse_verify(args: &[&str]) -> VerifySelection {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        parse_verify_args(&args).expect("valid verify arguments")
+    }
+
+    fn verify_port_names(selection: &VerifySelection) -> Vec<&'static str> {
+        selection.ports.iter().map(|spec| spec.name).collect()
+    }
 
     #[test]
     fn a_roster_beyond_the_bootstrap_packs_a_recipe_of_mkdir_and_copy_lines() {
@@ -980,6 +1071,97 @@ mod tests {
             read_init_cfg(twin).expect("x86_64-mmu ships an init.cfg"),
             "one init.cfg rides the shared ROM; the ports may share it only while \
              their files are equal (docs/todo/x86-64-ports-share-one-rom-path.md)"
+        );
+    }
+
+    #[test]
+    fn verify_without_arguments_selects_default_ports_without_boot_test() {
+        let selection = parse_verify(&[]);
+        assert_eq!(verify_port_names(&selection), ["x86_64", "x86_64-mmu"]);
+        assert!(!selection.boot_test);
+    }
+
+    #[test]
+    fn verify_named_ports_extend_the_defaults_in_registry_order() {
+        let selection = parse_verify(&["psx", "x86_32"]);
+        assert_eq!(
+            verify_port_names(&selection),
+            ["x86_64", "x86_64-mmu", "x86_32", "psx"]
+        );
+        assert!(!selection.boot_test);
+    }
+
+    #[test]
+    fn verify_boot_test_flag_keeps_the_default_ports() {
+        let selection = parse_verify(&["--boot-test"]);
+        assert_eq!(verify_port_names(&selection), ["x86_64", "x86_64-mmu"]);
+        assert!(selection.boot_test);
+    }
+
+    #[test]
+    fn verify_all_selects_every_port_and_the_boot_test() {
+        let selection = parse_verify(&["all"]);
+        assert_eq!(
+            verify_port_names(&selection),
+            ["x86_64", "x86_64-mmu", "x86_32", "riscv64", "riscv32", "psx"]
+        );
+        assert!(selection.boot_test);
+    }
+
+    #[test]
+    fn verify_repeated_ports_run_once() {
+        let selection = parse_verify(&["x86_32", "x86_32"]);
+        assert_eq!(
+            verify_port_names(&selection),
+            ["x86_64", "x86_64-mmu", "x86_32"]
+        );
+    }
+
+    #[test]
+    fn verify_named_default_port_runs_once() {
+        let selection = parse_verify(&["x86_64-mmu"]);
+        assert_eq!(verify_port_names(&selection), ["x86_64", "x86_64-mmu"]);
+    }
+
+    #[test]
+    fn verify_all_with_other_valid_arguments_means_all() {
+        let selection = parse_verify(&["x86_32", "all"]);
+        assert_eq!(
+            verify_port_names(&selection),
+            ["x86_64", "x86_64-mmu", "x86_32", "riscv64", "riscv32", "psx"]
+        );
+        assert!(selection.boot_test);
+    }
+
+    #[test]
+    fn verify_unknown_argument_is_rejected() {
+        let args = vec!["nonsense".to_string()];
+        assert_eq!(
+            parse_verify_args(&args).err(),
+            Some("nonsense".to_string())
+        );
+        let args = vec!["all".to_string(), "nonsense".to_string()];
+        assert_eq!(
+            parse_verify_args(&args).err(),
+            Some("nonsense".to_string())
+        );
+    }
+
+    #[test]
+    fn verify_scope_line_names_the_default_run_and_ci_remainder() {
+        let selection = parse_verify(&[]);
+        assert_eq!(
+            verify_scope_line(&selection),
+            "==> verify scope: ran gate, x86_64, x86_64-mmu; left to CI: x86_32, riscv64, riscv32, psx, boot-test"
+        );
+    }
+
+    #[test]
+    fn verify_scope_line_names_boot_test_ran_and_no_ci_remainder() {
+        let selection = parse_verify(&["all"]);
+        assert_eq!(
+            verify_scope_line(&selection),
+            "==> verify scope: ran gate, x86_64, x86_64-mmu, x86_32, riscv64, riscv32, psx, boot-test; left to CI: none"
         );
     }
 }

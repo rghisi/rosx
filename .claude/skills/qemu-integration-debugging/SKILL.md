@@ -19,7 +19,7 @@ Each rule below comes from a friction-log entry in `plans/`. The harness facts a
 
 - `cargo xtask test` covers one arch. It reads `ROSX_ARCH` and defaults to x86_64. Run `ROSX_ARCH=x86_32 cargo xtask test` for the 32-bit port.
 - `cargo xtask check` runs the unit tests for x86_64 only. It runs no QEMU suite.
-- `cargo xtask verify` covers both arches and builds both kernels itself. It refuses to start when `ROSX_KERNEL_ELF` is set.
+- `cargo xtask verify` covers x86_64 and x86_64-mmu by default and builds those kernels itself. It refuses to start when `ROSX_KERNEL_ELF` is set. Use `verify all` for every port and the boot test; CI is the final gate.
 
 ## Do not break your own run
 

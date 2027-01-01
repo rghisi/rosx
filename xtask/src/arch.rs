@@ -207,6 +207,15 @@ mod tests {
     }
 
     #[test]
+    fn all_specs_names_and_order_are_pinned() {
+        let names: Vec<&str> = all_specs().iter().map(|spec| spec.name).collect();
+        assert_eq!(
+            names,
+            ["x86_64", "x86_64-mmu", "x86_32", "riscv64", "riscv32", "psx"]
+        );
+    }
+
+    #[test]
     fn psx_spec_carries_the_rom_and_disc_rosters_and_not_uartd() {
         let psx = find("psx").expect("psx is a registered arch");
         assert_eq!(psx.rom_apps, system::boot_disk::PSX_ROM_APPS);
