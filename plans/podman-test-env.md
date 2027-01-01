@@ -1,6 +1,6 @@
 # Podman test environment — isolated local test runs
 
-> **Status:** planned (2027-01-01). Written against `main@2134318`. Nothing in this plan is built yet.
+> **Status:** in progress (2027-01-01). Written against `main@2134318`; M0–M2 are implemented, M3 and V remain.
 > **Amended:** 2027-01-01, after approval: a count of running test containers replaces the slot locks, the CPU cap and the quiet-host wait for container runs.
 > **Origin:** development tasks on one machine share the network, `/dev/shm` and the CPU, so their test runs interfere, and `xtask-verify` allows one suite at a time.
 > **Evidence base:** `rust-toolchain.toml`, `arch/mips/psx-runner/src/lib.rs`, `tests-integration/tests/*.rs`, `xtask/src/check_style.rs`, `.claude/skills/xtask-verify/`, `.github/workflows/ci.yml`, trial `podman run` commands listed under Today.
@@ -27,14 +27,14 @@ Trials on 2027-01-01, in a cloud container, as root, Podman 4.9.3:
 - `podman run` of `ubuntu:24.04` and `ubuntu:26.04` works. `/dev/shm` inside is 63 MB.
 - `apt` works inside `ubuntu:26.04`, which offers QEMU 10.2.1 and `mtools` 4.0.49.
 
-**Unverified:**
+**Verification status (2027-01-01):**
 
-- The x86_64 suite passes in a container, and its time against the host. M0.
-- Two containers do not see each other's multicast frames, and the multicast tests pass inside one. M0.
-- Rootless Podman with `--userns=keep-id`. M0, on the maintainer's machine.
-- PCSX-Redux runs in the image, and which libraries it needs. M0.
-- `--device /dev/kvm`. M0, on a host that has it.
-- The image size. An estimate is 1.5 GB, of which the Rust toolchain is about 900 MB. M1.
+- The x86_64 suite passes on the host and in a container; the per-case comparison is in the implementation log. M0.
+- Two containers run the x86_64 suite at once without multicast cross-talk. M0.
+- Rootless Podman with `--userns=keep-id` passes the smoke test. M0.
+- PCSX-Redux boots the targeted PSX CD-ROM case in the image; no full-PSX-suite claim is made. M0.
+- `--device /dev/kvm` remains unverified on this host because the container cannot read or write `/dev/kvm`; no KVM support is claimed. M0.
+- The final image size is 3.09 GB from an empty-overlay-store build; the final tag also includes the `jq` needed by the containerized gate. M2.
 
 ## Design
 

@@ -32,6 +32,24 @@ run() { bash "${skills}/$1" "${@:2}" > "${work}/out" 2>&1; echo $?; }
 expect "suite pass" 0 "$(run xtask-verify/scripts/suite.sh --no-quiet pass true)"
 expect "suite fail" 1 "$(run xtask-verify/scripts/suite.sh --no-quiet fail false)"
 expect "suite usage" 2 "$(run xtask-verify/scripts/suite.sh --no-quiet onlyname)"
+mkdir -p xtask/container
+cat > xtask/container/run.sh <<'SH'
+#!/usr/bin/env bash
+echo container-wrapper-ran
+SH
+expect "suite wrapper skips quiet" 0 "$(run xtask-verify/scripts/suite.sh --wait 0 wrapper bash xtask/container/run.sh)"
+grep -q container-wrapper-ran "${fixture}/target/suite-logs/wrapper.log" || { echo "FAIL wrapper command"; failures=$((failures + 1)); }
+if grep -q '^quiet:' "${work}/out"; then
+  echo "FAIL wrapper quiet check"
+  failures=$((failures + 1))
+fi
+expect "suite env wrapper skips quiet" 0 "$(run xtask-verify/scripts/suite.sh --wait 0 env-wrapper env ROSX_ARCH=x86_64 bash xtask/container/run.sh)"
+grep -q container-wrapper-ran "${fixture}/target/suite-logs/env-wrapper.log" || { echo "FAIL env wrapper command"; failures=$((failures + 1)); }
+if grep -q '^quiet:' "${work}/out"; then
+  echo "FAIL env wrapper quiet check"
+  failures=$((failures + 1))
+fi
+rm -rf xtask
 expect "verdict never ran" 3 "$(run xtask-verify/scripts/verdict.sh ghost)"
 rm target/suite-logs/pass.end
 expect "verdict incomplete" 3 "$(run xtask-verify/scripts/verdict.sh pass)"
