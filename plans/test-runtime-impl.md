@@ -309,6 +309,21 @@ Design-review answers for the original M4: the shell invariant that background j
 
 Gate: all three final runs passed on each of x86_64 and x86_32 at the recorded head. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check-final-3b58a2df cargo xtask check` printed `PASS m4-check-final-3b58a2df exit=0 head=3b58a2df44fa seconds=40`; its raw log ends with `==> check: all stages green` and `exit=0`. The evidence-only rerun `m4-check-evidence-3b58a2df` also printed `PASS m4-check-evidence-3b58a2df exit=0 head=3b58a2df44fa seconds=40`. The pre-commit gate and the commit hook also passed, and `new-unsafe.sh` reported zero added or removed unsafe lines.
 
+### M4 review follow-up — clean repetitions after the ARP app change
+
+Comment `5118669036`: at clean head `deb7c46755d5cb28fbd2dd8338f1baaecfc41af7`, three sequential targeted runs on each x86 port all printed `PASS ... exit=0 head=deb7c46755d5` with no `DIRTY-TREE` flag. The per-case `report-time` values and suite elapsed times are:
+
+| Port | Run | Suite verdict | Case seconds |
+|---|---|---|---:|
+| x86_64 | 1 | `review-m4-clean-x86_64-1`: PASS, 12 s | 12.306 |
+| x86_64 | 2 | `review-m4-clean-x86_64-2`: PASS, 13 s | 12.145 |
+| x86_64 | 3 | `review-m4-clean-x86_64-3`: PASS, 12 s | 12.249 |
+| x86_32 | 1 | `review-m4-clean-x86_32-1`: PASS, 13 s | 12.337 |
+| x86_32 | 2 | `review-m4-clean-x86_32-2`: PASS, 12 s | 12.165 |
+| x86_32 | 3 | `review-m4-clean-x86_32-3`: PASS, 13 s | 12.208 |
+
+The x86_64 mean is 12.233 s, -27.157% from the M0 16.794 s baseline. The x86_32 mean is 12.237 s; M0 has no per-case x86_32 ARP-watch baseline, so no percentage improvement is claimed for that port. The earlier `3b58a2df` table and its -27.675% result are historical measurements before the `20ceceab` app/test change, not the final repetitions for this change.
+
 ## V — merge evidence
 
 PASS final-verify-20ceceab-final exit=0 head=20ceceabe229 seconds=2135
