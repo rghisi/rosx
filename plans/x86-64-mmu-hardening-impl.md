@@ -130,9 +130,10 @@ What it proves: the new app and roster compile through the full check, the roste
 
 ## V — merge evidence
 
-PASS final-verify-m4-3 exit=0 head=fceb5f926955 seconds=2823 clean-tree
+PASS review-fix-final-verify-2 exit=0 head=05e9485d96fe seconds=2717 clean-tree
 
-- `ROSX_ARCH=x86_64-mmu CARGO_INCREMENTAL=0 bash .claude/skills/xtask-verify/scripts/suite.sh --wait 1800 final-verify-m4-3 cargo xtask verify`: PASS, exit 0, 2823 s, head `fceb5f9269555b9819978878deab296aeda8956b`, clean tree (no `DIRTY-TREE` or `STALE-HEAD`). The log `target/suite-logs/final-verify-m4-3.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`; it includes integration stages for x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx, all 7 twin `fault_probe` cases and `rom_release`, and `boot-test: 26 checkpoints, 0 failures, 0 skipped`. The commit that records this verdict is docs-only; the verdict belongs to head `fceb5f92`.
+- `ROSX_ARCH=x86_64-mmu CARGO_INCREMENTAL=0 bash .claude/skills/xtask-verify/scripts/suite.sh --wait 1800 review-fix-final-verify-2 cargo xtask verify`: PASS, exit 0, 2717 s, head `05e9485d96fe8caa41f6bc95818b74b2bf06d8ad`, clean tree (no `DIRTY-TREE` or `STALE-HEAD`). The log `target/suite-logs/review-fix-final-verify-2.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`; it includes integration stages for x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx, all 8 `fault_probe` test functions on the twin (the flat-restoration case skips there as intended), the flat x86_64 and x86_32 restoration cases, `rom_release`, and `boot-test: 26 checkpoints, 0 failures, 0 skipped`. The commit that records this verdict is docs-only; the verdict belongs to head `05e9485d`.
+- The first attempt `review-fix-final-verify` failed in `rxfat`’s FAT32 host-image test with `ENOSPC` after the root filesystem filled. Removing the generated `target/debug/incremental` cache freed space, and the exact test `files_written_by_rxfat_read_back_through_mtools_fat32` then passed. This was host disk pressure, not a code failure. The earlier `final-verify-m4-3` verdict on `fceb5f92` is superseded by this run.
 
 ## PR #270 review dispositions
 
@@ -142,10 +143,10 @@ PASS final-verify-m4-3 exit=0 head=fceb5f926955 seconds=2823 clean-tree
 - `5116899870`: the syscall probe reads and restores the original four kernel-text bytes when `WaitFuture` returns on flat x86. `review-fix-flat64-probes` and `review-fix-flat32-probes` each passed, exit 0, 3 s, head `36b8b5316062`, `DIRTY-TREE`; the twin syscall case still requires a kernel halt.
 - `5116899876`: changed the plan status to built on 2027-01-01 with PR #270 and the implementation-log reference.
 - `5116899877`: corrected the host-test count to seven (five page-table and two dropped-map tests) in the rationale and M2 evidence.
-- `5116899882`: recorded the M2–M4 x86_64 milestone-gate deviation above; final V covers x86_64.
+- `5116899882`: recorded the M2–M4 x86_64 milestone-gate deviation above; final V on `05e9485d` covers x86_64.
 - `5116899886`: added `docs/todo/fault-report-control-characters.md` and `docs/todo/nested-fault-recovery.md` and linked them from the deferred-follow-up entry.
 - `5116899892`: removed `impl PageGuard for ()` and the `= ()` generic default.
-- `review-fix-check`: PASS, exit 0, 78 s, head `36b8b5316062`, `DIRTY-TREE`. The focused host runs also passed `memory-guarded` (9 tests) and `x86_64-generic` (7 tests).
+- `review-fix-check`: PASS, exit 0, 78 s, head `36b8b5316062`, `DIRTY-TREE`; `review-fix-final-check` also passed, exit 0, 45 s on the same head. The focused host runs passed `memory-guarded` (9 tests) and `x86_64-generic` (7 tests).
 
 ## Friction log
 
@@ -176,3 +177,4 @@ M4 | the re-pinned rodata test expectation had a missing hex zero | TASK | 1 lit
 M4 | host-load waits and one stale-kernel run delayed or discarded focused attempts | ENV-TRAP | 2 unrun or discarded attempts
 M4 | independent review found the first-dispatch classifier gap and weak lifecycle evidence | TASK | 2 classifier/test fix rounds
 M4 | final unsafe evidence audit found the M2 doc-comment record missing and interrupted two verification attempts | TASK | 2 discarded runs and 1 evidence commit
+V | first review-fix-final-verify failed the rxfat FAT32 host-image test with ENOSPC | ENV-TRAP | 1 generated-cache cleanup and 1 exact-test rerun
