@@ -128,6 +128,8 @@ What it proves: the new app and roster compile through the full check, the roste
 
 ## V — merge evidence
 
+PASS final-verify-m4-3 exit=0 head=fceb5f926955 seconds=2823 clean-tree
+
 - `ROSX_ARCH=x86_64-mmu CARGO_INCREMENTAL=0 bash .claude/skills/xtask-verify/scripts/suite.sh --wait 1800 final-verify-m4-3 cargo xtask verify`: PASS, exit 0, 2823 s, head `fceb5f9269555b9819978878deab296aeda8956b`, clean tree (no `DIRTY-TREE` or `STALE-HEAD`). The log `target/suite-logs/final-verify-m4-3.log` ends `==> verify: gate, build, integration on every arch, and boot-test all green`; it includes integration stages for x86_64, x86_64-mmu, x86_32, riscv64, riscv32 and psx, all 7 twin `fault_probe` cases and `rom_release`, and `boot-test: 26 checkpoints, 0 failures, 0 skipped`. The commit that records this verdict is docs-only; the verdict belongs to head `fceb5f92`.
 
 ## Friction log
