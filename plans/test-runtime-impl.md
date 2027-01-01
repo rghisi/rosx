@@ -262,7 +262,20 @@ The clear test/harness cause is in `a_background_pipeline_reports_finished_once`
 
 Design-review answers: the test-only edit leaves the pipe wire contract, boot media, ROM rosters and all assertions unchanged; no lower-layer type or release route was added; the create/release loop has no new resource; nothing was added to `system` or `protocol/*`; M0 and the audit remain separate baselines rather than being replaced by the after measurement; and the x86_32 guest footprint and instruction cost are zero because only a PSX integration test changed. The host-side cost of the new wait is one output wait and one content scan per `sleep`, bounded by the 120 s deadline and the existing 60 s per-command budget.
 
-After-fix evidence and the final gate are pending at this point in the log.
+After-fix full integration ran on committed head `848020ccee1474c758ef43d192ec59fd5a005151` with `ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/stellar-cabin/target/rosx-psx/release/psx ROSX_PCSX_REDUX=/home/ghisi/tmp/opencode/psx-m0/appimage/squashfs-root ROSX_SHARED_TIMING=1 bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 m3-full-after-848020cc cargo test --no-fail-fast -p tests-integration -- --test-threads=1 -Zunstable-options --report-time`. It printed `PASS m3-full-after-848020cc exit=0 head=848020ccee14 seconds=836`; the raw log is `target/suite-logs/m3-full-after-848020cc.log`.
+
+| Test / suite | M0 seconds at `209a96bc` | After seconds at `848020cc` | Difference |
+|---|---:|---:|---:|
+| `pipes_cases_share_one_session` | 304.043 | 237.779 | -21.794% |
+| `the_returned_apps_launch_from_the_disc` | 204.853 | 200.322 | -2.212% |
+| `the_psx_disc_files_match_the_host_bytes` | 98.419 | 98.751 | +0.337% |
+| `the_psx_boot_plan_boots_from_the_cd_rom` | 8.755 | 8.778 | +0.263% |
+| Full PSX integration suite | 902 | 836 | -7.317% |
+
+WARNING: threshold exceeded: `pipes_cases_share_one_session`, psx, -21.794% (limit 5%).
+WARNING: threshold exceeded: full PSX integration suite, psx, -7.317% (limit 5%).
+
+The full PSX integration gate passed on the committed head. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check-final-848020cc cargo xtask check` printed `PASS m3-check-final-848020cc exit=0 head=848020ccee14 seconds=42`; its raw log ends with `==> check: all stages green` and `exit=0`. The evidence-only rerun `m3-check-evidence-848020cc` also printed `PASS m3-check-evidence-848020cc exit=0 head=848020ccee14 seconds=43`. The earlier pre-commit gate passed, and no `unsafe` lines were added or removed.
 
 ## V — merge evidence
 
