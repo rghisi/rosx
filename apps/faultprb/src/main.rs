@@ -7,12 +7,14 @@ use usrlib::syscall::Syscall;
 use system::syscall_numbers::SyscallNum;
 
 const KERNEL_TEXT: u64 = 0xFFFF_8000_0010_0000;
-const KERNEL_RODATA: u64 = 0xFFFF_8000_0015_0000;
 
 const SPEC: Spec = Spec {
     name: "faultprb",
     summary: "probe CPU faults on the x86_64-mmu port",
-    usage: &["faultprb <null|text|high|rodata|overflow|thread|syscall>"],
+    usage: &[
+        "faultprb <null|text|high|overflow|thread|syscall>",
+        "faultprb rodata <hex-address>",
+    ],
     commands: &[
         Command {
             name: "null",
@@ -31,8 +33,8 @@ const SPEC: Spec = Spec {
         },
         Command {
             name: "rodata",
-            usage: "",
-            summary: "write to the start of kernel read-only data",
+            usage: "<hex-address>",
+            summary: "write to a supplied kernel read-only data address",
         },
         Command {
             name: "overflow",
@@ -47,14 +49,14 @@ const SPEC: Spec = Spec {
         Command {
             name: "syscall",
             usage: "",
-            summary: "pass kernel text as a syscall output pointer",
+            summary: "pass kernel text as a syscall output pointer and restore it on flat ports",
         },
     ],
     examples: &[
         "faultprb null",
         "faultprb text",
         "faultprb high",
-        "faultprb rodata",
+        "faultprb rodata <hex-address>",
         "faultprb overflow",
         "faultprb thread",
         "faultprb syscall",
@@ -85,8 +87,13 @@ fn main() {
             write_probe(0x1_0000_0000, false);
             println!("faultprb high: write returned");
         }
-        ["rodata"] => {
-            write_probe(KERNEL_RODATA, true);
+        ["rodata"] => println!("{}", help::render(&SPEC, help::Topic::Named("rodata"))),
+        ["rodata", address] => {
+            let Some(address) = parse_hex_address(address) else {
+                println!("{}", help::usage_error(&SPEC));
+                return;
+            };
+            write_probe(address, true);
             println!("faultprb rodata: write returned");
         }
         ["overflow"] => {
@@ -99,15 +106,63 @@ fn main() {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ProbeAccess {
+    Zero,
+    Preserve,
+    Read,
+    Restore([u8; 4]),
+}
+
 /// Deliberately volatile: M0 proves the accesses return on the unprotected
 /// twin; later page permissions must turn them into CPU faults.
 /// See docs/rationale/fault-probe-volatile-access.md.
-fn write_probe(address: u64, preserve: bool) {
+fn probe_access(address: u64, access: ProbeAccess) -> [u8; 4] {
     unsafe {
         let pointer = address as *mut u8;
-        let value = if preserve { pointer.read_volatile() } else { 0 };
-        pointer.write_volatile(value);
+        let mut original = [0u8; 4];
+        if matches!(access, ProbeAccess::Zero) {
+            pointer.write_volatile(0);
+            return original;
+        }
+        for (index, byte) in original.iter_mut().enumerate() {
+            *byte = pointer.add(index).read_volatile();
+        }
+        match access {
+            ProbeAccess::Preserve => {
+                for (index, byte) in original.iter().enumerate() {
+                    pointer.add(index).write_volatile(*byte);
+                }
+            }
+            ProbeAccess::Restore(value) => {
+                for (index, byte) in value.iter().enumerate() {
+                    pointer.add(index).write_volatile(*byte);
+                }
+            }
+            ProbeAccess::Read | ProbeAccess::Zero => {}
+        }
+        original
     }
+}
+
+fn parse_hex_address(text: &str) -> Option<u64> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if digits.is_empty() || digits.len() > 16 {
+        return None;
+    }
+    u64::from_str_radix(digits, 16).ok()
+}
+
+fn write_probe(address: u64, preserve: bool) {
+    let access = if preserve {
+        ProbeAccess::Preserve
+    } else {
+        ProbeAccess::Zero
+    };
+    let _ = probe_access(address, access);
 }
 
 fn thread_probe() {
@@ -133,6 +188,7 @@ fn syscall_probe() {
     while !Syscall::is_future_completed(worker) {
         Syscall::task_yield();
     }
+    let original = probe_access(KERNEL_TEXT, ProbeAccess::Read);
     usrlib::arch::raw_syscall(
         SyscallNum::WaitFuture as usize,
         worker.value(),
@@ -140,7 +196,8 @@ fn syscall_probe() {
         0,
         0,
     );
-    println!("faultprb syscall: output write returned");
+    let _ = probe_access(KERNEL_TEXT, ProbeAccess::Restore(original));
+    println!("faultprb syscall: output write returned; original restored");
 }
 
 fn noop() {}

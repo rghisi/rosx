@@ -19,8 +19,9 @@ a stale translation.
 - Image and heap allocations and ordinary releases forward unchanged. Group
   sweep still leaves stack blocks to `TaskStack::drop`.
 - The twin edits only validated 4 KiB leaf entries in its reserved tables. It
-  invalidates both the identity and higher-half aliases after every change and
-  logs each unmapped physical guard for operator and probe correlation.
+  invalidates both the identity and higher-half aliases after every change. It
+  records the last unmapped physical guard silently and reports it only when a
+  page fault hits that guard, so normal stack allocation stays quiet.
 - The boot stack has a separate page-aligned guard page, removed after CR3 and
   `CR0.WP` are verified and before any task stack is allocated.
 
@@ -37,8 +38,8 @@ an alias can permit the overflow write to continue through that alias.
 Host tests in `memory-guarded` cover allocation, typed release, ordinary release,
 failed guard operations, and alignment refusal. Pure `x86_64-generic` tests cover
 leaf-entry validation and guard restoration. The real-twin `m3-overflow-kernel-guard`
-probe compares CR2 with the kernel-logged guard and checks the recursive function
-RIP. The full `m3-twin-test-review2` integration gate passed, including all five
+probe compares CR2 with the fault-time guard diagnostic and checks the recursive
+function RIP; it also requires no guard diagnostic before the probe starts. The full `m3-twin-test-review2` integration gate passed, including all five
 fault probes and `rom_release`.
 
 ## Status

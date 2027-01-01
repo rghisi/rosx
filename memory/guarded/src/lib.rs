@@ -14,21 +14,7 @@ pub trait PageGuard: Send + Sync {
     fn is_mapped(&self, page: usize) -> bool;
 }
 
-impl PageGuard for () {
-    fn unmap(&self, _page: usize) -> bool {
-        false
-    }
-
-    fn map(&self, _page: usize) -> bool {
-        false
-    }
-
-    fn is_mapped(&self, _page: usize) -> bool {
-        false
-    }
-}
-
-pub struct GuardedMemory<P: PageGuard + Default = ()> {
+pub struct GuardedMemory<P: PageGuard + Default> {
     store: &'static dyn BlockStore,
     pages: P,
 }
@@ -101,7 +87,12 @@ impl<P: PageGuard + Default> MemoryModel for GuardedMemory<P> {
             release_refused("invalid guard layout", address);
             return;
         }
-        if self.pages.is_mapped(guard) {
+        let guard_mapped = self.pages.is_mapped(guard);
+        debug_assert!(
+            !guard_mapped,
+            "release_stack called for a block without an unmapped guard"
+        );
+        if guard_mapped {
             release_refused("guard already mapped", address);
             return;
         }
@@ -379,6 +370,28 @@ mod tests {
             store.calls(),
             vec![Call::Allocate(larger_layout(), BlockTag::Stack(group))]
         );
+    }
+
+    #[test]
+    fn a_heap_block_cannot_use_the_stack_release_route() {
+        let store = store(Some(0x20_0000));
+        let model = model(store);
+        let group = GroupId::from_value(7);
+        let heap = model.allocate_heap(layout(128), group).unwrap();
+        model.pages.state.lock().unwrap().mapped = true;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unsafe { model.release_stack(heap, layout(65_536)) };
+        }));
+        if cfg!(debug_assertions) {
+            assert!(result.is_err(), "the debug guard accepted a heap block");
+        } else {
+            assert!(result.is_ok(), "the release build panicked");
+        }
+        assert_eq!(
+            store.calls(),
+            vec![Call::Allocate(layout(128), BlockTag::Group(group))]
+        );
+        assert_eq!(model.pages.calls(), vec![Call::IsMapped(0x1f_f000)]);
     }
 
     #[test]

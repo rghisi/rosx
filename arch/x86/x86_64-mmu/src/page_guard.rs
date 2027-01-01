@@ -9,6 +9,7 @@ use x86_64_generic::pagetable;
 
 static TABLES_ROOT: AtomicU64 = AtomicU64::new(0);
 static MAPPED_2MIB: AtomicUsize = AtomicUsize::new(0);
+static LAST_GUARD_UNMAP: AtomicU64 = AtomicU64::new(u64::MAX);
 
 #[derive(Default)]
 pub struct X86PageGuard;
@@ -48,6 +49,15 @@ fn physical_page(page: usize) -> Option<u64> {
     }
 }
 
+fn physical_page_containing(address: u64) -> Option<u64> {
+    let physical = if address >= HIGHER_HALF_OFFSET {
+        address.checked_sub(HIGHER_HALF_OFFSET)?
+    } else {
+        address
+    };
+    Some(physical & !(PAGE_SIZE as u64 - 1))
+}
+
 fn aliases(physical: u64) -> Option<(VirtAddr, VirtAddr)> {
     let higher = physical.checked_add(HIGHER_HALF_OFFSET)?;
     Some((
@@ -69,12 +79,24 @@ fn change_page(page: usize, mapped: bool) -> bool {
     if pagetable::set_page_mapped(&mut tables, root, mapped_2mib, physical, mapped).is_err() {
         return false;
     }
-    if !mapped {
-        kernel::kprintln!("[MMU] guard unmap={physical:#x}");
+    if mapped {
+        LAST_GUARD_UNMAP.store(u64::MAX, Ordering::SeqCst);
+    } else {
+        LAST_GUARD_UNMAP.store(physical, Ordering::SeqCst);
     }
     tlb::flush(identity);
     tlb::flush(higher);
     true
+}
+
+pub(crate) fn report_guard_fault(address: u64) {
+    let Some(physical) = physical_page_containing(address) else {
+        return;
+    };
+    let guard = LAST_GUARD_UNMAP.load(Ordering::SeqCst);
+    if physical == guard {
+        kernel::kprintln!("[MMU] guard unmap={physical:#x}");
+    }
 }
 
 impl PageGuard for X86PageGuard {

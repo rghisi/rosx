@@ -108,6 +108,9 @@ fn report_fault(
 }
 
 fn handle_fault(vector: u8, error: u64, address: u64, frame: &InterruptStackFrame) -> ! {
+    if vector == 14 {
+        crate::page_guard::report_guard_fault(address);
+    }
     let app = vector != 8
         && KERNEL_READY.load(Relaxed)
         && frame.instruction_pointer.as_u64() < HIGHER_HALF_WINDOW

@@ -3,8 +3,9 @@
 ## Why this is hard
 The probe deliberately accesses addresses outside its own allocations. Volatile accesses
 make the intended read and write happen instead of letting the compiler optimize them away.
-The text case reads the original byte and writes it back, so testing write permission does
-not corrupt kernel code.
+The text and rodata cases read the original bytes and write them back, so testing write
+permission does not corrupt kernel code. The syscall case restores its original four bytes
+whenever the syscall returns on a flat port.
 
 ## Invariants relied on
 M0 runs on the unprotected x86_64-mmu twin, where the identity mapping and CR0.WP state
@@ -14,8 +15,9 @@ kernel resource or ownership grant.
 
 ## What breaks if changed
 A plain load or store could be optimized away or reordered. Writing a different value to
-kernel text would corrupt the kernel instead of only testing its permissions. Moving the
-probe into a production path would expose an intentional invalid access outside the test.
+kernel text without restoring it would corrupt the kernel instead of only testing its
+permissions. Moving the probe into a production path would expose an intentional invalid
+access outside the test.
 
 ## Evidence
 `tests-integration/tests/fault_probe.rs` characterizes `faultprb null` and
@@ -23,19 +25,19 @@ probe into a production path would expose an intentional invalid access outside 
 prompts. M1 adds `faultprb high` in a separate fresh VM and requires the fault
 report and halt. M2 changes the expected behavior: `null` reports vector 14,
 error `0x2`, address `0x0`; `text` reports vector 14, error `0x3`, at kernel
-text; `high` retains error `0x2` at 4 GiB. M2 also adds `faultprb rodata`, whose
-address was the M2 `rodata_start` symbol `0xFFFF_8000_0014_2000`; it required
-error `0x3` at that real `.rodata` page. M3 moves the measured symbol to
-`0xFFFF_8000_0014_3000` and re-pins the probe and test to that address. M4's merged
-layout moves `rodata_start` to `0xFFFF_8000_0015_0000`, and the probe and test are
-re-pinned to that real section. The `overflow` case recursively touches a 1 KiB volatile frame through an opaque
+text; `high` retains error `0x2` at 4 GiB. M2 also adds `faultprb rodata`; the
+integration harness now reads `rodata_start` from the kernel ELF and passes that
+address to the probe, so layout shifts cannot silently turn it into a `.text`
+probe. The `overflow` case recursively touches a 1 KiB volatile frame through an opaque
 function pointer and prints the recursive function's runtime address. It requires
-a vector-14 write fault whose page equals the kernel-logged guard and whose RIP
-is in that function. M4 adds `thread`, which faults in a spawned worker on its first dispatch while the
+a vector-14 write fault whose page equals the fault-time guard diagnostic and
+whose RIP is in that function. M4 adds `thread`, which faults in a spawned worker on its first dispatch while the
 main thread waits, and `syscall`, which uses a completed worker handle with kernel
-text as a WaitFuture output pointer. App-classified cases require the ending-program
+text as a WaitFuture output pointer. On the twin that write faults and halts the
+kernel; on flat x86 ports the probe reads and restores the original four bytes
+after `WaitFuture` returns. App-classified cases require the ending-program
 line, `faultprb faulted`, a later shell prompt and a still-running VM; the syscall
-case requires a kernel-classified halt and no later prompt. The optimized x86_64
+case requires a kernel-classified halt and no later prompt on the twin. The optimized x86_64
 ELF disassembly shows a `0x408`-byte frame and an indirect recursive call, rather
 than a single-frame loop. The M0–M4 gates are `ROSX_ARCH=x86_64-mmu cargo xtask test`;
 M3's `m3-fault-probe-kernel-guard` and `m3-twin-test-review2` runs passed the five

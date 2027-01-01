@@ -1,6 +1,8 @@
+use std::process::Command;
 use std::time::Duration;
 
 use tests_integration::arch;
+use tests_integration::kernel_build::kernel_elf;
 use tests_integration::qemu::QemuSession;
 
 const BOOT_BUDGET: Duration = Duration::from_secs(120);
@@ -20,7 +22,23 @@ fn text_reports_and_ends_program_in_its_own_vm() {
 
 #[test]
 fn rodata_reports_and_ends_program_in_its_own_vm() {
-    let _ = assert_ends_program("rodata", "0x3", "0xffff800000150000", "faultprb");
+    if arch::current().facts().name != "x86_64-mmu" {
+        eprintln!("skip rodata: only x86_64-mmu has protected kernel sections");
+        return;
+    }
+    let rodata_start = kernel_symbol("rodata_start");
+    let text_end = kernel_symbol("text_end");
+    assert!(
+        rodata_start >= text_end,
+        "rodata_start={rodata_start:#x} is not beyond text_end={text_end:#x}"
+    );
+    let address = format!("{rodata_start:#x}");
+    let _ = assert_ends_program(
+        &format!("rodata {address}"),
+        "0x3",
+        &address,
+        "faultprb",
+    );
 }
 
 #[test]
@@ -53,15 +71,22 @@ fn overflow_reports_and_ends_program_in_its_own_vm() {
         .lines()
         .find(|line| line.contains("faultprb overflow: function="))
         .expect("the function marker has a line");
-    let guard_line = full_report[..function_at]
-        .lines()
-        .rev()
-        .find(|line| line.contains("[MMU] guard unmap="))
-        .expect("the kernel logged the task stack guard");
+    let fault_at = full_report
+        .find("[FAULT] vector=14")
+        .expect("the overflow fault line is present");
     let fault_line = full_report
         .lines()
         .find(|line| line.contains("[FAULT] vector=14"))
         .expect("the overflow fault line is present");
+    let guard_line = full_report[..fault_at]
+        .lines()
+        .rev()
+        .find(|line| line.contains("[MMU] guard unmap="))
+        .expect("the fault-time diagnostic identifies the task stack guard");
+    assert!(
+        !full_report[..function_at].contains("[MMU] guard unmap="),
+        "normal stack allocation logged a guard diagnostic:\n{full_report}"
+    );
     let fault_address = hex_field(fault_line, "addr=");
     let expected_guard = hex_field(guard_line, "guard unmap=");
     let function_address = hex_field(function_line, "function=");
@@ -164,6 +189,33 @@ fn syscall_reports_a_kernel_fault_and_halts() {
     assert!(session.is_running(), "the VM exited after the kernel fault:\n{report}");
 }
 
+#[test]
+fn syscall_restores_kernel_text_on_flat_x86_ports() {
+    let name = arch::current().facts().name;
+    if name == "x86_64-mmu" {
+        eprintln!("skip flat syscall restoration: the twin requires a kernel halt");
+        return;
+    }
+    if name != "x86_64" && name != "x86_32" {
+        eprintln!("skip flat syscall restoration: faultprb is not in this roster");
+        return;
+    }
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", BOOT_BUDGET);
+    let mark = session.mark();
+    session.send_line("faultprb syscall");
+    session.expect_output_since(
+        mark,
+        "faultprb syscall: output write returned; original restored",
+        OP_BUDGET,
+    );
+    session.expect_output_since(mark, "rose>", OP_BUDGET);
+    std::thread::sleep(Duration::from_millis(500));
+    let report = session.content_since(mark);
+    assert!(!report.contains("[FAULT]"), "the flat probe faulted:\n{report}");
+    assert!(session.is_running(), "the flat VM exited:\n{report}");
+}
+
 fn assert_ends_program(case: &str, error: &str, address: &str, task: &str) -> String {
     if arch::current().facts().name != "x86_64-mmu" {
         eprintln!("skip {case}: only x86_64-mmu has fault handlers");
@@ -202,6 +254,32 @@ fn assert_ends_program(case: &str, error: &str, address: &str, task: &str) -> St
     );
     assert!(session.is_running(), "the VM exited after the fault:\n{report}");
     report
+}
+
+fn kernel_symbol(name: &str) -> u64 {
+    let output = Command::new("nm")
+        .arg("-n")
+        .arg(kernel_elf())
+        .output()
+        .unwrap_or_else(|error| panic!("failed to execute nm for {name}: {error}"));
+    assert!(
+        output.status.success(),
+        "nm failed for {name}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("nm output is UTF-8");
+    let line = stdout
+        .lines()
+        .find(|line| {
+            let mut fields = line.split_whitespace();
+            let Some(address) = fields.next() else {
+                return false;
+            };
+            u64::from_str_radix(address, 16).is_ok() && fields.any(|field| field == name)
+        })
+        .unwrap_or_else(|| panic!("nm did not report {name}"));
+    let address = line.split_whitespace().next().unwrap();
+    u64::from_str_radix(address, 16).expect("nm address is hexadecimal")
 }
 
 fn hex_field(line: &str, field: &str) -> u64 {
