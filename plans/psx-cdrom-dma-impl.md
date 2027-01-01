@@ -15,6 +15,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M1 unsafe:** `arch/mips/psx/src/main.rs:81` — one volatile `DPCR` read and bit-15 write at boot to enable channel 3 while preserving every other field. Kernel-owned MMIO has no safe Rust register API; the wrapper's doc comment links `docs/rationale/mips-psx-machine-seams.md`, and the baseline raise and decision record land in this commit.
 - **M1 invariants:** the kernel alone writes `DPCR`; channel 3 is available to `cdd` only through the `IO_POOL` grant. Enable happens after SIO initialization and before any user task starts, with no scheduler, `system`, `protocol/*`, ABI, wire, dependency, or 486-floor change.
 - **Temporary spike unsafe (not committed):** `arch/mips/psx/src/main.rs:88` — one volatile `DPCR` read and bit-15 write just after SIO initialization to enable channel 3 for the spike. The spike and this token are reverted before the M0 gate and commit; the permanent M1 unsafe is recorded separately above.
+- **M2 invariants:** `cdd` remains behind `CdPorts`; the kernel alone owns `DPCR`, and `cdd` uses only its granted channel-3 window. The aligned `SectorBuffer` is owned by `CdDrive`, `dma_sector` is the only sector-transfer route, and `BFRD` is disarmed after a completed or failed transfer. No `system`, `protocol/*`, ABI, wire, scheduler, dependency, or 486-floor change is made; `cdd` adds no `unsafe` token.
 
 ## Milestones
 
@@ -58,6 +59,25 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 **Not run at M1:** the M2 user-space DMA transfer and real-hardware validation. The full PSX integration suite and `cargo xtask check` passed as named above.
 
+### M2 — `cdd` reads with DMA
+
+- **Edits:** `apps/cdd/src/lib.rs` replaces byte reads with an aligned boxed `SectorBuffer` and one `CdPorts::dma_sector` call per sector; the post-copy status/cause check is removed, while the header check and retry behavior remain. `apps/cdd/src/main.rs` acquires the second MMIO window, programs `MADR`, `BCR = 585 | 1 << 16`, and `CHCR = 0x11000000`, polls CHCR bit 24 with a bounded loop, and disables CHCR on a bound. Compiler fences surround the transfer. The fake drive now models whole-sector DMA, replacement before transfer, a successor pending after transfer, and DMA failure; the three required behavior tests are present.
+- **Unit:** `cargo test -p cdd -- --test-threads=1` → 27 passed, 0 failed. The first converted run did not compile because the old byte-read fake remained; that acceptance failure is recorded in the friction log and was fixed at the test double, not by skipping tests.
+- **Gate:** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check-1 cargo xtask check` → `PASS m2-check-1 exit=0 head=66f058ab461e seconds=44 DIRTY-TREE`; the final exact-tree run `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check-final cargo xtask check` → `PASS m2-check-final exit=0 head=66f058ab461e seconds=45 DIRTY-TREE`. A fresh `cargo xtask build psx` then stripped all 55 user ELFs.
+- **Integration:** `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 m2-psx-suite-3 env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS m2-psx-suite-3 exit=0 head=66f058ab461e seconds=832 DIRTY-TREE`; every official PSX integration target passed with the DMA driver, including the disc checksum case. The first two attempts returned exit 4 without running because external `xtask verify` processes were live; both are in the friction log.
+
+**M2 checklist answers:**
+
+1. **Documents:** `disk-and-blockd.md` now describes the whole-sector DMA read and header check; `psx-cdrom-root.md` points its old PIO row to this plan. The PSX ownership invariant from M1 remains unchanged.
+2. **Layers:** `CdDrive` names only `CdPorts`; `RegisterPorts` is the production adapter in the binary, and the fake remains test-only. No dependency arrow changed.
+3. **Routing and release:** the existing `IoWindow` grant/drop path owns both windows. The DMA window has no additional release route; a failed acquisition exits as the CD window does, and `BFRD` is disarmed after transfer success or failure.
+4. **Cost:** each sector now has three channel-register writes and a bounded poll instead of 2340 byte reads and bank writes. The poll bound is 300000 reads; M3 will measure the guest-time effect rather than claiming a speedup here.
+5. **Contracts:** no `system`, `protocol/*`, ABI, wire format, third-party dependency, scheduler, or 486-floor change was made.
+6. **Numbers:** the M0 baseline remains 11 s at `af82f27f439c`; no M2 timing result is claimed yet. The unsafe baseline remains 30 from M1, and this milestone adds no `unsafe` token.
+7. **x86_32:** no x86_32 runtime code changed; the gate's x86_32 ISA stage passed. All M2 runtime evidence is PSX-emulator evidence only.
+
+**Not run at M2:** the M3 before/after measurements and real-hardware validation. The full PSX integration suite and `cargo xtask check` passed as named above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -72,3 +92,6 @@ M0 | the first spike transcript test failed to compile because of an unused mut 
 M0 | the first DPCR transcript was emitted before SIO initialization and was invisible to the harness | ENV-TRAP | moved the temporary enable after sio::init and reran
 M0 | load trial 3b returned exit 4 because another xtask verify was live | ENV-TRAP | trial not run; queued again
 M1 | initial check-style reported arch/mips/psx unsafe count 30 against baseline 29 | TASK | recorded the planned baseline raise and decision record
+M2 | the first converted fake-drive test run did not compile because read_data and the old sector-position fields remained | TASK | completed the whole-sector DMA fake and replaced obsolete byte-copy assertions
+M2 | the first full PSX suite attempt returned exit 4 because another xtask was live | ENV-TRAP | suite not run; queued again
+M2 | the second queued PSX suite attempt also returned exit 4 after the quiet-host wait | ENV-TRAP | 1800 s waiting; the third attempt ran after the external verifies exited
