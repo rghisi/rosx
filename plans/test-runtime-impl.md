@@ -16,7 +16,7 @@ The plan PR #272 was merged before the work finished. The execution continues on
 
 ### M0 — pin the behaviour
 
-Head: `209a96bc95b9c579a9328908c615e8a9b0991b50`. No source edit is part of M0; the temporary audit was reverted.
+Head: `209a96bc95b9c579a9328908c615e8a9b0991b50`. No source edit is part of M0; the temporary audit was reverted. The M0 evidence commit is `d4294574c51738d2de4cfc6b0e3445d1d4bd8764`, pushed to `plan-test-runtime-2`.
 
 Commands and verdicts (each through `.claude/skills/xtask-verify/scripts/suite.sh --wait 3600`):
 
@@ -205,3 +205,6 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | the first m0-x86_64 wrapper could not write its output file because the root filesystem was full; no suite verdict was produced | ENV-TRAP | one abandoned run and one rerun
+M0 | other sessions kept the host busy and the baseline waited for a quiet-host window | ENV-TRAP | one queued run before the passing baseline
+M0 | PR #272 was merged before completion and the in-flight psx audit was stopped for the requested move to PR #273 | TASK | branch switch, artifact rebuild and a fresh M0 run
