@@ -11,6 +11,7 @@ The plan PR #272 was merged before the work finished. The execution continues on
 - PR #273 continues on `plan-test-runtime-2`; measurements from the old `28446c78` head are not used as evidence because a measurement is valid only for its commit.
 - The psx runs use the existing pinned PCSX-Redux install at `/home/ghisi/tmp/opencode/psx-m0/appimage/squashfs-root` through `ROSX_PCSX_REDUX`; no emulator or product change is part of this plan.
 - The M0 audit was temporary and uncommitted. It wrote to `/home/ghisi/tmp/opencode/test-runtime-m0-wait.log` and was reverted before the milestone commit.
+- Every `tcp_load` test is ignored in the default suite. M1 therefore also ran `the_file_route_is_byte_identical_to_the_host_elf --ignored` explicitly on both x86 ports to exercise the changed `boot_server`; no test's ignore status was changed.
 
 ## Milestones
 
@@ -197,6 +198,31 @@ Per-case `report-time` values for the 75 integration cases on each port follow. 
 | `a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order` | 7.443 |
 
 Gate: both suites passed on the recorded head, the impl log contains the times and audit list, and reverting the audit left no source change. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check-209a96b cargo xtask check` printed `PASS m0-check-209a96b exit=0 head=209a96bc95b9 seconds=136 DIRTY-TREE`; its raw log ends with `==> check: all stages green` and `exit=0`. The dirty flag is this impl-log edit, not a source change. `new-unsafe.sh --block origin/main` reported `added 0, removed 0`, and `--check` found no unrecorded addition.
+
+### M1 — configure IP before `tcpd` starts
+
+Test head: `9fc1b242e77aa37d7e3c66deda12a543439a907f`. Moved `start_tcpd` after the successful `ip config` command in both cases of `tests-integration/tests/tcp_http.rs`, and in `tcp_listen.rs`, `tcp_slirp.rs` and `tcp_load.rs`. Updated the `tcp_slirp` sentence in `docs/todo/tcpd-reads-ip-config-only-at-bind-time.md`. No assertion, product code or test ignore status changed.
+
+Each command below ran through `.claude/skills/xtask-verify/scripts/suite.sh --wait 3600` with the recorded `ROSX_ARCH` and absolute `ROSX_KERNEL_ELF`:
+
+- x86_64 active targets: `cargo test --no-fail-fast -p tests-integration --test tcp_http --test tcp_listen --test tcp_slirp --test tcp_load -- --test-threads=1 -Zunstable-options --report-time` — `PASS m1-tcp-x86_64-9fc1b242 exit=0 head=9fc1b242e77a seconds=65 DIRTY-TREE`; raw log `target/suite-logs/m1-tcp-x86_64-9fc1b242.log`.
+- x86_64 explicit load case: `cargo test --no-fail-fast -p tests-integration --test tcp_load the_file_route_is_byte_identical_to_the_host_elf -- --test-threads=1 --ignored -Zunstable-options --report-time` — `PASS m1-tcp-load-x86_64-9fc1b242 exit=0 head=9fc1b242e77a seconds=4 DIRTY-TREE`; raw log `target/suite-logs/m1-tcp-load-x86_64-9fc1b242.log`.
+- x86_32 active targets: the same active-target command with `ROSX_ARCH=x86_32` and `target/rosx-i486/release/rosx-x86_32` — `PASS m1-tcp-x86_32-9fc1b242 exit=0 head=9fc1b242e77a seconds=63 DIRTY-TREE`; raw log `target/suite-logs/m1-tcp-x86_32-9fc1b242.log`.
+- x86_32 explicit load case: the same explicit-load command with `ROSX_ARCH=x86_32` and `target/rosx-i486/release/rosx-x86_32` — `PASS m1-tcp-load-x86_32-9fc1b242 exit=0 head=9fc1b242e77a seconds=5 DIRTY-TREE`; raw log `target/suite-logs/m1-tcp-load-x86_32-9fc1b242.log`.
+
+The default active-target runs reported all seven `tcp_load` tests ignored; the separate explicit runs passed the file-route case and exercised `boot_server`.
+
+| Case | x86_64 seconds | x86_32 seconds |
+|---|---:|---:|
+| `httpd_serves_the_root_the_file_and_a_404` | 4.010 | 4.330 |
+| `evhttpd_serves_concurrently_and_expires_a_silent_head` | 11.172 | 10.509 |
+| `tcp_listen_serves_the_forwarded_port_and_frees_it_again` | 37.438 | 37.234 |
+| `tcp_crosses_slirp_to_the_host` | 11.315 | 11.089 |
+| `the_file_route_is_byte_identical_to_the_host_elf` (`tcp_load`, explicit) | 4.108 | 4.186 |
+
+The 32 s lease wait remains inside the `tcp_listen` time. This is a test-only ordering change: no kernel or app binary changed, so there is no x86_32 footprint or instruction cost; the measured runtime costs are the table above.
+
+Gate: all four TCP files passed on x86_64 and x86_32 with their times recorded. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check-9fc1b242 cargo xtask check` printed `PASS m1-check-9fc1b242 exit=0 head=9fc1b242e77a seconds=41 DIRTY-TREE`; its raw log ends with `==> check: all stages green` and `exit=0`. The dirty flag is the intended M1 edit set. `new-unsafe.sh --block origin/main` reported `added 0, removed 0`, and `--check` found no unrecorded addition.
 
 ## V — merge evidence
 

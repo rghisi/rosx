@@ -84,13 +84,13 @@ fn tcp_listen_serves_the_forwarded_port_and_frees_it_again() {
     let mut session = QemuSession::spawn_ne2k_pci_forward(host_port, GUEST_PORT);
     session.expect_output("rose>", BOOT_BUDGET);
     start_ipd(&mut session);
-    start_tcpd(&mut session);
     session.run_command(
         "ip config 10.0.2.15/24 gw 10.0.2.2",
         |delta| delta.contains("ip configured 10.0.2.15/24 gw 10.0.2.2"),
         INPUT_ATTEMPTS,
         COMMAND_BUDGET,
     );
+    start_tcpd(&mut session);
 
     let mark = session.mark();
     start_listener(&mut session, mark);

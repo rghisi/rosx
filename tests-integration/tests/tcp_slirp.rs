@@ -85,7 +85,6 @@ fn tcp_crosses_slirp_to_the_host() {
     let mut session = QemuSession::spawn_ne2k_pci();
     session.expect_output("rose>", BOOT_BUDGET);
     start_ipd(&mut session);
-    start_tcpd(&mut session);
 
     session.run_command(
         "ip config 10.0.2.15/24 gw 10.0.2.2",
@@ -93,6 +92,7 @@ fn tcp_crosses_slirp_to_the_host() {
         INPUT_ATTEMPTS,
         COMMAND_BUDGET,
     );
+    start_tcpd(&mut session);
 
     let exchange = session.run_command(
         &format!("tcp 10.0.2.2 {port} hello-tcpd"),
