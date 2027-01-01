@@ -91,7 +91,7 @@ fn outcome(reply: Reply) -> Outcome {
         Reply::Closed { reason, .. } => Outcome::Failed(reason.into()),
         Reply::Ack { .. } => Outcome::Ack,
         Reply::Err { code, .. } => Outcome::Failed(code.into()),
-        Reply::Listening { .. } | Reply::Accepted { .. } => {
+        Reply::Listening { .. } | Reply::Accepted { .. } | Reply::Shared { .. } => {
             Outcome::Failed(TcpClientError::Protocol)
         }
     }
@@ -324,7 +324,8 @@ fn send_step(reply: Reply) -> SendStep {
         Reply::Ack { .. }
         | Reply::Connected { .. }
         | Reply::Listening { .. }
-        | Reply::Accepted { .. } => SendStep::Failed(TcpClientError::Protocol),
+        | Reply::Accepted { .. }
+        | Reply::Shared { .. } => SendStep::Failed(TcpClientError::Protocol),
     }
 }
 

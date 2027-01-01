@@ -181,6 +181,13 @@ impl Daemon {
             TcpRequest::Abort { conn } => self.server.on_abort(owner, conn, now_ms),
             TcpRequest::Listen { port } => self.server.on_listen(owner, port, now_ms),
             TcpRequest::Accept { listener } => self.server.on_accept(owner, listener, now_ms),
+            _ => vec![Action::Reply {
+                owner,
+                reply: TcpReply::Err {
+                    code: ErrCode::Protocol,
+                    conn: 0,
+                },
+            }],
         }
     }
 

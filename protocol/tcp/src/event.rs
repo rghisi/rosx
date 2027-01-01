@@ -342,7 +342,9 @@ impl EventState {
             Reply::Closed { conn, reason } => self.on_closed(conn, reason.into()),
             Reply::Ack { conn } => self.on_ack(conn),
             Reply::Err { code, conn } => self.on_err(conn, code.into()),
-            Reply::Connected { .. } | Reply::Listening { .. } => Err(TcpClientError::Protocol),
+            Reply::Connected { .. } | Reply::Listening { .. } | Reply::Shared { .. } => {
+                Err(TcpClientError::Protocol)
+            }
         }
     }
 
