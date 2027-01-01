@@ -9,7 +9,6 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M0 kept document claims as contracts: it changed only a `#[cfg(test)]` characterization test and this evidence log, with no production behavior, ABI or wire format, `unsafe` count, or 486 floor change.
 - The runner registry remains the source of port order. The new test pins the current six names and their sequence explicitly.
 - No boot-media, ROM, accounting, or architecture behavior changed in M0. There is no create/release loop or new measurement; this log records the host gate, not a QEMU result.
-- M1 interprets the plan's nonexistent `.claudeho-integration-debugging/SKILL.md` path as `.claude/skills/qemu-integration-debugging/SKILL.md`, which contains the stale claim.
 - `all` still rejects an unknown token. With otherwise valid arguments it selects every port and the boot test. The scope line names `boot-test` as ran only when selected and uses `none` for an empty remainder.
 - When the boot test is requested, missing x86_32 or x86_64 artifacts are built after the gate and before selected-port integrations. Selected ports keep their existing build path, so a boot disk is not built twice. Boot-media layout and ROM contents are unchanged; usage and documentation consumers are updated in the same commit.
 - M2 prints the first scope line only for a passing verdict, immediately after the verdict line. Logs without a scope line keep their previous output.
@@ -80,9 +79,16 @@ log: /home/ghisi/.local/share/opencode/worktree/854b47/happy-nebula/target/suite
 
 The log ends with that scope line and `exit=0`. This proves the gate and integration on x86_64 and x86_64-mmu. This and the next commit are docs-only; the verdict belongs to the head above.
 
+## Review round — PR #271 review 6583699912
+
+- Comment `5116865208`: removed the unsupported `claudeho` deviation from Decisions taken. The plan names `.claude/skills/qemu-integration-debugging/SKILL.md`; the matching PR-body claim was removed separately.
+- Comment `5116865211`: the PR-body Semantics section now names `docs/decisions/verify-runs-the-x86-64-ports-by-default.md`, which commit `f16f150e` added.
+- Comment `5116865216`: the PR-body Not verified section now states that CI runs the standalone boot test but not `cargo xtask verify --boot-test`. No code change was made because this plan's V explicitly excludes that path.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 V | cargo xtask verify aborted when the root filesystem filled; cleared generated tests-integration dep-info and the incremental cache | ENV-TRAP | one incomplete V run; 1.3 GiB free after cleanup
 V | the second verify attempt filled the root filesystem again while building x86_64-mmu; cleared regenerated caches and debug build output in two clean inactive worktrees | ENV-TRAP | one failed V run; 7.7 GiB free before the passing rerun
 V | plan-status did not recognize the inline PASS verdict; added the exact verdict block at line start | ENV-TRAP | one docs-only follow-up commit
+review round | review-fixes-check cargo xtask check failed in rxfat host_images after the root filesystem filled; cleared generated debug artifacts | ENV-TRAP | one failed gate; 3.6 GiB free before rerun
