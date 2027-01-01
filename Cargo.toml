@@ -69,6 +69,7 @@ members = [
     "apps/tcpd",
     "apps/tcp",
     "apps/httpd",
+    "apps/evhttpd",
     "apps/ip",
     "apps/arp",
     "apps/pcid",

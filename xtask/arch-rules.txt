@@ -14,6 +14,7 @@ conway: system usrlib
 cp: usrlib vfs-protocol
 dummy: system usrlib
 echo: system usrlib
+evhttpd: http-protocol tcp-protocol usrlib vfs-protocol
 exiter: system usrlib
 fake-kernel-32: rosx-boot-common system
 fake-kernel-64: rosx-boot-common system
