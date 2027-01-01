@@ -129,6 +129,19 @@ WARNING: threshold exceeded: ted_shrink_save_rewrites_the_shorter_file, x86_64, 
 
 The concurrent full-suite comparison used different heads and overlapping load: host `baea77133995` 692 s versus A2 `e82af823` 867 s (+25.29%) and B2 `e82af823` 871 s (+25.87%). WARNING: threshold exceeded: x86_64 full suite A2, x86_64, +25.29% (limit 5%). WARNING: threshold exceeded: x86_64 full suite B2, x86_64, +25.87% (limit 5%). These are concurrency measurements, not clean solo performance claims. Image size remains unverified until M1.
 
+### M1 — add the pinned image
+
+M0 commit: `ad8a04db27567efbab7367d3cbc3243763cc40a2`.
+
+Added `xtask/container/Containerfile` and executable `xtask/container/build.sh`. The script reads the Rust channel/components from `rust-toolchain.toml` and the PCSX URL, SHA-256, and AppImage member from `arch/mips/psx-runner/src/lib.rs`; `build.sh --tag` prints the tag without building.
+
+- Tag command: `bash xtask/container/build.sh --tag` — `rosx-test:99251a770369ba73b2a3481a176973c50d0d52ed3268b42748ddf487802cc92e`.
+- Empty-store check: `CONTAINERS_STORAGE_CONF=/home/ghisi/tmp/opencode/podman-m1-overlay/storage.conf podman info --format '{{.Store.GraphDriverName}} {{.Store.ImageStore.Number}}'` — `overlay 0` before the build.
+- Build command: `CONTAINERS_STORAGE_CONF=/home/ghisi/tmp/opencode/podman-m1-overlay/storage.conf /usr/bin/time -f 'elapsed=%e maxrss=%M' -o /home/ghisi/tmp/opencode/podman-m1-overlay/build.time bash xtask/container/build.sh` — exit 0, `elapsed=430.47`, image `b563f433e6f052427a7758a26df2fdef69238b08df313f85d4f7a19b6b4475f0`, size `3.09 GB` from `podman images` in that store. The earlier 1.5 GB estimate was low by 106.00%; WARNING: threshold exceeded: image size, x86_64, +106.00% (limit 5%).
+- Image check: `CONTAINERS_STORAGE_CONF=/home/ghisi/tmp/opencode/podman-m1-overlay/storage.conf podman run --rm --userns=keep-id <tag> cargo --version` — `cargo 1.101.0-nightly (f3865b2a4 2026-09-29)`; `rustc --version` — `rustc 1.101.0-nightly (0abfedbc7 2026-10-02)`. The production PCSX executable and `ldd ... | grep 'not found'` check also passed.
+- Changed-pin check: temporarily changing the PCSX SHA-256 changed the tag from `rosx-test:99251a770369ba73b2a3481a176973c50d0d52ed3268b42748ddf487802cc92e` to `rosx-test:acf441a773d830b73626427794b6a52913f9734cbbd2b40fb3194cf9f40e4bcb`; the original file was restored and the original tag confirmed.
+- Gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check` — `PASS`, exit 0, head `ad8a04db`, 53 seconds; the dirty-tree note is the staged M1 files.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -148,3 +161,7 @@ M0 | first --report-time host wait expired while another xtask verify was live |
 M0 | PSX2 launcher reported a pty timeout although the suite started | ENV-TRAP | verdict read from suite files
 M0 | /dev/kvm was not readable or writable inside the keep-id container | ENV-TRAP | host-specific limitation recorded; no KVM claim
 M0 | initial host baseline was restarted to pin ROSX_QEMU_ACCEL=tcg | ENV-TRAP | 23 s
+M1 | first empty-store build exhausted the root filesystem | ENV-TRAP | removed plan-created scratch artifacts and retried
+M1 | Rustup rejected space-separated components after one --component | ENV-TRAP | expanded repeated flags and rebuilt
+M1 | VFS empty-store build exhausted temporary layer space | ENV-TRAP | switched the empty-store gate to overlay
+M1 | initial scratch storage.conf keys were not recognized | ENV-TRAP | corrected [storage] and driver keys
