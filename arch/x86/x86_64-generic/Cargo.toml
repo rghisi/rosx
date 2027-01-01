@@ -10,6 +10,7 @@ pic8259 = "0.11"
 spin = "0.10.0"
 x86-generic = { path = "../x86-generic" }
 x86_64 = "0.15"
+rosx-boot-common = { path = "../x86-bootloader/common" }
 
 [lints]
 workspace = true

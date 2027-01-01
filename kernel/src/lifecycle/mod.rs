@@ -80,8 +80,28 @@ impl TaskLifecycle {
         Ok(())
     }
 
+    pub(crate) fn terminate_group(&self, current: TaskHandle, status: i32) {
+        let Some(group) = self.ports.records.group(current) else {
+            self.terminate(current, status);
+            return;
+        };
+        let targets = self.ports.records.group_members(group);
+        for task in targets {
+            if task == current {
+                continue;
+            }
+            let completion = self.ports.records.completion_future(task);
+            self.teardown_and_retire(task, status, completion);
+        }
+        self.terminate(current, status);
+    }
+
     fn kill_one(&self, task: TaskHandle, completion: Option<FutureHandle>) {
-        self.teardown(task, system::exit::interrupted_status(), completion);
+        self.teardown_and_retire(task, system::exit::interrupted_status(), completion);
+    }
+
+    fn teardown_and_retire(&self, task: TaskHandle, status: i32, completion: Option<FutureHandle>) {
+        self.teardown(task, status, completion);
         self.ports.scheduler.retire(task);
     }
 
@@ -112,6 +132,7 @@ mod tests {
     const VICTIM: TaskHandle = TaskHandle::new(7, 1);
     const OTHER: TaskHandle = TaskHandle::new(8, 2);
     const COMPLETION: FutureHandle = FutureHandle::new(3, 1);
+    const SIBLING_COMPLETION: FutureHandle = FutureHandle::new(4, 1);
 
     #[derive(Debug, PartialEq, Eq)]
     enum Event {
@@ -126,20 +147,26 @@ mod tests {
     struct Fake {
         events: KernelCell<Vec<Event>>,
         completion: KernelCell<Option<FutureHandle>>,
+        completions: KernelCell<Vec<(TaskHandle, FutureHandle)>>,
         owner: KernelCell<Option<TaskHandle>>,
         owner_state: KernelCell<TaskState>,
         group: KernelCell<Option<GroupId>>,
         group_live: KernelCell<bool>,
+        members: KernelCell<Vec<TaskHandle>>,
+        terminated: KernelCell<Vec<TaskHandle>>,
     }
 
     fn fake() -> &'static Fake {
         Box::leak(Box::new(Fake {
             events: KernelCell::new(Vec::new()),
             completion: KernelCell::new(Some(COMPLETION)),
+            completions: KernelCell::new(Vec::new()),
             owner: KernelCell::new(Some(VICTIM)),
             owner_state: KernelCell::new(TaskState::Ready),
             group: KernelCell::new(Some(GroupId::allocate())),
             group_live: KernelCell::new(false),
+            members: KernelCell::new(vec![VICTIM]),
+            terminated: KernelCell::new(Vec::new()),
         }))
     }
 
@@ -165,17 +192,30 @@ mod tests {
         fn group(&self, _task: TaskHandle) -> Option<GroupId> {
             *self.group.borrow()
         }
-        fn completion_future(&self, _task: TaskHandle) -> Option<FutureHandle> {
-            *self.completion.borrow()
+        fn completion_future(&self, task: TaskHandle) -> Option<FutureHandle> {
+            self.completions
+                .borrow()
+                .iter()
+                .find(|(owner, _)| *owner == task)
+                .map(|(_, completion)| *completion)
+                .or(*self.completion.borrow())
         }
         fn group_has_live_members(&self, _group: GroupId) -> bool {
+            if self.members.borrow().len() > 1 {
+                return self
+                    .members
+                    .borrow()
+                    .iter()
+                    .any(|task| !self.terminated.borrow().contains(task));
+            }
             *self.group_live.borrow()
         }
         fn group_members(&self, _group: GroupId) -> Vec<TaskHandle> {
-            (*self.owner.borrow()).into_iter().collect()
+            self.members.borrow().clone()
         }
         fn mark_terminated(&self, task: TaskHandle) {
             self.events.borrow_mut().push(Event::MarkTerminated(task));
+            self.terminated.borrow_mut().push(task);
         }
     }
 
@@ -274,6 +314,30 @@ mod tests {
                 Event::MarkTerminated(VICTIM),
                 Event::Discard(VICTIM),
                 Event::Revoke(VICTIM),
+            ]
+        );
+    }
+
+    #[test]
+    fn fault_group_teardown_retires_siblings_before_the_current_task() {
+        let f = fake();
+        *f.members.borrow_mut() = vec![VICTIM, OTHER];
+        *f.completions.borrow_mut() = vec![(VICTIM, COMPLETION), (OTHER, SIBLING_COMPLETION)];
+        let group = f.group.borrow().unwrap();
+        lifecycle(f).terminate_group(VICTIM, system::exit::faulted_status());
+        assert_eq!(
+            events(f),
+            vec![
+                Event::Settle(SIBLING_COMPLETION, system::exit::faulted_status()),
+                Event::MarkTerminated(OTHER),
+                Event::Discard(OTHER),
+                Event::Revoke(OTHER),
+                Event::Retire(OTHER),
+                Event::Settle(COMPLETION, system::exit::faulted_status()),
+                Event::MarkTerminated(VICTIM),
+                Event::Discard(VICTIM),
+                Event::Revoke(VICTIM),
+                Event::ReleaseGroup(group),
             ]
         );
     }

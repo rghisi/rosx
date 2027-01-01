@@ -1,5 +1,6 @@
 use system::exit::{
-    decode_code, decode_reason, EXIT_REASON_CLEAN, EXIT_REASON_INTERRUPTED, EXIT_REASON_PANICKED,
+    decode_code, decode_reason, EXIT_REASON_CLEAN, EXIT_REASON_FAULTED, EXIT_REASON_INTERRUPTED,
+    EXIT_REASON_PANICKED,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -7,6 +8,7 @@ pub enum ExitStatus {
     Clean(u32),
     Panicked,
     Interrupted,
+    Faulted,
     Unknown { reason: u32, code: u32 },
 }
 
@@ -16,6 +18,7 @@ impl From<i32> for ExitStatus {
             EXIT_REASON_CLEAN => ExitStatus::Clean(decode_code(status)),
             EXIT_REASON_PANICKED => ExitStatus::Panicked,
             EXIT_REASON_INTERRUPTED => ExitStatus::Interrupted,
+            EXIT_REASON_FAULTED => ExitStatus::Faulted,
             reason => ExitStatus::Unknown { reason, code: decode_code(status) },
         }
     }
@@ -54,9 +57,17 @@ mod tests {
     }
 
     #[test]
+    fn faulted_status_decodes_to_faulted() {
+        assert_eq!(
+            ExitStatus::from(system::exit::faulted_status()),
+            ExitStatus::Faulted
+        );
+    }
+
+    #[test]
     fn reserved_reason_decodes_to_unknown_carrying_its_fields() {
-        let status = encode(3, 5);
-        assert_eq!(ExitStatus::from(status), ExitStatus::Unknown { reason: 3, code: 5 });
+        let status = encode(4, 5);
+        assert_eq!(ExitStatus::from(status), ExitStatus::Unknown { reason: 4, code: 5 });
     }
 
     #[test]

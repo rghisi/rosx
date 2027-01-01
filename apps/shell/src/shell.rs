@@ -194,6 +194,7 @@ fn report_finished(name: &str, status: ExitStatus) {
         ExitStatus::Clean(code) => println!("{} exited with code {}", name, code),
         ExitStatus::Panicked => println!("{} panicked", name),
         ExitStatus::Interrupted => println!("{} interrupted", name),
+        ExitStatus::Faulted => println!("{} faulted", name),
         ExitStatus::Unknown { reason, code } => {
             println!("{} exited with reason {} code {}", name, reason, code)
         }

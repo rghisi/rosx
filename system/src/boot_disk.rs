@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 56] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 57] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -106,6 +106,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 56] = [
     ("exiter", Directory::Tests),
     ("spinner", Directory::Tests),
     ("mmio", Directory::Tests),
+    ("faultprb", Directory::Tests),
 ];
 
 pub fn directory_of(app: &str) -> Option<Directory> {
@@ -133,8 +134,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_fifty_six_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 56);
+    fn table_carries_fifty_seven_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 57);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -233,7 +234,7 @@ mod tests {
     fn tests_directory_taxonomy_is_pinned() {
         assert_eq!(
             apps_in(Directory::Tests).collect::<Vec<&str>>(),
-            ["bulk", "ping", "threads", "syncprb", "waitset", "leaky", "ipcprobe", "exiter", "spinner", "mmio"]
+            ["bulk", "ping", "threads", "syncprb", "waitset", "leaky", "ipcprobe", "exiter", "spinner", "mmio", "faultprb"]
         );
     }
 

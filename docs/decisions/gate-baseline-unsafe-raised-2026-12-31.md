@@ -8,6 +8,10 @@ revisit-when: the raised counts can be driven back down
 Why was the `unsafe` baseline raised?
 
 ## Chosen
+M0's fault probe deliberately performs volatile accesses to invalid or protected addresses; safe Rust cannot express those test-only page-permission probes, and the text access writes back the original byte. The hardening plan requires this probe and its unsafe record.
+
+- apps/faultprb: 0 -> 1
+
 PR review 5113294917: the mutex guard derives shared and mutable references from UnsafeCell inside Deref/DerefMut; the atomic state and guard borrows provide exclusion that safe Rust cannot express.
 
 - usrlib: 73 -> 74
