@@ -37,6 +37,7 @@ members = [
     "apps/pi",
     "apps/exiter",
     "apps/spinner",
+    "apps/syncprb",
     "apps/randomd",
     "apps/echo",
     "apps/bulk",

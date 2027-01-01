@@ -58,6 +58,7 @@ pub(crate) trait ForReadingTaskRecords: Send + Sync {
     fn group(&self, task: TaskHandle) -> Option<GroupId>;
     fn completion_future(&self, task: TaskHandle) -> Option<FutureHandle>;
     fn group_has_live_members(&self, group: GroupId) -> bool;
+    fn group_members(&self, group: GroupId) -> Vec<TaskHandle>;
     fn mark_terminated(&self, task: TaskHandle);
 }
 

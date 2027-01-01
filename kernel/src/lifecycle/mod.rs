@@ -48,9 +48,41 @@ impl TaskLifecycle {
             TaskState::Running => return Err(KillError::TargetRunning),
             _ => {}
         }
-        self.teardown(owner, system::exit::interrupted_status(), Some(completion));
-        self.ports.scheduler.retire(owner);
+
+        let owner_group = self.ports.records.group(owner);
+        let same_group = owner_group.is_some()
+            && running.and_then(|caller| self.ports.records.group(caller)) == owner_group;
+        if same_group {
+            self.kill_one(owner, Some(completion));
+            return Ok(());
+        }
+
+        let Some(group) = owner_group else {
+            self.kill_one(owner, Some(completion));
+            return Ok(());
+        };
+        let targets = self.ports.records.group_members(group);
+        for task in &targets {
+            match self.ports.records.state(*task) {
+                TaskState::Terminated => return Err(KillError::TargetTerminated),
+                TaskState::Running => return Err(KillError::TargetRunning),
+                _ => {}
+            }
+        }
+        for task in targets {
+            let task_completion = if task == owner {
+                Some(completion)
+            } else {
+                self.ports.records.completion_future(task)
+            };
+            self.kill_one(task, task_completion);
+        }
         Ok(())
+    }
+
+    fn kill_one(&self, task: TaskHandle, completion: Option<FutureHandle>) {
+        self.teardown(task, system::exit::interrupted_status(), completion);
+        self.ports.scheduler.retire(task);
     }
 
     fn teardown(&self, task: TaskHandle, status: i32, completion: Option<FutureHandle>) {
@@ -138,6 +170,9 @@ mod tests {
         }
         fn group_has_live_members(&self, _group: GroupId) -> bool {
             *self.group_live.borrow()
+        }
+        fn group_members(&self, _group: GroupId) -> Vec<TaskHandle> {
+            (*self.owner.borrow()).into_iter().collect()
         }
         fn mark_terminated(&self, task: TaskHandle) {
             self.events.borrow_mut().push(Event::MarkTerminated(task));
