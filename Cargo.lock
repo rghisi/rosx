@@ -390,6 +390,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "memory-guarded"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+]
+
+[[package]]
 name = "mkdir"
 version = "0.1.0"
 dependencies = [
@@ -667,7 +674,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "kernel",
- "memory-flat",
+ "memory-guarded",
  "pic8259",
  "rosx-boot-common",
  "spin",

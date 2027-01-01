@@ -45,7 +45,9 @@ real-twin VMs with their expected vector-14 reports and halting behavior.
 `m2-free-memory-repin` passes after measuring settled free memory at 127,450 KiB
 and updating the twin pin. The `faultprb rodata` case writes to the measured
 `rodata_start` symbol `0xFFFF_8000_0014_2000` and requires the resulting write
-fault. The complete twin suite is recorded in the plan's implementation log.
+fault. M3's added code moves that symbol to `0xFFFF_8000_0014_3000`; the probe
+and test are re-pinned to the new measured start. The complete twin suite is
+recorded in the plan's implementation log.
 
 ## Status
 

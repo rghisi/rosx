@@ -5,12 +5,12 @@ use usrlib::help::{Command, Spec};
 use usrlib::println;
 
 const KERNEL_TEXT: u64 = 0xFFFF_8000_0010_0000;
-const KERNEL_RODATA: u64 = 0xFFFF_8000_0014_2000;
+const KERNEL_RODATA: u64 = 0xFFFF_8000_0014_3000;
 
 const SPEC: Spec = Spec {
     name: "faultprb",
     summary: "probe CPU faults on the x86_64-mmu port",
-    usage: &["faultprb <null|text|high|rodata>"],
+    usage: &["faultprb <null|text|high|rodata|overflow>"],
     commands: &[
         Command {
             name: "null",
@@ -32,8 +32,19 @@ const SPEC: Spec = Spec {
             usage: "",
             summary: "write to the start of kernel read-only data",
         },
+        Command {
+            name: "overflow",
+            usage: "",
+            summary: "recurse into the task stack guard page",
+        },
     ],
-    examples: &["faultprb null", "faultprb text", "faultprb high", "faultprb rodata"],
+    examples: &[
+        "faultprb null",
+        "faultprb text",
+        "faultprb high",
+        "faultprb rodata",
+        "faultprb overflow",
+    ],
 };
 
 fn main() {
@@ -64,6 +75,10 @@ fn main() {
             write_probe(KERNEL_RODATA, true);
             println!("faultprb rodata: write returned");
         }
+        ["overflow"] => {
+            let _ = overflow_frame(usize::MAX);
+            println!("faultprb overflow: recursion returned");
+        }
         [] => println!("{}", help::render(&SPEC, help::Topic::Overview)),
         _ => println!("{}", help::usage_error(&SPEC)),
     }
@@ -78,4 +93,22 @@ fn write_probe(address: u64, preserve: bool) {
         let value = if preserve { pointer.read_volatile() } else { 0 };
         pointer.write_volatile(value);
     }
+}
+
+/// Keeps a volatile stack frame alive during deliberate recursion.
+/// See docs/rationale/fault-probe-volatile-access.md.
+#[inline(never)]
+fn overflow_frame(depth: usize) -> usize {
+    let mut frame = [0u8; 1024];
+    let value = unsafe {
+        for byte in &mut frame {
+            core::ptr::write_volatile(byte, depth as u8);
+        }
+        core::ptr::read_volatile(frame.as_ptr()) as usize
+    };
+    if depth == 0 {
+        return value;
+    }
+    let recurse = core::hint::black_box(overflow_frame as fn(usize) -> usize);
+    recurse(depth - 1) + value
 }

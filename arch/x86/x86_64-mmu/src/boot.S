@@ -27,9 +27,12 @@ gdt_descriptor:
     .short gdt_end - gdt_start - 1
     .quad gdt_start
 
-/* 64 KB boot stack in BSS (zero-initialised, not included in the binary image) */
+/* 64 KB boot stack in BSS with a page-aligned guard below it */
 .section .bss
-.align 16
+.align 4096
+.global boot_stack_guard
+boot_stack_guard:
+    .skip 4096
 boot_stack_bottom:
     .skip 65536
 boot_stack_top:

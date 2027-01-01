@@ -1,5 +1,6 @@
 use rosx_boot_common::pagetable::{
     ENTRIES_PER_TABLE, HIGHER_HALF_PML4_INDEX, PAGE_TABLE_BYTES, PRESENT, WRITABLE, huge_page,
+    HUGE_PAGE_2MIB,
 };
 
 pub const BASE_TABLE_COUNT: usize = 6;
@@ -10,6 +11,126 @@ pub enum TableError {
     TooManyLeafTables,
     WrongTableCount,
     UnalignedRoot,
+    UnalignedPage,
+    PageOutsideMappedRam,
+    AddressOverflow,
+    WrongLeafTable,
+    AlreadyMapped,
+    NotMapped,
+    NotLeafPage,
+    WrongPageFrame,
+}
+
+struct PageLocation {
+    entry: usize,
+    directory_entry: usize,
+    leaf_table: u64,
+}
+
+fn page_location(root: u64, page: u64, mapped_2mib: usize) -> Result<PageLocation, TableError> {
+    let leaves = leaf_table_count(mapped_2mib)?;
+    if root & (PAGE_TABLE_BYTES as u64 - 1) != 0 {
+        return Err(TableError::UnalignedRoot);
+    }
+    if page & (PAGE_TABLE_BYTES as u64 - 1) != 0 {
+        return Err(TableError::UnalignedPage);
+    }
+    let page_index = page / PAGE_TABLE_BYTES as u64;
+    if page_index >= (leaves * ENTRIES_PER_TABLE) as u64 {
+        return Err(TableError::PageOutsideMappedRam);
+    }
+    let leaf = page_index as usize / ENTRIES_PER_TABLE;
+    let leaf_offset = (BASE_TABLE_COUNT + leaf) as u64 * PAGE_TABLE_BYTES as u64;
+    let leaf_table = root
+        .checked_add(leaf_offset)
+        .ok_or(TableError::AddressOverflow)?;
+    Ok(PageLocation {
+        entry: (BASE_TABLE_COUNT + leaf) * ENTRIES_PER_TABLE
+            + page_index as usize % ENTRIES_PER_TABLE,
+        directory_entry: (2 + leaf / ENTRIES_PER_TABLE) * ENTRIES_PER_TABLE
+            + leaf % ENTRIES_PER_TABLE,
+        leaf_table,
+    })
+}
+
+fn validate_page_context(
+    tables: &[u64],
+    location: &PageLocation,
+    mapped_2mib: usize,
+) -> Result<(), TableError> {
+    let leaves = leaf_table_count(mapped_2mib)?;
+    if tables.len() != (BASE_TABLE_COUNT + leaves) * ENTRIES_PER_TABLE {
+        return Err(TableError::WrongTableCount);
+    }
+    let directory = tables[location.directory_entry];
+    if directory & PRESENT == 0
+        || directory & WRITABLE == 0
+        || directory & HUGE_PAGE_2MIB != 0
+        || directory & !0xFFF != location.leaf_table
+    {
+        return Err(TableError::WrongLeafTable);
+    }
+    Ok(())
+}
+
+pub fn page_entry(
+    tables: &[u64],
+    root: u64,
+    mapped_2mib: usize,
+    page: u64,
+) -> Result<u64, TableError> {
+    let location = page_location(root, page, mapped_2mib)?;
+    validate_page_context(tables, &location, mapped_2mib)?;
+    Ok(tables[location.entry])
+}
+
+pub fn page_is_mapped(
+    tables: &[u64],
+    root: u64,
+    mapped_2mib: usize,
+    page: u64,
+) -> Result<bool, TableError> {
+    let entry = page_entry(tables, root, mapped_2mib, page)?;
+    if entry & PRESENT == 0 {
+        return Ok(false);
+    }
+    if entry & HUGE_PAGE_2MIB != 0 {
+        return Err(TableError::NotLeafPage);
+    }
+    if entry & !0xFFF != page {
+        return Err(TableError::WrongPageFrame);
+    }
+    Ok(true)
+}
+
+pub fn set_page_mapped(
+    tables: &mut [u64],
+    root: u64,
+    mapped_2mib: usize,
+    page: u64,
+    mapped: bool,
+) -> Result<(), TableError> {
+    let location = page_location(root, page, mapped_2mib)?;
+    validate_page_context(tables, &location, mapped_2mib)?;
+    let entry = tables[location.entry];
+    if mapped {
+        if entry != 0 {
+            return Err(TableError::AlreadyMapped);
+        }
+        tables[location.entry] = page | PRESENT | WRITABLE;
+    } else {
+        if entry & PRESENT == 0 {
+            return Err(TableError::NotMapped);
+        }
+        if entry & HUGE_PAGE_2MIB != 0 {
+            return Err(TableError::NotLeafPage);
+        }
+        if entry & !0xFFF != page {
+            return Err(TableError::WrongPageFrame);
+        }
+        tables[location.entry] = 0;
+    }
+    Ok(())
 }
 
 pub fn leaf_table_count(mapped_2mib: usize) -> Result<usize, TableError> {
@@ -105,13 +226,17 @@ mod tests {
         let mut tables = empty_tables(2);
         build_identity_tables(&mut tables, ROOT, 2, &[]).unwrap();
 
-        assert_eq!(tables[0], ROOT + PAGE_TABLE_BYTES as u64 | PRESENT | WRITABLE);
+        assert_eq!(
+            tables[0],
+            ROOT + PAGE_TABLE_BYTES as u64 | PRESENT | WRITABLE
+        );
         assert_eq!(
             tables[HIGHER_HALF_PML4_INDEX],
             ROOT + PAGE_TABLE_BYTES as u64 | PRESENT | WRITABLE
         );
         for leaf in 0..2 {
-            let pd_entry = (2 + leaf / ENTRIES_PER_TABLE) * ENTRIES_PER_TABLE + leaf % ENTRIES_PER_TABLE;
+            let pd_entry =
+                (2 + leaf / ENTRIES_PER_TABLE) * ENTRIES_PER_TABLE + leaf % ENTRIES_PER_TABLE;
             let pt = ROOT + (BASE_TABLE_COUNT + leaf) as u64 * PAGE_TABLE_BYTES as u64;
             assert_eq!(tables[pd_entry], pt | PRESENT | WRITABLE);
             let pt_start = (BASE_TABLE_COUNT + leaf) * ENTRIES_PER_TABLE;
@@ -154,6 +279,55 @@ mod tests {
         assert_eq!(
             build_identity_tables(&mut tables, ROOT, 1, &[]),
             Err(TableError::WrongTableCount)
+        );
+    }
+
+    #[test]
+    fn a_guard_page_can_be_unmapped_and_restored() {
+        let mut tables = empty_tables(1);
+        build_identity_tables(&mut tables, ROOT, 1, &[]).unwrap();
+        let page = 3 * PAGE_TABLE_BYTES as u64;
+
+        set_page_mapped(&mut tables, ROOT, 1, page, false).unwrap();
+        assert!(!page_is_mapped(&tables, ROOT, 1, page).unwrap());
+        assert_eq!(page_entry(&tables, ROOT, 1, page), Ok(0));
+
+        set_page_mapped(&mut tables, ROOT, 1, page, true).unwrap();
+        assert!(page_is_mapped(&tables, ROOT, 1, page).unwrap());
+        assert_eq!(
+            page_entry(&tables, ROOT, 1, page),
+            Ok(page | PRESENT | WRITABLE)
+        );
+    }
+
+    #[test]
+    fn page_updates_reject_invalid_locations_and_frames() {
+        let mut tables = empty_tables(1);
+        build_identity_tables(&mut tables, ROOT, 1, &[]).unwrap();
+        let page = 3 * PAGE_TABLE_BYTES as u64;
+
+        assert_eq!(
+            set_page_mapped(&mut tables, ROOT, 1, page + 1, false),
+            Err(TableError::UnalignedPage)
+        );
+        assert_eq!(
+            set_page_mapped(&mut tables, ROOT, 1, 2 * 1024 * 1024, false),
+            Err(TableError::PageOutsideMappedRam)
+        );
+        assert_eq!(
+            set_page_mapped(&mut tables, ROOT, 1, 0, false),
+            Err(TableError::NotMapped)
+        );
+
+        let entry = BASE_TABLE_COUNT * ENTRIES_PER_TABLE + 3;
+        tables[entry] = (page + PAGE_TABLE_BYTES as u64) | PRESENT | WRITABLE;
+        assert_eq!(
+            set_page_mapped(&mut tables, ROOT, 1, page, false),
+            Err(TableError::WrongPageFrame)
+        );
+        assert_eq!(
+            set_page_mapped(&mut tables, ROOT, 1, page, true),
+            Err(TableError::AlreadyMapped)
         );
     }
 }

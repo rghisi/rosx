@@ -86,7 +86,7 @@ impl TaskStack {
 
 impl Drop for TaskStack {
     fn drop(&mut self) {
-        unsafe { self.memory.release(self.pointer.cast(), Self::layout()) };
+        unsafe { self.memory.release_stack(self.pointer.cast(), Self::layout()) };
     }
 }
 

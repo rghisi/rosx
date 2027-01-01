@@ -48,6 +48,12 @@ pub trait MemoryModel: Send + Sync {
     /// See docs/rationale/kernel-slab-heap.md.
     unsafe fn release(&self, block: NonNull<u8>, layout: Layout);
 
+    /// Safety: the stack came from this model with exactly this layout and is live.
+    /// See docs/rationale/guarded-stack-memory.md.
+    unsafe fn release_stack(&self, block: NonNull<u8>, layout: Layout) {
+        unsafe { self.release(block, layout) };
+    }
+
     /// Safety: the group has no live member and no borrow into its blocks survives.
     /// See docs/rationale/group-stamped-program-memory.md.
     unsafe fn destroy(&self, group: GroupId);

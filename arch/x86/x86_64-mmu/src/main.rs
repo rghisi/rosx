@@ -6,6 +6,7 @@ extern crate alloc;
 mod cpu;
 mod gdt;
 mod interrupts;
+mod page_guard;
 
 use crate::cpu::X86_64;
 use core::panic::PanicInfo;
@@ -127,6 +128,7 @@ fn install_kernel_tables(region: TableRegion) -> u64 {
         if !Cr0::read().contains(Cr0Flags::WRITE_PROTECT) {
             panic!("CR0.WP did not take");
         }
+        page_guard::set_tables(region.root, region.mapped_2mib);
         region.root
     }
 }
@@ -138,7 +140,7 @@ impl Platform for X86_64Platform {
     type ElfArch = X86_64ElfArch;
     type PortIo = X86PortIo;
     type Algorithm = MlfqStrategy;
-    type Memory = memory_flat::FlatMemory;
+    type Memory = memory_guarded::GuardedMemory<page_guard::X86PageGuard>;
     const IO_POOL: &'static [IoRange] = x86_generic::pool::X86_PORT_POOL;
 }
 
@@ -167,6 +169,7 @@ extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     kernel::kernel::bootstrap(&memory_blocks, &MULTIPLEXED_OUTPUT);
     kprintln!("[KERNEL] Initializing");
     let tables_root = install_kernel_tables(table_region);
+    page_guard::guard_boot_stack(core::ptr::addr_of!(boot_stack_guard) as usize);
     kprintln!("[MMU] tables root={tables_root:#x}");
     let mut kernel = Kernel::new::<X86_64Platform>();
     kernel.setup();
@@ -198,4 +201,5 @@ unsafe extern "C" {
     static text_end: u8;
     static rodata_start: u8;
     static rodata_end: u8;
+    static boot_stack_guard: u8;
 }

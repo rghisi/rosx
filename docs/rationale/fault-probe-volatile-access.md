@@ -24,10 +24,17 @@ prompts. M1 adds `faultprb high` in a separate fresh VM and requires the fault
 report and halt. M2 changes the expected behavior: `null` reports vector 14,
 error `0x2`, address `0x0`; `text` reports vector 14, error `0x3`, at kernel
 text; `high` retains error `0x2` at 4 GiB. M2 also adds `faultprb rodata`, whose
-address is the measured `rodata_start` symbol `0xFFFF_8000_0014_2000`; it requires
-error `0x3` at that real `.rodata` page. Each case requires the app-fault halting
-line, no returned write or later prompt, and a still-running VM. The M0, M1 and
-M2 gates are `ROSX_ARCH=x86_64-mmu cargo xtask test`.
+address was the M2 `rodata_start` symbol `0xFFFF_8000_0014_2000`; it required
+error `0x3` at that real `.rodata` page. M3 moves the measured symbol to
+`0xFFFF_8000_0014_3000` and re-pins the probe and test to that address. The
+`overflow` case recursively touches a 1 KiB volatile frame through an opaque
+function pointer and requires a vector-14 write fault, the app-fault halting line,
+no returned recursion marker, and a still-running VM. The optimized x86_64 ELF
+disassembly shows a `0x408`-byte frame and an indirect recursive call, rather
+than a single-frame loop. Each case requires the app-fault halting line, no
+returned write or later prompt, and a still-running VM. The M0, M1, M2 and M3
+gates are `ROSX_ARCH=x86_64-mmu cargo xtask test`; M3's `m3-fault-probe` and
+`m3-twin-test-queued` runs passed all five cases.
 
 ## Status
-verified
+verified in QEMU; unverified on hardware
