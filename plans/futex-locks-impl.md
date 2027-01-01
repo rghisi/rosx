@@ -122,9 +122,9 @@ The M1→M2 deltas are x86_64 file **+58,424**, `.text` **+44,448**, `.rodata` *
 
 ## V — merge evidence
 
-`final-verify-2` → `PASS`, exit 0, head `94fb6d0576ed29e6e31ccf364c3345dc4e982a9e`, 2478 seconds, clean tree. `target/suite-logs/final-verify-2.log` ends with `==> verify: gate, build, integration on every arch, and boot-test all green`; boot-test reports 26 checkpoints, 0 failures and 0 skipped. M4 code commit: `07449cfd`; ROM-pin correction commit: `94fb6d05`.
+`final-verify-4` → `PASS`, exit 0, head `822601620c6fa9ebca1a8292ce60489ecf54e9bb`, 2493 seconds, clean tree. `target/suite-logs/final-verify-4.log` ends with `==> verify: gate, build, integration on every arch, and boot-test all green`; boot-test reports 26 checkpoints, 0 failures and 0 skipped. This verdict covers the guard, hang-assertion, smoker and documentation review fixes through `82260162`.
 
-A documentation-only evidence commit will be followed by a final-head rerun; its verdict will be recorded in the PR description as well as in the suite log.
+The documentation-only evidence commit that records this verdict is followed by the required final-head rerun, `final-verify-5`; its verdict will be recorded in the PR description and in `target/suite-logs/final-verify-5.log`.
 
 ## Friction log
 
