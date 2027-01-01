@@ -1,6 +1,6 @@
 use std::net::UdpSocket;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tests_integration::qemu::QemuSession;
 
 const BOOT_BUDGET: Duration = Duration::from_secs(240);
@@ -31,24 +31,25 @@ fn arp_watch_decodes_injected_frame() {
 
     let socket = UdpSocket::bind("0.0.0.0:0").expect("udp socket");
     let frame = who_has();
+    let mark = session.mark();
+    session.run_command(
+        "arp watch 8 &",
+        |delta| delta.contains("arp started"),
+        INPUT_ATTEMPTS,
+        COMMAND_BUDGET,
+    );
+    session.expect_output_since(mark, "rose>", COMMAND_BUDGET);
+
     let injector = thread::spawn(move || {
         let target: std::net::SocketAddr = MULTICAST.parse().expect("multicast address");
-        let first = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < first {
-            thread::sleep(Duration::from_millis(500));
-        }
         for _ in 0..10 {
             let _ = socket.send_to(&frame, target);
             thread::sleep(Duration::from_secs(1));
         }
     });
 
-    let transcript = session.run_command(
-        "arp watch 8",
-        |delta| delta.contains("arp watch done"),
-        INPUT_ATTEMPTS,
-        COMMAND_BUDGET,
-    );
+    session.expect_output_since(mark, "arp watch done", COMMAND_BUDGET);
+    let transcript = session.content_since(mark);
     eprintln!("WATCH TRANSCRIPT START\n{transcript}\nWATCH TRANSCRIPT END");
     assert!(
         transcript.contains("arp request: who-has 192.168.7.1 tell 192.168.7.5"),
