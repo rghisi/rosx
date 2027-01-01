@@ -53,10 +53,13 @@ Ran `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo
 
 After the evidence-log edit, reran `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check-final cargo xtask check`: `PASS m2-check-final exit=0 head=7bd115459fee seconds=46 DIRTY-TREE`.
 
+Milestone commit: `94a4c513f68b9ec8eac038c87a55932bb2f32209`, pushed to the PR branch.
+
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+The first V attempt on `94a4c513f68b9ec8eac038c87a55932bb2f32209` was `INCOMPLETE`: rustc aborted after `No space left on device`, and the suite could not write its exit stamp. It is treated as not run. The friction is recorded below; a clean rerun is required.
 
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+V | cargo xtask verify aborted when the root filesystem filled; cleared generated tests-integration dep-info and the incremental cache | ENV-TRAP | one incomplete V run; 1.3 GiB free after cleanup
