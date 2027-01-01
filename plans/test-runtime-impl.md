@@ -201,7 +201,7 @@ Gate: both suites passed on the recorded head, the impl log contains the times a
 
 ### M1 — configure IP before `tcpd` starts
 
-Test head: `9fc1b242e77aa37d7e3c66deda12a543439a907f`. Moved `start_tcpd` after the successful `ip config` command in both cases of `tests-integration/tests/tcp_http.rs`, and in `tcp_listen.rs`, `tcp_slirp.rs` and `tcp_load.rs`. Updated the `tcp_slirp` sentence in `docs/todo/tcpd-reads-ip-config-only-at-bind-time.md`. No assertion, product code or test ignore status changed.
+Test head: `9fc1b242e77aa37d7e3c66deda12a543439a907f`. Moved `start_tcpd` after the successful `ip config` command in both cases of `tests-integration/tests/tcp_http.rs`, and in `tcp_listen.rs`, `tcp_slirp.rs` and `tcp_load.rs`. Updated the `tcp_slirp` sentence in `docs/todo/tcpd-reads-ip-config-only-at-bind-time.md`. No assertion, product code or test ignore status changed. The M1 evidence commit is `68678eb492e4b2828f3940ef38647af29688c2a5`, pushed to `plan-test-runtime-2`.
 
 Each command below ran through `.claude/skills/xtask-verify/scripts/suite.sh --wait 3600` with the recorded `ROSX_ARCH` and absolute `ROSX_KERNEL_ELF`:
 
@@ -234,3 +234,5 @@ Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One
 M0 | the first m0-x86_64 wrapper could not write its output file because the root filesystem was full; no suite verdict was produced | ENV-TRAP | one abandoned run and one rerun
 M0 | other sessions kept the host busy and the baseline waited for a quiet-host window | ENV-TRAP | one queued run before the passing baseline
 M0 | PR #272 was merged before completion and the in-flight psx audit was stopped for the requested move to PR #273 | TASK | branch switch, artifact rebuild and a fresh M0 run
+M1 | the x86_32 by-hand environment check found missing boot32 stage artifacts before the TCP runs | ENV-TRAP | one cargo xtask build x86_32
+M1 | the tcp_load target had only ignored tests, so the plan's four-file gate needed two explicit file-route runs | PLAN-DEFECT | two extra targeted runs, one per x86 port
