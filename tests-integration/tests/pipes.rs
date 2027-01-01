@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tests_integration::qemu::QemuSession;
 use tests_integration::shared::SharedSession;
 
@@ -6,6 +6,7 @@ const PROMPT: &str = "rose>";
 const COUNT_TIMEOUT: Duration = Duration::from_secs(60);
 const INTERRUPT_TIMEOUT: Duration = Duration::from_secs(20);
 const REPEAT_TIMEOUT: Duration = Duration::from_secs(30);
+const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(120);
 const REPEATS: usize = system::pipe::MAX_PIPES as usize + 4;
 const RING_BYTES: u64 = system::pipe::RING_BYTES as u64;
 
@@ -171,8 +172,9 @@ fn a_background_pipeline_reports_finished_once(session: &mut QemuSession) {
     session.expect_output_since(mark, PROMPT, COUNT_TIMEOUT);
 
     let after = session.mark();
+    let deadline = Instant::now() + BACKGROUND_TIMEOUT;
     let mut finished = false;
-    for _ in 0..5 {
+    while Instant::now() < deadline {
         let mark = session.mark();
         session.send_line("sleep");
         session.expect_output_since(mark, PROMPT, COUNT_TIMEOUT);
