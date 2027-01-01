@@ -230,7 +230,7 @@ Gate: all four TCP files passed on x86_64 and x86_32 with their times recorded. 
 
 ### M2 — report expired waits
 
-Implemented `[harness] expired <seconds>s: <command or key>` in `tests-integration/src/console/io.rs` for both `run_command` and acknowledged key resend. The reporter writes directly to `std::io::stderr`, flushes it, and appends the same line to `ROSX_HARNESS_WAIT_LOG` when that variable is nonempty. `xtask/src/main.rs` now uses `target/harness-waits-<arch>.log`, empties it before each non-skipped port suite, passes it to Cargo, and prints and flushes its contents after the suite before checking the exit status. The public console API and all guest code are unchanged.
+Implemented `[harness] expired <seconds>s: <command or key>` in `tests-integration/src/console/io.rs` for both `run_command` and acknowledged key resend. The reporter writes directly to `std::io::stderr`, flushes it, and appends the same line to `ROSX_HARNESS_WAIT_LOG` when that variable is nonempty. `xtask/src/main.rs` now uses `target/harness-waits-<arch>.log`, empties it before each non-skipped port suite, passes it to Cargo, and prints and flushes its contents after the suite before checking the exit status. The public console API and all guest code are unchanged. The M2 evidence commit is `0f033c6bda89d14b3818d5bbf4597561021e8088`, pushed to `plan-test-runtime-2`.
 
 Unit tests added for an expired command budget (one line), a met command condition (no line), and an expired acknowledged key (one line). `cargo test -p tests-integration --lib` passed 128 tests; the passing output included direct `[harness] expired` lines, settling the libtest capture question. `cargo test -p xtask` passed 161 tests.
 
@@ -254,3 +254,4 @@ M0 | other sessions kept the host busy and the baseline waited for a quiet-host 
 M0 | PR #272 was merged before completion and the in-flight psx audit was stopped for the requested move to PR #273 | TASK | branch switch, artifact rebuild and a fresh M0 run
 M1 | the x86_32 by-hand environment check found missing boot32 stage artifacts before the TCP runs | ENV-TRAP | one cargo xtask build x86_32
 M1 | the tcp_load target had only ignored tests, so the plan's four-file gate needed two explicit file-route runs | PLAN-DEFECT | two extra targeted runs, one per x86 port
+M2 | the first old-order proof preceded an explicit stdout-flush fix for redirected failing-suite output, so the proof was repeated on the final code | UNGUARDED | one additional 432 s suite run
