@@ -6,7 +6,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- Plan amendment `d3cb22cb` (2027-01-01): replaced the proposed slot locks and `--cpus` cap with a labelled running-container limit. The default is CPUs minus 1 (3 on this 4-core host), with `--limit` or `ROSX_TEST_CONTAINERS` as overrides; a short shared `flock` protects only the count/check/start sequence. `suite.sh` must detect the wrapper and skip its quiet-host wait itself. M2 now requires three concurrent worktree verifies, a fourth run to wait, and the `xtask/skill-smoke.sh` pin. No slot, `--slots`, or `--cpus` implementation has been added; the scratch M0 runner has none of them.
 
 ## Milestones
 
