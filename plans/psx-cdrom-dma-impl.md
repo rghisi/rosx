@@ -158,6 +158,7 @@ PASS merge-verify-1 exit=0 head=d8476a11e683 seconds=2572
 - **5116855119 (`apps/cdd/src/lib.rs`):** updated `docs/decisions/psx-cdd-wake-up-preemption.md` to describe whole-sector DMA, BFRD disarming, the retained header check, removed post-copy checks, and the 6.7 ms double-speed period.
 - **5116855122 (`plans/psx-cdrom-dma-impl.md`):** recorded the M4 three-run A/B choice as a deviation from the general five-trial load measurement; no additional benchmark runs were made.
 - **5116855126 (`docs/architecture/psx.md`):** now says `cdd` holds the CD and channel 3 windows for the daemon's life and removes the incorrect “reserved” wording.
+- **Verification:** `cargo test -p cdd -- --test-threads=1` passed 28/28. `review-check-2` passed on `df9a5bf3a0c4` in 43 s; `review-psx-suite-1` passed on the same head in 757 s, including `the_psx_disc_files_match_the_host_bytes`. `review-verify-1` failed with exit 101 in 77 s because the host filesystem filled during `rxfat` host-image tests. `review-verify-2` later failed with exit 101 in 346 s in `disk_boot`’s malformed-conf case. The quick focused `disk_boot` reruns did not produce a boot transcript and are not cited as verification; the full-verify failures remain disclosed.
 
 ## Friction log
 
@@ -180,3 +181,5 @@ V | the second verify attempt also failed with rustc IO failure because the file
 V | origin/main and the branch added different records at the same unsafe-baseline decision path | TASK | combined both records and retained both baseline counts
 V | the root filesystem had 628 MiB free before full verification | ENV-TRAP | removed this worktree's regenerable target/debug/incremental cache; full verify then passed
 V | the first unsafe-record check during the in-progress merge included incoming mainline tokens | ENV-TRAP | reran after the merge commit with the correct merge base
+V | review-verify-1 failed in rxfat host-images because the root filesystem was full | ENV-TRAP | preserved the log and cleared regenerable target/debug caches before review-verify-2
+V | review-verify-2 failed the malformed-conf disk_boot case and focused reruns were inconclusive | TASK | retained the failure logs and made no unrelated boot-code change; full verify remains failed
