@@ -9,12 +9,125 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - Plan amendment `d3cb22cb` (2027-01-01): replaced the proposed slot locks and `--cpus` cap with a labelled running-container limit. The default is CPUs minus 1 (3 on this 4-core host), with `--limit` or `ROSX_TEST_CONTAINERS` as overrides; a short shared `flock` protects only the count/check/start sequence. `suite.sh` must detect the wrapper and skip its quiet-host wait itself. M2 now requires three concurrent worktree verifies, a fourth run to wait, and the `xtask/skill-smoke.sh` pin. No slot, `--slots`, or `--cpus` implementation has been added; the scratch M0 runner has none of them.
 - Maintainer-approved concurrency revision: M0 containers A and B shared `rosx-m0-cargo-registry` and A failed while both unpacked `libc v0.2.189` (`.cargo-ok`, `File exists`). The wrapper design now gives every container separate run-owned Cargo registry and Git cache volumes and removes them on exit. This prioritizes concurrent suites over a shared writable cache; the scratch M0 runner uses the same per-run cache choice.
 - Maintainer-approved PSX clarification: the first scratch PSX run injected `ROSX_QEMU_ACCEL=tcg` and the harness rejected it as a QEMU-only knob. TCG is now specified only for QEMU ports; PSX leaves both QEMU knobs unset. The scratch runner was corrected before the PSX2 retry.
+- M0 scratch runs used per-run Podman networks because the default shared bridge delivered multicast frames to both containers; separate bridges isolated the probe. Scratch container runs used explicit `--no-quiet` because automatic wrapper detection and the container limit are M2 work; their timings are concurrency evidence, not solo benchmarks.
+- Review answers: (1) the planned wrapper is not implemented yet, and the M0 claims match the scratch image and logs; (2) no lower-layer types were added; (3) no production release path changed, and M2 must remove each run-owned volume pair on exit; (4) one container and its two cache volumes is O(1) work per run; (5) no `system` or `protocol/*` change was made; (6) the measurements below replace the timing estimates, while image size remains for M1; (7) there is no x86_32 code or footprint change.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+No production source edit was made for the trial. The throwaway image and runner are under `/home/ghisi/tmp/opencode/podman-test-env-m0/`; the approved plan revisions are separate commits `d3cb22cb`, `12db2137`, `e82af823`, and `86691a1b`.
+
+#### Gate evidence
+
+- Host full x86_64 suite: `bash .claude/skills/xtask-verify/scripts/suite.sh m0-host-x86_64 env ROSX_QEMU_ACCEL=tcg cargo xtask test` — `PASS`, exit 0, head `baea77133995`, 692 seconds. This is the full-suite baseline, not the JSON comparison below.
+- Concurrent containers, each with a separate target, network, and Cargo/Git cache volumes:
+  `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-container-x86_64-a2 env M0_TARGET=/home/ghisi/tmp/opencode/podman-test-env-m0/target-container-a2 M0_CACHE_ID=a2 M0_NETWORK=rosx-m0-x86_64-a ROSX_ARCH=x86_64 ROSX_QEMU_ACCEL=tcg bash /home/ghisi/tmp/opencode/podman-test-env-m0/run.sh cargo xtask test` — `PASS`, exit 0, head `e82af823`, 867 seconds.
+  `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-container-x86_64-b2 env M0_TARGET=/home/ghisi/tmp/opencode/podman-test-env-m0/target-container-b2 M0_CACHE_ID=b2 M0_NETWORK=rosx-m0-x86_64-b ROSX_ARCH=x86_64 ROSX_QEMU_ACCEL=tcg bash /home/ghisi/tmp/opencode/podman-test-env-m0/run.sh cargo xtask test` — `PASS`, exit 0, head `e82af823`, 871 seconds. A2 ran 18:29:43–18:44:10 and B2 ran 18:29:45–18:44:16, proving overlap. Both logs include passing `arp_watch`, `ne2k_watch`, `ip_inject`, `ip_arp_retry`, and `ipc_listing` cases.
+- Quiet-host per-case runs, both on head `86691a1ba79b`: host `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 m0-host-x86_64-json-time-2 env ROSX_ARCH=x86_64 ROSX_QEMU_ACCEL=tcg ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/quick-pixel/target/rosx/release/rosx cargo test -p tests-integration -- -Z unstable-options --report-time --format json --test-threads=1` — `PASS`, 520 seconds; container `bash .claude/skills/xtask-verify/scripts/suite.sh m0-container-x86_64-a2-json-time env M0_TARGET=/home/ghisi/tmp/opencode/podman-test-env-m0/target-container-a2 M0_CACHE_ID=a2 M0_NETWORK=rosx-m0-x86_64-a ROSX_ARCH=x86_64 ROSX_QEMU_ACCEL=tcg bash /home/ghisi/tmp/opencode/podman-test-env-m0/run.sh env ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/quick-pixel/target/rosx/release/rosx cargo test -p tests-integration -- -Z unstable-options --report-time --format json --test-threads=1` — `PASS`, 519 seconds. Overall difference: -0.19%; no threshold warning.
+- PSX boot: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-container-psx-boot env M0_TARGET=/home/ghisi/tmp/opencode/podman-test-env-m0/target-container-psx2 M0_CACHE_ID=psx2 M0_NETWORK=rosx-m0-psx ROSX_ARCH=psx bash /home/ghisi/tmp/opencode/podman-test-env-m0/run.sh env ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/quick-pixel/target/rosx-psx/release/psx cargo test -p tests-integration --test cd_rom_flow -- --test-threads=1` — `PASS`, exit 0, head `86691a1b`, 110 seconds. Both `the_psx_boot_plan_boots_from_the_cd_rom` and `the_psx_disc_files_match_the_host_bytes` passed. The full PSX2 suite later failed `load_run_kill_cycles_do_not_erode_used_memory` with the documented 64 KiB transient in `docs/todo/psx-kstats-transient.md`; it is not claimed as a full-PSX pass.
+- Rootless smoke: `podman run --rm --userns=keep-id ubuntu:26.04 id` printed `uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu)`. The final scratch image's PCSX `ldd` had no missing libraries.
+- KVM check: `podman run --rm --userns=keep-id --device /dev/kvm ...` showed `/dev/kvm` as `nobody:nogroup` and failed read/write checks, including the tried group mappings. This host therefore does not establish KVM container support; no KVM success is claimed.
+- Multicast probe: `/home/ghisi/tmp/opencode/podman-test-env-m0/mcast_trial.sh` delivered `from-a` to both containers on the default bridge. `/home/ghisi/tmp/opencode/podman-test-env-m0/mcast_trial_isolated.sh` delivered it only to A on separate bridges; B printed `TIMEOUT` and exited 1.
+
+#### Per-case times
+
+Both columns are from the quiet-host JSON runs on `86691a1ba79b`; `n/a` marks cases that do not run on x86_64. Differences are container relative to host.
+
+| Case | Host seconds | Container seconds | Difference |
+|---|---:|---:|---:|
+| `a2_the_payload_outlives_the_read_by_ipd` | 2.687 | 2.589 | -3.65% |
+| `a3_five_idle_connections_keep_their_read_replies_freed` | 2.335 | 2.247 | -3.80% |
+| `a_conf_file_runs_its_steps_and_nests_into_another_conf` | 1.741 | 1.656 | -4.88% |
+| `a_conf_file_with_malformed_lines_logs_each_line_and_the_plan_continues` | 1.713 | 1.529 | -10.77% |
+| `a_conf_handoff_ends_init_before_the_plans_own_handoff` | 1.497 | 1.419 | -5.23% |
+| `a_corrupt_partition_table_exposes_the_whole_drive_for_rescue` | 4.810 | 4.830 | +0.42% |
+| `a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell` | 1.442 | 1.240 | -14.00% |
+| `a_disk_without_an_initrd_panics_naming_the_missing_rom` | 0.484 | 0.464 | -4.00% |
+| `a_mounted_root_without_a_shell_falls_back_to_the_rom_shell` | 0.000 | 0.000 | n/a (not run on x86_64) |
+| `a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace` | 3.010 | 3.130 | +3.98% |
+| `a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order` | 2.351 | 2.118 | -9.91% |
+| `an_oversized_conf_is_refused_and_the_plan_continues` | 1.443 | 1.428 | -1.07% |
+| `an_unanswered_on_link_ping_reports_unreachable_without_other_traffic` | 6.114 | 6.138 | +0.40% |
+| `an_unheld_pooled_range_acquires_on_x86` | 1.992 | 2.137 | +7.26% |
+| `arp_watch_decodes_injected_frame` | 16.819 | 16.762 | -0.34% |
+| `arp_who_has_answers_through_slirp` | 2.496 | 2.930 | +17.35% |
+| `ata_client_reads_the_mbr_through_atad` | 2.029 | 1.948 | -4.00% |
+| `ata_write_roundtrips_on_the_scratch_slave` | 2.112 | 2.080 | -1.48% |
+| `atad_reports_the_boot_disk_identity_at_boot` | 1.832 | 1.788 | -2.43% |
+| `b1_two_writes_keep_the_first_echo_across_the_chunked_write` | 4.942 | 4.913 | -0.59% |
+| `b1_write_after_a_timed_out_read_returns` | 4.404 | 4.350 | -1.23% |
+| `b1b_close_drains_the_held_data_of_its_cancelled_read` | 8.639 | 8.577 | -0.72% |
+| `b1b_unread_data_survives_a_later_write` | 8.482 | 8.452 | -0.36% |
+| `b2_bench_completes_a_thousand_nowait_reads` | 2.306 | 2.111 | -8.42% |
+| `b2_read_char_from_a_spawned_task_gets_its_key` | 2.138 | 2.115 | -1.09% |
+| `b3_a_spawned_task_prints_into_the_pipe` | 2.352 | 2.259 | -3.94% |
+| `b3_bench_completes_its_piped_lines` | 2.505 | 2.431 | -2.95% |
+| `b4_two_tasks_writing_one_pipe_lose_nothing` | 3.187 | 3.211 | +0.75% |
+| `boot_disk_mounts_the_root_and_hands_off_the_disk_shell` | 0.000 | 0.000 | n/a (not run on x86_64) |
+| `boot_shell_and_exit_status_share_one_session` | 27.556 | 27.681 | +0.45% |
+| `bulk_data_transfer_echo_and_limits_roundtrip` | 2.348 | 2.243 | -4.44% |
+| `ctrl_c_cases_share_one_session` | 6.678 | 6.564 | -1.71% |
+| `evhttpd_serves_concurrently_and_expires_a_silent_head` | 71.109 | 71.860 | +1.06% |
+| `fat_partition_mounts_by_autodetection_and_survives_reboot` | 9.294 | 8.991 | -3.26% |
+| `httpd_serves_the_root_the_file_and_a_404` | 64.706 | 64.756 | +0.08% |
+| `init_mounts_a_ram_volume_and_unpacks_the_rom_recipe_into_it` | 2.897 | 2.608 | -9.95% |
+| `injected_frames_are_answered_by_ipd` | 3.220 | 3.084 | -4.23% |
+| `io_acquire_answers_with_the_platforms_true_refusal` | 1.801 | 1.929 | +7.12% |
+| `ip_ping_crosses_slirp` | 4.111 | 4.213 | +2.46% |
+| `ipc_listing_cases_share_one_session` | 5.501 | 5.467 | -0.61% |
+| `ipc_tree_shows_ipd_linked_to_ne2kd` | 2.353 | 2.324 | -1.25% |
+| `ipcprobe_answers_help` | 2.212 | 2.208 | -0.20% |
+| `launching_a_corrupt_elf_fails_at_the_syscall_with_a_kernel_diagnostic` | 2.343 | 2.329 | -0.64% |
+| `launching_a_text_file_reports_a_failed_launch_and_the_system_stays_up` | 2.110 | 2.301 | +9.08% |
+| `load_run_kill_cycles_do_not_erode_used_memory` | 4.547 | 4.413 | -2.95% |
+| `ne2k_cli_drives_the_stack_on_one_guest` | 5.322 | 5.268 | -1.00% |
+| `ne2k_watch_receives_pushed_frame` | 2.603 | 2.530 | -2.80% |
+| `parked_services_run_before_the_waking_burst_completes` | 3.231 | 3.156 | -2.34% |
+| `pipes_cases_share_one_session` | 21.498 | 21.351 | -0.68% |
+| `ps_listing_cases_share_one_session` | 2.950 | 2.909 | -1.40% |
+| `register_format_and_carve_directories_on_the_hard_disk_volume` | 13.585 | 13.023 | -4.14% |
+| `repeated_mem_runs_report_stable_used_bytes` | 2.479 | 2.419 | -2.42% |
+| `rom_is_released_once_after_the_boot_plan` | 2.086 | 2.070 | -0.74% |
+| `shell_background_cases_share_one_session` | 6.165 | 6.123 | -0.68% |
+| `shell_ping_capability_data_roundtrip` | 2.332 | 2.241 | -3.91% |
+| `shell_random_capability_ipc_roundtrip` | 3.418 | 3.337 | -2.36% |
+| `shell_single_shots_share_one_session` | 4.242 | 4.256 | +0.34% |
+| `shell_vfs_filesystem_roundtrip` | 2.296 | 2.249 | -2.05% |
+| `slices_are_first_class_devices_on_a_partitioned_disk` | 10.426 | 9.789 | -6.12% |
+| `sync_probe_cases_share_one_session` | 4.267 | 4.207 | -1.41% |
+| `tcp_crosses_slirp_to_the_host` | 41.903 | 41.666 | -0.57% |
+| `tcp_listen_serves_the_forwarded_port_and_frees_it_again` | 52.587 | 52.409 | -0.34% |
+| `ted_creates_a_new_file_from_a_bare_name` | 2.688 | 2.550 | -5.14% |
+| `ted_creates_saves_and_exits_with_clean_buffer` | 2.557 | 2.435 | -4.77% |
+| `ted_quit_prompt_answers_no_then_yes` | 2.484 | 2.411 | -2.95% |
+| `ted_quit_through_the_save_as_prompt_exits_after_saving` | 2.528 | 2.254 | -10.86% |
+| `ted_save_as_names_an_untitled_buffer` | 2.643 | 2.581 | -2.35% |
+| `ted_shrink_save_rewrites_the_shorter_file` | 2.605 | 2.318 | -11.01% |
+| `the_built_boot_disk_boots_to_the_disk_shell` | 0.000 | 0.000 | n/a (not run on x86_64) |
+| `the_mastered_iso_mounts_lists_and_reads_through_the_shell` | 4.858 | 4.769 | -1.83% |
+| `the_pooled_range_held_by_a_driver_answers_busy_on_x86` | 2.214 | 2.150 | -2.86% |
+| `the_psx_boot_plan_boots_from_the_cd_rom` | 0.000 | 0.000 | n/a (not run on x86_64) |
+| `the_psx_disc_files_match_the_host_bytes` | 0.000 | 0.000 | n/a (not run on x86_64) |
+| `the_returned_apps_launch_from_the_disc` | 0.000 | 0.000 | n/a (not run on x86_64) |
+| `the_twin_reports_its_tables_root_and_the_other_ports_skip` | 0.000 | 0.000 | n/a (not run on x86_64) |
+
+WARNING: threshold exceeded: a_conf_file_with_malformed_lines_logs_each_line_and_the_plan_continues, x86_64, -10.77% (limit 5%)
+WARNING: threshold exceeded: a_conf_handoff_ends_init_before_the_plans_own_handoff, x86_64, -5.23% (limit 5%)
+WARNING: threshold exceeded: a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell, x86_64, -14.00% (limit 5%)
+WARNING: threshold exceeded: a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order, x86_64, -9.91% (limit 5%)
+WARNING: threshold exceeded: an_unheld_pooled_range_acquires_on_x86, x86_64, +7.26% (limit 5%)
+WARNING: threshold exceeded: arp_who_has_answers_through_slirp, x86_64, +17.35% (limit 5%)
+WARNING: threshold exceeded: b2_bench_completes_a_thousand_nowait_reads, x86_64, -8.42% (limit 5%)
+WARNING: threshold exceeded: init_mounts_a_ram_volume_and_unpacks_the_rom_recipe_into_it, x86_64, -9.95% (limit 5%)
+WARNING: threshold exceeded: io_acquire_answers_with_the_platforms_true_refusal, x86_64, +7.12% (limit 5%)
+WARNING: threshold exceeded: launching_a_text_file_reports_a_failed_launch_and_the_system_stays_up, x86_64, +9.08% (limit 5%)
+WARNING: threshold exceeded: slices_are_first_class_devices_on_a_partitioned_disk, x86_64, -6.12% (limit 5%)
+WARNING: threshold exceeded: ted_creates_a_new_file_from_a_bare_name, x86_64, -5.14% (limit 5%)
+WARNING: threshold exceeded: ted_quit_through_the_save_as_prompt_exits_after_saving, x86_64, -10.86% (limit 5%)
+WARNING: threshold exceeded: ted_shrink_save_rewrites_the_shorter_file, x86_64, -11.01% (limit 5%)
+
+The concurrent full-suite comparison used different heads and overlapping load: host `baea77133995` 692 s versus A2 `e82af823` 867 s (+25.29%) and B2 `e82af823` 871 s (+25.87%). WARNING: threshold exceeded: x86_64 full suite A2, x86_64, +25.29% (limit 5%). WARNING: threshold exceeded: x86_64 full suite B2, x86_64, +25.87% (limit 5%). These are concurrency measurements, not clean solo performance claims. Image size remains unverified until M1.
 
 ## V — merge evidence
 
@@ -23,3 +136,15 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M0 | Podman was initially absent and passwordless sudo was unavailable | ENV-TRAP | host setup before trials
+M0 | first scratch PCSX runtime check failed on root-only permissions and missing libraries | ENV-TRAP | image rebuilds and library fixes
+M0 | scratch image apt install used obsolete libharfbuzz0 | ENV-TRAP | package renamed to libharfbuzz0b
+M0 | first A/B shared Cargo registry run raced while unpacking libc | PLAN-DEFECT | approved per-run volumes and two full reruns
+M0 | default Podman bridge multicast probe reached both containers | PLAN-DEFECT | per-run network redesign and probe
+M0 | first PSX run injected ROSX_QEMU_ACCEL=tcg and was rejected | PLAN-DEFECT | approved PSX clarification and retry
+M0 | full PSX2 suite hit the documented kstats transient after boot cases passed | TASK | targeted cd_rom_flow rerun; no full-PSX claim
+M0 | first JSON timing command omitted --report-time | ENV-TRAP | one host rerun and stopped container attempt
+M0 | first --report-time host wait expired while another xtask verify was live | ENV-TRAP | 1800 s wait plus one rerun
+M0 | PSX2 launcher reported a pty timeout although the suite started | ENV-TRAP | verdict read from suite files
+M0 | /dev/kvm was not readable or writable inside the keep-id container | ENV-TRAP | host-specific limitation recorded; no KVM claim
+M0 | initial host baseline was restarted to pin ROSX_QEMU_ACCEL=tcg | ENV-TRAP | 23 s
