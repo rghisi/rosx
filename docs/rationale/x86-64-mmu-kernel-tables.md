@@ -38,18 +38,18 @@ ring-0 writes to `.text` and `.rodata` allowed.
 
 ## Evidence
 
-`cargo test -p x86_64-generic -- --test-threads=1` passes three host tests for
-leaf conversion, high huge-page preservation, null/read-only entries, and
-validation. The M2 `fault_probe` run passes `null`, `text`, and `high` in separate
+`cargo test -p x86_64-generic -- --test-threads=1` passes seven host tests:
+five for leaf conversion, high huge-page preservation, null/read-only entries,
+and validation, plus two for dropped boot maps. The M2 `fault_probe` run passes `null`, `text`, and `high` in separate
 real-twin VMs with their expected vector-14 reports; M4 requires app-classified
 cases to end the program and return to the shell, while kernel-classified cases halt.
 `m2-free-memory-repin` passes after measuring settled free memory at 127,450 KiB
 and updating the twin pin. The `faultprb rodata` case writes to the measured
-`rodata_start` symbol `0xFFFF_8000_0014_2000` and requires the resulting write
-fault. M3's added code moves that symbol to `0xFFFF_8000_0014_3000`; the probe
-and test are re-pinned to the new measured start. M4's merged layout moves the
-symbol again to `0xFFFF_8000_0015_0000`, with the same probe re-pin. The complete twin suite is
-recorded in the plan's implementation log.
+address supplied by the integration harness from the `rodata_start` symbol in
+`ROSX_KERNEL_ELF`, and requires the resulting write fault. The harness also
+checks that the symbol is beyond `text_end`, so a layout shift cannot silently
+turn the case into a `.text` probe. The complete twin suite is recorded in the
+plan's implementation log.
 
 ## Status
 

@@ -1,6 +1,6 @@
 # Harden x86_64-mmu (R2) — null page, read-only kernel, stack guards, faults
 
-> **Status:** planned (2026-12-31). Written against `main@784b367`. Nothing in this plan is built yet.
+> **Status:** built (2027-01-01), PR #270. M0–M4 and final V are recorded in `plans/x86-64-mmu-hardening-impl.md`.
 > **Origin:** roadmap step R2 (`plans/mmu-roadmap.md`). The maintainer approved on 2026-12-31: a new exit reason in `system/`, the TSS fault stacks in this step, and the fault policy below.
 > **Evidence base:** `arch/x86/x86_64-mmu/`, `arch/x86/x86_64-generic/`, `arch/x86/x86-bootloader/{common/src/pagetable.rs,stage2/src/longmode.rs}`, `kernel/src/{kernel,task_stack}.rs`, `kernel/src/lifecycle/mod.rs`, `kernel/src/memory/memory_manager.rs`, `kernel/src/syscall/user_memory.rs`, `memory/flat`, `system/src/exit.rs`, the diff of PR #266.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md`, `docs/architecture/memory-models.md`, `docs/architecture/memory.md`, `docs/architecture/scheduling-and-interrupts.md` and `docs/architecture/exit-status-and-ownership.md` first.
