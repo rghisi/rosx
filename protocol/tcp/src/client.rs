@@ -142,7 +142,9 @@ impl TcpState {
                 ),
                 ReceiveKind::Connect => matches!(
                     reply,
-                    Reply::Connected { .. } | Reply::Err { conn: 0, .. }
+                    Reply::Connected { .. }
+                        | Reply::Closed { .. }
+                        | Reply::Err { conn: 0, .. }
                 ),
                 ReceiveKind::Bind => matches!(
                     reply,
@@ -1157,6 +1159,22 @@ mod tests {
             state.take(ReceiveKind::Any, 2),
             Some(Reply::Sent { conn: 2, .. })
         ));
+    }
+
+    #[test]
+    fn connect_accepts_a_closed_refusal_on_its_fresh_channel() {
+        let mut state = TcpState::default();
+        state.replies.push_back(Reply::Closed {
+            conn: 7,
+            reason: Reason::Refused,
+        });
+        let reply = state
+            .take(ReceiveKind::Connect, 0)
+            .expect("a refused active open must answer the connect");
+        assert_eq!(
+            outcome(reply),
+            Outcome::Failed(TcpClientError::Refused)
+        );
     }
 
     #[test]
