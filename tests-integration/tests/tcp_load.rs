@@ -32,13 +32,27 @@ fn free_host_port() -> u16 {
 fn server_name() -> &'static str {
     match std::env::var("ROSX_LOAD_SERVER").as_deref() {
         Ok("evhttpd") => "evhttpd",
+        Ok("poolhttp") => "poolhttp",
         Ok("httpd") | Err(_) => "httpd",
-        Ok(other) => panic!("ROSX_LOAD_SERVER must be httpd or evhttpd, got {other}"),
+        Ok(other) => panic!("ROSX_LOAD_SERVER must be httpd, evhttpd or poolhttp, got {other}"),
     }
 }
 
 fn server_command() -> String {
-    format!("/bin/{} {GUEST_PORT} /bin/cat", server_name())
+    let command = format!("/bin/{} {GUEST_PORT} /bin/cat", server_name());
+    if server_name() == "poolhttp" {
+        let workers = std::env::var("ROSX_LOAD_WORKERS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(8);
+        assert!(
+            (1..=24).contains(&workers),
+            "ROSX_LOAD_WORKERS must be between 1 and 24, got {workers}"
+        );
+        format!("{command} {workers}")
+    } else {
+        command
+    }
 }
 
 fn listening_needle() -> String {

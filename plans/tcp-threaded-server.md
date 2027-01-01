@@ -1,6 +1,6 @@
 # TCP threaded server — a channel per connection and a worker pool
 
-> **Status:** in progress (2027-01-01). Written against `main@3219e64`. M0–M2 are committed; M3 is implemented and its required x86 checks pass; M4 and V remain.
+> **Status:** in progress (2027-01-01). Written against `main@3219e64`. M0–M3 are committed; M4 is being measured; V remains.
 > **Origin:** the second server design, compared with the event-loop server of `plans/tcp-event-loop-server.md`.
 > **Prerequisites, neither on `main` when this was written:** thread support (`plans/futex-locks.md`, PR #266, planned) and the event-loop server (PR #263, built, not merged). Stop and ask if either is missing.
 > **Evidence base:** `apps/tcpd/src/{server,core,connection}.rs`, `protocol/tcp/src/{wire,client}.rs`, `kernel/src/ipc/ipc_manager.rs`, `apps/httpd/src/main.rs`, `docs/architecture/network-and-ip.md`, `docs/decisions/tcpd-listeners-hold-a-lease.md`; the plan, results and `apps/evhttpd` on the branch of #263.
