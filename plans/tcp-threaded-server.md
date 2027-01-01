@@ -1,6 +1,6 @@
 # TCP threaded server — a channel per connection and a worker pool
 
-> **Status:** planned (2026-12-31). Written against `main@3219e64`. Nothing in this plan is built yet.
+> **Status:** in progress (2027-01-01). Written against `main@3219e64`. M0–M2 are committed; M3 is implemented and its required x86 checks pass; M4 and V remain.
 > **Origin:** the second server design, compared with the event-loop server of `plans/tcp-event-loop-server.md`.
 > **Prerequisites, neither on `main` when this was written:** thread support (`plans/futex-locks.md`, PR #266, planned) and the event-loop server (PR #263, built, not merged). Stop and ask if either is missing.
 > **Evidence base:** `apps/tcpd/src/{server,core,connection}.rs`, `protocol/tcp/src/{wire,client}.rs`, `kernel/src/ipc/ipc_manager.rs`, `apps/httpd/src/main.rs`, `docs/architecture/network-and-ip.md`, `docs/decisions/tcpd-listeners-hold-a-lease.md`; the plan, results and `apps/evhttpd` on the branch of #263.
@@ -9,8 +9,8 @@
 ## Goal
 
 - A. A program can move an accepted TCP connection to another of its IPC channels.
-- B. `poolhttpd` serves connections from a fixed pool of worker threads, each with its own channel.
-- C. The load test compares `httpd`, `evhttpd` and `poolhttpd`.
+- B. `poolhttp` serves connections from a fixed pool of worker threads, each with its own channel.
+- C. The load test compares `httpd`, `evhttpd` and `poolhttp`.
 
 The maintainer approved on 2026-12-31 this design and two new `tcpd` requests, a `protocol/tcp` wire change. No `system/` change except the `APP_DIRECTORIES` row, no kernel change, no new third-party dependency, no new `unsafe`, same 486 floor.
 
@@ -48,9 +48,9 @@ The maintainer approved on 2026-12-31 this design and two new `tcpd` requests, a
 - `write_timeout(data, ms)` answers `None` when no chunk is taken within `ms`; the caller then aborts.
 - After `close` or `abort` no reply of that connection is left on the channel.
 
-### `poolhttpd`
+### `poolhttp`
 
-`poolhttpd <port> <file> [workers]`, a disk app in `/bin`, x86 ports only. Workers default to 8 and are limited to 24, so that one request from each thread fits `tcpd`'s 32-message mailbox.
+`poolhttp <port> <file> [workers]`, a disk app in `/bin`, x86 ports only. Workers default to 8 and are limited to 24, so that one request from each thread fits `tcpd`'s 32-message mailbox.
 
 - The main thread accepts, shares, pushes `(conn, ticket)` on a queue (`Mutex` and `Condvar` from `usrlib::sync`) and accepts again. The queue needs no bound: every entry holds one of `tcpd`'s 32 connections. So the main thread never blocks on it and keeps renewing the lease.
 - A worker pops an entry, adopts, serves and closes. A failed `Adopt` drops the entry.
@@ -59,7 +59,7 @@ The maintainer approved on 2026-12-31 this design and two new `tcpd` requests, a
 - `Spawn` passes no argument. Workers take what they need from statics.
 - One line when it listens, none per request. Bare and `help` print the help.
 
-Registration as for `httpd`: `Cargo.toml`, `USER_APPS`, `APP_DIRECTORIES` and its pinned tests, `xtask/arch-rules.txt` (`poolhttpd: http-protocol tcp-protocol usrlib vfs-protocol`) and the `design-review` subsystem map.
+Registration as for `httpd`: `Cargo.toml`, `USER_APPS`, `APP_DIRECTORIES` and its pinned tests, `xtask/arch-rules.txt` (`poolhttp: http-protocol tcp-protocol usrlib vfs-protocol`) and the `design-review` subsystem map.
 
 ## Milestones
 
@@ -75,12 +75,12 @@ Gate: `cargo test -p tcp-protocol`; `cargo xtask check`.
 `share`, `adopt` and `write_timeout`, with host tests: two connections served one after the other on one channel leave no reply behind, including after a timed-out read and write. No caller yet: push M2 with M3.
 Gate: `cargo test -p tcp-protocol`; `cargo xtask check`.
 
-### M3 — `poolhttpd`
-The app, its registration and cases in `tcp_http.rs`: `/`, `/file` and a 404; with 2 workers, one silent connection does not delay a `GET /` beyond 1 s; eight concurrent clients get the whole body; a silent connection is closed after the head deadline; Ctrl-C while idle leaves no `poolhttpd` thread in `ps`, and the port binds again after the lease. Delete `docs/todo/tcp-channel-per-connection.md`. Update `network-and-ip.md`.
+### M3 — `poolhttp`
+The app, its registration and cases in `tcp_http.rs`: `/`, `/file` and a 404; with 2 workers, one silent connection does not delay a `GET /` beyond 1 s; eight concurrent clients get the whole body; a silent connection is closed after the head deadline; Ctrl-C while idle leaves no `poolhttp` thread in `ps`, and the port binds again after the lease. Delete `docs/todo/tcp-channel-per-connection.md`. Update `network-and-ip.md`.
 Gate: `cargo xtask check`; `tcp_http`, `tcp_listen`, `rom_release` and the boot test pass on x86_64, x86_64-mmu and x86_32.
 
 ### M4 — compare
-Add `poolhttpd` to `ROSX_LOAD_SERVER` in `tcp_load.rs`, and a variable for its worker count. Measure `httpd`, `evhttpd` and `poolhttpd` with 8 and with 24 workers on one commit and one host: the cases, request count and three runs of the #263 comparison. Write `plans/tcp-threaded-server-results.md` with commit, command, arch, host CPU and acceleration, median and spread, no thresholds. Include memory per server and the count of `segment ... not sent` and `Congested` lines.
+Add `poolhttp` to `ROSX_LOAD_SERVER` in `tcp_load.rs`, and a variable for its worker count. Measure `httpd`, `evhttpd` and `poolhttp` with 8 and with 24 workers on one commit and one host: the cases, request count and three runs of the #263 comparison. Write `plans/tcp-threaded-server-results.md` with commit, command, arch, host CPU and acceleration, median and spread, no thresholds. Include memory per server and the count of `segment ... not sent` and `Congested` lines.
 Gate: `cargo xtask check`; the results are committed. Needs QEMU and `ab`.
 
 ### V — merge evidence

@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 56] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 57] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -98,6 +98,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 56] = [
     ("tcp", Directory::Bin),
     ("httpd", Directory::Bin),
     ("evhttpd", Directory::Bin),
+    ("poolhttp", Directory::Bin),
     ("leaky", Directory::Tests),
     ("ipcprobe", Directory::Tests),
     ("ted", Directory::Bin),
@@ -133,8 +134,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_fifty_six_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 56);
+    fn table_carries_fifty_seven_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 57);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -216,7 +217,7 @@ mod tests {
             [
                 "mem", "ps", "ipc", "vfs", "ata", "format", "mount", "attach", "rm", "cp",
                 "mkdir", "rmdir", "cat", "wc", "pci", "ne2k", "arp", "ip", "tcp", "httpd", "evhttpd",
-                "ted", "init", "shell",
+                "poolhttp", "ted", "init", "shell",
             ]
         );
     }

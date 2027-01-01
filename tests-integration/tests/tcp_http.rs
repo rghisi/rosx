@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tests_integration::qemu::QemuSession;
-use tests_integration::shared::{start_ipd, start_tcpd};
+use tests_integration::shared::{process_names, start_ipd, start_tcpd};
 
 const BOOT_BUDGET: Duration = Duration::from_secs(240);
 const COMMAND_BUDGET: Duration = Duration::from_secs(120);
@@ -31,6 +31,10 @@ fn listening_needle() -> String {
 
 fn ev_listening_needle() -> String {
     format!("evhttpd listening on {GUEST_PORT}")
+}
+
+fn pool_listening_needle() -> String {
+    format!("poolhttp listening on {GUEST_PORT}")
 }
 
 fn content_length(head: &[u8]) -> Option<u64> {
@@ -224,4 +228,136 @@ fn evhttpd_serves_concurrently_and_expires_a_silent_head() {
         elapsed < Duration::from_secs(10),
         "the silent connection outlived the head deadline: {elapsed:?}"
     );
+}
+
+#[test]
+fn poolhttp_serves_concurrently_and_cleans_up() {
+    if !tests_integration::arch::requires_ne2k("poolhttp_serves")
+        || !tests_integration::arch::requires_roster_app("poolhttp", "poolhttp_serves")
+    {
+        return;
+    }
+    let host_port = free_host_port();
+    let mut session = QemuSession::spawn_ne2k_pci_forward(host_port, GUEST_PORT);
+    session.expect_output("rose>", BOOT_BUDGET);
+    start_ipd(&mut session);
+    start_tcpd(&mut session);
+    session.run_command(
+        "ip config 10.0.2.15/24 gw 10.0.2.2",
+        |delta| delta.contains("ip configured 10.0.2.15/24 gw 10.0.2.2"),
+        INPUT_ATTEMPTS,
+        COMMAND_BUDGET,
+    );
+
+    let mark = session.mark();
+    let output = session.run_command(
+        &format!("/bin/poolhttp {GUEST_PORT} /bin/cat 2"),
+        |delta| delta.contains(&pool_listening_needle()),
+        INPUT_ATTEMPTS,
+        STARTUP_BUDGET,
+    );
+    assert!(
+        output.contains(&pool_listening_needle()),
+        "poolhttp never came up\ntranscript:\n{}",
+        session.content_since(mark)
+    );
+
+    assert_eq!(http_get(host_port, "/"), ROOT_RESPONSE);
+    assert_file_response(&http_get(host_port, "/file"));
+    assert_eq!(http_get(host_port, "/nope"), NOT_FOUND_RESPONSE);
+
+    let silent = TcpStream::connect(("127.0.0.1", host_port)).expect("connect a silent client");
+    silent
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("set the silent client timeout");
+    let started = Instant::now();
+    let root = http_get(host_port, "/");
+    let elapsed = started.elapsed();
+    assert_eq!(root, ROOT_RESPONSE);
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "the held silent connection delayed GET /: {elapsed:?}"
+    );
+    drop(silent);
+    thread::sleep(Duration::from_millis(100));
+
+    let mut clients = Vec::new();
+    for _ in 0..8 {
+        clients.push(thread::spawn(move || http_get(host_port, "/file")));
+    }
+    for client in clients {
+        assert_file_response(&client.join().expect("a concurrent client panicked"));
+    }
+
+    let mut deadline_silent = TcpStream::connect(("127.0.0.1", host_port))
+        .expect("connect a client for the head deadline");
+    deadline_silent
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("set the deadline client timeout");
+    let started = Instant::now();
+    let mut chunk = [0u8; 1024];
+    loop {
+        match deadline_silent.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(_) => panic!("a silent connection sent data"),
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => break,
+            Err(error) => panic!("the silent connection did not close: {error}"),
+        }
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(3),
+        "the silent connection closed before the head deadline: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "the silent connection outlived the head deadline: {elapsed:?}"
+    );
+
+    let interrupt_mark = session.mark();
+    session.send_key('\x03');
+    session.expect_output_since(interrupt_mark, "^C", COMMAND_BUDGET);
+    session.expect_output_since(interrupt_mark, "rose>", COMMAND_BUDGET);
+
+    let ps_mark = session.mark();
+    let _ = session.run_command(
+        "ps",
+        |delta| delta.contains("processes,"),
+        1,
+        COMMAND_BUDGET,
+    );
+    session.expect_output_since(ps_mark, "rose>", COMMAND_BUDGET);
+    let report = session.content_since(ps_mark);
+    assert!(
+        !process_names(&report).contains("poolhttp"),
+        "Ctrl-C left a poolhttp thread in ps:\n{report}"
+    );
+
+    let held = session.run_command(
+        &format!("/bin/poolhttp {GUEST_PORT} /bin/cat 2"),
+        |delta| delta.contains("PortInUse"),
+        1,
+        COMMAND_BUDGET,
+    );
+    assert!(
+        held.contains("PortInUse"),
+        "the killed server's port freed itself before the lease expired\n{held}"
+    );
+
+    thread::sleep(Duration::from_secs(32));
+    let mark = session.mark();
+    let output = session.run_command(
+        &format!("/bin/poolhttp {GUEST_PORT} /bin/cat 2"),
+        |delta| delta.contains(&pool_listening_needle()),
+        INPUT_ATTEMPTS,
+        STARTUP_BUDGET,
+    );
+    assert!(
+        output.contains(&pool_listening_needle()),
+        "poolhttp never rebound after the lease\ntranscript:\n{}",
+        session.content_since(mark)
+    );
+    let interrupt_mark = session.mark();
+    session.send_key('\x03');
+    session.expect_output_since(interrupt_mark, "rose>", COMMAND_BUDGET);
 }

@@ -70,6 +70,7 @@ members = [
     "apps/tcp",
     "apps/httpd",
     "apps/evhttpd",
+    "apps/poolhttp",
     "apps/ip",
     "apps/arp",
     "apps/pcid",
