@@ -160,6 +160,11 @@ PASS merge-verify-1 exit=0 head=d8476a11e683 seconds=2572
 - **5116855126 (`docs/architecture/psx.md`):** now says `cdd` holds the CD and channel 3 windows for the daemon's life and removes the incorrect “reserved” wording.
 - **Verification:** `cargo test -p cdd -- --test-threads=1` passed 28/28. `review-check-2` passed on `df9a5bf3a0c4` in 43 s; `review-psx-suite-1` passed on the same head in 757 s, including `the_psx_disc_files_match_the_host_bytes`. `review-verify-1` failed with exit 101 in 77 s because the host filesystem filled during `rxfat` host-image tests. `review-verify-2` later failed with exit 101 in 346 s in `disk_boot`’s malformed-conf case. The quick focused `disk_boot` reruns did not produce a boot transcript and are not cited as verification; the full-verify failures remain disclosed.
 
+## Review 6584409693
+
+- **5117445741 (`plans/psx-cdrom-dma-impl.md`):** recorded GitHub Actions run `53159669285` for head `60887ea3747f506acd7f42f1e16083c026078cc6` (`https://github.com/rghisi/rosx/actions/runs/53159669285`). `Unit Tests`, all listed kernel builds, `Integration Tests (x86_64)`, `Integration Tests (x86_64-mmu)`, `Integration Tests (x86_32)`, `Integration Tests (riscv64)`, `Integration Tests (riscv32)`, `Integration Tests (psx)`, and `Custom BIOS Bootloader` completed `success`; `Create Release` was `skipped`. This is CI evidence for the failed local `disk_boot` case, not a local passing `cargo xtask verify` and not proof of the failure's cause.
+- **Review-body documentation corrections:** the PR body now identifies `df9a5bf3` as the current production-code head, subsequent V commits as documentation-only, and uses the milestone gate names recorded in this log.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
