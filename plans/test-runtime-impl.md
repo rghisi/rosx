@@ -322,7 +322,11 @@ Comment `5118669036`: at clean head `deb7c46755d5cb28fbd2dd8338f1baaecfc41af7`, 
 | x86_32 | 2 | `review-m4-clean-x86_32-2`: PASS, 12 s | 12.165 |
 | x86_32 | 3 | `review-m4-clean-x86_32-3`: PASS, 13 s | 12.208 |
 
-The x86_64 mean is 12.233 s, -27.157% from the M0 16.794 s baseline. The x86_32 mean is 12.237 s; M0 has no per-case x86_32 ARP-watch baseline, so no percentage improvement is claimed for that port. The earlier `3b58a2df` table and its -27.675% result are historical measurements before the `20ceceab` app/test change, not the final repetitions for this change.
+The x86_64 mean is 12.233 s, -27.157% from the M0 16.794 s baseline. The x86_32 mean is 12.237 s; M0 has no per-case x86_32 ARP-watch baseline, so no percentage improvement is claimed for that port.
+
+WARNING: threshold exceeded: `arp_watch_decodes_injected_frame` mean, x86_64, -27.157% (limit 5%).
+
+The earlier `3b58a2df` table and its -27.675% result are historical measurements before the `20ceceab` app/test change, not the final repetitions for this change.
 
 ## V — merge evidence
 
@@ -338,7 +342,7 @@ The earlier `final-verify-dd94117f` pass at `dd94117f` (2268 s, x86_64 sum 344.8
 
 ## Review follow-up — integration flake sightings
 
-Comment `5118669039`: the earlier host-load correlation is not a proven cause; the cause of these intermittent failures is not known. The failed cases and output tails are now recorded in `docs/todo/ted-edit-keystroke-ack-flake.md` and `docs/todo/riscv-input-stall-flake.md`. CI run `53188785114` at `deb7c467` originally failed job `164709063153` (`Integration Tests (riscv32)`) in `ipcprobe_answers_help`; the original log showed a 15 s timeout at mark `3643` with tail `ipc`. The authorized job rerun `164743845056` passed, and the run finished with conclusion `success`. The local `review-ted-quiet` and `review-ipc-riscv32-quiet` passes remain targeted evidence, not proof of a cause or a substitute for the final full verify.
+Comment `5118669039`: the earlier host-load correlation is not a proven cause; the cause of these intermittent failures is not known. The failed cases and output tails are now recorded in `docs/todo/ted-edit-keystroke-ack-flake.md` and `docs/todo/riscv-input-stall-flake.md`. CI run `53188785114` at `deb7c467` originally failed job `164709063153` (`Integration Tests (riscv32)`) in `ipcprobe_answers_help`; the original log showed a 15 s timeout at mark `3643` with tail `ipc`. The authorized job rerun `164743845056` passed, and the run finished with conclusion `success`. The local `review-ted-quiet` and `review-ipc-riscv32-quiet` passes remain targeted evidence, not proof of a cause or a substitute for the final full verify. The push-triggered CI run `53207012104` at `1fd27928` also finished with conclusion `success`, including RISC-V job `164766938607`; the final documentation-only evidence commit follows that run.
 
 ## Review-question answers for the follow-up
 

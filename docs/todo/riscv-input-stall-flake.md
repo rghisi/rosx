@@ -389,8 +389,8 @@ at PR #273 head `deb7c467`: job `164709063153` (`Integration Tests
 (riscv32)`) failed `ipcprobe_answers_help` in `ipc_bugs`, timing out after
 15 s waiting for `"usage: ipcprobe"` after mark `3643`. The captured
 output tail was `ipc`; the register block showed `pc 8020095e` and
-`scause 80000005`. The original log is
-`/home/ghisi/tmp/opencode/pr273-riscv32-ci-original.log`. The job rerun
+`scause 80000005`. The original job log is
+`https://github.com/rghisi/rosx/actions/runs/53188785114/job/164709063153`. The job rerun
 `164743845056` passed, and run `53188785114` finished with conclusion
 `success`. A related local `final-verify-20ceceab-quiet` failure had mark
 `3642` and tail ` ip`; `review-ipc-riscv32-quiet` passed 12/12 in 6 s.
