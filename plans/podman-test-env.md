@@ -53,7 +53,7 @@ A shell script, so the host needs Podman and `git` only.
 - Mounts the worktree at its host path, so absolute paths such as `ROSX_KERNEL_ELF` mean the same thing inside.
 - Mounts `<worktree>/target-container` on `<worktree>/target`. Host and container builds never share output. `target-container` goes in `.gitignore`.
 - Mounts the shared git directory (`git rev-parse --git-common-dir`) read-only at its host path. A linked worktree cannot run `git ls-files` without it.
-- Shares named volumes for the Cargo registry and git caches only, so they do not hide the toolchain.
+- Gives each container its own named volumes for the Cargo registry and Git cache, so concurrent runs never unpack into shared writable state; the toolchain remains in the image. The wrapper removes those run-owned volumes when the container exits.
 - Runs rootless with `--userns=keep-id`.
 - Passes `/dev/kvm` only with `--kvm`. Without it, every run uses TCG.
 - Passes `ROSX_*` variables through.
