@@ -69,6 +69,139 @@ Design-review answers: the client contract is documented in `network-and-ip.md`;
 
 Design-review answers: the architecture document now names the pool, its channel ownership, deadlines and the exact integration proof; the app uses the existing protocol client types and adds no lower-layer implementation or dependency; the main thread is the only accept/share producer, workers are the only adopt/close/abort consumers, and shutdown wakes and joins the workers; enqueue is O(1) amortized and dequeue is O(1), with at most 32 live `tcpd` connections and allocation only in the queue's existing IPC-independent storage; no `system` or `protocol/*` wire bytes were added in M3, and the approved roster row is the only shared-layout-adjacent registration change; no old performance number is reused; the x86_32 cost is the worker stacks/channels plus the queue and the already pinned app ELF, with the 486 build and ISA gate green. No M4 load comparison or final `verify` has been run yet.
 
+### M4 — load comparison
+
+- Measurement head for every run: `7dc1ae001b839ec599b79e8984476106c8aa7aba`; the M3 commit is `30780a79f260be7f659b7a70585f72ce24347685`. The driver-only commit is the parent of the results commit. `m4-driver-check` passed `cargo xtask check` (exit 0, 45 seconds), and `m4-build-x86_64` passed the x86_64 build (exit 0, 2 seconds).
+- `m4-results-check` passed `cargo xtask check` (exit 0, 44 seconds, `DIRTY-TREE` for the results edits); the final staged rerun `m4-results-check-final` also passed (exit 0, 42 seconds).
+- All runs used x86_64, explicit TCG, `ROSX_LOAD_REQUESTS=64`, the seven ignored `tcp_load` cases, and ApacheBench. `httpd` and `evhttpd` had no worker variable; pooled runs used `ROSX_LOAD_WORKERS=8` or `24`. The full commands and all latency/failure/memory tables are in `plans/tcp-threaded-server-results.md`.
+- Run verdicts (all exit 0, clean tree, seven tests passed):
+
+| Suite | Seconds |
+|---|---:|
+| `m4-httpd-r1` | 736.04 |
+| `m4-httpd-r2` | 706.28 |
+| `m4-httpd-r3` | 712.47 |
+| `m4-evhttpd-r1` | 652.85 |
+| `m4-evhttpd-r2` | 634.10 |
+| `m4-evhttpd-r3` | 641.84 |
+| `m4-poolhttp-w8-r1` | 654.33 |
+| `m4-poolhttp-w8-r2` | 639.67 |
+| `m4-poolhttp-w8-r3` | 698.26 |
+| `m4-poolhttp-w24-r1` | 690.90 |
+| `m4-poolhttp-w24-r2` | 635.65 |
+| `m4-poolhttp-w24-r3` | 702.05 |
+
+- Throughput values below are median req/s `[minimum–maximum]` over the three runs; `1/3` marks missing summaries. The complete failed-request and p50/p99 tables are in the results document.
+
+| Case | httpd | evhttpd | poolhttp 8 | poolhttp 24 |
+|---|---:|---:|---:|---:|
+| limit / c=1 | 13.64 [13.32–13.65] | 31.30 [30.07–31.78] | 32.22 [32.19–32.43] | 32.31 [32.01–35.56] |
+| limit /file c=1 | 5.92 [5.79–5.97] | 7.45 [7.20–7.45] | 7.44 [7.19–7.46] | 7.29 [7.23–7.46] |
+| limit / c=8 | 134.10 [99.54–156.77] | 176.45 [169.72–187.16] | 170.09 [165.30–181.33] | 173.60 [162.54–176.61] |
+| limit /file c=8 | 7.43 [7.09–7.71] | 4.44 [4.00–4.79] | 4.26 [3.94–4.29] | 4.12 [3.69–4.48] |
+| matrix / c=1 | 13.82 [13.58–13.98] | 31.69 [25.32–33.80] | 33.51 [31.06–33.87] | 33.90 [32.95–34.09] |
+| matrix /file c=1 | 5.83 [5.66–5.87] | 7.49 [7.07–7.49] | 7.49 [7.08–7.50] | 7.42 [7.24–7.48] |
+| matrix / c=4 | 61.90 [58.54–74.74] | 101.90 [71.45–155.11] | 62.67 [55.55–166.71] | 67.82 [62.02–133.18] |
+| matrix /file c=4 | 7.52 [7.29–7.74] | 4.98 [4.73–7.31] | 7.11 [6.80–7.14] | 5.79 [5.68–7.39] |
+| matrix / c=8 | 154.60 [52.88–162.07] | 194.14 [191.36–197.18] | 180.87 [176.64–181.15] | 181.68 [178.50–183.43] |
+| matrix /file c=8 | 7.44 [7.27–7.70] | 4.68 [3.41–4.97] | 5.21 [5.05–5.40] | 5.47 [5.04–5.48] |
+| matrix / c=16 | 8.77 [8.41–10.94] | 10.81 [10.66–10.90] | 10.80 [10.19–59.50] | 10.66 [10.10–10.81] |
+| matrix /file c=16 | 6.43 [4.81–7.14] | 5.24 [4.62–6.07] | 5.00 [3.02–5.30] | 5.49 [5.24–5.68] |
+| matrix / c=32 | 3.26 [3.24–3.28] | 10.33 [9.78–10.33] | 9.85 [5.79–10.35] | 10.33 [10.33–10.72] |
+| matrix /file c=32 | 3.22 [1.99–3.22] | 4.88 [3.23–5.36] | 3.36 [3.30–3.43] | 6.25 [6.25–6.25] (1/3) |
+| matrix / c=64 | 2.01 [1.50–2.01] | 2.13 [2.13–2.15] | 2.12 [2.12–2.15] | 2.13 [2.12–2.13] |
+| matrix /file c=64 | 1.44 [1.17–1.47] | 1.82 [1.78–1.88] | 1.97 [1.96–2.05] | 1.91 [1.89–1.92] |
+| stall / c=1 K=1 | 14.22 [14.01–14.22] | 33.81 [32.75–35.50] | 32.83 [32.55–35.05] | 35.31 [33.79–35.48] |
+| stall / c=1 K=4 | 8.10 [8.04–8.11] | 35.88 [34.76–36.02] | 36.01 [33.90–36.12] | 36.02 [36.01–36.24] |
+| stall / c=1 K=16 | 1.40 [1.40–1.57] | 33.59 [33.44–36.10] | 16.27 [16.04–36.30] | 34.80 [33.54–35.99] |
+| mixed root req/s | 6.88 [6.69–6.97] | 19.73 [19.65–19.86] | 18.80 [18.06–19.47] | 18.50 [18.22–19.68] |
+| file-loop req/s | 6.84 [6.71–6.98] | 6.21 [6.20–6.24] | 5.97 [5.69–6.09] | 5.84 [5.63–5.86] |
+| file-loop p50 ms | 134.60 [134.00–135.00] | 152.50 [151.50–153.40] | 154.40 [151.30–154.60] | 157.60 [156.80–161.90] |
+| file-loop p99 ms | 242.20 [235.70–251.30] | 276.90 [263.30–277.80] | 280.10 [248.60–284.90] | 259.80 [255.20–295.20] |
+| half-close elapsed s | 2.13 [2.08–2.15] | 0.53 [0.52–0.53] | 0.53 [0.43–0.53] | 0.52 [0.52–0.53] |
+| idle free KiB | 127003.00 [127003.00–127003.00] | 126986.00 [126986.00–126986.00] | 126483.00 [126483.00–126483.00] | 125447.00 [125447.00–125447.00] |
+| held free KiB | 126930.00 [126930.00–126930.00] | 126938.00 [126938.00–126938.00] | 126435.00 [126435.00–126435.00] | 125399.00 [125399.00–125399.00] |
+| memory delta KiB | 73.00 [73.00–73.00] | 48.00 [48.00–48.00] | 48.00 [48.00–48.00] | 48.00 [48.00–48.00] |
+
+- Diagnostics: 60 scanned cells per configuration (240 total), with zero `segment ... not sent` and zero `Congested` lines and no missing scans. All 40 half-close requests answered 200 with zero timeouts/failures; all file bodies were byte-identical to the host `cat` ELF.
+- Missing summaries: `m4-poolhttp-w24-r1` and `m4-poolhttp-w24-r3`, matrix `-c 32 /file`, timed out after 70.3 s and 72.7 s respectively. That cell has `1/3 summaries` and an `n/a` delta; the other 238 cells have summaries.
+- Design-review answers: the results document matches the parsed logs and names the measurement head, host, architecture and acceleration; the driver names only existing server commands and adds no lower-layer type or dependency; server selection and worker-count validation are test-only; queue/connection ownership is unchanged from M3; no `system` or `protocol/*` wire bytes were added; the x86_64 measurement has no x86_32 performance claim, while the M3 x86_32 build/ISA gate remains green. Final `verify` has not run yet.
+
+Benchmark warnings (the same lines are in the results document and PR description):
+
+WARNING: threshold exceeded: Limit probe / `-c 1` evhttpd, x86_64, +129.5% (limit 5%)
+WARNING: threshold exceeded: Limit probe / `-c 1` poolhttp-w8, x86_64, +136.2% (limit 5%)
+WARNING: threshold exceeded: Limit probe / `-c 1` poolhttp-w24, x86_64, +136.9% (limit 5%)
+WARNING: threshold exceeded: Limit probe /file `-c 1` evhttpd, x86_64, +25.8% (limit 5%)
+WARNING: threshold exceeded: Limit probe /file `-c 1` poolhttp-w8, x86_64, +25.7% (limit 5%)
+WARNING: threshold exceeded: Limit probe /file `-c 1` poolhttp-w24, x86_64, +23.1% (limit 5%)
+WARNING: threshold exceeded: Limit probe / `-c 8` evhttpd, x86_64, +31.6% (limit 5%)
+WARNING: threshold exceeded: Limit probe / `-c 8` poolhttp-w8, x86_64, +26.8% (limit 5%)
+WARNING: threshold exceeded: Limit probe / `-c 8` poolhttp-w24, x86_64, +29.5% (limit 5%)
+WARNING: threshold exceeded: Limit probe /file `-c 8` evhttpd, x86_64, -40.2% (limit 5%)
+WARNING: threshold exceeded: Limit probe /file `-c 8` poolhttp-w8, x86_64, -42.7% (limit 5%)
+WARNING: threshold exceeded: Limit probe /file `-c 8` poolhttp-w24, x86_64, -44.5% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 1` evhttpd, x86_64, +129.3% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 1` poolhttp-w8, x86_64, +142.5% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 1` poolhttp-w24, x86_64, +145.3% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 1` evhttpd, x86_64, +28.5% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 1` poolhttp-w8, x86_64, +28.5% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 1` poolhttp-w24, x86_64, +27.3% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 4` evhttpd, x86_64, +64.6% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 4` poolhttp-w24, x86_64, +9.6% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 4` evhttpd, x86_64, -33.8% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 4` poolhttp-w8, x86_64, -5.5% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 4` poolhttp-w24, x86_64, -23.0% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 8` evhttpd, x86_64, +25.6% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 8` poolhttp-w8, x86_64, +17.0% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 8` poolhttp-w24, x86_64, +17.5% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 8` evhttpd, x86_64, -37.1% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 8` poolhttp-w8, x86_64, -30.0% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 8` poolhttp-w24, x86_64, -26.5% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 16` evhttpd, x86_64, +23.3% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 16` poolhttp-w8, x86_64, +23.1% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 16` poolhttp-w24, x86_64, +21.6% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 16` evhttpd, x86_64, -18.5% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 16` poolhttp-w8, x86_64, -22.2% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 16` poolhttp-w24, x86_64, -14.6% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 32` evhttpd, x86_64, +216.9% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 32` poolhttp-w8, x86_64, +202.1% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 32` poolhttp-w24, x86_64, +216.9% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 32` evhttpd, x86_64, +51.6% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 64` evhttpd, x86_64, +6.0% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 64` poolhttp-w8, x86_64, +5.5% (limit 5%)
+WARNING: threshold exceeded: Matrix / `-c 64` poolhttp-w24, x86_64, +6.0% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 64` evhttpd, x86_64, +26.4% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 64` poolhttp-w8, x86_64, +36.8% (limit 5%)
+WARNING: threshold exceeded: Matrix /file `-c 64` poolhttp-w24, x86_64, +32.6% (limit 5%)
+WARNING: threshold exceeded: Stall K=1 evhttpd, x86_64, +137.8% (limit 5%)
+WARNING: threshold exceeded: Stall K=1 poolhttp-w8, x86_64, +130.9% (limit 5%)
+WARNING: threshold exceeded: Stall K=1 poolhttp-w24, x86_64, +148.3% (limit 5%)
+WARNING: threshold exceeded: Stall K=4 evhttpd, x86_64, +343.0% (limit 5%)
+WARNING: threshold exceeded: Stall K=4 poolhttp-w8, x86_64, +344.6% (limit 5%)
+WARNING: threshold exceeded: Stall K=4 poolhttp-w24, x86_64, +344.7% (limit 5%)
+WARNING: threshold exceeded: Stall K=16 evhttpd, x86_64, +2299.3% (limit 5%)
+WARNING: threshold exceeded: Stall K=16 poolhttp-w8, x86_64, +1062.1% (limit 5%)
+WARNING: threshold exceeded: Stall K=16 poolhttp-w24, x86_64, +2385.7% (limit 5%)
+WARNING: threshold exceeded: mixed root `ab` req/s evhttpd, x86_64, +186.8% (limit 5%)
+WARNING: threshold exceeded: mixed root `ab` req/s poolhttp-w8, x86_64, +173.3% (limit 5%)
+WARNING: threshold exceeded: mixed root `ab` req/s poolhttp-w24, x86_64, +168.9% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop req/s evhttpd, x86_64, -9.2% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop req/s poolhttp-w8, x86_64, -12.7% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop req/s poolhttp-w24, x86_64, -14.6% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p50 ms evhttpd, x86_64, +13.3% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p50 ms poolhttp-w8, x86_64, +14.7% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p50 ms poolhttp-w24, x86_64, +17.1% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p99 ms evhttpd, x86_64, +14.3% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p99 ms poolhttp-w8, x86_64, +15.6% (limit 5%)
+WARNING: threshold exceeded: mixed file-loop p99 ms poolhttp-w24, x86_64, +7.3% (limit 5%)
+WARNING: threshold exceeded: other 40 half-close requests, elapsed s evhttpd, x86_64, -75.3% (limit 5%)
+WARNING: threshold exceeded: other 40 half-close requests, elapsed s poolhttp-w8, x86_64, -75.3% (limit 5%)
+WARNING: threshold exceeded: other 40 half-close requests, elapsed s poolhttp-w24, x86_64, -75.3% (limit 5%)
+WARNING: threshold exceeded: other Free-memory delta with 4 held connections, KiB evhttpd, x86_64, -34.2% (limit 5%)
+WARNING: threshold exceeded: other Free-memory delta with 4 held connections, KiB poolhttp-w8, x86_64, -34.2% (limit 5%)
+WARNING: threshold exceeded: other Free-memory delta with 4 held connections, KiB poolhttp-w24, x86_64, -34.2% (limit 5%)
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -84,3 +217,5 @@ M2 | the first client refactor compile runs found an unused import and a Vec rem
 M2 | later client compile runs found a test-only Drain constructor and a matcher delimiter error | TASK | two targeted compile-fix rounds
 M3 | the first tcp_http host compile found an unused `report` local in the new ps assertion | TASK | one targeted compile-fix round
 M3 | workspace-wide rustfmt check reported extensive pre-existing formatting differences | ENV-TRAP | no files reformatted; targeted compilation and the gate used instead
+M4 | the first m4-httpd-r1 attempt never ran because another worktree's xtask verify held the host | ENV-TRAP | one quiet-host wait and rerun
+M4 | the initial results parser and renderer needed content-regex, missing-summary and Markdown-column corrections | TASK | three targeted validation rounds
