@@ -36,6 +36,9 @@ expect "verdict never ran" 3 "$(run xtask-verify/scripts/verdict.sh ghost)"
 rm target/suite-logs/pass.end
 expect "verdict incomplete" 3 "$(run xtask-verify/scripts/verdict.sh pass)"
 grep -q INCOMPLETE "${work}/out" || { echo "FAIL incomplete text"; failures=$((failures + 1)); }
+bash "${skills}/xtask-verify/scripts/run-suite.sh" scoped bash -c 'echo "==> verify scope: ran gate, x86_64; left to CI: x86_32"' > /dev/null
+bash "${skills}/xtask-verify/scripts/verdict.sh" scoped > "${work}/out"
+expect "verdict scope" "==> verify scope: ran gate, x86_64; left to CI: x86_32" "$(sed -n '2p' "${work}/out")"
 bash "${skills}/xtask-verify/scripts/run-suite.sh" stale true > /dev/null
 git commit -q --allow-empty -m moved
 bash "${skills}/xtask-verify/scripts/verdict.sh" stale | grep -q STALE-HEAD || { echo "FAIL stale head"; failures=$((failures + 1)); }

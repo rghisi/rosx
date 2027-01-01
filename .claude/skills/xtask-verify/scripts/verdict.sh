@@ -42,6 +42,9 @@ if [ "${ran_head}" != "${now_head}" ]; then notes="${notes} STALE-HEAD(now ${now
 if [ "$(cat "${dir}/${name}.tree")" = "dirty" ]; then notes="${notes} DIRTY-TREE"; fi
 
 echo "${verdict} ${name} exit=${code} head=${ran_head:0:12} seconds=${seconds}${notes}"
+if [ "${verdict}" = "PASS" ]; then
+  grep -m 1 '^==> verify scope: ' "${dir}/${name}.log" || true
+fi
 echo "cmd: $(cat "${dir}/${name}.cmd")"
 echo "log: ${dir}/${name}.log"
 [ "${verdict}" = "PASS" ]

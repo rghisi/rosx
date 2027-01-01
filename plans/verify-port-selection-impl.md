@@ -12,6 +12,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M1 interprets the plan's nonexistent `.claudeho-integration-debugging/SKILL.md` path as `.claude/skills/qemu-integration-debugging/SKILL.md`, which contains the stale claim.
 - `all` still rejects an unknown token. With otherwise valid arguments it selects every port and the boot test. The scope line names `boot-test` as ran only when selected and uses `none` for an empty remainder.
 - When the boot test is requested, missing x86_32 or x86_64 artifacts are built after the gate and before selected-port integrations. Selected ports keep their existing build path, so a boot disk is not built twice. Boot-media layout and ROM contents are unchanged; usage and documentation consumers are updated in the same commit.
+- M2 prints the first scope line only for a passing verdict, immediately after the verdict line. Logs without a scope line keep their previous output.
+- The generic V guidance is the default run plus the ports required by the guidance table. This PR's own V keeps its explicit default-only decision from the maintainer.
 
 ## Milestones
 
@@ -38,6 +40,18 @@ Ran `cargo xtask verify nonsense; echo $?`: it printed `unknown argument: nonsen
 Ran `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check`: `PASS m1-check exit=0 head=553b0933708e seconds=50 DIRTY-TREE`. The log ends `==> check: all stages green` and `exit=0`. This proves the M1 code, tests, usage, and documentation pass the repository gate. No QEMU suite ran.
 
 After the evidence-log edit, reran `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check-final cargo xtask check`: `PASS m1-check-final exit=0 head=553b0933708e seconds=50 DIRTY-TREE`.
+
+Milestone commit: `7bd115459fee8427f6978a7cbe8e9046b2f53ed7`, pushed to the PR branch.
+
+### M2 — verdict and guidance
+
+Updated `verdict.sh` to print the first scope line immediately after a passing verdict when present. Added a fixture to `xtask/skill-smoke.sh` that pins it as the second output line. Added the port-addition table and scope reporting to `xtask-verify`, made V the default run plus table-required ports in the generic plan and execute-plan guidance, and updated the PR template to name ports ran and left to CI.
+
+Ran `bash xtask/skill-smoke.sh`: it printed `==> skill-smoke: skill scripts behave on a fixture repository` and exited 0. This proves the verdict scope-line fixture and the existing skill smoke cases pass.
+
+Ran `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check`: `PASS m2-check exit=0 head=7bd115459fee seconds=43 DIRTY-TREE`. This proves the M2 scripts and guidance pass the repository gate, including skill smoke. No QEMU suite ran.
+
+After the evidence-log edit, reran `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check-final cargo xtask check`: `PASS m2-check-final exit=0 head=7bd115459fee seconds=46 DIRTY-TREE`.
 
 ## V — merge evidence
 

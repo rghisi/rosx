@@ -13,6 +13,19 @@ A suite verdict comes from files. It never comes from piped, truncated or notifi
 - `cargo xtask test` runs the unit tests and the QEMU integration suites.
 - `cargo xtask verify` is the default merge evidence: the gate and full integration on x86_64 and x86_64-mmu, with no boot test. Named ports and `--boot-test` add work; `verify all` runs everything. CI is the final gate.
 - Run one of `test` or `verify` at a time. The QEMU suites share `target/` and contend with a suite that is already running.
+- `verdict.sh` prints the scope line under a passing `verify` verdict when the log contains it.
+
+## When to add a port
+
+The agent can add more ports than the table asks for.
+
+| Change touches | Add |
+|---|---|
+| `arch/x86/x86_32/`, the 486 rules, or code that depends on pointer width | `x86_32` |
+| `arch/riscv/` | `riscv64 riscv32` |
+| `arch/mips/`, the disc packing or the ISO9660 engine | `psx` |
+| The bootloader or the boot disk layout | `x86_32 --boot-test` |
+| A test or the harness | each port that runs it in a different way |
 
 ## Procedure
 

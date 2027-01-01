@@ -35,7 +35,7 @@ Repeat for the milestone that `plan-status.sh` names, in plan order. M0 comes fi
 
 ## 3. Merge evidence
 
-1. When `plan-status.sh` says `NEXT: V`, run `bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify`. Start it in the background when your harness times out foreground calls.
+1. When `plan-status.sh` says `NEXT: V`, run `bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify` with the default selection plus every port required by the `xtask-verify` skill's "When to add a port" table for this PR's changes. Start it in the background when your harness times out foreground calls.
 2. Read the verdict. `PASS` with no `STALE-HEAD` and no `DIRTY-TREE` is evidence. Handle a failure as the `xtask-verify` skill says.
 3. Write the verdict lines in the V section of the impl log. Commit and push. The verdict belongs to the head it ran on. A docs-only commit after it needs a note that says so.
 
