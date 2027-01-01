@@ -204,7 +204,10 @@ WARNING: threshold exceeded: other Free-memory delta with 4 held connections, Ki
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+- `v-final` on head `41857bddd4b2`: **FAIL exit=101, 258 s**. The x86_64 integration stage stopped in `fat_partition_flow` after `mkdir /fat` returned `Vfs(ServerResource)` following a 60 s wait. The required isolated rerun, `v-final-rerun-fat_partition_flow-x86_64`, passed exit=0 in 10 s on the same head and kernel; the earlier TCP cases in `v-final` had passed.
+- A second full run, `v-final-r2` on the same head: **FAIL exit=101, 666 s**, in `tcp_slirp`. Its isolated rerun also failed after 73 s. The transcript shows the earlier TCP exchanges and ping succeeding, then a panic while typing the final refused-connection command: `keystroke for 't' never echoed after 3 sendkey attempts`. The final probe never reached the TCP client.
+- The test had no prompt wait after `ip ping`: `run_command` returns when `% loss` appears, before the shell necessarily returns to input. The fix in `tests-integration/tests/tcp_slirp.rs` marks output before ping and waits for a fresh `rose>` before typing the refused probe. The refused-connection command and its `tcp refused` assertion are unchanged; no production or wire code changed.
+- `v-fix-check` on head `41857bddd4b2`: **PASS exit=0, 43 s, DIRTY-TREE** for the test and evidence edits. The final staged rerun `v-fix-check-final` also passed exit=0 in 40 s. `cargo test -p tests-integration --test tcp_slirp --no-run` compiled the edited target. The targeted QEMU rerun and a clean full `cargo xtask verify` on the commit containing this fix remain pending.
 
 ## Friction log
 
@@ -219,3 +222,6 @@ M3 | the first tcp_http host compile found an unused `report` local in the new p
 M3 | workspace-wide rustfmt check reported extensive pre-existing formatting differences | ENV-TRAP | no files reformatted; targeted compilation and the gate used instead
 M4 | the first m4-httpd-r1 attempt never ran because another worktree's xtask verify held the host | ENV-TRAP | one quiet-host wait and rerun
 M4 | the initial results parser and renderer needed content-regex, missing-summary and Markdown-column corrections | TASK | three targeted validation rounds
+V | the first full verify timed out in fat_partition_flow after a kernel rebuild; the isolated x86_64 rerun passed | ENV-TRAP | one targeted rerun and a fresh full verification
+V | tcp_slirp typed the final probe before the shell prompt after ip ping; the test now waits for a fresh prompt | TASK | one test-only synchronization commit
+V | another worktree held the host while a full verify was queued; the queued process was cancelled before execution | ENV-TRAP | one quiet-host wait before the real run
