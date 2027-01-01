@@ -15,6 +15,16 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2 prints the first scope line only for a passing verdict, immediately after the verdict line. Logs without a scope line keep their previous output.
 - The generic V guidance is the default run plus the ports required by the guidance table. This PR's own V keeps its explicit default-only decision from the maintainer.
 
+## Review questions
+
+1. Document claims match the code: M1 updated usage and every stale verify statement in the same commit; M2 pins the scope line in the skill smoke fixture; V records the exact verdict block. `SKILLS.md` has no architecture owner by path and is checked by `check-skills`.
+2. No new lower-layer type or dependency was introduced. `VerifySelection` references the existing xtask `ArchSpec`, and the build path reuses existing xtask functions.
+3. No resource create/release route was added. Boot-disk creation reuses the existing owner functions, and no release path changed.
+4. No guest create/release loop was added. Parsing is O(a·p) in the worst case and scope formatting is O(p²), where a is the argument count and p is the registered-port count, currently 6; all work is host-side.
+5. Nothing was added to `system` or `protocol/*`, so no ABI or wire approval was needed.
+6. The impl log records the xtask test-count change from 162 to 172 and the final V and gate timings. The plan's CI timings remain historical evidence in its Today section, not new measurements. No benchmark ran.
+7. There is no x86_32 guest or runtime cost: this is host xtask orchestration only. Optional boot-test preparation may build the x86_32 disk without changing its layout, and the gate still audits x86_32.
+
 ## Milestones
 
 ### M0 — pin the behaviour
