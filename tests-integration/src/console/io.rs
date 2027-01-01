@@ -20,11 +20,13 @@ fn wait_log_path() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn report_expired(seconds: Duration, subject: &str, log_path: Option<&Path>) {
+fn report_expired(seconds: Duration, subject: &str, log_path: Option<&Path>, write_stderr: bool) {
     let line = format!("[harness] expired {}s: {subject}\n", seconds.as_secs_f64());
-    let mut stderr = std::io::stderr();
-    let _ = stderr.write_all(line.as_bytes());
-    let _ = stderr.flush();
+    if write_stderr {
+        let mut stderr = std::io::stderr();
+        let _ = stderr.write_all(line.as_bytes());
+        let _ = stderr.flush();
+    }
     if let Some(path) = log_path {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
@@ -107,7 +109,7 @@ impl ConsoleIo {
 
     fn send_key_acked(&mut self, control: &mut QemuControl, c: char) {
         let log_path = wait_log_path();
-        self.send_key_acked_with_log(control, c, log_path.as_deref());
+        self.send_key_acked_with_log(control, c, log_path.as_deref(), true);
     }
 
     fn send_key_acked_with_log(
@@ -115,6 +117,7 @@ impl ConsoleIo {
         control: &mut QemuControl,
         c: char,
         log_path: Option<&Path>,
+        write_stderr: bool,
     ) {
         match self.keys.delivery() {
             Delivery::Direct => self.send_key(control, c),
@@ -128,7 +131,7 @@ impl ConsoleIo {
                     if acknowledged.is_ok() {
                         return;
                     }
-                    report_expired(cap, &format!("key {c:?}"), log_path);
+                    report_expired(cap, &format!("key {c:?}"), log_path, write_stderr);
                 }
                 panic!(
                     "keystroke for {c:?} never echoed after {attempts} sendkey attempts\n{}",
@@ -165,7 +168,7 @@ impl ConsoleIo {
         budget: Duration,
     ) -> String {
         let log_path = wait_log_path();
-        self.run_command_with_log(control, line, done, attempts, budget, log_path.as_deref())
+        self.run_command_with_log(control, line, done, attempts, budget, log_path.as_deref(), true)
     }
 
     fn run_command_with_log(
@@ -176,6 +179,7 @@ impl ConsoleIo {
         attempts: usize,
         budget: Duration,
         log_path: Option<&Path>,
+        write_stderr: bool,
     ) -> String {
         let mark = self.mark();
         for _attempt in 0..attempts {
@@ -184,7 +188,7 @@ impl ConsoleIo {
                 done(delta) || delta.contains("Unknown command")
             }, budget);
             if waited.is_err() {
-                report_expired(budget, line, log_path);
+                report_expired(budget, line, log_path, write_stderr);
             }
             if done(&self.content_since(mark)) {
                 break;
@@ -288,7 +292,7 @@ mod tests {
         injector.drop_until = 1;
         let mut io = console_with(output.clone(), injector);
         let mut control = unused_control();
-        io.send_text(&mut control, "x");
+        io.send_key_acked_with_log(&mut control, 'x', None, false);
         assert_eq!(*sent.lock().unwrap(), vec!['x', 'x']);
         assert!(io.content_since(0).contains('x'));
     }
@@ -309,7 +313,7 @@ mod tests {
         injector.drop_until = usize::MAX;
         let mut io = console_with(output.clone(), injector);
         let mut control = unused_control();
-        io.send_text(&mut control, "q");
+        io.send_key_acked_with_log(&mut control, 'q', None, false);
     }
 
     #[test]
@@ -401,6 +405,7 @@ mod tests {
             1,
             Duration::from_millis(5),
             Some(&log),
+            false,
         );
         let report = std::fs::read_to_string(log).expect("the expired wait was logged");
         assert_eq!(report.lines().count(), 1, "{report}");
@@ -425,6 +430,7 @@ mod tests {
             1,
             Duration::from_millis(5),
             Some(&log),
+            false,
         );
         assert!(!log.exists(), "a met condition must not create a report");
     }
@@ -446,7 +452,7 @@ mod tests {
         injector.drop_until = 1;
         let mut io = console_with(output, injector);
         let mut control = unused_control();
-        io.send_key_acked_with_log(&mut control, 'x', Some(&log));
+        io.send_key_acked_with_log(&mut control, 'x', Some(&log), false);
         assert_eq!(*sent.lock().unwrap(), vec!['x', 'x']);
         let report = std::fs::read_to_string(log).expect("the expired key wait was logged");
         assert_eq!(report.lines().count(), 1, "{report}");
