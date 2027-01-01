@@ -305,6 +305,8 @@ Gate: all three final runs passed on each of x86_64 and x86_32 at the recorded h
 
 `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 final-verify-dd94117f cargo xtask verify` on clean head `dd94117f92573e3712716d327d77340b493a2c99` printed `PASS final-verify-dd94117f exit=0 head=dd94117f9257 seconds=2268`. The raw log is `target/suite-logs/final-verify-dd94117f.log`; it covers the gate, build and integration on every registered architecture and the boot-test, and ends with `==> verify: gate, build, integration on every arch, and boot-test all green` and `exit=0`. This verdict belongs to `dd94117f`; the V evidence commit that follows changes only this implementation log, not the gate or code. The pre-commit `v-check-precommit-dd94117f` gate also printed `PASS v-check-precommit-dd94117f exit=0 head=dd94117f9257 seconds=45`.
 
+Section-aware timing from that log: summing the 57 x86_64 integration targets' `finished in` values gives 344.83 s (the other sums are x86_64-mmu 349.74 s, x86_32 345.22 s, riscv64 37.80 s, riscv32 38.26 s and psx 865.74 s). Thus the plan's x86_64 under-300-s target was **not met**. The M0/final per-file comparison leaves no additional expired command/key wait to fix; the remaining time is boot and guest work, intentional network delays and repeated workloads. No test was removed, skipped or loosened to force the target.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
