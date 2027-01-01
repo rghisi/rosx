@@ -8,13 +8,195 @@ The plan PR #272 was merged before the work finished. The execution continues on
 
 ## Decisions taken
 
-- Each choice the plan left open, and each deviation from the plan, with the reason.
+- PR #273 continues on `plan-test-runtime-2`; measurements from the old `28446c78` head are not used as evidence because a measurement is valid only for its commit.
+- The psx runs use the existing pinned PCSX-Redux install at `/home/ghisi/tmp/opencode/psx-m0/appimage/squashfs-root` through `ROSX_PCSX_REDUX`; no emulator or product change is part of this plan.
+- The M0 audit was temporary and uncommitted. It wrote to `/home/ghisi/tmp/opencode/test-runtime-m0-wait.log` and was reverted before the milestone commit.
 
 ## Milestones
 
 ### M0 — pin the behaviour
 
-Edits, then the gate: the exact command, the result and what it proves.
+Head: `209a96bc95b9c579a9328908c615e8a9b0991b50`. No source edit is part of M0; the temporary audit was reverted.
+
+Commands and verdicts (each through `.claude/skills/xtask-verify/scripts/suite.sh --wait 3600`):
+
+- `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/stellar-cabin/target/rosx/release/rosx cargo test --no-fail-fast -p tests-integration -- --test-threads=1 -Zunstable-options --report-time` — `PASS m0-x86_64-209a96b exit=0 head=209a96bc95b9 seconds=533 DIRTY-TREE`. The dirty flag was the temporary audit; the raw log is `target/suite-logs/m0-x86_64-209a96b.log`.
+- `ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/stellar-cabin/target/rosx-psx/release/psx ROSX_PCSX_REDUX=/home/ghisi/tmp/opencode/psx-m0/appimage/squashfs-root cargo test --no-fail-fast -p tests-integration -- --test-threads=1 -Zunstable-options --report-time` — `PASS m0-psx-209a96b exit=0 head=209a96bc95b9 seconds=902 DIRTY-TREE`. The raw log is `target/suite-logs/m0-psx-209a96b.log`.
+
+The temporary audit logged the current libtest thread name, command or key, attempt and budget/cap. The unit-test audit entries on both ports were the intentional retries for `a_dropped_keystroke_is_retried_until_the_echo_arrives` and `exhausting_the_attempts_panics_naming_the_character_and_the_count`. The x86_64 integration expired waits were:
+
+| Test | Command | Budget |
+|---|---|---:|
+| `evhttpd_serves_concurrently_and_expires_a_silent_head` | `/bin/evhttpd 8080 /bin/cat &` | 60 s |
+| `httpd_serves_the_root_the_file_and_a_404` | `/bin/httpd 8080 /bin/cat &` | 60 s |
+| `tcp_listen_serves_the_forwarded_port_and_frees_it_again` | `tcp listen 8080` | 15 s |
+| `tcp_crosses_slirp_to_the_host` | `tcp 10.0.2.2 <host-port> hello-tcpd` | 30 s |
+
+These four cases are already assigned to M1. The psx integration audit had no expired command or acknowledged-key wait. The slow psx cases are assigned to M3; M0 found no additional case for M4. The complete audit files are `/home/ghisi/tmp/opencode/test-runtime-m0-x86_64-209a96b-wait.log` and `/home/ghisi/tmp/opencode/test-runtime-m0-psx-209a96b-wait.log`.
+
+Per-case `report-time` values for the 75 integration cases on each port follow. A `0.000` value is a case that returned without booting on that port. The complete raw logs also contain the crate's unit-test times.
+
+### x86_64 integration cases (75)
+
+| Case | Seconds |
+|---|---:|
+| `arp_who_has_answers_through_slirp` | 2.795 |
+| `arp_watch_decodes_injected_frame` | 16.794 |
+| `atad_reports_the_boot_disk_identity_at_boot` | 1.859 |
+| `ata_client_reads_the_mbr_through_atad` | 1.745 |
+| `ata_write_roundtrips_on_the_scratch_slave` | 2.165 |
+| `a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace` | 3.015 |
+| `boot_shell_and_exit_status_share_one_session` | 28.180 |
+| `the_psx_boot_plan_boots_from_the_cd_rom` | 0.000 |
+| `the_psx_disc_files_match_the_host_bytes` | 0.000 |
+| `ctrl_c_cases_share_one_session` | 6.619 |
+| `a_conf_file_runs_its_steps_and_nests_into_another_conf` | 1.929 |
+| `a_conf_file_with_malformed_lines_logs_each_line_and_the_plan_continues` | 1.818 |
+| `a_conf_handoff_ends_init_before_the_plans_own_handoff` | 1.426 |
+| `a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell` | 1.453 |
+| `a_disk_without_an_initrd_panics_naming_the_missing_rom` | 0.497 |
+| `a_mounted_root_without_a_shell_falls_back_to_the_rom_shell` | 0.000 |
+| `an_oversized_conf_is_refused_and_the_plan_continues` | 1.495 |
+| `boot_disk_mounts_the_root_and_hands_off_the_disk_shell` | 0.000 |
+| `the_built_boot_disk_boots_to_the_disk_shell` | 0.000 |
+| `launching_a_corrupt_elf_fails_at_the_syscall_with_a_kernel_diagnostic` | 2.349 |
+| `launching_a_text_file_reports_a_failed_launch_and_the_system_stays_up` | 2.306 |
+| `a_corrupt_partition_table_exposes_the_whole_drive_for_rescue` | 5.582 |
+| `fat_partition_mounts_by_autodetection_and_survives_reboot` | 9.990 |
+| `an_unanswered_on_link_ping_reports_unreachable_without_other_traffic` | 6.131 |
+| `injected_frames_are_answered_by_ipd` | 3.147 |
+| `ip_ping_crosses_slirp` | 4.021 |
+| `a2_the_payload_outlives_the_read_by_ipd` | 2.633 |
+| `a3_five_idle_connections_keep_their_read_replies_freed` | 4.070 |
+| `b1_two_writes_keep_the_first_echo_across_the_chunked_write` | 5.039 |
+| `b1_write_after_a_timed_out_read_returns` | 4.419 |
+| `b1b_close_drains_the_held_data_of_its_cancelled_read` | 8.629 |
+| `b1b_unread_data_survives_a_later_write` | 8.466 |
+| `b2_bench_completes_a_thousand_nowait_reads` | 2.303 |
+| `b2_read_char_from_a_spawned_task_gets_its_key` | 1.956 |
+| `b3_a_spawned_task_prints_into_the_pipe` | 2.315 |
+| `b3_bench_completes_its_piped_lines` | 2.469 |
+| `b4_two_tasks_writing_one_pipe_lose_nothing` | 3.185 |
+| `ipcprobe_answers_help` | 2.229 |
+| `bulk_data_transfer_echo_and_limits_roundtrip` | 2.112 |
+| `ipc_listing_cases_share_one_session` | 5.309 |
+| `ipc_tree_shows_ipd_linked_to_ne2kd` | 2.349 |
+| `shell_ping_capability_data_roundtrip` | 2.292 |
+| `shell_random_capability_ipc_roundtrip` | 3.367 |
+| `shell_vfs_filesystem_roundtrip` | 2.889 |
+| `parked_services_run_before_the_waking_burst_completes` | 3.261 |
+| `the_mastered_iso_mounts_lists_and_reads_through_the_shell` | 5.011 |
+| `load_run_kill_cycles_do_not_erode_used_memory` | 4.583 |
+| `repeated_mem_runs_report_stable_used_bytes` | 2.479 |
+| `an_unheld_pooled_range_acquires_on_x86` | 2.028 |
+| `io_acquire_answers_with_the_platforms_true_refusal` | 1.989 |
+| `the_pooled_range_held_by_a_driver_answers_busy_on_x86` | 2.020 |
+| `the_twin_reports_its_tables_root_and_the_other_ports_skip` | 0.000 |
+| `ne2k_cli_drives_the_stack_on_one_guest` | 5.302 |
+| `ne2k_watch_receives_pushed_frame` | 2.543 |
+| `slices_are_first_class_devices_on_a_partitioned_disk` | 10.587 |
+| `pipes_cases_share_one_session` | 21.339 |
+| `ps_listing_cases_share_one_session` | 2.932 |
+| `the_returned_apps_launch_from_the_disc` | 0.000 |
+| `init_mounts_a_ram_volume_and_unpacks_the_rom_recipe_into_it` | 3.034 |
+| `rom_is_released_once_after_the_boot_plan` | 2.095 |
+| `shell_background_cases_share_one_session` | 6.282 |
+| `shell_single_shots_share_one_session` | 4.294 |
+| `sync_probe_cases_share_one_session` | 4.238 |
+| `evhttpd_serves_concurrently_and_expires_a_silent_head` | 71.047 |
+| `httpd_serves_the_root_the_file_and_a_404` | 64.715 |
+| `tcp_listen_serves_the_forwarded_port_and_frees_it_again` | 52.664 |
+| `tcp_crosses_slirp_to_the_host` | 41.969 |
+| `ted_creates_a_new_file_from_a_bare_name` | 2.647 |
+| `ted_creates_saves_and_exits_with_clean_buffer` | 2.536 |
+| `ted_quit_prompt_answers_no_then_yes` | 2.480 |
+| `ted_quit_through_the_save_as_prompt_exits_after_saving` | 2.502 |
+| `ted_save_as_names_an_untitled_buffer` | 2.668 |
+| `ted_shrink_save_rewrites_the_shorter_file` | 2.659 |
+| `register_format_and_carve_directories_on_the_hard_disk_volume` | 13.443 |
+| `a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order` | 2.363 |
+
+### psx integration cases (75)
+
+| Case | Seconds |
+|---|---:|
+| `arp_who_has_answers_through_slirp` | 0.000 |
+| `arp_watch_decodes_injected_frame` | 0.000 |
+| `atad_reports_the_boot_disk_identity_at_boot` | 0.000 |
+| `ata_client_reads_the_mbr_through_atad` | 0.000 |
+| `ata_write_roundtrips_on_the_scratch_slave` | 0.000 |
+| `a_refresh_after_a_vendor_face_table_edit_recurates_the_namespace` | 0.000 |
+| `boot_shell_and_exit_status_share_one_session` | 70.242 |
+| `the_psx_boot_plan_boots_from_the_cd_rom` | 8.755 |
+| `the_psx_disc_files_match_the_host_bytes` | 98.419 |
+| `ctrl_c_cases_share_one_session` | 23.700 |
+| `a_conf_file_runs_its_steps_and_nests_into_another_conf` | 0.000 |
+| `a_conf_file_with_malformed_lines_logs_each_line_and_the_plan_continues` | 0.000 |
+| `a_conf_handoff_ends_init_before_the_plans_own_handoff` | 0.000 |
+| `a_disk_without_an_init_cfg_logs_and_still_reaches_the_shell` | 0.000 |
+| `a_disk_without_an_initrd_panics_naming_the_missing_rom` | 0.000 |
+| `a_mounted_root_without_a_shell_falls_back_to_the_rom_shell` | 0.000 |
+| `an_oversized_conf_is_refused_and_the_plan_continues` | 0.000 |
+| `boot_disk_mounts_the_root_and_hands_off_the_disk_shell` | 0.000 |
+| `the_built_boot_disk_boots_to_the_disk_shell` | 0.000 |
+| `launching_a_corrupt_elf_fails_at_the_syscall_with_a_kernel_diagnostic` | 0.000 |
+| `launching_a_text_file_reports_a_failed_launch_and_the_system_stays_up` | 0.000 |
+| `a_corrupt_partition_table_exposes_the_whole_drive_for_rescue` | 0.000 |
+| `fat_partition_mounts_by_autodetection_and_survives_reboot` | 0.000 |
+| `an_unanswered_on_link_ping_reports_unreachable_without_other_traffic` | 0.000 |
+| `injected_frames_are_answered_by_ipd` | 0.000 |
+| `ip_ping_crosses_slirp` | 0.000 |
+| `a2_the_payload_outlives_the_read_by_ipd` | 0.000 |
+| `a3_five_idle_connections_keep_their_read_replies_freed` | 0.000 |
+| `b1_two_writes_keep_the_first_echo_across_the_chunked_write` | 0.000 |
+| `b1_write_after_a_timed_out_read_returns` | 0.000 |
+| `b1b_close_drains_the_held_data_of_its_cancelled_read` | 0.000 |
+| `b1b_unread_data_survives_a_later_write` | 0.000 |
+| `b2_bench_completes_a_thousand_nowait_reads` | 0.000 |
+| `b2_read_char_from_a_spawned_task_gets_its_key` | 0.000 |
+| `b3_a_spawned_task_prints_into_the_pipe` | 0.000 |
+| `b3_bench_completes_its_piped_lines` | 0.000 |
+| `b4_two_tasks_writing_one_pipe_lose_nothing` | 0.000 |
+| `ipcprobe_answers_help` | 0.000 |
+| `bulk_data_transfer_echo_and_limits_roundtrip` | 8.698 |
+| `ipc_listing_cases_share_one_session` | 21.317 |
+| `ipc_tree_shows_ipd_linked_to_ne2kd` | 0.000 |
+| `shell_ping_capability_data_roundtrip` | 8.860 |
+| `shell_random_capability_ipc_roundtrip` | 8.045 |
+| `shell_vfs_filesystem_roundtrip` | 8.229 |
+| `parked_services_run_before_the_waking_burst_completes` | 0.000 |
+| `the_mastered_iso_mounts_lists_and_reads_through_the_shell` | 0.000 |
+| `load_run_kill_cycles_do_not_erode_used_memory` | 21.644 |
+| `repeated_mem_runs_report_stable_used_bytes` | 0.000 |
+| `an_unheld_pooled_range_acquires_on_x86` | 7.049 |
+| `io_acquire_answers_with_the_platforms_true_refusal` | 7.010 |
+| `the_pooled_range_held_by_a_driver_answers_busy_on_x86` | 7.045 |
+| `the_twin_reports_its_tables_root_and_the_other_ports_skip` | 0.000 |
+| `ne2k_cli_drives_the_stack_on_one_guest` | 0.000 |
+| `ne2k_watch_receives_pushed_frame` | 0.000 |
+| `slices_are_first_class_devices_on_a_partitioned_disk` | 0.000 |
+| `pipes_cases_share_one_session` | 304.043 |
+| `ps_listing_cases_share_one_session` | 15.641 |
+| `the_returned_apps_launch_from_the_disc` | 204.853 |
+| `init_mounts_a_ram_volume_and_unpacks_the_rom_recipe_into_it` | 0.000 |
+| `rom_is_released_once_after_the_boot_plan` | 8.080 |
+| `shell_background_cases_share_one_session` | 21.206 |
+| `shell_single_shots_share_one_session` | 23.766 |
+| `sync_probe_cases_share_one_session` | 10.674 |
+| `evhttpd_serves_concurrently_and_expires_a_silent_head` | 0.000 |
+| `httpd_serves_the_root_the_file_and_a_404` | 0.000 |
+| `tcp_listen_serves_the_forwarded_port_and_frees_it_again` | 0.000 |
+| `tcp_crosses_slirp_to_the_host` | 0.000 |
+| `ted_creates_a_new_file_from_a_bare_name` | 0.000 |
+| `ted_creates_saves_and_exits_with_clean_buffer` | 0.000 |
+| `ted_quit_prompt_answers_no_then_yes` | 0.000 |
+| `ted_quit_through_the_save_as_prompt_exits_after_saving` | 0.000 |
+| `ted_save_as_names_an_untitled_buffer` | 0.000 |
+| `ted_shrink_save_rewrites_the_shorter_file` | 0.000 |
+| `register_format_and_carve_directories_on_the_hard_disk_volume` | 0.000 |
+| `a_waitset_wakes_on_two_timers_and_an_ipc_future_in_completion_order` | 7.443 |
+
+Gate: both suites passed on the recorded head, the impl log contains the times and audit list, and reverting the audit left no source change. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-check-209a96b cargo xtask check` printed `PASS m0-check-209a96b exit=0 head=209a96bc95b9 seconds=136 DIRTY-TREE`; its raw log ends with `==> check: all stages green` and `exit=0`. The dirty flag is this impl-log edit, not a source change. `new-unsafe.sh --block origin/main` reported `added 0, removed 0`, and `--check` found no unrecorded addition.
 
 ## V — merge evidence
 
