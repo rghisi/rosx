@@ -11,7 +11,7 @@ A suite verdict comes from files. It never comes from piped, truncated or notifi
 
 - `cargo xtask check` is the gate. Run it before every commit. It needs no quiet host.
 - `cargo xtask test` runs the unit tests and the QEMU integration suites.
-- `cargo xtask verify` is the merge evidence: the gate, full integration on both arches and the boot test.
+- `cargo xtask verify` is the default merge evidence: the gate and full integration on x86_64 and x86_64-mmu, with no boot test. Named ports and `--boot-test` add work; `verify all` runs everything. CI is the final gate.
 - Run one of `test` or `verify` at a time. The QEMU suites share `target/` and contend with a suite that is already running.
 
 ## Procedure
