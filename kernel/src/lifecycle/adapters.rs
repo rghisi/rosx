@@ -13,6 +13,7 @@ use crate::scheduler::{Scheduler, TimerManager};
 use crate::task::{GroupId, TaskHandle, TaskState};
 use crate::task_manager::TaskManager;
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 struct TaskRecords {
     task_manager: &'static KernelCell<TaskManager>,
@@ -30,6 +31,9 @@ impl ForReadingTaskRecords for TaskRecords {
     }
     fn group_has_live_members(&self, group: GroupId) -> bool {
         self.task_manager.borrow().group_has_live_members(group)
+    }
+    fn group_members(&self, group: GroupId) -> Vec<TaskHandle> {
+        self.task_manager.borrow().group_members(group)
     }
     fn mark_terminated(&self, task: TaskHandle) {
         self.task_manager.borrow_mut().set_state(task, TaskState::Terminated)
