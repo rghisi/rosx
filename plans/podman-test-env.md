@@ -55,7 +55,7 @@ A shell script, so the host needs Podman and `git` only.
 - Mounts the shared git directory (`git rev-parse --git-common-dir`) read-only at its host path. A linked worktree cannot run `git ls-files` without it.
 - Gives each container its own named volumes for the Cargo registry and Git cache, so concurrent runs never unpack into shared writable state; the toolchain remains in the image. The wrapper removes those run-owned volumes when the container exits.
 - Runs rootless with `--userns=keep-id`.
-- Passes `/dev/kvm` only with `--kvm`. Without it, every run uses TCG.
+- Passes `/dev/kvm` only with `--kvm`. For QEMU ports, without it every run uses TCG; PSX leaves `ROSX_QEMU_ACCEL` and `ROSX_QEMU_ICOUNT` unset.
 - Passes `ROSX_*` variables through.
 
 ### Container limit
