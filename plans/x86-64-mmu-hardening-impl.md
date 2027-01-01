@@ -49,6 +49,7 @@ Edits:
 - `m3-overflow-queued2`: PASS, exit 0, 5 s, same head and `DIRTY-TREE`; the real-twin overflow case passed. `m3-fault-probe`: PASS, exit 0, 13 s, same head and `DIRTY-TREE`; all 5 cases passed (`null`, `text`, `high`, `rodata`, `overflow`).
 - The first `m3-free-memory` run FAILed, exit 101, 3 s, because the measured free memory was 127,390 KiB against the old 127,450 KiB pin; ROM release still returned 872 KiB. After re-pinning, `m3-free-memory-repin` PASSed, exit 0, 2 s, with free 127,390 KiB.
 - Final full twin gate `ROSX_ARCH=x86_64-mmu CARGO_INCREMENTAL=0 bash .claude/skills/xtask-verify/scripts/suite.sh --wait 1800 m3-twin-test-queued cargo xtask test`: PASS, exit 0, 588 s, head `47d3fe20e375`, `DIRTY-TREE`. The log shows all 5 `fault_probe` tests and `rom_release` passing, and the boot test reporting 26 checkpoints, 0 failures and 1 skip (`real-kernel-boot64`, whose real-kernel disk artifact was absent). This is milestone evidence on a dirty pre-commit head, not clean-head merge evidence.
+- The last evidence-only pre-commit rerun `m3-check-final3` passed, exit 0, 48 s, on the same dirty head. M3 behavior commit: `16505b96` (pushed to `claude/funny-babbage-0ufezs`); its commit hook also ended `check: all stages green`.
 
 ### M1 — report faults
 
