@@ -22,7 +22,7 @@ P2 and P3 do not depend on each other.
 |---|---|---|
 | R0 | The `MemoryModel` trait and `memory/flat` (`plans/memory-model-seam.md`) | Every existing port behaves as before |
 | R1 | An `x86_64-mmu` port that uses the flat model on page tables the kernel owns (`plans/x86-64-mmu-port.md`) | The integration suite of `x86_64` passes on it |
-| R2 | Hardening: null page unmapped, kernel text read-only, stack guard pages, faults reported, TSS fault stacks (`plans/x86-64-mmu-hardening.md`) | A deliberate bad access is caught |
+| R2 | Hardening: null page unmapped, kernel text read-only, stack guard pages, faults reported, TSS fault stacks, faulting programs ended (`plans/x86-64-mmu-hardening.md`) | A deliberate bad access is caught; the shell survives an app fault |
 | R3 | User mode, a kernel stack for each task, user-side syscall entry | Apps run unprivileged |
 | R4 | Page-granular user memory and permissions for each group | A task cannot read or write another group |
 | R5 | A virtual address space for each group | Two apps run at the same address |

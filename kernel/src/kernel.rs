@@ -322,6 +322,16 @@ impl Kernel {
         unreachable!()
     }
 
+    pub fn end_faulting_program(&mut self, status: i32) -> ! {
+        self.execution_state.forbid_preemption();
+        if let Some(task_handle) = self.execution_state.current_task.take() {
+            self.lifecycle.terminate_group(task_handle, status);
+            self.execution_state.current_task = Some(task_handle);
+        }
+        self.execution_state.switch_to_scheduler();
+        unreachable!()
+    }
+
     pub(crate) fn kill_task(&mut self, completion: FutureHandle) -> Result<(), KillError> {
         self.without_preemption(|kernel| {
             kernel.lifecycle.kill(completion, kernel.execution_state.current_task)
@@ -339,6 +349,13 @@ impl Kernel {
             self.execution_state.forbid_preemption();
         }
         result
+    }
+
+    pub fn current_task_is_user(&self) -> bool {
+        match self.execution_state.current_task {
+            Some(task) => services().task_manager.borrow().is_user(task),
+            None => false,
+        }
     }
 
     pub fn current_task_name(&self) -> TaskName {
@@ -741,6 +758,24 @@ pub(crate) mod tests {
             .downcast_ref::<TaskCompletionFuture>()
             .expect("task completion future")
             .status()
+    }
+
+    #[test]
+    fn current_task_kind_distinguishes_user_entry_from_kernel_tasks() {
+        install_kill_stage();
+        let kernel_task = add_created_task("[T] kernel-kind");
+        assert!(!kernel().current_task_is_user());
+        let group = crate::task::GroupId::allocate();
+        let user_task = services()
+            .task_manager
+            .borrow_mut()
+            .add_task(crate::task::new_entrypoint_task(0x1000, group))
+            .expect("add a user entry task");
+        kernel().execution_state.current_task = Some(user_task);
+        assert!(kernel().current_task_is_user());
+        kernel().execution_state.current_task = Some(kernel_task);
+        assert!(!kernel().current_task_is_user());
+        *KERNEL_PTR.borrow_mut() = null_mut();
     }
 
     #[test]
@@ -1211,6 +1246,55 @@ pub(crate) mod tests {
         assert_eq!(services().memory_manager.group_bytes(group), 0);
         assert_eq!(completion_status(leader_completion), system::exit::interrupted_status());
         assert_eq!(completion_status(sibling_completion), system::exit::interrupted_status());
+        *KERNEL_PTR.borrow_mut() = null_mut();
+    }
+
+    #[test]
+    fn faulting_program_tears_down_the_real_group_and_restores_current_task() {
+        let outside = install_kill_stage();
+        let group = crate::task::GroupId::allocate();
+        let (current, current_completion) = kernel()
+            .schedule_with_task_handle(
+                crate::task::new_entrypoint_task(0x1000, group),
+                FutureOwner::Kernel,
+            )
+            .expect("schedule the faulting member");
+        let (sibling, sibling_completion) = kernel()
+            .schedule_with_task_handle(
+                crate::task::new_entrypoint_task(0x1000, group),
+                FutureOwner::Kernel,
+            )
+            .expect("schedule the sibling");
+        let layout = core::alloc::Layout::from_size_align(2048, 8).unwrap();
+        let owned = services()
+            .memory_manager
+            .allocate(layout, crate::platform::memory::BlockTag::Group(group));
+        assert!(owned.is_some());
+        let group_future = services()
+            .future_registry
+            .borrow_mut()
+            .register(
+                Box::new(TaskCompletionFuture::owned_by(outside)),
+                FutureOwner::Group(group),
+            )
+            .expect("register a group-owned future");
+        let before = services().memory_manager.group_bytes(group);
+        kernel().execution_state.current_task = Some(current);
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            kernel().end_faulting_program(system::exit::faulted_status())
+        }));
+        assert!(outcome.is_err());
+        assert_eq!(kernel().execution_state.current_task, Some(current));
+        assert_eq!(services().task_manager.borrow().get_state(current), crate::task::TaskState::Terminated);
+        assert_eq!(services().task_manager.borrow().get_state(sibling), crate::task::TaskState::Terminated);
+        assert_eq!(completion_status(current_completion), system::exit::faulted_status());
+        assert_eq!(completion_status(sibling_completion), system::exit::faulted_status());
+        assert_eq!(services().future_registry.borrow_mut().get(group_future), None);
+        assert!(services().memory_manager.group_bytes(group) < before);
+
+        services().scheduler.borrow_mut().handle_termination(current);
+        assert_eq!(services().memory_manager.group_bytes(group), 0);
         *KERNEL_PTR.borrow_mut() = null_mut();
     }
 

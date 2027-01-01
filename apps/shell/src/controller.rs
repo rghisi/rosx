@@ -203,6 +203,7 @@ fn report_line(name: &str, status: ExitStatus) -> Option<String> {
         ExitStatus::Clean(0) | ExitStatus::Interrupted => None,
         ExitStatus::Clean(code) => Some(format!("{} exited with code {}", name, code)),
         ExitStatus::Panicked => Some(format!("{} panicked", name)),
+        ExitStatus::Faulted => Some(format!("{} faulted", name)),
         ExitStatus::Unknown { reason, code } => Some(format!(
             "{} exited with reason {} code {}",
             name, reason, code
@@ -443,13 +444,21 @@ mod tests {
     fn an_unknown_status_is_reported_with_its_fields() {
         let mut fake = Fake::new(
             1,
-            vec![Some(ExitStatus::Unknown { reason: 3, code: 5 })],
+            vec![Some(ExitStatus::Unknown { reason: 4, code: 5 })],
         );
         fake.queue(vec![Completion::StageDone(0)]);
         let outcome = run_foreground(&stages(&["a"]), &mut fake);
         assert_eq!(
             outcome.lines,
-            vec![String::from("a exited with reason 3 code 5")]
+            vec![String::from("a exited with reason 4 code 5")]
+        );
+    }
+
+    #[test]
+    fn a_faulted_status_is_reported_by_the_shell() {
+        assert_eq!(
+            report_line("faultprb", ExitStatus::Faulted),
+            Some(String::from("faultprb faulted"))
         );
     }
 

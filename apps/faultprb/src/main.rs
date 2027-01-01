@@ -3,14 +3,16 @@
 use usrlib::help;
 use usrlib::help::{Command, Spec};
 use usrlib::println;
+use usrlib::syscall::Syscall;
+use system::syscall_numbers::SyscallNum;
 
 const KERNEL_TEXT: u64 = 0xFFFF_8000_0010_0000;
-const KERNEL_RODATA: u64 = 0xFFFF_8000_0014_3000;
+const KERNEL_RODATA: u64 = 0xFFFF_8000_0015_0000;
 
 const SPEC: Spec = Spec {
     name: "faultprb",
     summary: "probe CPU faults on the x86_64-mmu port",
-    usage: &["faultprb <null|text|high|rodata|overflow>"],
+    usage: &["faultprb <null|text|high|rodata|overflow|thread|syscall>"],
     commands: &[
         Command {
             name: "null",
@@ -37,6 +39,16 @@ const SPEC: Spec = Spec {
             usage: "",
             summary: "recurse into the task stack guard page",
         },
+        Command {
+            name: "thread",
+            usage: "",
+            summary: "fault in a second thread of the same program",
+        },
+        Command {
+            name: "syscall",
+            usage: "",
+            summary: "pass kernel text as a syscall output pointer",
+        },
     ],
     examples: &[
         "faultprb null",
@@ -44,6 +56,8 @@ const SPEC: Spec = Spec {
         "faultprb high",
         "faultprb rodata",
         "faultprb overflow",
+        "faultprb thread",
+        "faultprb syscall",
     ],
 };
 
@@ -78,6 +92,8 @@ fn main() {
         ["overflow"] => {
             let _ = overflow_probe();
         }
+        ["thread"] => thread_probe(),
+        ["syscall"] => syscall_probe(),
         [] => println!("{}", help::render(&SPEC, help::Topic::Overview)),
         _ => println!("{}", help::usage_error(&SPEC)),
     }
@@ -93,6 +109,41 @@ fn write_probe(address: u64, preserve: bool) {
         pointer.write_volatile(value);
     }
 }
+
+fn thread_probe() {
+    println!("faultprb thread: spawning worker");
+    let Some(worker) = Syscall::spawn(thread_fault as *const () as usize) else {
+        println!("faultprb thread: spawn failed");
+        return;
+    };
+    let _ = Syscall::wait_for_exit_status(worker);
+    println!("faultprb thread: main returned");
+}
+
+fn thread_fault() {
+    write_probe(0, false);
+    println!("faultprb thread: worker write returned");
+}
+
+fn syscall_probe() {
+    let Some(worker) = Syscall::spawn(noop as *const () as usize) else {
+        println!("faultprb syscall: spawn failed");
+        return;
+    };
+    while !Syscall::is_future_completed(worker) {
+        Syscall::task_yield();
+    }
+    usrlib::arch::raw_syscall(
+        SyscallNum::WaitFuture as usize,
+        worker.value(),
+        KERNEL_TEXT as usize,
+        0,
+        0,
+    );
+    println!("faultprb syscall: output write returned");
+}
+
+fn noop() {}
 
 #[inline(never)]
 fn overflow_probe() -> usize {

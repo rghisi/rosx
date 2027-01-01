@@ -35,6 +35,12 @@ pub enum TaskState {
     Terminated,
 }
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(crate) enum TaskKind {
+    Kernel,
+    User,
+}
+
 impl Display for TaskState {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -100,6 +106,7 @@ impl GroupId {
 
 pub struct Task {
     name: TaskName,
+    kind: TaskKind,
     state: TaskState,
     yield_reason: Option<YieldReason>,
     stack_pointer: usize,
@@ -129,10 +136,23 @@ impl Task {
         group: GroupId,
         memory: &'static dyn MemoryModel,
     ) -> SharedTask {
+        Self::build_with_kind(name, entry_point, entry_param, entry_argument, group, memory, TaskKind::Kernel)
+    }
+
+    fn build_with_kind(
+        name: &str,
+        entry_point: usize,
+        entry_param: usize,
+        entry_argument: usize,
+        group: GroupId,
+        memory: &'static dyn MemoryModel,
+        kind: TaskKind,
+    ) -> SharedTask {
         let stack = TaskStack::new(group, memory);
         let stack_pointer = stack.top();
         Box::new(Task {
             name: TaskName::new(name),
+            kind,
             state: Created,
             yield_reason: None,
             stack_pointer,
@@ -146,6 +166,9 @@ impl Task {
     }
     pub fn name(&self) -> &str {
         self.name.as_str()
+    }
+    pub(crate) fn is_user(&self) -> bool {
+        self.kind == TaskKind::User
     }
     pub(crate) fn owned_name(&self) -> TaskName {
         self.name
@@ -264,13 +287,14 @@ impl TaskFactory {
         argument: usize,
         group: GroupId,
     ) -> SharedTask {
-        Task::build(
+        Task::build_with_kind(
             "EPT",
             user_thread_wrapper as *const () as usize,
             entry,
             argument,
             group,
             self.memory,
+            TaskKind::User,
         )
     }
 
@@ -320,13 +344,14 @@ impl TaskFactory {
         let base = block.base();
         write_program(block.bytes_mut(), base, &plan, entry, &arguments_blob);
 
-        Ok(Task::build(
+        Ok(Task::build_with_kind(
             name,
             elf_task_wrapper as *const () as usize,
             base + plan.record_at,
             0,
             group,
             self.memory,
+            TaskKind::User,
         ))
     }
 }
@@ -342,13 +367,14 @@ fn test_blocks() -> &'static dyn MemoryModel {
 
 #[cfg(test)]
 pub fn new_entrypoint_task(entrypoint: usize, group: GroupId) -> SharedTask {
-    Task::build(
+    Task::build_with_kind(
         "EPT",
         user_thread_wrapper as *const () as usize,
         entrypoint,
         0,
         group,
         test_blocks(),
+        TaskKind::User,
     )
 }
 
@@ -495,6 +521,7 @@ mod tests {
         assert_eq!(task.entry_point(), 0x1111);
         assert_eq!(task.entry_param(), 0x2222);
         assert_eq!(task.state(), Created);
+        assert!(!task.is_user());
         assert!(task.yield_reason().is_none());
         assert!(task.completion_future().is_none());
         assert_ne!(task.stack_pointer(), 0);
@@ -811,6 +838,7 @@ mod tests {
         let (factory, blocks) = fake_factory();
         let elf = minimal_elf64_fixture(0);
         let task = factory.elf("app", &elf, b"app\0".to_vec()).unwrap();
+        assert!(task.is_user());
         let group_bytes = blocks.group_bytes(task.group());
         assert!(
             group_bytes >= elf.len(),
@@ -975,6 +1003,7 @@ mod tests {
         let caller = Task::new("app", 0, 0);
         let spawned = new_entrypoint_task(0x1000, caller.group());
         assert_eq!(spawned.group(), caller.group());
+        assert!(spawned.is_user());
     }
 
     #[test]

@@ -6,29 +6,30 @@ use tests_integration::qemu::QemuSession;
 const BOOT_BUDGET: Duration = Duration::from_secs(120);
 const OP_BUDGET: Duration = Duration::from_secs(60);
 const PAGE_BYTES: u64 = 4096;
+const HIGHER_HALF_WINDOW: u64 = 0xFFFF_8000_0000_0000;
 
 #[test]
-fn null_reports_and_halts_in_its_own_vm() {
-    assert_reports_and_halts("null", "0x2", "0x0");
+fn null_reports_and_ends_program_in_its_own_vm() {
+    let _ = assert_ends_program("null", "0x2", "0x0", "faultprb");
 }
 
 #[test]
-fn text_reports_and_halts_in_its_own_vm() {
-    assert_reports_and_halts("text", "0x3", "0xffff800000100000");
+fn text_reports_and_ends_program_in_its_own_vm() {
+    let _ = assert_ends_program("text", "0x3", "0xffff800000100000", "faultprb");
 }
 
 #[test]
-fn rodata_reports_and_halts_in_its_own_vm() {
-    assert_reports_and_halts("rodata", "0x3", "0xffff800000143000");
+fn rodata_reports_and_ends_program_in_its_own_vm() {
+    let _ = assert_ends_program("rodata", "0x3", "0xffff800000150000", "faultprb");
 }
 
 #[test]
-fn high_reports_and_halts_in_its_own_vm() {
-    assert_reports_and_halts("high", "0x2", "0x100000000");
+fn high_reports_and_ends_program_in_its_own_vm() {
+    let _ = assert_ends_program("high", "0x2", "0x100000000", "faultprb");
 }
 
 #[test]
-fn overflow_reports_and_halts_in_its_own_vm() {
+fn overflow_reports_and_ends_program_in_its_own_vm() {
     if arch::current().facts().name != "x86_64-mmu" {
         eprintln!("skip overflow: only x86_64-mmu has stack guards");
         return;
@@ -39,7 +40,9 @@ fn overflow_reports_and_halts_in_its_own_vm() {
     let mark = session.mark();
     session.send_line("faultprb overflow");
     session.expect_output_since(mark, "[FAULT] vector=14 error=0x2 addr=", OP_BUDGET);
-    session.expect_output_since(mark, "[FAULT] app fault, halting", OP_BUDGET);
+    session.expect_output_since(mark, "[FAULT] app fault, ending program", OP_BUDGET);
+    session.expect_output_since(mark, "faultprb faulted", OP_BUDGET);
+    session.expect_output_since(mark, "rose>", OP_BUDGET);
     std::thread::sleep(Duration::from_millis(500));
     let report = session.content_since(mark);
     let full_report = session.content_since(boot_mark);
@@ -81,12 +84,20 @@ fn overflow_reports_and_halts_in_its_own_vm() {
         "missing task name:\n{report}"
     );
     assert!(
+        report.contains("faultprb faulted"),
+        "missing faulted shell report:\n{report}"
+    );
+    assert!(
+        report.contains("rose>"),
+        "the shell did not answer after the fault:\n{report}"
+    );
+    assert!(
         !report.contains("faultprb overflow: recursion returned"),
         "the recursion returned:\n{report}"
     );
     assert!(
-        !report.contains("rose>"),
-        "the shell still answers after the fault:\n{report}"
+        !report.contains("[IRQGUARD]"),
+        "the fault path tripped the IRQ guard:\n{report}"
     );
     assert!(
         session.is_running(),
@@ -94,10 +105,69 @@ fn overflow_reports_and_halts_in_its_own_vm() {
     );
 }
 
-fn assert_reports_and_halts(case: &str, error: &str, address: &str) {
+#[test]
+fn thread_reports_and_ends_the_whole_program() {
+    if arch::current().facts().name != "x86_64-mmu" {
+        eprintln!("skip thread: only x86_64-mmu has fault handlers");
+        return;
+    }
+    let report = assert_ends_program("thread", "0x2", "0x0", "EPT");
+    assert!(
+        report.contains("faultprb thread: spawning worker"),
+        "the worker was not spawned:\n{report}"
+    );
+    assert!(
+        !report.contains("faultprb thread: worker write returned"),
+        "the worker write returned:\n{report}"
+    );
+    assert!(
+        !report.contains("faultprb thread: main returned"),
+        "the main thread outlived the fault:\n{report}"
+    );
+}
+
+#[test]
+fn syscall_reports_a_kernel_fault_and_halts() {
+    if arch::current().facts().name != "x86_64-mmu" {
+        eprintln!("skip syscall: only x86_64-mmu has fault handlers");
+        return;
+    }
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", BOOT_BUDGET);
+    let mark = session.mark();
+    session.send_line("faultprb syscall");
+    session.expect_output_since(
+        mark,
+        "[FAULT] vector=14 error=0x3 addr=0xffff800000100000",
+        OP_BUDGET,
+    );
+    session.expect_output_since(mark, "[FAULT] kernel fault, halting", OP_BUDGET);
+    std::thread::sleep(Duration::from_millis(500));
+    let report = session.content_since(mark);
+    let fault_line = report
+        .lines()
+        .find(|line| line.contains("[FAULT] vector=14"))
+        .expect("the kernel fault line is present");
+    let rip = hex_field(fault_line, "rip=");
+    assert!(rip >= HIGHER_HALF_WINDOW, "the faulting RIP is not kernel code:\n{report}");
+    assert!(report.contains("task=kernel"), "missing kernel task name:\n{report}");
+    assert!(
+        !report.contains("faultprb syscall: output write returned"),
+        "the output write returned:\n{report}"
+    );
+    assert!(!report.contains("faultprb faulted"), "the program was ended instead of halting:\n{report}");
+    assert!(!report.contains("rose>"), "the shell still answers after the kernel fault:\n{report}");
+    assert!(
+        !report.contains("[IRQGUARD]"),
+        "the kernel fault path tripped the IRQ guard:\n{report}"
+    );
+    assert!(session.is_running(), "the VM exited after the kernel fault:\n{report}");
+}
+
+fn assert_ends_program(case: &str, error: &str, address: &str, task: &str) -> String {
     if arch::current().facts().name != "x86_64-mmu" {
         eprintln!("skip {case}: only x86_64-mmu has fault handlers");
-        return;
+        return String::new();
     }
     let mut session = QemuSession::spawn();
     session.expect_output("rose>", BOOT_BUDGET);
@@ -105,16 +175,33 @@ fn assert_reports_and_halts(case: &str, error: &str, address: &str) {
     session.send_line(&format!("faultprb {case}"));
     let fault = format!("[FAULT] vector=14 error={error} addr={address}");
     session.expect_output_since(mark, &fault, OP_BUDGET);
-    session.expect_output_since(mark, "[FAULT] app fault, halting", OP_BUDGET);
+    session.expect_output_since(mark, "[FAULT] app fault, ending program", OP_BUDGET);
+    session.expect_output_since(mark, "faultprb faulted", OP_BUDGET);
+    session.expect_output_since(mark, "rose>", OP_BUDGET);
     std::thread::sleep(Duration::from_millis(500));
     let report = session.content_since(mark);
-    assert!(report.contains("task=faultprb"), "missing task name:\n{report}");
     assert!(
-        !report.contains(&format!("faultprb {case}: write returned")),
+        report.contains(&format!("task={task}")),
+        "missing task name {task}:\n{report}"
+    );
+    assert!(
+        !report.contains("write returned"),
         "the write returned:\n{report}"
     );
-    assert!(!report.contains("rose>"), "the shell still answers after the fault:\n{report}");
+    assert!(
+        report.contains("faultprb faulted"),
+        "missing faulted shell report:\n{report}"
+    );
+    assert!(
+        report.contains("rose>"),
+        "the shell did not answer after the fault:\n{report}"
+    );
+    assert!(
+        !report.contains("[IRQGUARD]"),
+        "the fault path tripped the IRQ guard:\n{report}"
+    );
     assert!(session.is_running(), "the VM exited after the fault:\n{report}");
+    report
 }
 
 fn hex_field(line: &str, field: &str) -> u64 {

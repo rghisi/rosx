@@ -91,7 +91,7 @@ fn report_fault(
     frame: &InterruptStackFrame,
     task: &str,
     app: bool,
-) -> ! {
+) {
     kernel::kprintln!(
         "[FAULT] vector={} error=0x{:x} addr=0x{:x} rip=0x{:x} task={}",
         vector,
@@ -101,23 +101,24 @@ fn report_fault(
         task
     );
     if app {
-        kernel::kprintln!("[FAULT] app fault, halting");
+        kernel::kprintln!("[FAULT] app fault, ending program");
     } else {
         kernel::kprintln!("[FAULT] kernel fault, halting");
     }
-    halt_forever()
 }
 
 fn handle_fault(vector: u8, error: u64, address: u64, frame: &InterruptStackFrame) -> ! {
     let app = vector != 8
         && KERNEL_READY.load(Relaxed)
         && frame.instruction_pointer.as_u64() < HIGHER_HALF_WINDOW
-        && frame.cpu_flags.contains(RFlags::INTERRUPT_FLAG);
+        && (frame.cpu_flags.contains(RFlags::INTERRUPT_FLAG) || kernel().current_task_is_user());
     if app {
         let task = kernel().current_task_name();
-        report_fault(vector, error, address, frame, task.as_str(), true)
+        report_fault(vector, error, address, frame, task.as_str(), true);
+        kernel().end_faulting_program(system::exit::faulted_status())
     } else {
-        report_fault(vector, error, address, frame, "kernel", false)
+        report_fault(vector, error, address, frame, "kernel", false);
+        halt_forever()
     }
 }
 

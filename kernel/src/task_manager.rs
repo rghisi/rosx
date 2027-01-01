@@ -80,6 +80,13 @@ impl TaskManager {
         self.tasks.borrow(handle.into()).ok().map(|task| task.group())
     }
 
+    pub(crate) fn is_user(&self, handle: TaskHandle) -> bool {
+        match self.tasks.borrow(handle.into()) {
+            Ok(task) => task.is_user(),
+            Err(_) => false,
+        }
+    }
+
     pub(crate) fn group_has_live_members(&self, group: GroupId) -> bool {
         self.tasks
             .any(|task| task.group() == group && task.state() != Terminated)

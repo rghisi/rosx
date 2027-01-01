@@ -36,7 +36,7 @@ On `x86_64-mmu`:
 
 The twin's TSS has two interrupt stacks: one for the other faults, one for the double fault, so that a fault inside a fault report is still caught. The handlers cover vectors 0, 6, 8, 12, 13 and 14. The GDT moves to `.data` and gains the TSS descriptor. The selectors that `STAR` uses do not move.
 
-A report is one line: `[FAULT] vector=14 error=0x2 addr=0x0 rip=0x... task=shell`. A fault is the app's when the saved `RIP` is below `0xFFFF_8000_0000_0000` and the saved `IF` is 1: apps run with interrupts on, and kernel code runs with them off. Everything else is a kernel fault. It prints `[FAULT] kernel fault, halting` and halts.
+A report is one line: `[FAULT] vector=14 error=0x2 addr=0x0 rip=0x... task=shell`. A fault is the app's when the saved `RIP` is below `0xFFFF_8000_0000_0000` and either the saved `IF` is 1 or the current task is an ELF/spawned-thread user task with saved `IF` 0. The task-kind check covers first dispatch without classifying kernel function tasks as apps. Everything else is a kernel fault. An app fault prints `[FAULT] app fault, ending program` and ends its group; a kernel fault prints `[FAULT] kernel fault, halting` and halts.
 
 ### Ending the program
 
