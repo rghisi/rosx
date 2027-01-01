@@ -16,6 +16,7 @@ The plan PR #272 was merged before the work finished. The execution continues on
 - The boot-media and harness invariants remain unchanged: release kernels still come through absolute `ROSX_KERNEL_ELF`, chain-boot media and console channels are untouched, and `xtask::run_tests` only adds per-port log setup and printing.
 - Checklist section 7: this is host-side test tooling, so there is no guest or x86_32 binary footprint. M1 measured the TCP behavior on both x86 ports; M2's old-order proof is x86_64, and the final cross-architecture verification remains V rather than being claimed here.
 - The ROM invariants remain unchanged: `pack_rom`, `write_disc`, the per-port rosters and `INITRD.BIN` lifecycle are untouched, and no kstats wire or consumer changed. Checklist section 6 is unaffected because the new wait log is a host diagnostic file, not a guest memory tier.
+- M3 used temporary, environment-gated timestamps in `ConsoleIo` and `cd_rom_flow`; they were reverted before the fix. The fix changes only the background-pipeline test's wait boundary, not its assertions, retry count, guest code or wire contract.
 
 ## Milestones
 
@@ -242,6 +243,27 @@ Design-review answers: the M2 log matches the implementation and leaves the boot
 
 Gate: both unit-test commands and the old-order suite passed, and the temporary revert is absent. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check-522c93b8 cargo xtask check` printed `PASS m2-check-522c93b8 exit=0 head=522c93b8f1a1 seconds=51 DIRTY-TREE`; its raw log ends with `==> check: all stages green` and `exit=0`. `new-unsafe.sh --block origin/main` reported `added 0, removed 0`, and `--check` found no unrecorded addition.
 
+### M3 — measure and fix the slow psx tests
+
+Test head: `27a37403afe9`. The first focused run, `m3-baseline-focused-27a37403`, failed in `cd_rom_flow` because the preceding `cargo xtask check` had replaced the host release ELFs with unstripped copies while `disc.iso` still carried stripped copies. This is the existing `docs/todo/psx-gate-rebuild-unstrips-release-elfs.md` trap, not a product regression. After `cargo xtask build psx`, the instrumented focused run `m3-step-audit-27a37403` passed with exit 0 in 617 s. Its raw log is `target/suite-logs/m3-step-audit-27a37403.log`; the temporary timestamps were then reverted.
+
+The audit used `ROSX_SHARED_TIMING=1 ROSX_STEP_TIMING=1` and the same three test targets with `--test-threads=1 --nocapture -Zunstable-options --report-time`. It measured line input (including acknowledged echoes), key writes and acknowledgments separately, output waits, generic waits, and explicit host metadata/reads. “Guest-side wait/work” below is the output-wait remainder; it includes emulated execution and emulated CD I/O. PCSX accesses the ISO through `io_uring`, so the syscall traces did not provide per-read ISO timestamps. No guest or product timing claim is made from the incomplete traces. Explicit host reads are reported separately.
+
+| Test / step | M0 seconds | Audit seconds | Input / key delivery | Output wait / guest-side wait | Host reads |
+|---|---:|---:|---:|---:|---:|
+| `pipes_cases_share_one_session` | 304.043 | 304.351 | 7.995 s line input; 0.024 s key writes; 7.806 s key acknowledgments | 224.075 s output waits; 71.499 s generic waits | none in the test body |
+| `the_returned_apps_launch_from_the_disc` | 204.853 | 203.763 | 1.354 s line input; 0.000 s unacked lines | 201.856 s output waits | none in the test body |
+| `the_psx_boot_plan_boots_from_the_cd_rom` | 8.755 | 9.247 | 0.262 s line input | 8.214 s output waits | 0.008 s metadata |
+| `the_psx_disc_files_match_the_host_bytes` | 98.419 | 99.398 | 5.417 s line input across three batches | 93.360 s output waits | 0.030 s across 38 host ELF reads |
+
+The three checksum batches took 37.636 s, 29.399 s and 21.132 s of output wait. In `psx_returned_apps`, `stress align` alone took 174.008 s of output wait; `bench yield` took 9.661 s and `fsbench` took 7.676 s. The alignment scenario intentionally performs 2,000 allocation and payload-verification operations, so this is guest work rather than an idle harness wait and the test remains unchanged. The repeated pipelines and checksum batches likewise remain intact.
+
+The clear test/harness cause is in `a_background_pipeline_reports_finished_once`: the first `sleep` was followed by a 60.000 s wait for `cat | wc finished`, then a second `sleep` and a 1.014 s successful wait. The shell reaps background jobs only while processing another command, so the first wait cannot observe an announcement that has not yet been reaped. The fix waits for the prompt after each `sleep` and checks the accumulated output for the announcement. It retains five attempts and the exactly-one-announcement assertion. The after-fix suite measurement is recorded below after it runs on the committed head.
+
+Design-review answers: the test-only edit leaves the pipe wire contract, boot media, ROM rosters and all assertions unchanged; no lower-layer type or release route was added; the create/release loop has no new resource; nothing was added to `system` or `protocol/*`; M0 and the audit remain separate baselines rather than being replaced by the after measurement; and the x86_32 guest footprint and instruction cost are zero because only a PSX integration test changed. The host-side cost of the new wait is one output wait and one content scan per `sleep`, bounded by the existing five iterations and 60 s budget.
+
+After-fix evidence and the final gate are pending at this point in the log.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -255,3 +277,6 @@ M0 | PR #272 was merged before completion and the in-flight psx audit was stoppe
 M1 | the x86_32 by-hand environment check found missing boot32 stage artifacts before the TCP runs | ENV-TRAP | one cargo xtask build x86_32
 M1 | the tcp_load target had only ignored tests, so the plan's four-file gate needed two explicit file-route runs | PLAN-DEFECT | two extra targeted runs, one per x86 port
 M2 | the first old-order proof preceded an explicit stdout-flush fix for redirected failing-suite output, so the proof was repeated on the final code | UNGUARDED | one additional 432 s suite run
+M3 | the first focused suite hit the documented build-check-suite unstripped-ELF trap in cd_rom_flow | ENV-TRAP | one PSX rebuild and a repeated instrumented suite
+M3 | the first PSX rebuild could not write output because the root filesystem was full | ENV-TRAP | cleared the harness output file and reran the build successfully
+M3 | syscall tracing did not expose PCSX ISO reads because the emulator uses io_uring | UNGUARDED | three diagnostic traces; no per-read disc claim retained

@@ -173,11 +173,10 @@ fn a_background_pipeline_reports_finished_once(session: &mut QemuSession) {
     let after = session.mark();
     let mut finished = false;
     for _ in 0..5 {
+        let mark = session.mark();
         session.send_line("sleep");
-        if session
-            .wait_until_since(after, |delta| delta.contains("cat | wc finished"), COUNT_TIMEOUT)
-            .is_ok()
-        {
+        session.expect_output_since(mark, PROMPT, COUNT_TIMEOUT);
+        if session.content_since(after).contains("cat | wc finished") {
             finished = true;
             break;
         }
