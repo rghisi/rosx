@@ -57,9 +57,18 @@ Milestone commit: `94a4c513f68b9ec8eac038c87a55932bb2f32209`, pushed to the PR b
 
 ## V — merge evidence
 
-The first V attempt on `94a4c513f68b9ec8eac038c87a55932bb2f32209` was `INCOMPLETE`: rustc aborted after `No space left on device`, and the suite could not write its exit stamp. It is treated as not run. The friction is recorded below; a clean rerun is required.
+The first V attempt on `94a4c513f68b9ec8eac038c87a55932bb2f32209` was `INCOMPLETE`: rustc aborted after `No space left on device`, and the suite could not write its exit stamp. It is treated as not run.
+
+The second attempt on `9361676c796b36ff4adda4afaeddf29d9e6e15ca` failed with exit 101 after 610 seconds when the root filesystem filled while building x86_64-mmu, after the x86_64 integration had passed. Generated caches in this worktree and debug build output in two clean, inactive worktrees were cleared before the final attempt.
+
+Final verdict on `9361676c796b36ff4adda4afaeddf29d9e6e15ca`: `PASS verify exit=0 head=9361676c796b seconds=1114`, with no `STALE-HEAD` or `DIRTY-TREE`.
+
+`==> verify scope: ran gate, x86_64, x86_64-mmu; left to CI: x86_32, riscv64, riscv32, psx, boot-test`
+
+The log `target/suite-logs/verify.log` ends with that scope line and `exit=0`. This proves the gate and integration on x86_64 and x86_64-mmu. The next commit is docs-only; the verdict belongs to the head above.
 
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 V | cargo xtask verify aborted when the root filesystem filled; cleared generated tests-integration dep-info and the incremental cache | ENV-TRAP | one incomplete V run; 1.3 GiB free after cleanup
+V | the second verify attempt filled the root filesystem again while building x86_64-mmu; cleared regenerated caches and debug build output in two clean inactive worktrees | ENV-TRAP | one failed V run; 7.7 GiB free before the passing rerun
