@@ -54,8 +54,8 @@ vfsd (rxiso, "/") -> blockd (cd0d0) -> cdd (block family) -> CD-ROM registers
 | Take the data offset from the header's mode byte (mode 1 or mode 2 form 1) | An emulated 2048-byte image and a burned disc can differ |
 | On `INT5`, a wrong address or a time-out: stop, seek again, at most 3 retries, then `BlockError::Device` | The reference leaves retry to the driver |
 | Send `Init` at start and assume no state left by the BIOS | The load path differs between emulator and console |
-| PIO, not DMA | A user-space DMA window could write any physical memory |
-| Start at single speed | Double speed is a measured change at M5 |
+| DMA channel 3, implemented by `plans/psx-cdrom-dma.md` M2 | The kernel enables the channel; `cdd` programs only its granted window |
+| Start at double speed, as measured by `plans/psx-cdrom-dma.md` M4 | The pinned emulator's idle and load A/B favored double speed; real hardware is untested |
 
 ### Waiting
 
@@ -145,4 +145,4 @@ This plan claims the emulator only. The driver rules above are there so the driv
 
 ## Out of scope
 
-The rows above; DMA; CD audio and XA; writing to a disc; streaming `LoadElf` from a file (an ABI change); controllers, graphics and sound (`docs/todo/mips-psx-devices.md`).
+The rows above except CD-ROM DMA, which `plans/psx-cdrom-dma.md` now handles; other DMA; CD audio and XA; writing to a disc; streaming `LoadElf` from a file (an ABI change); controllers, graphics and sound (`docs/todo/mips-psx-devices.md`).

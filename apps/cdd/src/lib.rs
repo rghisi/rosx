@@ -2,14 +2,14 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 pub const SERVICE_CLASS: &str = "cd";
 pub const SERVICE_STEM: &str = "cdd";
 
 pub const BLOCK_BYTES: u32 = 2048;
-const SECTOR_BYTES: usize = 0x924;
+pub const SECTOR_BYTES: usize = 0x924;
 const PVD_BLOCK: u64 = 16;
 const MSF_BASE_LBA: u64 = 150;
 
@@ -25,6 +25,7 @@ const INIT: u8 = 10;
 const SETMODE: u8 = 14;
 
 pub const SETMODE_SINGLE_924: u8 = 0x20;
+pub const SETMODE_DOUBLE_924: u8 = SETMODE_SINGLE_924 | 0x80;
 
 const CAUSE_DATA_READY: u8 = 1;
 const CAUSE_COMPLETE: u8 = 2;
@@ -62,10 +63,13 @@ pub enum Fault {
     Media,
 }
 
+#[repr(C, align(4))]
+pub struct SectorBuffer(pub [u8; SECTOR_BYTES]);
+
 pub trait CdPorts {
     fn read_status(&mut self) -> Result<u8, Fault>;
     fn read_result(&mut self) -> Result<u8, Fault>;
-    fn read_data(&mut self) -> Result<u8, Fault>;
+    fn dma_sector(&mut self, buffer: &mut SectorBuffer) -> Result<(), Fault>;
     fn write_param(&mut self, value: u8) -> Result<(), Fault>;
     fn write_command(&mut self, opcode: u8) -> Result<(), Fault>;
     fn write_hintmsk(&mut self, mask: u8) -> Result<(), Fault>;
@@ -85,7 +89,7 @@ pub struct Geometry {
 
 pub struct CdDrive<P: CdPorts> {
     ports: P,
-    scratch: Vec<u8>,
+    scratch: Box<SectorBuffer>,
     stream_next: Option<u64>,
     stream_active: bool,
 }
@@ -94,7 +98,7 @@ impl<P: CdPorts> CdDrive<P> {
     pub fn new(ports: P) -> CdDrive<P> {
         CdDrive {
             ports,
-            scratch: Vec::new(),
+            scratch: Box::new(SectorBuffer([0; SECTOR_BYTES])),
             stream_next: None,
             stream_active: false,
         }
@@ -167,7 +171,7 @@ impl<P: CdPorts> CdDrive<P> {
         if self.stream_next == Some(block) {
             self.wait_sector()?;
             self.drain_sector()?;
-            if &self.scratch[0..3] == &lba_to_msf(block) && out.len() == BLOCK_BYTES as usize {
+            if &self.scratch.0[0..3] == &lba_to_msf(block) && out.len() == BLOCK_BYTES as usize {
                 self.stream_next = Some(block + 1);
                 self.copy_out(out);
                 return Ok(());
@@ -189,7 +193,7 @@ impl<P: CdPorts> CdDrive<P> {
         self.drain_result()?;
         self.wait_sector()?;
         self.drain_sector()?;
-        if &self.scratch[0..3] != &seek {
+        if &self.scratch.0[0..3] != &seek {
             return Err(Fault::Media);
         }
         if out.len() != BLOCK_BYTES as usize {
@@ -209,12 +213,12 @@ impl<P: CdPorts> CdDrive<P> {
     }
 
     fn copy_out(&mut self, out: &mut [u8]) {
-        let offset = if self.scratch[3] == 1 {
+        let offset = if self.scratch.0[3] == 1 {
             MODE_ONE_DATA_OFFSET
         } else {
             MODE_DATA_OFFSET
         };
-        out.copy_from_slice(&self.scratch[offset..offset + BLOCK_BYTES as usize]);
+        out.copy_from_slice(&self.scratch.0[offset..offset + BLOCK_BYTES as usize]);
     }
 
     fn stop(&mut self) -> Result<(), Fault> {
@@ -380,30 +384,9 @@ impl<P: CdPorts> CdDrive<P> {
             self.ports.set_bfrd(false)?;
             return Err(fault);
         }
-        let ports = &mut self.ports;
-        let scratch = &mut self.scratch;
-        if scratch.len() != SECTOR_BYTES {
-            scratch.clear();
-            scratch.resize(SECTOR_BYTES, 0);
-        }
-        for slot in scratch.iter_mut() {
-            match ports.read_data() {
-                Ok(byte) => *slot = byte,
-                Err(fault) => {
-                    ports.set_bfrd(false)?;
-                    return Err(fault);
-                }
-            }
-        }
-        let status = ports.read_status();
-        let hintsts = ports.read_hintsts();
-        ports.set_bfrd(false)?;
-        let status = status?;
-        let hintsts = hintsts?;
-        if status & DRQSTS != 0 || hintsts & 0x07 == CAUSE_DATA_READY {
-            return Err(Fault::Media);
-        }
-        Ok(())
+        let transferred = self.ports.dma_sector(&mut self.scratch);
+        let disarmed = self.ports.set_bfrd(false);
+        transferred.and(disarmed)
     }
 }
 
@@ -443,6 +426,7 @@ mod tests {
     use super::*;
     use alloc::collections::VecDeque;
     use alloc::vec;
+    use alloc::vec::Vec;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Step {
@@ -453,7 +437,7 @@ mod tests {
         Bfrd(bool),
         Hintsts,
         Result,
-        Data,
+        Dma,
         Status,
         WaitIrq,
         ClearKernel,
@@ -465,14 +449,14 @@ mod tests {
         busy: u32,
         latched: u8,
         data_ready: bool,
-        fail_data: bool,
-        latch_on_drain: Option<u8>,
+        fail_dma: bool,
+        replace_before_dma: Option<Vec<u8>>,
+        pending_after_dma: bool,
         sticky_pending: bool,
         causes: VecDeque<u8>,
         results: Vec<u8>,
         sector: Vec<u8>,
         sectors: VecDeque<Vec<u8>>,
-        sector_position: usize,
     }
 
     impl FakeDrive {
@@ -483,14 +467,14 @@ mod tests {
                 busy: 0,
                 latched: 0,
                 data_ready: false,
-                fail_data: false,
-                latch_on_drain: None,
+                fail_dma: false,
+                replace_before_dma: None,
+                pending_after_dma: false,
                 sticky_pending: false,
                 causes: VecDeque::new(),
                 results: Vec::new(),
                 sector: vec![0; SECTOR_BYTES],
                 sectors: VecDeque::new(),
-                sector_position: 0,
             }
         }
 
@@ -510,7 +494,6 @@ mod tests {
         fn deliver_next_sector(&mut self) {
             if let Some(sector) = self.sectors.pop_front() {
                 self.sector = sector;
-                self.sector_position = 0;
             }
         }
 
@@ -554,27 +537,21 @@ mod tests {
             Ok(self.results.remove(0))
         }
 
-        fn read_data(&mut self) -> Result<u8, Fault> {
-            self.steps.push(Step::Data);
-            if self.fail_data {
+        fn dma_sector(&mut self, buffer: &mut SectorBuffer) -> Result<(), Fault> {
+            self.steps.push(Step::Dma);
+            if self.fail_dma {
                 return Err(Fault::Bus);
             }
-            let byte = *self.sector.get(self.sector_position).ok_or(Fault::Bus)?;
-            self.sector_position += 1;
-            if let Some(cause) = self.latch_on_drain {
-                if self.sector_position == SECTOR_BYTES / 2 {
-                    if cause != 0 {
-                        self.latched = cause;
-                    }
-                    self.latch_on_drain = None;
-                    self.data_ready = true;
-                    self.deliver_next_sector();
-                }
+            if let Some(sector) = self.replace_before_dma.take() {
+                self.sector = sector;
             }
-            if self.sector_position >= self.sector.len() {
-                self.data_ready = false;
+            buffer.0.copy_from_slice(&self.sector);
+            self.data_ready = false;
+            if self.pending_after_dma && !self.sectors.is_empty() {
+                self.deliver_next_sector();
+                self.data_ready = true;
             }
-            Ok(byte)
+            Ok(())
         }
 
         fn write_param(&mut self, value: u8) -> Result<(), Fault> {
@@ -605,11 +582,8 @@ mod tests {
 
         fn set_bfrd(&mut self, on: bool) -> Result<(), Fault> {
             self.steps.push(Step::Bfrd(on));
-            if on {
-                self.sector_position = 0;
-                if self.sticky_pending {
-                    self.data_ready = true;
-                }
+            if on && self.sticky_pending {
+                self.data_ready = true;
             }
             Ok(())
         }
@@ -728,6 +702,12 @@ mod tests {
         assert_eq!(drive.ports.commands(), vec![INIT]);
         assert!(steps.contains(&Step::Result));
         assert!(steps.contains(&Step::ClearKernel));
+    }
+
+    #[test]
+    fn double_speed_mode_sets_bit_seven() {
+        assert_eq!(SETMODE_DOUBLE_924, 0xA0);
+        assert_eq!(SETMODE_DOUBLE_924 & 0x80, 0x80);
     }
 
     #[test]
@@ -897,6 +877,8 @@ mod tests {
             vec![SETLOC, READN, PAUSE, SETLOC, READN],
             "the foreign header aborts the read and re-seeks at the request"
         );
+        assert_eq!(drive.ports.count_commands(SETLOC), 2);
+        assert_eq!(drive.ports.count_commands(PAUSE), 1);
     }
 
     #[test]
@@ -930,6 +912,7 @@ mod tests {
         let fault = drive.read_block(16, &mut out).expect_err("media");
         assert_eq!(fault, Fault::Media);
         assert_eq!(drive.ports.count_commands(SETLOC), 1 + MAX_RETRIES as usize);
+        assert_eq!(drive.ports.count_commands(READN), 1 + MAX_RETRIES as usize);
         assert_eq!(drive.ports.count_commands(STOP), MAX_RETRIES as usize);
     }
 
@@ -982,45 +965,66 @@ mod tests {
             .iter()
             .position(|step| *step == Step::Bfrd(true))
             .expect("the buffer read is armed");
-        let first_data = steps
+        let dma = steps
             .iter()
-            .position(|step| *step == Step::Data)
-            .expect("the sector is drained");
-        assert!(!steps[armed..first_data].contains(&Step::WaitIrq));
+            .position(|step| *step == Step::Dma)
+            .expect("the sector is transferred");
+        assert!(!steps[armed..dma].contains(&Step::WaitIrq));
     }
 
-    fn assert_mid_drain_splice_retries(cause: u8) {
+    #[test]
+    fn a_sector_replaced_before_dma_is_reread() {
         let mut fake = FakeDrive::new();
         let seek = lba_to_msf(16);
-        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
-        fake.queue_causes(&[CAUSE_ACK, CAUSE_ACK, CAUSE_ACK, CAUSE_DATA_READY]);
+        fake.queue_causes(&[
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_DATA_READY,
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_ACK,
+            CAUSE_DATA_READY,
+        ]);
+        fake.offer_sector(&wrapped(seek, &vec![0x5a; BLOCK_BYTES as usize]));
         fake.offer_sector(&wrapped(seek, &vec![0xa5; BLOCK_BYTES as usize]));
-        fake.offer_sector(&wrapped(seek, &vec![0xa5; BLOCK_BYTES as usize]));
-        fake.latch_on_drain = Some(cause);
+        fake.replace_before_dma = Some(wrapped(
+            lba_to_msf(18),
+            &vec![0xff; BLOCK_BYTES as usize],
+        ));
         let mut drive = CdDrive::new(fake);
         let mut out = [0u8; BLOCK_BYTES as usize];
-        drive.read_block(16, &mut out).expect("read after the mid-drain retry");
-        assert_eq!(out[0], 0xa5, "the retried read delivers the requested block");
-        assert!(out.iter().all(|byte| *byte == 0xa5), "no spliced bytes survive");
-        assert_eq!(drive.ports.count_commands(STOP), 1);
-        assert_eq!(drive.ports.count_commands(SETLOC), 2);
+        drive.read_block(16, &mut out).expect("read after replacement");
+        assert!(out.iter().all(|byte| *byte == 0xa5));
+        assert_eq!(
+            drive.ports.commands(),
+            vec![SETLOC, READN, STOP, SETLOC, READN],
+            "the foreign header causes a fresh seek"
+        );
     }
 
     #[test]
-    fn a_data_ready_cause_that_lands_mid_drain_reports_media_and_retries() {
-        assert_mid_drain_splice_retries(CAUSE_DATA_READY);
-    }
-
-    #[test]
-    fn unread_data_that_lands_mid_drain_reports_media_and_retries() {
-        assert_mid_drain_splice_retries(0);
-    }
-
-    #[test]
-    fn a_data_read_error_disarms_the_buffer() {
+    fn a_sector_pending_after_dma_is_accepted_without_a_new_seek() {
         let mut fake = FakeDrive::new();
         script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
-        fake.fail_data = true;
+        fake.offer_sector(&wrapped(
+            lba_to_msf(17),
+            &vec![0xa5; BLOCK_BYTES as usize],
+        ));
+        fake.pending_after_dma = true;
+        let mut drive = CdDrive::new(fake);
+        let mut out = [0u8; BLOCK_BYTES as usize];
+        drive.read_block(16, &mut out).expect("read with a pending successor");
+        assert_eq!(out[0], 0x5a);
+        assert!(drive.ports.data_ready);
+        assert_eq!(&drive.ports.sector[0..3], &lba_to_msf(17));
+        assert_eq!(drive.ports.commands(), vec![SETLOC, READN]);
+    }
+
+    #[test]
+    fn a_dma_error_disarms_the_buffer() {
+        let mut fake = FakeDrive::new();
+        script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
+        fake.fail_dma = true;
         let mut drive = CdDrive::new(fake);
         let mut out = [0u8; BLOCK_BYTES as usize];
         assert_eq!(drive.read_block(16, &mut out), Err(Fault::Bus));
@@ -1028,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn sector_drain_arms_after_the_fresh_cause_and_checks_before_disarming() {
+    fn sector_drain_arms_after_the_fresh_cause_and_disarms_after_dma() {
         let mut fake = FakeDrive::new();
         script_read(&mut fake, 16, &vec![0x5a; BLOCK_BYTES as usize]);
         let mut drive = CdDrive::new(fake);
@@ -1039,27 +1043,20 @@ mod tests {
             .iter()
             .position(|step| *step == Step::Bfrd(true))
             .expect("the buffer read is armed");
-        let first_data = steps
+        let dma = steps
             .iter()
-            .position(|step| *step == Step::Data)
-            .expect("the sector is drained");
+            .position(|step| *step == Step::Dma)
+            .expect("the sector is transferred");
         assert!(steps[..armed].contains(&Step::ClearKernel));
-        assert!(!steps[armed..first_data].contains(&Step::ClearKernel));
+        assert!(!steps[armed..dma].contains(&Step::ClearKernel));
         assert_eq!(steps[armed - 1], Step::Bfrd(false));
         let disarmed = steps
             .iter()
             .rposition(|step| *step == Step::Bfrd(false))
             .expect("the buffer read is disarmed");
-        let status = steps[..disarmed]
-            .iter()
-            .rposition(|step| *step == Step::Status)
-            .expect("status is read after the copy");
-        assert!(status > first_data);
-        let hintsts = steps[..disarmed]
-            .iter()
-            .rposition(|step| *step == Step::Hintsts)
-            .expect("the pending cause is checked after the copy");
-        assert!(hintsts > first_data);
+        assert!(disarmed > dma);
+        assert!(!steps[dma + 1..disarmed].contains(&Step::Status));
+        assert!(!steps[dma + 1..disarmed].contains(&Step::Hintsts));
     }
 
     #[test]
@@ -1078,17 +1075,17 @@ mod tests {
             .iter()
             .position(|step| *step == Step::Bfrd(true))
             .expect("the buffer read is armed");
-        let first_data = steps
+        let dma = steps
             .iter()
-            .position(|step| *step == Step::Data)
-            .expect("the sector is drained");
+            .position(|step| *step == Step::Dma)
+            .expect("the sector is transferred");
         assert!(
             steps[..armed].contains(&Step::WaitIrq),
             "a stale data request cannot satisfy the fresh-cause wait"
         );
         assert!(
-            !steps[armed..first_data].contains(&Step::WaitIrq),
-            "once the fresh sector is armed, its data is copied without another wait"
+            !steps[armed..dma].contains(&Step::WaitIrq),
+            "once the fresh sector is armed, its data is transferred without another wait"
         );
     }
 
