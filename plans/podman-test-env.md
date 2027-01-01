@@ -1,6 +1,7 @@
 # Podman test environment — isolated local test runs
 
 > **Status:** planned (2027-01-01). Written against `main@2134318`. Nothing in this plan is built yet.
+> **Amended:** 2027-01-01, after approval: a count of running test containers replaces the slot locks, the CPU cap and the quiet-host wait for container runs.
 > **Origin:** development tasks on one machine share the network, `/dev/shm` and the CPU, so their test runs interfere, and `xtask-verify` allows one suite at a time.
 > **Evidence base:** `rust-toolchain.toml`, `arch/mips/psx-runner/src/lib.rs`, `tests-integration/tests/*.rs`, `xtask/src/check_style.rs`, `.claude/skills/xtask-verify/`, `.github/workflows/ci.yml`, trial `podman run` commands listed under Today.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first.
@@ -19,7 +20,7 @@ Podman is optional: every command keeps working directly on the host. No change 
 - `cargo xtask` and the harness use `target/` under the worktree. `check-style` and `check-modes` call `git ls-files`.
 - `rust-toolchain.toml` pins a nightly with `rust-src` and `llvm-tools-preview`.
 - The psx runner pins PCSX-Redux in `PINNED_URL`, `PINNED_SHA256` and `APPIMAGE_MEMBER`, downloads it into `target/tools`, and takes an extracted install from `ROSX_PCSX_REDUX`. CI reads the three constants from that file.
-- `quiet-host.sh` looks for `qemu-system-x86` and `xtask` processes and for a load at or above half the cores.
+- `quiet-host.sh` looks for `qemu-system-x86` and `xtask` processes and for a load at or above half the cores. Run on the host, it also sees the processes of containers, so one containerised run makes the host read as busy and `suite.sh` waits up to 1800 seconds.
 
 Trials on 2027-01-01, in a cloud container, as root, Podman 4.9.3:
 
@@ -44,7 +45,7 @@ Trials on 2027-01-01, in a cloud container, as root, Podman 4.9.3:
 - The PCSX-Redux URL, checksum and member name are build arguments that the wrapper reads from `arch/mips/psx-runner/src/lib.rs`. The `Containerfile` holds no copy of them.
 - The tag is `rosx-test:<hash>`, over the `Containerfile`, `rust-toolchain.toml` and the three pin values.
 
-### Wrapper — `bash xtask/container/run.sh [--kvm] [--slots <count>] <command...>`
+### Wrapper — `bash xtask/container/run.sh [--kvm] [--limit <count>] <command...>`
 
 A shell script, so the host needs Podman and `git` only.
 
@@ -57,15 +58,20 @@ A shell script, so the host needs Podman and `git` only.
 - Passes `/dev/kvm` only with `--kvm`. Without it, every run uses TCG.
 - Passes `ROSX_*` variables through.
 
-### Slots
+### Container limit
 
-The wrapper takes one of `count` `flock` locks in a host directory shared by all worktrees of the user, and waits when none is free. The default `count` is half the cores, at least 1. Each container gets `--cpus` of cores divided by `count`. The wrapper prints the slot it took and any wait. Runs that do not use the wrapper are not counted.
+- The wrapper puts one label on every container it starts. The running RosX test containers are what `podman ps --filter label=<label>` lists.
+- A new run starts when that count is below the limit. Otherwise it waits, and prints the count and the limit.
+- The limit is the number of CPUs minus 1, at least 1: 3 on 4 cores. `--limit <count>` or `ROSX_TEST_CONTAINERS` overrides it.
+- One short `flock`, in a host directory shared by the user's worktrees, is held from the count until the new container shows in it. Two waiting runs cannot both take the last place.
+- No `--cpus` cap: a cap of the cores divided by the limit would slow the build of a run that is alone.
+- Runs that do not use the wrapper are not counted.
 
 ### Verdicts
 
 `suite.sh` stays on the host and wraps the wrapper:
-`bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet <name> bash xtask/container/run.sh cargo xtask verify`.
-The slot limit replaces the quiet-host wait for container runs. Host runs keep the quiet-host rule.
+`bash .claude/skills/xtask-verify/scripts/suite.sh <name> bash xtask/container/run.sh cargo xtask verify`.
+`suite.sh` skips the quiet-host check by itself when the command is the wrapper, with no flag to remember: the container limit replaces it. Host runs keep the quiet-host rule.
 
 ## Milestones
 
@@ -83,9 +89,9 @@ Gate: a build from an empty Podman store succeeds; the impl log has the size and
 
 ### M2 — the wrapper
 
-Add `xtask/container/run.sh` with the mounts, variables and slots. Add `target-container` to `.gitignore`.
+Add `xtask/container/run.sh` with the mounts, variables and container limit. Make `suite.sh` skip the quiet-host check for the wrapper, and pin that in `xtask/skill-smoke.sh`. Add `target-container` to `.gitignore`.
 
-Gate: `run.sh cargo xtask check` passes in a linked worktree; two worktrees run `run.sh cargo xtask verify` at once and both pass, with times in the impl log; with `--slots 1` the second run waits and says so; `git status --short` is clean afterwards; `cargo xtask check` passes on the host.
+Gate: `run.sh cargo xtask check` passes in a linked worktree; three worktrees run `run.sh cargo xtask verify` through `suite.sh` at once and all pass, with times in the impl log; a fourth run waits and says so; `bash xtask/skill-smoke.sh` passes; `git status --short` is clean afterwards; `cargo xtask check` passes on the host.
 
 ### M3 — rules and docs
 
