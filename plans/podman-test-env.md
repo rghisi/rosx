@@ -1,6 +1,6 @@
 # Podman test environment — isolated local test runs
 
-> **Status:** in progress (2027-01-01). Written against `main@2134318`; M0–M3 are implemented, V remains.
+> **Status:** complete (2027-01-01). Written against `main@2134318`; M0–V are implemented. The final container verify passed on code head `dce942cc`; the V evidence commit is docs-only.
 > **Amended:** 2027-01-01, after approval: a count of running test containers replaces the slot locks, the CPU cap and the quiet-host wait for container runs.
 > **Origin:** development tasks on one machine share the network, `/dev/shm` and the CPU, so their test runs interfere, and `xtask-verify` allows one suite at a time.
 > **Evidence base:** `rust-toolchain.toml`, `arch/mips/psx-runner/src/lib.rs`, `tests-integration/tests/*.rs`, `xtask/src/check_style.rs`, `.claude/skills/xtask-verify/`, `.github/workflows/ci.yml`, trial `podman run` commands listed under Today.
