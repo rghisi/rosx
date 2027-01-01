@@ -20,4 +20,4 @@ A kernel transfer service that checks the buffer before it starts the channel. I
 
 ## Consequences
 
-This choice is for psx only. A port with memory protection must not reuse it. The plan is not built yet.
+This choice is for psx only. A port with memory protection must not reuse it. The plan is implemented; see `plans/psx-cdrom-dma-impl.md`.
