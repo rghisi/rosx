@@ -46,6 +46,7 @@ pub enum ErrorCode {
     RomNotOwner = 0x0902,
     RomAlreadyReleased = 0x0903,
     UserPointerInvalid = 0x0A01,
+    FutexValueMismatch = 0x0B01,
     Unknown = 0x7FFF_FFFF,
 }
 
@@ -95,6 +96,7 @@ impl ErrorCode {
             0x0902 => ErrorCode::RomNotOwner,
             0x0903 => ErrorCode::RomAlreadyReleased,
             0x0A01 => ErrorCode::UserPointerInvalid,
+            0x0B01 => ErrorCode::FutexValueMismatch,
             _ => ErrorCode::Unknown,
         }
     }
@@ -104,7 +106,7 @@ impl ErrorCode {
 mod tests {
     use super::*;
 
-    const ALL_ERROR_CODES: [ErrorCode; 40] = [
+    const ALL_ERROR_CODES: [ErrorCode; 41] = [
         ErrorCode::IpcServerNotFound,
         ErrorCode::IpcConnectionCannotBeEstablished,
         ErrorCode::IpcAlreadyBound,
@@ -144,6 +146,7 @@ mod tests {
         ErrorCode::RomNotOwner,
         ErrorCode::RomAlreadyReleased,
         ErrorCode::UserPointerInvalid,
+        ErrorCode::FutexValueMismatch,
         ErrorCode::Unknown,
     ];
 

@@ -198,7 +198,7 @@ impl Core {
         self.listener_generations[slot] += 1;
         for id in queue {
             if let Some((connection_slot, _)) = self.resolve(id) {
-                self.reset_slot(connection_slot);
+                let _ = self.reset_slot(connection_slot);
             }
         }
         for connection_slot in 0..MAX_CONNECTIONS {
@@ -206,7 +206,7 @@ impl Core {
                 connection.state == State::SynReceived && connection.source_port == port
             });
             if pending {
-                self.reset_slot(connection_slot);
+                let _ = self.reset_slot(connection_slot);
             }
         }
         true
@@ -380,7 +380,7 @@ impl Core {
         if let Some(origin) = held_origin(connection) {
             self.renew_origin_lease(origin, now_ms);
         }
-        Some(self.abort_slot(slot, CloseReason::Local))
+        Some(self.reset_slot(slot))
     }
 
     pub fn abort_owner(&mut self, owner: u32) -> Vec<Notice> {
@@ -404,15 +404,16 @@ impl Core {
         notices
     }
 
-    pub fn set_attended(&mut self, owner: u32, attended: bool, now_ms: u64) {
-        for slot in 0..MAX_CONNECTIONS {
-            if let Some(connection) = &mut self.slots[slot] {
-                if connection.owner == owner {
-                    connection.attended = attended;
-                    connection.last_client_ms = now_ms;
-                }
-            }
+    pub fn set_attended(&mut self, id: ConnId, attended: bool, now_ms: u64) {
+        let slot = id.slot();
+        if self.generations.get(slot).copied() != Some(id.generation()) {
+            return;
         }
+        let Some(connection) = self.slots.get_mut(slot).and_then(|slot| slot.as_mut()) else {
+            return;
+        };
+        connection.attended = attended;
+        connection.last_client_ms = now_ms;
     }
 
     pub fn owner_of(&self, id: ConnId) -> Option<u32> {
@@ -497,9 +498,15 @@ impl Core {
         let mut deadline: Option<u64> = None;
         for slot in 0..MAX_CONNECTIONS {
             if let Some(connection) = &self.slots[slot] {
-                for candidate in [connection.retransmit_at, connection.time_wait_end]
-                    .into_iter()
-                    .flatten()
+                let idle_reap = (!connection.attended && connection.time_wait_end.is_none())
+                    .then_some(connection.last_client_ms + IDLE_REAP_MS);
+                for candidate in [
+                    connection.retransmit_at,
+                    connection.time_wait_end,
+                    idle_reap,
+                ]
+                .into_iter()
+                .flatten()
                 {
                     deadline = Some(deadline.map_or(candidate, |best: u64| best.min(candidate)));
                 }
@@ -777,7 +784,7 @@ impl Core {
         true
     }
 
-    fn reset_slot(&mut self, slot: usize) {
+    fn reset_slot(&mut self, slot: usize) -> Notice {
         let (destination, spec) = {
             let connection = self.slots[slot].as_ref().expect("resetting");
             let spec = SegmentSpec {
@@ -793,7 +800,7 @@ impl Core {
             (connection.destination, spec)
         };
         self.emit(destination, &spec);
-        self.abort_slot(slot, CloseReason::Local);
+        self.abort_slot(slot, CloseReason::Local)
     }
 
     fn free_listener_slot(&self) -> Option<usize> {
@@ -2028,6 +2035,72 @@ mod tests {
     }
 
     #[test]
+    fn an_unattended_detached_fin_wait_two_has_the_idle_deadline() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        assert!(harness.core.close(id, 100));
+        harness.core.set_attended(id, false, 100);
+        let fin = harness.received();
+        assert_eq!(fin.len(), 1);
+        assert!(fin[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.state_of(id.slot()), State::FinWait2);
+        assert!(harness.core.slots[id.slot()].as_ref().expect("waiting").detached);
+        assert_eq!(harness.core.next_deadline(), Some(300_100));
+        assert!(harness.core.tick(300_099).is_empty());
+        assert_eq!(
+            harness.core.tick(300_100),
+            vec![Notice::Closed {
+                id,
+                reason: CloseReason::Timeout,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_detached_fin_wait_two_survives_the_idle_reap_while_attended() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        assert!(harness.core.close(id, 100));
+        let fin = harness.received();
+        assert_eq!(fin.len(), 1);
+        assert!(fin[0].flags.contains(Flags::FIN));
+        harness.deliver_peer(
+            Flags::ACK,
+            PEER_ISN + 1,
+            harness.isn.wrapping_add(2),
+            PEER_WINDOW,
+            &[],
+            200,
+        );
+        harness.core.output();
+        assert_eq!(harness.core.state_of(id.slot()), State::FinWait2);
+        assert!(harness.core.slots[id.slot()].as_ref().expect("waiting").detached);
+        harness.core.set_attended(id, true, 200);
+        assert!(harness.core.tick(300_199).is_empty());
+        assert!(harness.core.tick(300_200).is_empty());
+        assert_eq!(harness.core.owner_of(id), Some(1));
+        assert_eq!(harness.core.state_of(id.slot()), State::FinWait2);
+        harness.core.set_attended(id, false, 300_200);
+        assert!(harness.core.tick(600_199).is_empty());
+        assert_eq!(
+            harness.core.tick(600_200),
+            vec![Notice::Closed {
+                id,
+                reason: CloseReason::Timeout,
+            }]
+        );
+    }
+
+    #[test]
     fn a_passive_close_frees_its_slot_on_the_ack_of_its_fin() {
         let mut harness = Harness::new();
         let id = harness.establish(1, 0);
@@ -3035,6 +3108,17 @@ mod tests {
     }
 
     #[test]
+    fn aborting_an_established_connection_emits_a_reset() {
+        let mut harness = Harness::new();
+        let id = harness.establish(1, 0);
+        assert!(harness.core.abort(id, 10).is_some());
+        let reset = harness.received();
+        assert_eq!(reset.len(), 1);
+        assert!(reset[0].flags.contains(Flags::RST));
+        assert!(harness.core.owner_of(id).is_none());
+    }
+
+    #[test]
     fn aborting_a_held_connection_gives_the_listener_a_full_lease() {
         let mut harness = Harness::new();
         let listener = harness.listen(1, LISTEN_PORT, 0);
@@ -3494,8 +3578,8 @@ mod tests {
         harness.core.output();
         let busy = harness.connect(2, 0);
         harness.core.output();
-        harness.core.set_attended(1, false, 0);
-        harness.core.set_attended(2, true, 80_000);
+        harness.core.set_attended(lone, false, 0);
+        harness.core.set_attended(busy, true, 80_000);
         assert!(harness.core.tick(299_999).is_empty());
         let notices = harness.core.tick(300_000);
         assert_eq!(

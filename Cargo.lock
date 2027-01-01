@@ -174,6 +174,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evhttpd"
+version = "0.1.0"
+dependencies = [
+ "http-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "exiter"
 version = "0.1.0"
 dependencies = [
@@ -771,6 +781,14 @@ dependencies = [
 
 [[package]]
 name = "stress"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
+name = "syncprb"
 version = "0.1.0"
 dependencies = [
  "system",

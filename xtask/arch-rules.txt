@@ -14,6 +14,7 @@ conway: system usrlib
 cp: usrlib vfs-protocol
 dummy: system usrlib
 echo: system usrlib
+evhttpd: http-protocol tcp-protocol usrlib vfs-protocol
 exiter: system usrlib
 fake-kernel-32: rosx-boot-common system
 fake-kernel-64: rosx-boot-common system
@@ -75,6 +76,7 @@ sio1d: ansi-input input-protocol usrlib
 snake: system usrlib
 spinner: system usrlib
 stress: system usrlib
+syncprb: system usrlib
 system:
 tcp: tcp-protocol usrlib
 tcp-protocol: usrlib

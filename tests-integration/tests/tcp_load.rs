@@ -3,6 +3,9 @@ use std::net::TcpListener;
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use tests_integration::qemu::QemuSession;
@@ -13,7 +16,6 @@ const COMMAND_BUDGET: Duration = Duration::from_secs(120);
 const STARTUP_BUDGET: Duration = Duration::from_secs(60);
 const INPUT_ATTEMPTS: usize = 5;
 const GUEST_PORT: u16 = 8_080;
-const SERVER_COMMAND: &str = "/bin/httpd 8080 /bin/cat";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSES_FIRST_REQUESTS: usize = 40;
 const STALL_HOLD: Duration = Duration::from_secs(5);
@@ -27,8 +29,20 @@ fn free_host_port() -> u16 {
         .port()
 }
 
+fn server_name() -> &'static str {
+    match std::env::var("ROSX_LOAD_SERVER").as_deref() {
+        Ok("evhttpd") => "evhttpd",
+        Ok("httpd") | Err(_) => "httpd",
+        Ok(other) => panic!("ROSX_LOAD_SERVER must be httpd or evhttpd, got {other}"),
+    }
+}
+
+fn server_command() -> String {
+    format!("/bin/{} {GUEST_PORT} /bin/cat", server_name())
+}
+
 fn listening_needle() -> String {
-    format!("httpd listening on {GUEST_PORT}")
+    format!("{} listening on {GUEST_PORT}", server_name())
 }
 
 fn boot_server() -> (QemuSession, u16) {
@@ -45,7 +59,7 @@ fn boot_server() -> (QemuSession, u16) {
     );
     let mark = session.mark();
     let output = session.run_command(
-        &format!("{SERVER_COMMAND} &"),
+        &format!("{} &", server_command()),
         |delta| delta.contains(&listening_needle()),
         INPUT_ATTEMPTS,
         STARTUP_BUDGET,
@@ -73,7 +87,13 @@ struct AbReport {
     stdout: String,
 }
 
-fn run_ab(host_port: u16, concurrency: u32, path: &'static str, requests: u32, timeout_s: u32) -> AbReport {
+fn run_ab(
+    host_port: u16,
+    concurrency: u32,
+    path: &'static str,
+    requests: u32,
+    timeout_s: u32,
+) -> AbReport {
     let url = format!("http://127.0.0.1:{host_port}{path}");
     let started = Instant::now();
     let output = Command::new("ab")
@@ -99,7 +119,8 @@ fn run_ab(host_port: u16, concurrency: u32, path: &'static str, requests: u32, t
         "LOAD ab -n {requests} -c {c} -s {timeout_s} {url} -> {:.1}s",
         report.elapsed.as_secs_f64(),
         c = report.concurrency
-    );    for line in report.stdout.lines() {
+    );
+    for line in report.stdout.lines() {
         if line.starts_with("Complete requests")
             || line.starts_with("Failed requests")
             || line.starts_with("Requests per second")
@@ -133,10 +154,9 @@ fn get_half_close(host_port: u16, path: &str) -> Result<Option<Vec<u8>>, std::io
             Ok(0) => return Ok(Some(got)),
             Ok(count) => got.extend_from_slice(&chunk[..count]),
             Err(error)
-                if error.kind() == ErrorKind::WouldBlock
-                    || error.kind() == ErrorKind::TimedOut =>
+                if error.kind() == ErrorKind::WouldBlock || error.kind() == ErrorKind::TimedOut =>
             {
-                return Ok(None)
+                return Ok(None);
             }
             Err(error) => return Err(error),
         }
@@ -145,7 +165,9 @@ fn get_half_close(host_port: u16, path: &str) -> Result<Option<Vec<u8>>, std::io
 
 fn get_whole(host_port: u16, path: &str) -> Vec<u8> {
     let mut stream = TcpStream::connect(("127.0.0.1", host_port)).expect("connect for a whole GET");
-    stream.set_read_timeout(Some(REQUEST_TIMEOUT)).expect("read timeout");
+    stream
+        .set_read_timeout(Some(REQUEST_TIMEOUT))
+        .expect("read timeout");
     stream
         .write_all(format!("GET {path} HTTP/1.0\r\n\r\n").as_bytes())
         .expect("write the request");
@@ -158,6 +180,15 @@ fn get_whole(host_port: u16, path: &str) -> Vec<u8> {
             Err(error) => panic!("the whole GET failed: {error}"),
         }
     }
+}
+
+fn percentile_ms(samples: &mut [Duration], percentile: f64) -> Option<f64> {
+    if samples.is_empty() {
+        return None;
+    }
+    samples.sort_by_key(|sample| sample.as_nanos());
+    let index = ((samples.len() - 1) as f64 * percentile).ceil() as usize;
+    Some(samples[index].as_secs_f64() * 1_000.0)
 }
 
 fn host_facts() {
@@ -173,9 +204,17 @@ fn host_facts() {
     eprintln!("LOAD host cpu: {cpu}");
 }
 
-fn guest_not_sent_lines(session: &QemuSession, mark: usize) -> (usize, usize) {
+fn guest_diagnostics(session: &QemuSession, mark: usize) -> (usize, usize, usize) {
     let console = session.content_since(mark);
-    (console.matches("not sent").count(), session.mark())
+    let not_sent = console
+        .lines()
+        .filter(|line| line.contains("segment to ") && line.contains(" not sent:"))
+        .count();
+    let congested = console
+        .lines()
+        .filter(|line| line.contains("Congested"))
+        .count();
+    (not_sent, congested, session.mark())
 }
 
 #[test]
@@ -191,9 +230,11 @@ fn limit_probe_measures_the_slot_limit() {
     for concurrency in [1u32, 8] {
         for path in ["/", "/file"] {
             run_ab(host_port, concurrency, path, 40, 120);
-            let (lines, next) = guest_not_sent_lines(&session, mark);
+            let (lines, congested, next) = guest_diagnostics(&session, mark);
             mark = next;
-            eprintln!("LOAD   guest console: {lines} \"not sent\" line(s) this cell");
+            eprintln!(
+                "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+            );
         }
     }
 }
@@ -278,7 +319,8 @@ fn the_service_survives_stalled_clients() {
     }
     require_ab("stall");
     host_facts();
-    let (_session, host_port) = boot_server();
+    let (session, host_port) = boot_server();
+    let mut mark = session.mark();
     for held in [1usize, 4, 16] {
         let mut stalled = Vec::new();
         for _ in 0..held {
@@ -289,6 +331,11 @@ fn the_service_survives_stalled_clients() {
         }
         std::thread::sleep(STALL_HOLD);
         run_ab(host_port, 1, "/", 40, 30);
+        let (lines, congested, next) = guest_diagnostics(&session, mark);
+        mark = next;
+        eprintln!(
+            "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+        );
         eprintln!("STALL with {held} silent connections held");
         drop(stalled);
         std::thread::sleep(Duration::from_secs(1));
@@ -312,11 +359,72 @@ fn the_matrix_measures_throughput_at_every_concurrency() {
     for concurrency in [1u32, 4, 8, 16, 32, 64] {
         for path in ["/", "/file"] {
             run_ab(host_port, concurrency, path, requests, 60);
-            let (lines, next) = guest_not_sent_lines(&session, mark);
+            let (lines, congested, next) = guest_diagnostics(&session, mark);
             mark = next;
-            eprintln!("LOAD   guest console: {lines} \"not sent\" line(s) this cell");
+            eprintln!(
+                "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+            );
         }
     }
+}
+
+#[test]
+#[ignore]
+fn mixed_root_and_file_load() {
+    if !tests_integration::arch::requires_ne2k("mixed_load") {
+        return;
+    }
+    require_ab("mixed_load");
+    host_facts();
+    let (session, host_port) = boot_server();
+    let mark = session.mark();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop);
+    let worker_started = Instant::now();
+    let worker = thread::spawn(move || {
+        let mut completed = 0usize;
+        let mut failed = 0usize;
+        let mut samples = Vec::new();
+        while !worker_stop.load(Ordering::Relaxed) {
+            let started = Instant::now();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                get_whole(host_port, "/file")
+            }));
+            match result {
+                Ok(response) if response.starts_with(b"HTTP/1.0 200") => {
+                    completed += 1;
+                    samples.push(started.elapsed());
+                }
+                _ => failed += 1,
+            }
+        }
+        (completed, failed, samples)
+    });
+    run_ab(host_port, 1, "/", 40, 120);
+    stop.store(true, Ordering::Relaxed);
+    let (completed, failed, mut samples) = worker.join().expect("the file-loop client panicked");
+    let elapsed = worker_started.elapsed();
+    let elapsed_s = elapsed.as_secs_f64();
+    let rate = if elapsed.is_zero() {
+        0.0
+    } else {
+        completed as f64 / elapsed.as_secs_f64()
+    };
+    let p50 = percentile_ms(&mut samples, 0.50);
+    let p99 = percentile_ms(&mut samples, 0.99);
+    if let (Some(p50), Some(p99)) = (p50, p99) {
+        eprintln!(
+            "LOAD mixed file-loop: {completed} completed, {failed} failed, {rate:.2} req/s in {elapsed_s:.1}s, p50 {p50:.1} ms, p99 {p99:.1} ms"
+        );
+    } else {
+        eprintln!(
+            "LOAD mixed file-loop: {completed} completed, {failed} failed, {rate:.2} req/s in {elapsed_s:.1}s, no complete samples"
+        );
+    }
+    let (lines, congested, _) = guest_diagnostics(&session, mark);
+    eprintln!(
+        "LOAD   guest console: {lines} \"segment ... not sent\" line(s), {congested} \"Congested\" line(s) this cell"
+    );
 }
 
 #[test]
