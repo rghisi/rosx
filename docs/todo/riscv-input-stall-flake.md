@@ -383,3 +383,16 @@ passed on x86_64, x86_64-mmu and x86_32 inside the same verify run, and
 the failed-target rerun passed on the same head in 0.77 s (the x86_64
 runs of the case take 2.1–2.3 s, so the rerun is a real session). The
 cause is not confirmed and the failure is intermittent.
+
+The twenty-fourth sighting arrived on 2027-01-01 in CI run `53188785114`
+at PR #273 head `deb7c467`: job `164709063153` (`Integration Tests
+(riscv32)`) failed `ipcprobe_answers_help` in `ipc_bugs`, timing out after
+15 s waiting for `"usage: ipcprobe"` after mark `3643`. The captured
+output tail was `ipc`; the register block showed `pc 8020095e` and
+`scause 80000005`. The original log is
+`/home/ghisi/tmp/opencode/pr273-riscv32-ci-original.log`. The job rerun
+`164743845056` passed, and run `53188785114` finished with conclusion
+`success`. A related local `final-verify-20ceceab-quiet` failure had mark
+`3642` and tail ` ip`; `review-ipc-riscv32-quiet` passed 12/12 in 6 s.
+The cause is not confirmed, and this PR does not change the RISC-V input
+path.

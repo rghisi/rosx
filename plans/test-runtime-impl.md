@@ -336,6 +336,10 @@ Section-aware timing from the final log: summing the 57 x86_64 integration targe
 
 The earlier `final-verify-dd94117f` pass at `dd94117f` (2268 s, x86_64 sum 344.83 s) remains historical evidence for the pre-review head; it does not cover the ARP exception.
 
+## Review follow-up — integration flake sightings
+
+Comment `5118669039`: the earlier host-load correlation is not a proven cause; the cause of these intermittent failures is not known. The failed cases and output tails are now recorded in `docs/todo/ted-edit-keystroke-ack-flake.md` and `docs/todo/riscv-input-stall-flake.md`. CI run `53188785114` at `deb7c467` originally failed job `164709063153` (`Integration Tests (riscv32)`) in `ipcprobe_answers_help`; the original log showed a 15 s timeout at mark `3643` with tail `ipc`. The authorized job rerun `164743845056` passed, and the run finished with conclusion `success`. The local `review-ted-quiet` and `review-ipc-riscv32-quiet` passes remain targeted evidence, not proof of a cause or a substitute for the final full verify.
+
 ## Review-question answers for the follow-up
 
 1. The reporter, harness, ARP and evidence claims were checked against the edited code; the historical dirty-tree qualifications and the 300 s to 120 s deadline correction are explicit.
@@ -359,4 +363,4 @@ M3 | the first focused suite hit the documented build-check-suite unstripped-ELF
 M3 | the first PSX rebuild could not write output because the root filesystem was full | ENV-TRAP | cleared the harness output file and reran the build successfully
 M3 | syscall tracing did not expose PCSX ISO reads because the emulator uses io_uring | UNGUARDED | three diagnostic traces; no per-read disc claim retained
 M3 | the first prompt-only revision used five one-second sleeps and failed because the background pipeline needed about sixty seconds | UNGUARDED | one failed 555 s focused run and a corrected deadline loop
-Review | other worktrees' QEMU and load caused a never-run verify and two full-verify failures; quiet targeted reruns passed before the final full verify | ENV-TRAP | four full-verify attempts (one never ran) and three targeted reruns
+Review | other worktrees' QEMU activity coincided with a never-run verify and two full-verify failures; the cause is not established, and quiet targeted reruns passed before the final full verify | ENV-TRAP | four full-verify attempts (one never ran) and three targeted reruns
