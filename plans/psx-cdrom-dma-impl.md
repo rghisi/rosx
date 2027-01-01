@@ -131,6 +131,26 @@ PASS final-psx-suite exit=0 head=845bc68a8157 seconds=767 DIRTY-TREE
 - **Standalone PSX:** after a fresh `cargo xtask build psx` stripped all 55 user ELFs, `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 final-psx-suite env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS final-psx-suite exit=0 head=845bc68a8157 seconds=767 DIRTY-TREE`.
 - **Verdict scope:** both runs used production code head `845bc68a8157`; `DIRTY-TREE` reflects the uncommitted V evidence/friction edits in `plans/psx-cdrom-dma-impl.md`, not a skipped or changed code gate. `final-verify` was INCOMPLETE and `final-verify-2` failed because the host filesystem filled; those host failures are in the friction log and are not reused as code verdicts. The successful runs above are the merge evidence. Real-hardware validation was not run, and no merge was performed.
 
+PASS merge-check-2 exit=0 head=d8476a11e683 seconds=49
+PASS merge-psx-suite-1 exit=0 head=d8476a11e683 seconds=750
+PASS merge-verify-1 exit=0 head=d8476a11e683 seconds=2572
+
+- **Main reconciliation:** `origin/main@c2162a0d266103447c7d5ab0aac5081018806a3f` was merged at `d8476a11e6839cb4bcedadf60348cf28b1bbd441`. The only conflict was the add/add unsafe-baseline decision record; the combined record preserves both the `usrlib` 73 → 74 mutex-guard raise and the `arch/mips/psx` 29 → 30 DPCR raise. The M0–M4 production files, benchmark SHAs, values, threshold warnings, and open busy-load todo are unchanged.
+- **Fresh gate:** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet merge-check-2 cargo xtask check` → `PASS merge-check-2 exit=0 head=d8476a11e683 seconds=49`.
+- **Fresh PSX suite:** after a fresh `cargo xtask build psx` stripped 56 user ELFs, `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 merge-psx-suite-1 env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS merge-psx-suite-1 exit=0 head=d8476a11e683 seconds=750`. The log includes `the_psx_disc_files_match_the_host_bytes ... ok` and `cd_rom_flow`: 2 passed, 0 failed.
+- **Fresh full verification:** `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 merge-verify-1 cargo xtask verify` → `PASS merge-verify-1 exit=0 head=d8476a11e683 seconds=2572`. The log ends with `==> verify: gate, build, integration on every arch, and boot-test all green`, `exit=0`, and `boot-test: 26 checkpoints, 0 failures, 0 skipped`.
+- **Verdict scope:** the three fresh runs are clean exact-head runs on `d8476a11e6839cb4bcedadf60348cf28b1bbd441`. The earlier `final-verify-3` and `final-psx-suite` remain historical evidence for production head `845bc68a8157`. A later documentation-only commit that records this evidence can make the verdict script report `STALE-HEAD` relative to that later branch head; it does not change the code head covered by these runs. Real-hardware validation was not run, and no merge was performed.
+
+**Main reconciliation checklist answers:**
+
+1. **Documents:** the combined unsafe decision record, this evidence log, and the PSX architecture ownership claims agree; no architecture claim was changed by the conflict resolution.
+2. **Layers:** no production layer, dependency arrow, or concrete lower-layer type was added by the reconciliation; incoming `main` changes remain mainline scope.
+3. **Routing and release:** no resource route changed. The kernel still owns `DPCR`, `cdd` still uses only its `IO_POOL` grant, and DMA completion remains polled with `BFRD` disarmed on success or failure.
+4. **Cost:** conflict resolution adds no guest runtime cost. The fresh gate, PSX suite, and full verify measure the existing implementation; no new performance claim is made.
+5. **Contracts:** the reconciliation adds no `system`/`protocol/*` ABI or wire change, third-party dependency, scheduler/retry change, bus-timing change, or 486-floor change beyond the incoming `main` commits.
+6. **Numbers:** all M0–M4 benchmark SHAs, values, percent differences, and threshold warnings remain unchanged. The new exact-head gate and suite verdicts are listed above; no final-head timing measurement is claimed.
+7. **x86_32:** the branch adds no x86_32 runtime code. The fresh full verification on `d8476a11` includes the x86_32 gate and integration coverage.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
@@ -149,3 +169,6 @@ M3 | a second timing attempt hit the same full-filesystem output failure | ENV-T
 M4 | the cleaned PSX suite failed before running tests because rust-lld received SIGBUS with only 32 MiB free on the root filesystem | ENV-TRAP | cleared dead PCSX tmpfs state and regenerable incremental caches; rerun required
 V | final-verify aborted and could not write its verdict because the root filesystem filled | ENV-TRAP | preserved live emulator state, cleared regenerable incremental caches, and queued a rerun
 V | the second verify attempt also failed with rustc IO failure because the filesystem was full | ENV-TRAP | removed idle worktrees' regenerable target/debug directories; 9.4 GiB free before rerun
+V | origin/main and the branch added different records at the same unsafe-baseline decision path | TASK | combined both records and retained both baseline counts
+V | the root filesystem had 628 MiB free before full verification | ENV-TRAP | removed this worktree's regenerable target/debug/incremental cache; full verify then passed
+V | the first unsafe-record check during the in-progress merge included incoming mainline tokens | ENV-TRAP | reran after the merge commit with the correct merge base
