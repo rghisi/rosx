@@ -28,13 +28,15 @@ address was the M2 `rodata_start` symbol `0xFFFF_8000_0014_2000`; it required
 error `0x3` at that real `.rodata` page. M3 moves the measured symbol to
 `0xFFFF_8000_0014_3000` and re-pins the probe and test to that address. The
 `overflow` case recursively touches a 1 KiB volatile frame through an opaque
-function pointer and requires a vector-14 write fault, the app-fault halting line,
-no returned recursion marker, and a still-running VM. The optimized x86_64 ELF
-disassembly shows a `0x408`-byte frame and an indirect recursive call, rather
-than a single-frame loop. Each case requires the app-fault halting line, no
-returned write or later prompt, and a still-running VM. The M0, M1, M2 and M3
-gates are `ROSX_ARCH=x86_64-mmu cargo xtask test`; M3's `m3-fault-probe` and
-`m3-twin-test-queued` runs passed all five cases.
+function pointer and prints the recursive function's runtime address. It requires
+a vector-14 write fault whose page equals the kernel-logged guard and whose RIP
+is in that function, the app-fault halting line, no returned recursion marker,
+and a still-running VM. The optimized x86_64 ELF disassembly shows a `0x408`-byte
+frame and an indirect recursive call, rather than a single-frame loop. Each case
+requires the app-fault halting line, no returned write or later prompt, and a
+still-running VM. The M0, M1, M2 and M3 gates are
+`ROSX_ARCH=x86_64-mmu cargo xtask test`; M3's `m3-fault-probe-kernel-guard` and
+`m3-twin-test-review2` runs passed all five cases.
 
 ## Status
 verified in QEMU; unverified on hardware

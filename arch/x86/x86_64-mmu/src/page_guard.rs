@@ -69,6 +69,9 @@ fn change_page(page: usize, mapped: bool) -> bool {
     if pagetable::set_page_mapped(&mut tables, root, mapped_2mib, physical, mapped).is_err() {
         return false;
     }
+    if !mapped {
+        kernel::kprintln!("[MMU] guard unmap={physical:#x}");
+    }
     tlb::flush(identity);
     tlb::flush(higher);
     true

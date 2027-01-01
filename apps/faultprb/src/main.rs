@@ -76,8 +76,7 @@ fn main() {
             println!("faultprb rodata: write returned");
         }
         ["overflow"] => {
-            let _ = overflow_frame(usize::MAX);
-            println!("faultprb overflow: recursion returned");
+            let _ = overflow_probe();
         }
         [] => println!("{}", help::render(&SPEC, help::Topic::Overview)),
         _ => println!("{}", help::usage_error(&SPEC)),
@@ -93,6 +92,14 @@ fn write_probe(address: u64, preserve: bool) {
         let value = if preserve { pointer.read_volatile() } else { 0 };
         pointer.write_volatile(value);
     }
+}
+
+#[inline(never)]
+fn overflow_probe() -> usize {
+    println!("faultprb overflow: function={:#x}", overflow_frame as *const () as usize);
+    let result = overflow_frame(usize::MAX);
+    println!("faultprb overflow: recursion returned");
+    result
 }
 
 /// Keeps a volatile stack frame alive during deliberate recursion.
