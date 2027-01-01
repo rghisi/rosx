@@ -4,6 +4,7 @@
 
 extern crate alloc;
 mod cpu;
+mod gdt;
 mod interrupts;
 
 use crate::cpu::X86_64;
@@ -85,6 +86,7 @@ fn panic(info: &PanicInfo) -> ! {
 extern "C" fn kernel_main(loader_magic: u64, loader_info: u64) -> ! {
     x86_generic::vga_buffer::init(0);
     kernel::platform::output::setup_default_output(&MULTIPLEXED_OUTPUT);
+    interrupts::init_fault_handlers();
     let memory_blocks = if loader_magic == u64::from(system::boot_info::BOOT_INFO_MAGIC) {
         boot_info_memory(
             loader_info as usize,

@@ -1,6 +1,6 @@
 use crate::collections::arena::{ARENA_MAX_SLOTS, GenerationalArena};
 use crate::task::TaskState::Terminated;
-use crate::task::{GroupId, SharedTask, Task, TaskHandle, TaskState, YieldReason, TASK_NAME_BYTES};
+use crate::task::{GroupId, SharedTask, Task, TaskHandle, TaskName, TaskState, YieldReason, TASK_NAME_BYTES};
 use crate::task_stack::{StackObservation, STACK_WORDS};
 use alloc::vec::Vec;
 use core::ptr::null_mut;
@@ -57,6 +57,10 @@ impl TaskManager {
             Ok(task) => Ok(task),
             Err(_) => Err(Error::TaskNotFound),
         }
+    }
+
+    pub(crate) fn name_of(&self, handle: TaskHandle) -> Option<TaskName> {
+        self.tasks.borrow(handle.into()).ok().map(|task| task.owned_name())
     }
 
     pub(crate) fn get_state(&self, handle: TaskHandle) -> TaskState {

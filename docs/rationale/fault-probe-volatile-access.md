@@ -19,8 +19,9 @@ probe into a production path would expose an intentional invalid access outside 
 
 ## Evidence
 `tests-integration/tests/fault_probe.rs` runs `faultprb null` and `faultprb text` on the
-twin and requires a returned write plus a clean shell prompt. The M0 gate is
-`ROSX_ARCH=x86_64-mmu cargo xtask test`.
+unprotected twin and requires a returned write plus a clean shell prompt. M1 adds
+`faultprb high` in a separate fresh VM and requires the fault report and halt. The M0
+gate is `ROSX_ARCH=x86_64-mmu cargo xtask test`; the M1 gate is the same twin suite.
 
 ## Status
 verified

@@ -16,7 +16,7 @@ use crate::platform::portio::PortIo;
 use crate::lifecycle::{KillError, TaskLifecycle};
 use crate::ports::driven::ForRequestingResched;
 use crate::state::ExecutionState;
-use crate::task::{SharedTask, TaskFactory, TaskHandle, YieldReason};
+use crate::task::{SharedTask, TaskFactory, TaskHandle, TaskName, YieldReason};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ptr::null_mut;
@@ -332,6 +332,17 @@ impl Kernel {
             self.execution_state.forbid_preemption();
         }
         result
+    }
+
+    pub fn current_task_name(&self) -> TaskName {
+        let Some(handle) = self.execution_state.current_task else {
+            return TaskName::new("kernel");
+        };
+        services()
+            .task_manager
+            .borrow()
+            .name_of(handle)
+            .unwrap_or_else(|| TaskName::new("unknown"))
     }
 
     #[inline(always)]

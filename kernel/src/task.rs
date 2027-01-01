@@ -58,13 +58,14 @@ impl Display for TaskState {
 }
 pub const TASK_NAME_BYTES: usize = 32;
 
+#[derive(Copy, Clone)]
 pub struct TaskName {
     bytes: [u8; TASK_NAME_BYTES],
     length: usize,
 }
 
 impl TaskName {
-    fn new(name: &str) -> TaskName {
+    pub(crate) fn new(name: &str) -> TaskName {
         let mut length = name.len().min(TASK_NAME_BYTES);
         while length > 0 && !name.is_char_boundary(length) {
             length -= 1;
@@ -74,7 +75,7 @@ impl TaskName {
         TaskName { bytes, length }
     }
 
-    fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         core::str::from_utf8(&self.bytes[..self.length]).unwrap()
     }
 }
@@ -145,6 +146,9 @@ impl Task {
     }
     pub fn name(&self) -> &str {
         self.name.as_str()
+    }
+    pub(crate) fn owned_name(&self) -> TaskName {
+        self.name
     }
     pub fn stack_pointer(&self) -> usize {
         self.stack_pointer
@@ -949,6 +953,7 @@ mod tests {
         let name = "x".repeat(TASK_NAME_BYTES + 8);
         let task = Task::new(&name, 0, 0);
         assert_eq!(task.name(), "x".repeat(TASK_NAME_BYTES));
+        assert_eq!(task.owned_name().as_str(), "x".repeat(TASK_NAME_BYTES));
     }
 
     #[test]

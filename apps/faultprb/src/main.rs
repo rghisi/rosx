@@ -9,7 +9,7 @@ const KERNEL_TEXT: u64 = 0xFFFF_8000_0010_0000;
 const SPEC: Spec = Spec {
     name: "faultprb",
     summary: "probe CPU faults on the x86_64-mmu port",
-    usage: &["faultprb <null|text>"],
+    usage: &["faultprb <null|text|high>"],
     commands: &[
         Command {
             name: "null",
@@ -21,8 +21,13 @@ const SPEC: Spec = Spec {
             usage: "",
             summary: "write to the start of kernel text",
         },
+        Command {
+            name: "high",
+            usage: "",
+            summary: "write to 4 GiB",
+        },
     ],
-    examples: &["faultprb null", "faultprb text"],
+    examples: &["faultprb null", "faultprb text", "faultprb high"],
 };
 
 fn main() {
@@ -44,6 +49,10 @@ fn main() {
         ["text"] => {
             write_probe(KERNEL_TEXT, true);
             println!("faultprb text: write returned");
+        }
+        ["high"] => {
+            write_probe(0x1_0000_0000, false);
+            println!("faultprb high: write returned");
         }
         [] => println!("{}", help::render(&SPEC, help::Topic::Overview)),
         _ => println!("{}", help::usage_error(&SPEC)),

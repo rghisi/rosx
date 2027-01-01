@@ -4,13 +4,17 @@ use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering::Relaxed;
 use kernel::once::Once;
 use kernel::platform::interrupt::{self, InterruptController};
+use kernel::platform::cpu::Cpu;
 use kernel::kernel::{kernel, request_resched};
 use usrlib::println;
 use x86_64::instructions::port::Port;
-use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
+use x86_64::registers::control::Cr2;
+use x86_64::registers::rflags::RFlags;
+use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 use x86_64_generic::interrupt_controller::PicController;
 
 const SYSCALL_VECTOR: u8 = 0x80;
+const HIGHER_HALF_WINDOW: u64 = 0xFFFF_8000_0000_0000;
 
 const PIT_FREQUENCY: u32 = 1_193_182;
 const TICK_RATE_HZ: u32 = 100;
@@ -38,6 +42,8 @@ impl InterruptIndex {
 }
 
 static IDT: Once<InterruptDescriptorTable> = Once::new();
+static FAULT_HANDLERS: Once<()> = Once::new();
+static KERNEL_READY: AtomicBool = AtomicBool::new(false);
 
 macro_rules! irq_event_handlers {
     ($($name:ident => $irq:expr;)*) => {
@@ -71,6 +77,86 @@ irq_event_handlers! {
     irq15_interrupt_handler => 15;
 }
 
+fn halt_forever() -> ! {
+    let cpu = crate::cpu::X86_64::new();
+    loop {
+        cpu.halt();
+    }
+}
+
+fn report_fault(
+    vector: u8,
+    error: u64,
+    address: u64,
+    frame: &InterruptStackFrame,
+    task: &str,
+    app: bool,
+) -> ! {
+    kernel::kprintln!(
+        "[FAULT] vector={} error=0x{:x} addr=0x{:x} rip=0x{:x} task={}",
+        vector,
+        error,
+        address,
+        frame.instruction_pointer.as_u64(),
+        task
+    );
+    if app {
+        kernel::kprintln!("[FAULT] app fault, halting");
+    } else {
+        kernel::kprintln!("[FAULT] kernel fault, halting");
+    }
+    halt_forever()
+}
+
+fn handle_fault(vector: u8, error: u64, address: u64, frame: &InterruptStackFrame) -> ! {
+    let app = vector != 8
+        && KERNEL_READY.load(Relaxed)
+        && frame.instruction_pointer.as_u64() < HIGHER_HALF_WINDOW
+        && frame.cpu_flags.contains(RFlags::INTERRUPT_FLAG);
+    if app {
+        let task = kernel().current_task_name();
+        report_fault(vector, error, address, frame, task.as_str(), true)
+    } else {
+        report_fault(vector, error, address, frame, "kernel", false)
+    }
+}
+
+extern "x86-interrupt" fn divide_error_handler(frame: InterruptStackFrame) {
+    handle_fault(0, 0, 0, &frame);
+}
+
+extern "x86-interrupt" fn invalid_opcode_handler(frame: InterruptStackFrame) {
+    handle_fault(6, 0, 0, &frame);
+}
+
+extern "x86-interrupt" fn double_fault_handler(
+    frame: InterruptStackFrame,
+    error: u64,
+) -> ! {
+    handle_fault(8, error, Cr2::read_raw(), &frame)
+}
+
+extern "x86-interrupt" fn stack_segment_fault_handler(
+    frame: InterruptStackFrame,
+    error: u64,
+) {
+    handle_fault(12, error, 0, &frame);
+}
+
+extern "x86-interrupt" fn general_protection_fault_handler(
+    frame: InterruptStackFrame,
+    error: u64,
+) {
+    handle_fault(13, error, 0, &frame);
+}
+
+extern "x86-interrupt" fn page_fault_handler(
+    frame: InterruptStackFrame,
+    error: PageFaultErrorCode,
+) {
+    handle_fault(14, error.bits(), Cr2::read_raw(), &frame);
+}
+
 fn build_idt() -> InterruptDescriptorTable {
     let mut idt = InterruptDescriptorTable::new();
     idt[InterruptIndex::Timer.as_u8()].set_handler_fn(timer_interrupt_handler);
@@ -79,6 +165,24 @@ fn build_idt() -> InterruptDescriptorTable {
     idt[SYSCALL_VECTOR].set_handler_fn(syscall_handler);
 
     unsafe {
+        idt.divide_error
+            .set_handler_fn(divide_error_handler)
+            .set_stack_index(0);
+        idt.invalid_opcode
+            .set_handler_fn(invalid_opcode_handler)
+            .set_stack_index(0);
+        idt.double_fault
+            .set_handler_fn(double_fault_handler)
+            .set_stack_index(1);
+        idt.stack_segment_fault
+            .set_handler_fn(stack_segment_fault_handler)
+            .set_stack_index(0);
+        idt.general_protection_fault
+            .set_handler_fn(general_protection_fault_handler)
+            .set_stack_index(0);
+        idt.page_fault
+            .set_handler_fn(page_fault_handler)
+            .set_stack_index(0);
         idt[SYSCALL_VECTOR]
             .set_handler_addr(core::mem::transmute(syscall_handler_entry as *const ()));
     }
@@ -86,8 +190,15 @@ fn build_idt() -> InterruptDescriptorTable {
     idt
 }
 
+pub fn init_fault_handlers() {
+    FAULT_HANDLERS.get_or_init(|| {
+        crate::gdt::init();
+        IDT.get_or_init(build_idt).load();
+    });
+}
+
 pub fn init() {
-    IDT.get_or_init(build_idt).load();
+    init_fault_handlers();
     if x86_64_generic::apic::cpu_supports_local_apic() {
         kernel::kprintln!("[KERNEL] Interrupt controller: Local APIC + I/O APIC");
         USING_LOCAL_APIC.store(true, Relaxed);
@@ -98,6 +209,7 @@ pub fn init() {
     }
     let _ = interrupt::register_handler(InterruptIndex::Timer.as_irq(), timer_handler);
     let _ = interrupt::register_handler(InterruptIndex::Keyboard.as_irq(), keyboard_handler);
+    KERNEL_READY.store(true, Relaxed);
 }
 
 pub fn enable_keyboard() {

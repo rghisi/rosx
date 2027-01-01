@@ -8,6 +8,7 @@
 - `Kernel::maybe_resched()`, consulted only at the timer-IRQ tail and the syscall-exit wrapper tail, is the sole forced-context-switch decision point; wakers only raise the resched request through the `ForRequestingResched` port.
 - Task stacks are verified at every switch-out from the saved SP against `STACK_WORDS` and the guard; exhaustion panics with the task name.
 - Every `LoadElf` request carries an argv blob whose argv0 names the task.
+- On x86_64-mmu, exception handlers cover vectors 0, 6, 8, 12, 13 and 14. Ordinary faults use IST 0 and double fault uses IST 1. A saved RIP below `0xFFFF_8000_0000_0000` with saved IF=1 classifies an ordinary app fault; every other ordinary fault is a kernel fault. Double fault is always kernel-classified because its saved frame cannot reliably classify the original fault. M1 reports and halts both classes without dereferencing task state for kernel faults, and the fault path must keep `[IRQGUARD]` silent.
 
 ## Design
 
