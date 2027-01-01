@@ -109,6 +109,7 @@ pub struct Core {
     local: Option<[u8; 4]>,
     rng: Pcg32,
     port_cursor: Option<u16>,
+    next_share_ticket: u32,
     output: Vec<([u8; 4], Vec<u8>)>,
 }
 
@@ -128,6 +129,7 @@ impl Core {
             local: None,
             rng,
             port_cursor: None,
+            next_share_ticket: 0,
             output: Vec::new(),
         }
     }
@@ -425,6 +427,33 @@ impl Core {
         Some(connection.owner)
     }
 
+    pub fn share(&mut self, id: ConnId, now_ms: u64) -> Option<u32> {
+        let slot = self.resolve_slot(id)?;
+        self.next_share_ticket = self.next_share_ticket.wrapping_add(1);
+        if self.next_share_ticket == 0 {
+            self.next_share_ticket = 1;
+        }
+        let ticket = self.next_share_ticket;
+        let connection = self.slots[slot].as_mut().expect("resolved");
+        connection.share_ticket = Some(ticket);
+        connection.last_client_ms = now_ms;
+        Some(ticket)
+    }
+
+    pub fn adopt(&mut self, id: ConnId, ticket: u32, owner: u32, now_ms: u64) -> bool {
+        let Some(slot) = self.resolve_slot(id) else {
+            return false;
+        };
+        if self.slots[slot].as_ref().expect("resolved").share_ticket != Some(ticket) {
+            return false;
+        }
+        let connection = self.slots[slot].as_mut().expect("resolved");
+        connection.owner = owner;
+        connection.share_ticket = None;
+        connection.last_client_ms = now_ms;
+        true
+    }
+
     pub fn peer_of(&self, id: ConnId) -> Option<([u8; 4], u16)> {
         let slot = id.slot();
         let connection = self.slots.get(slot)?.as_ref()?;
@@ -567,13 +596,18 @@ impl Core {
         })
     }
 
-    fn resolve(&mut self, id: ConnId) -> Option<(usize, &mut Connection)> {
+    fn resolve_slot(&self, id: ConnId) -> Option<usize> {
         let slot = id.slot();
-        let connection = self.slots.get_mut(slot)?.as_mut()?;
+        let connection = self.slots.get(slot)?.as_ref()?;
         if connection.detached || self.generations[slot] != id.generation() {
             return None;
         }
-        Some((slot, connection))
+        Some(slot)
+    }
+
+    fn resolve(&mut self, id: ConnId) -> Option<(usize, &mut Connection)> {
+        let slot = self.resolve_slot(id)?;
+        Some((slot, self.slots[slot].as_mut().expect("resolved")))
     }
 
     fn abort_slot(&mut self, slot: usize, reason: CloseReason) -> Notice {
