@@ -1,3 +1,5 @@
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,6 +12,30 @@ pub struct ConsoleIo {
     output: SharedOutput,
     keys: Box<dyn KeyInjector>,
     stderr_tail: Arc<Mutex<String>>,
+}
+
+fn wait_log_path() -> Option<PathBuf> {
+    std::env::var_os("ROSX_HARNESS_WAIT_LOG")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn report_expired(seconds: Duration, subject: &str, log_path: Option<&Path>, write_stderr: bool) {
+    let line = format!("[harness] expired {}s: {subject}\n", seconds.as_secs_f64());
+    if write_stderr {
+        let mut stderr = std::io::stderr();
+        let _ = stderr.write_all(line.as_bytes());
+        let _ = stderr.flush();
+    }
+    if let Some(path) = log_path {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap_or_else(|err| panic!("cannot open harness wait log {}: {err}", path.display()));
+        file.write_all(line.as_bytes())
+            .unwrap_or_else(|err| panic!("cannot write harness wait log {}: {err}", path.display()));
+    }
 }
 
 impl ConsoleIo {
@@ -82,19 +108,30 @@ impl ConsoleIo {
     }
 
     fn send_key_acked(&mut self, control: &mut QemuControl, c: char) {
+        let log_path = wait_log_path();
+        self.send_key_acked_with_log(control, c, log_path.as_deref(), true);
+    }
+
+    fn send_key_acked_with_log(
+        &mut self,
+        control: &mut QemuControl,
+        c: char,
+        log_path: Option<&Path>,
+        write_stderr: bool,
+    ) {
         match self.keys.delivery() {
             Delivery::Direct => self.send_key(control, c),
             Delivery::Acked { attempts, cap } => {
                 for _attempt in 1..=attempts {
                     let mark = self.mark();
                     self.send_key(control, c);
-                    if self
+                    let acknowledged = self
                         .output
-                        .wait_for_since(mark, |delta| delta.contains(c), cap)
-                        .is_ok()
-                    {
+                        .wait_for_since(mark, |delta| delta.contains(c), cap);
+                    if acknowledged.is_ok() {
                         return;
                     }
+                    report_expired(cap, &format!("key {c:?}"), log_path, write_stderr);
                 }
                 panic!(
                     "keystroke for {c:?} never echoed after {attempts} sendkey attempts\n{}",
@@ -130,12 +167,29 @@ impl ConsoleIo {
         attempts: usize,
         budget: Duration,
     ) -> String {
+        let log_path = wait_log_path();
+        self.run_command_with_log(control, line, done, attempts, budget, log_path.as_deref(), true)
+    }
+
+    fn run_command_with_log(
+        &mut self,
+        control: &mut QemuControl,
+        line: &str,
+        done: impl Fn(&str) -> bool,
+        attempts: usize,
+        budget: Duration,
+        log_path: Option<&Path>,
+        write_stderr: bool,
+    ) -> String {
         let mark = self.mark();
         for _attempt in 0..attempts {
             self.send_line(control, line);
-            let _ = self.wait_until_since(mark, |delta| {
+            let waited = self.wait_until_since(mark, |delta| {
                 done(delta) || delta.contains("Unknown command")
             }, budget);
+            if waited.is_err() {
+                report_expired(budget, line, log_path, write_stderr);
+            }
             if done(&self.content_since(mark)) {
                 break;
             }
@@ -238,7 +292,7 @@ mod tests {
         injector.drop_until = 1;
         let mut io = console_with(output.clone(), injector);
         let mut control = unused_control();
-        io.send_text(&mut control, "x");
+        io.send_key_acked_with_log(&mut control, 'x', None, false);
         assert_eq!(*sent.lock().unwrap(), vec!['x', 'x']);
         assert!(io.content_since(0).contains('x'));
     }
@@ -259,7 +313,7 @@ mod tests {
         injector.drop_until = usize::MAX;
         let mut io = console_with(output.clone(), injector);
         let mut control = unused_control();
-        io.send_text(&mut control, "q");
+        io.send_key_acked_with_log(&mut control, 'q', None, false);
     }
 
     #[test]
@@ -332,6 +386,77 @@ mod tests {
             *sent.lock().unwrap(),
             vec!['p', 'i', 'n', 'g', '\n', 'p', 'i', 'n', 'g', '\n']
         );
+    }
+
+    #[test]
+    fn an_expired_command_budget_writes_one_report_line() {
+        let dir = tempfile::tempdir().expect("failed to create a temporary directory");
+        let log = dir.path().join("waits.log");
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(sent, Delivery::Direct, output.clone());
+        injector.response = Some("not-done".to_string());
+        let mut io = console_with(output, injector);
+        let mut control = unused_control();
+        io.run_command_with_log(
+            &mut control,
+            "ping",
+            |delta| delta.contains("done-marker"),
+            1,
+            Duration::from_millis(5),
+            Some(&log),
+            false,
+        );
+        let report = std::fs::read_to_string(log).expect("the expired wait was logged");
+        assert_eq!(report.lines().count(), 1, "{report}");
+        assert!(report.starts_with("[harness] expired "), "{report}");
+        assert!(report.contains(": ping"), "{report}");
+    }
+
+    #[test]
+    fn a_met_command_condition_writes_no_report_line() {
+        let dir = tempfile::tempdir().expect("failed to create a temporary directory");
+        let log = dir.path().join("waits.log");
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(sent, Delivery::Direct, output.clone());
+        injector.response = Some("done-marker".to_string());
+        let mut io = console_with(output, injector);
+        let mut control = unused_control();
+        io.run_command_with_log(
+            &mut control,
+            "ping",
+            |delta| delta.contains("done-marker"),
+            1,
+            Duration::from_millis(5),
+            Some(&log),
+            false,
+        );
+        assert!(!log.exists(), "a met condition must not create a report");
+    }
+
+    #[test]
+    fn an_expired_key_ack_writes_one_report_line() {
+        let dir = tempfile::tempdir().expect("failed to create a temporary directory");
+        let log = dir.path().join("waits.log");
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let output = SharedOutput::new();
+        let mut injector = fake(
+            sent.clone(),
+            Delivery::Acked {
+                attempts: 2,
+                cap: Duration::from_millis(5),
+            },
+            output.clone(),
+        );
+        injector.drop_until = 1;
+        let mut io = console_with(output, injector);
+        let mut control = unused_control();
+        io.send_key_acked_with_log(&mut control, 'x', Some(&log), false);
+        assert_eq!(*sent.lock().unwrap(), vec!['x', 'x']);
+        let report = std::fs::read_to_string(log).expect("the expired key wait was logged");
+        assert_eq!(report.lines().count(), 1, "{report}");
+        assert!(report.contains(": key 'x'"), "{report}");
     }
 
     #[test]
