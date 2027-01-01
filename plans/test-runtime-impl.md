@@ -12,6 +12,10 @@ The plan PR #272 was merged before the work finished. The execution continues on
 - The psx runs use the existing pinned PCSX-Redux install at `/home/ghisi/tmp/opencode/psx-m0/appimage/squashfs-root` through `ROSX_PCSX_REDUX`; no emulator or product change is part of this plan.
 - The M0 audit was temporary and uncommitted. It wrote to `/home/ghisi/tmp/opencode/test-runtime-m0-wait.log` and was reverted before the milestone commit.
 - Every `tcp_load` test is ignored in the default suite. M1 therefore also ran `the_file_route_is_byte_identical_to_the_host_elf --ignored` explicitly on both x86 ports to exercise the changed `boot_server`; no test's ignore status was changed.
+- M2 keeps the public `ConsoleIo::run_command` signature and the existing output/key injector seams. Private `*_with_log` helpers let unit tests use isolated files without changing process-global environment state; production wrappers read `ROSX_HARNESS_WAIT_LOG`.
+- The boot-media and harness invariants remain unchanged: release kernels still come through absolute `ROSX_KERNEL_ELF`, chain-boot media and console channels are untouched, and `xtask::run_tests` only adds per-port log setup and printing.
+- Checklist section 7: this is host-side test tooling, so there is no guest or x86_32 binary footprint. M1 measured the TCP behavior on both x86 ports; M2's old-order proof is x86_64, and the final cross-architecture verification remains V rather than being claimed here.
+- The ROM invariants remain unchanged: `pack_rom`, `write_disc`, the per-port rosters and `INITRD.BIN` lifecycle are untouched, and no kstats wire or consumer changed. Checklist section 6 is unaffected because the new wait log is a host diagnostic file, not a guest memory tier.
 
 ## Milestones
 
@@ -223,6 +227,20 @@ The default active-target runs reported all seven `tcp_load` tests ignored; the 
 The 32 s lease wait remains inside the `tcp_listen` time. This is a test-only ordering change: no kernel or app binary changed, so there is no x86_32 footprint or instruction cost; the measured runtime costs are the table above.
 
 Gate: all four TCP files passed on x86_64 and x86_32 with their times recorded. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check-9fc1b242 cargo xtask check` printed `PASS m1-check-9fc1b242 exit=0 head=9fc1b242e77a seconds=41 DIRTY-TREE`; its raw log ends with `==> check: all stages green` and `exit=0`. The dirty flag is the intended M1 edit set. `new-unsafe.sh --block origin/main` reported `added 0, removed 0`, and `--check` found no unrecorded addition.
+
+### M2 — report expired waits
+
+Implemented `[harness] expired <seconds>s: <command or key>` in `tests-integration/src/console/io.rs` for both `run_command` and acknowledged key resend. The reporter writes directly to `std::io::stderr`, flushes it, and appends the same line to `ROSX_HARNESS_WAIT_LOG` when that variable is nonempty. `xtask/src/main.rs` now uses `target/harness-waits-<arch>.log`, empties it before each non-skipped port suite, passes it to Cargo, and prints and flushes its contents after the suite before checking the exit status. The public console API and all guest code are unchanged.
+
+Unit tests added for an expired command budget (one line), a met command condition (no line), and an expired acknowledged key (one line). `cargo test -p tests-integration --lib` passed 128 tests; the passing output included direct `[harness] expired` lines, settling the libtest capture question. `cargo test -p xtask` passed 161 tests.
+
+The required old-order proof used a temporary revert of only `tcp_slirp`'s M1 ordering, then `ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/stellar-cabin/target/rosx/release/rosx bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 m2-old-order-final-x86_64 cargo xtask test`. It printed `PASS m2-old-order-final-x86_64 exit=0 head=522c93b8f1a1 seconds=432 DIRTY-TREE`. The raw log contains `test tcp_crosses_slirp_to_the_host ... [harness] expired 30s: tcp 10.0.2.2 40927 hello-tcpd` and, after `==> harness expired waits for x86_64:`, the same line from `target/harness-waits-x86_64.log`. The temporary `tcp_slirp` edit was reverted and is not part of this change. A deliberate failing suite was not run; the failure path is covered by the explicit print/flush before the status check, not by a claimed failure run.
+
+No x86_32 or psx M2 suite was run. The x86_32 TCP behavior was measured in M1; cross-architecture merge evidence remains V. This host-only change has no x86_32 guest footprint or instruction cost.
+
+Design-review answers: the M2 log matches the implementation and leaves the boot/ROM claims true; the new path types are standard host types, not a lower-layer abstraction; `run_tests` owns create/empty/print while `ConsoleIo` only appends, so no release route changed; each expired wait costs one formatted line and at most one append open/write, with no retained resource; nothing was added to `system` or `protocol/*`; M0/M1 numbers remain baselines rather than being replaced by the old-order proof; and the x86_32 cost is zero guest footprint or instructions, with host-only logging overhead.
+
+Gate: both unit-test commands and the old-order suite passed, and the temporary revert is absent. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check-522c93b8 cargo xtask check` printed `PASS m2-check-522c93b8 exit=0 head=522c93b8f1a1 seconds=51 DIRTY-TREE`; its raw log ends with `==> check: all stages green` and `exit=0`. `new-unsafe.sh --block origin/main` reported `added 0, removed 0`, and `--check` found no unrecorded addition.
 
 ## V — merge evidence
 

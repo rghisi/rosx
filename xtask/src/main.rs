@@ -1,5 +1,6 @@
 use std::env;
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
 mod arch;
@@ -31,6 +32,7 @@ const UNSTABLE: [&str; 3] = [
     "-Zbuild-std-features=compiler-builtins-mem",
     "-Zjson-target-spec",
 ];
+const WAIT_LOG_ENV: &str = "ROSX_HARNESS_WAIT_LOG";
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -283,6 +285,21 @@ fn integration_arch() -> &'static ArchSpec {
     }
 }
 
+fn wait_log_path(arch: &ArchSpec) -> PathBuf {
+    workspace_root()
+        .join("target")
+        .join(format!("harness-waits-{}.log", arch.name))
+}
+
+fn print_wait_log(arch: &ArchSpec, path: &Path) {
+    let contents = std::fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("cannot read harness wait log {}: {err}", path.display()));
+    let mut stdout = std::io::stdout();
+    let _ = writeln!(stdout, "==> harness expired waits for {}:", arch.name);
+    let _ = stdout.write_all(contents.as_bytes());
+    let _ = stdout.flush();
+}
+
 fn run_tests(arch: &ArchSpec, skip_integration: bool) {
     build_apps(arch);
     pack_rom(arch);
@@ -291,6 +308,17 @@ fn run_tests(arch: &ArchSpec, skip_integration: bool) {
     }
     let mut cmd = cargo();
     cmd.env("ROSX_ARCH", arch.name);
+    let wait_log = if skip_integration {
+        None
+    } else {
+        let path = wait_log_path(arch);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("failed to create the harness wait-log directory");
+        }
+        std::fs::write(&path, "").expect("failed to empty the harness wait log");
+        cmd.env(WAIT_LOG_ENV, &path);
+        Some(path)
+    };
     if !skip_integration && env::var_os("ROSX_KERNEL_ELF").is_none_or(|value| value.is_empty()) {
         build_kernel(false, arch);
         cmd.env("ROSX_KERNEL_ELF", arch.kernel_elf("release"));
@@ -311,7 +339,15 @@ fn run_tests(arch: &ArchSpec, skip_integration: bool) {
         "run all unit tests"
     };
     cmd.arg("--").arg("--test-threads=1");
-    run(&mut cmd, description);
+    println!("==> {description}");
+    let status = cmd.status().expect("failed to spawn cargo");
+    if let Some(path) = wait_log {
+        print_wait_log(arch, &path);
+    }
+    if !status.success() {
+        eprintln!("failed: {description}");
+        process::exit(status.code().unwrap_or(1));
+    }
 }
 
 fn kernel_shuffle_command(extras: &[String]) {
