@@ -123,7 +123,9 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+- **Full verification:** `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 final-verify-3 cargo xtask verify` → `PASS final-verify-3 exit=0 head=845bc68a8157 seconds=2702 DIRTY-TREE`. The log ends with `==> verify: gate, build, integration on every arch, and boot-test all green`, `exit=0`, and `boot-test: 26 checkpoints, 0 failures, 0 skipped`.
+- **Standalone PSX:** after a fresh `cargo xtask build psx` stripped all 55 user ELFs, `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 final-psx-suite env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS final-psx-suite exit=0 head=845bc68a8157 seconds=767 DIRTY-TREE`.
+- **Verdict scope:** both runs used production code head `845bc68a8157`; `DIRTY-TREE` reflects the uncommitted V evidence/friction edits in `plans/psx-cdrom-dma-impl.md`, not a skipped or changed code gate. `final-verify` was INCOMPLETE and `final-verify-2` failed because the host filesystem filled; those host failures are in the friction log and are not reused as code verdicts. The successful runs above are the merge evidence. Real-hardware validation was not run, and no merge was performed.
 
 ## Friction log
 
@@ -141,3 +143,5 @@ M2 | the second queued PSX suite attempt also returned exit 4 after the quiet-ho
 M3 | the first timing attempt could not write its harness output because the root filesystem was full | ENV-TRAP | removed a dead-PID PCSX tmpfs file and this worktree's incremental cache; trial not run
 M3 | a second timing attempt hit the same full-filesystem output failure | ENV-TRAP | cleared dead PCSX tmpfs state and regenerable incremental caches; trial not run
 M4 | the cleaned PSX suite failed before running tests because rust-lld received SIGBUS with only 32 MiB free on the root filesystem | ENV-TRAP | cleared dead PCSX tmpfs state and regenerable incremental caches; rerun required
+V | final-verify aborted and could not write its verdict because the root filesystem filled | ENV-TRAP | preserved live emulator state, cleared regenerable incremental caches, and queued a rerun
+V | the second verify attempt also failed with rustc IO failure because the filesystem was full | ENV-TRAP | removed idle worktrees' regenerable target/debug directories; 9.4 GiB free before rerun
