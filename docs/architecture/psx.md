@@ -77,7 +77,9 @@ lives in `plans/mips-psx-port-impl.md`.
   disc read-only as `/` and a ramfs at `/tmp`, and hands off to
   `/bin/shell` — the ROM's `shell` is the fallback, so a missing or
   unreadable disc degrades to the ROM shell by the plan grammar's
-  log-and-continue. The app set lives on the disc, not in RAM: no
+  log-and-continue. `cdd` starts in double-speed 924h mode (`0xA0`);
+  the choice is pinned by the PSX-emulator A/B in
+  `docs/decisions/psx-cdd-drive-speed.md`, not by hardware evidence. The app set lives on the disc, not in RAM: no
   `unpack.recipe` rides the psx ROM. The ROM is a `Held` block the
   allocator can never hand out, and `RomMap` assumes the flat address
   space — there is no MMU here either. Two rosters: `PSX_ROM_APPS` (the

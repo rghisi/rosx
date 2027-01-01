@@ -18,6 +18,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M2 invariants:** `cdd` remains behind `CdPorts`; the kernel alone owns `DPCR`, and `cdd` uses only its granted channel-3 window. The aligned `SectorBuffer` is owned by `CdDrive`, `dma_sector` is the only sector-transfer route, and `BFRD` is disarmed after a completed or failed transfer. No `system`, `protocol/*`, ABI, wire, scheduler, dependency, or 486-floor change is made; `cdd` adds no `unsafe` token.
 - **M2 commit and M3 method:** M2 is commit `90b87169778b`. The M3 idle runs use the same largest-file/uptime method as M0, with an exact checksum assertion added in the temporary harness. For the primary load comparison, the original M0 harness was restored so the harness does not change between the two heads; one additional stricter-harness trial is recorded separately. The harness is untracked and removed before the gate.
 - **M3 load follow-up:** all five primary M3 trials had zero failed reads and zero wrong checksums. This is a proposal to close `docs/todo/psx-disc-reads-fail-under-cpu-load.md` for the maintainer, not a unilateral closure or a hardware claim; the todo remains open pending that decision.
+- **M3 commit and M4 invariants:** M3 is commit `e2ff02e15c39`. M4 keeps the existing DMA ownership and polling boundaries, changes only the drive-speed mode after the required A/B, and removes every temporary re-seek print and measurement harness before the gate. Double speed is an emulator decision in `docs/decisions/psx-cdd-drive-speed.md`; no bus-timing, scheduler, retry, wire, dependency, or hardware claim is added.
 
 ## Milestones
 
@@ -99,6 +100,27 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 **Not run at M3:** real-hardware validation and the final V suite. The M3 `cargo xtask check` gate passed as named above.
 
+### M4 — measure double speed
+
+- **Eligibility:** with the temporary mode bit set to `0xA0`, the unmodified disc checksum acceptance `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 m4-double-content-1 env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test -p tests-integration --test cd_rom_flow the_psx_disc_files_match_the_host_bytes -- --test-threads=1 --nocapture` → `PASS m4-double-content-1 exit=0 head=e2ff02e15c39 seconds=79 DIRTY-TREE`. Thus the earlier #259 panic did not recur with DMA; no timing was done before this content gate.
+- **Same-base A/B:** all A/B runs used base head `e2ff02e15c39` with the temporary mode and re-seek prints uncommitted (`DIRTY-TREE`). Single speed (`m4-single-time-1` through `-3`) measured **10 s, 10 s, 10 s**, each with `re_seeks=0` and the exact `/srv/vfsd` checksum. Double speed (`m4-double-time-1` through `-3`) measured **8 s, 8 s, 8 s**, each with `re_seeks=0` and the exact checksum. The idle difference is **−20%** at one-second resolution, outside the zero spread within either mode.
+- **Load A/B:** single speed (`m4-single-load-1` through `-3`) each reported `failed_reads=0`, `wrong_checksums=0`, `spinner_launched=true`, `re_seeks=21`. Double speed (`m4-double-load-1` through `-3`) each reported `failed_reads=0`, `wrong_checksums=0`, `spinner_launched=true`, `re_seeks=12`. Double speed has no more failed reads and fewer observed re-seeks; the keep criterion is met. These are PSX-emulator measurements, not hardware evidence.
+- **Decision and edits:** keep double speed through `SETMODE_DOUBLE_924 = SETMODE_SINGLE_924 | 0x80` (`0xA0`) in `apps/cdd/src/lib.rs`, used by `apps/cdd/src/main.rs`. Added a unit assertion for the mode bits, updated `docs/architecture/psx.md` and the old single-speed row in `plans/psx-cdrom-root.md`, and wrote `docs/decisions/psx-cdd-drive-speed.md`. Removed both temporary re-seek prints and the temporary harness; the production tree is single-source and contains no diagnostic measurement surface.
+- **Unit:** `cargo test -p cdd -- --test-threads=1` → **28 passed, 0 failed** after cleanup.
+- **Gate:** `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m4-check-1 cargo xtask check` → `PASS m4-check-1 exit=0 head=e2ff02e15c39 seconds=48 DIRTY-TREE`. A fresh `cargo xtask build psx` stripped all 55 user ELFs. The full cleaned-tree command `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 m4-psx-suite-2 env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-garden/target/rosx-psx/release/psx cargo test --no-fail-fast -p tests-integration -- --test-threads=1` → `PASS m4-psx-suite-2 exit=0 head=e2ff02e15c39 seconds=772 DIRTY-TREE`, including the disc checksum test. The first suite attempt, `m4-psx-suite-1`, failed before running tests when the full host filesystem caused `rust-lld` to receive `SIGBUS`; it is recorded in the friction log and is not a driver verdict. The A/B values above are experimental-tree evidence and are not represented as final-head timing evidence.
+
+**M4 checklist answers:**
+
+1. **Documents:** the drive-speed decision, PSX architecture note, old plan row, and this log agree on double speed and its emulator-only scope. Temporary diagnostics are absent from production.
+2. **Layers:** the mode constant remains in `cdd`; no lower-layer type or dependency was introduced. `CdPorts` and DMA ownership are unchanged.
+3. **Routing and release:** no resource route or release path changed. The temporary harness sessions and spinner were torn down; no diagnostic print remains in `cdd`.
+4. **Cost:** double speed changes only the SETMODE parameter. The A/B records the observed idle and load effects and re-seek counts; no bus-timing or scheduler cost is hidden.
+5. **Contracts:** no `system`, `protocol/*`, ABI, wire format, third-party dependency, scheduler, retry-limit, or 486-floor change was made.
+6. **Numbers:** both A/B modes, all three-run values, re-seek counts, the base SHA, and the dirty experimental-tree status are recorded above. Final-head timing is not claimed.
+7. **x86_32:** no x86_32 runtime code changed; the gate's x86_32 ISA stage applies. All M4 runtime evidence is PSX-emulator evidence only.
+
+**Not run at M4:** final V on the committed head and real-hardware validation. The cleaned-tree gate and full PSX suite passed as named above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -118,3 +140,4 @@ M2 | the first full PSX suite attempt returned exit 4 because another xtask was 
 M2 | the second queued PSX suite attempt also returned exit 4 after the quiet-host wait | ENV-TRAP | 1800 s waiting; the third attempt ran after the external verifies exited
 M3 | the first timing attempt could not write its harness output because the root filesystem was full | ENV-TRAP | removed a dead-PID PCSX tmpfs file and this worktree's incremental cache; trial not run
 M3 | a second timing attempt hit the same full-filesystem output failure | ENV-TRAP | cleared dead PCSX tmpfs state and regenerable incremental caches; trial not run
+M4 | the cleaned PSX suite failed before running tests because rust-lld received SIGBUS with only 32 MiB free on the root filesystem | ENV-TRAP | cleared dead PCSX tmpfs state and regenerable incremental caches; rerun required

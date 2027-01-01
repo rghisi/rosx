@@ -55,7 +55,7 @@ vfsd (rxiso, "/") -> blockd (cd0d0) -> cdd (block family) -> CD-ROM registers
 | On `INT5`, a wrong address or a time-out: stop, seek again, at most 3 retries, then `BlockError::Device` | The reference leaves retry to the driver |
 | Send `Init` at start and assume no state left by the BIOS | The load path differs between emulator and console |
 | DMA channel 3, implemented by `plans/psx-cdrom-dma.md` M2 | The kernel enables the channel; `cdd` programs only its granted window |
-| Start at single speed | Double speed is a measured change at M5 |
+| Start at double speed, as measured by `plans/psx-cdrom-dma.md` M4 | The pinned emulator's idle and load A/B favored double speed; real hardware is untested |
 
 ### Waiting
 

@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use block_protocol::wire as block_wire;
 use cdd::{
     CdDrive, CdPorts, Fault, SECTOR_BYTES, SectorBuffer, SERVICE_CLASS, SERVICE_STEM,
-    SETMODE_SINGLE_924, BLOCK_BYTES,
+    SETMODE_DOUBLE_924, BLOCK_BYTES,
 };
 use core::time::Duration;
 use usrlib::help;
@@ -214,7 +214,10 @@ fn main() {
     };
     let events = bind_event_source(CD_IRQ);
     let mut drive = CdDrive::new(RegisterPorts::new(window, dma_window, events));
-    if let Err(fault) = drive.init().and_then(|()| drive.set_mode(SETMODE_SINGLE_924)) {
+    if let Err(fault) = drive
+        .init()
+        .and_then(|()| drive.set_mode(SETMODE_DOUBLE_924))
+    {
         println!("[CDD] drive init failed ({fault:?})");
         Syscall::exit(EXIT_INIT_REFUSED);
     }

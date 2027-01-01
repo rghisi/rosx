@@ -25,6 +25,7 @@ const INIT: u8 = 10;
 const SETMODE: u8 = 14;
 
 pub const SETMODE_SINGLE_924: u8 = 0x20;
+pub const SETMODE_DOUBLE_924: u8 = SETMODE_SINGLE_924 | 0x80;
 
 const CAUSE_DATA_READY: u8 = 1;
 const CAUSE_COMPLETE: u8 = 2;
@@ -701,6 +702,12 @@ mod tests {
         assert_eq!(drive.ports.commands(), vec![INIT]);
         assert!(steps.contains(&Step::Result));
         assert!(steps.contains(&Step::ClearKernel));
+    }
+
+    #[test]
+    fn double_speed_mode_sets_bit_seven() {
+        assert_eq!(SETMODE_DOUBLE_924, 0xA0);
+        assert_eq!(SETMODE_DOUBLE_924 & 0x80, 0x80);
     }
 
     #[test]
