@@ -39,6 +39,7 @@ fn arp_watch_decodes_injected_frame() {
         COMMAND_BUDGET,
     );
     session.expect_output_since(mark, "rose>", COMMAND_BUDGET);
+    session.expect_output_since(mark, "arp watch polling", COMMAND_BUDGET);
 
     let injector = thread::spawn(move || {
         let target: std::net::SocketAddr = MULTICAST.parse().expect("multicast address");

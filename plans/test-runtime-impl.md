@@ -9,15 +9,19 @@ The plan PR #272 was merged before the work finished. The execution continues on
 ## Decisions taken
 
 - PR #273 continues on `plan-test-runtime-2`; measurements from the old `28446c78` head are not used as evidence because a measurement is valid only for its commit.
-- The psx runs use the existing pinned PCSX-Redux install at `/home/ghisi/tmp/opencode/psx-m0/appimage/squashfs-root` through `ROSX_PCSX_REDUX`; no emulator or product change is part of this plan.
+- The psx runs use the existing pinned PCSX-Redux install at `/home/ghisi/tmp/opencode/psx-m0/appimage/squashfs-root` through `ROSX_PCSX_REDUX`; no emulator change is part of this plan. The review-authorized `apps/arp` polling-ready announcement is the sole product-code exception.
 - The M0 audit was temporary and uncommitted. It wrote to `/home/ghisi/tmp/opencode/test-runtime-m0-wait.log` and was reverted before the milestone commit.
 - Every `tcp_load` test is ignored in the default suite. M1 therefore also ran `the_file_route_is_byte_identical_to_the_host_elf --ignored` explicitly on both x86 ports to exercise the changed `boot_server`; no test's ignore status was changed.
 - M2 keeps the public `ConsoleIo::run_command` signature and the existing output/key injector seams. Private `*_with_log` helpers let unit tests use isolated files and suppress expected stderr reports without changing process-global environment state; production wrappers read `ROSX_HARNESS_WAIT_LOG` and retain stderr reporting.
 - The boot-media and harness invariants remain unchanged: release kernels still come through absolute `ROSX_KERNEL_ELF`, chain-boot media and console channels are untouched, and `xtask::run_tests` only adds per-port log setup and printing.
-- Checklist section 7: this is host-side test tooling, so there is no guest or x86_32 binary footprint. M1 measured the TCP behavior on both x86 ports; M2's old-order proof is x86_64, and the final cross-architecture verification remains V rather than being claimed here.
+- Checklist section 7: M1 and M2 are host-side test tooling with no guest or x86_32 binary footprint. M1 measured the TCP behavior on both x86 ports; M2's old-order proof is x86_64, and the final cross-architecture verification remains V rather than being claimed here. The authorized ARP exception adds one boolean and one first-poll status print in the user-space `arp` app, with no kernel or protocol footprint; it is not a zero-cost app change.
 - The ROM invariants remain unchanged: `pack_rom`, `write_disc`, the per-port rosters and `INITRD.BIN` lifecycle are untouched, and no kstats wire or consumer changed. Checklist section 6 is unaffected because the new wait log is a host diagnostic file, not a guest memory tier.
 - M3 used temporary, environment-gated timestamps in `ConsoleIo` and `cd_rom_flow`; they were reverted before the fix. The fix changes only the background-pipeline test's wait boundary, not its assertions, guest code or wire contract.
-- M4 uses the shell's documented `arp started` announcement and prompt as the injector barrier. It does not change the ARP client, frame count, watch duration or assertion; intentional network stalls, lease expiry and settling delays remain.
+- M4 uses the shell's documented `arp started` announcement and prompt as the initial injector barrier. Review follow-up for `5116876779` adds one `apps/arp` `arp watch polling` line after the first poll and makes the test wait for it; frame count, watch duration and assertion remain unchanged, and this is the explicitly authorized sole `apps/` exception. Intentional network stalls, lease expiry and settling delays remain.
+
+- Network and shell invariants for the ARP follow-up: `ne2kd` remains the Ethernet authority and `ipd` the L3 authority; the diagnostic app only prints `arp watch polling` after its first `nic.poll()` returns, without changing frame routing, the RX subscription or background-job reaping. The test waits for that output, so no new resource, route or wire format is introduced.
+- Checklist sections 1, 6 and 7 for the review follow-up: no lower-layer type or dependency is added, no guest memory tier or consumer is changed, and the create/release accounting is unchanged. The ARP exception costs one boolean and one first-poll status print in the user-space app; there is no kernel or protocol footprint and no zero-cost x86_32 claim.
+- The ARP pre-commit gate `review-arp-final-precommit` printed `PASS review-arp-final-precommit exit=0 head=83a0459587e2 seconds=41 DIRTY-TREE`; its raw log is `target/suite-logs/review-arp-final-precommit.log`. The focused x86_64 run `review-arp-x86_64` printed `PASS review-arp-x86_64 exit=0 head=83a0459587e2 seconds=15 DIRTY-TREE`; its raw log is `target/suite-logs/review-arp-x86_64.log`. The focused x86_32 run `review-arp-x86_32` printed `PASS review-arp-x86_32 exit=0 head=83a0459587e2 seconds=12 DIRTY-TREE`; its raw log is `target/suite-logs/review-arp-x86_32.log`. Review follow-up for comment `5116876779` uses the maintainer-authorized `apps/arp` exception: the test waits for `arp watch polling` after the first poll before starting the unchanged ten-frame injector. A new final verify is pending at this point in the log.
 
 ## Milestones
 
@@ -232,7 +236,7 @@ Gate: all four TCP files passed on x86_64 and x86_32 with their times recorded. 
 
 ### M2 — report expired waits
 
-Implemented `[harness] expired <seconds>s: <command or key>` in `tests-integration/src/console/io.rs` for both `run_command` and acknowledged key resend. The reporter writes directly to `std::io::stderr`, flushes it, and appends the same line to `ROSX_HARNESS_WAIT_LOG` when that variable is nonempty. `xtask/src/main.rs` now uses `target/harness-waits-<arch>.log`, empties it before each non-skipped port suite, passes it to Cargo, and prints and flushes its contents after the suite before checking the exit status. The public console API and all guest code are unchanged. The M2 evidence commit is `0f033c6bda89d14b3818d5bbf4597561021e8088`, pushed to `plan-test-runtime-2`.
+Implemented `[harness] expired <seconds>s: <command or key>` in `tests-integration/src/console/io.rs` for both `run_command` and acknowledged key resend. The reporter writes directly to `std::io::stderr`, flushes it, and appends the same line to `ROSX_HARNESS_WAIT_LOG` when that variable is nonempty. `xtask/src/main.rs` now uses `target/harness-waits-<arch>.log`, empties it before each non-skipped port suite, passes it to Cargo, and prints and flushes its contents after the suite before checking the exit status. The public console API is unchanged and M2 itself changed no guest code; the later review-authorized ARP exception is separate. The M2 evidence commit is `0f033c6bda89d14b3818d5bbf4597561021e8088`, pushed to `plan-test-runtime-2`.
 
 Unit tests added for an expired command budget (one line), a met command condition (no line), and an expired acknowledged key (one line). `cargo test -p tests-integration --lib` passed 128 tests; the passing output included direct `[harness] expired` lines, settling the libtest capture question. `cargo test -p xtask` passed 161 tests.
 
@@ -312,6 +316,16 @@ PASS final-verify-dd94117f exit=0 head=dd94117f9257 seconds=2268
 `bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 final-verify-dd94117f cargo xtask verify` on clean head `dd94117f92573e3712716d327d77340b493a2c99` printed `PASS final-verify-dd94117f exit=0 head=dd94117f9257 seconds=2268`. The raw log is `target/suite-logs/final-verify-dd94117f.log`; it covers the gate, build and integration on every registered architecture and the boot-test, and ends with `==> verify: gate, build, integration on every arch, and boot-test all green` and `exit=0`. This verdict belongs to `dd94117f`; the V evidence commit that follows changes only this implementation log, not the gate or code. The pre-commit `v-check-precommit-dd94117f` gate also printed `PASS v-check-precommit-dd94117f exit=0 head=dd94117f9257 seconds=45`.
 
 Section-aware timing from that log: summing the 57 x86_64 integration targets' `finished in` values gives 344.83 s (the other sums are x86_64-mmu 349.74 s, x86_32 345.22 s, riscv64 37.80 s, riscv32 38.26 s and psx 865.74 s). Thus the plan's x86_64 under-300-s target was **not met**. The M0/final per-file comparison leaves no additional expired command/key wait to fix; the remaining time is boot and guest work, intentional network delays and repeated workloads. No test was removed, skipped or loosened to force the target.
+
+## Review-question answers for the follow-up
+
+1. The reporter, harness, ARP and evidence claims were checked against the edited code; the historical dirty-tree qualifications and the 300 s to 120 s deadline correction are explicit.
+2. No lower-layer type or dependency was added; the ARP change uses the existing `Ne2k::poll` and `println!` paths.
+3. No create/release route changed, and no new owned resource was introduced; the watch retains its existing poll loop and tally.
+4. The create-one/release-one accounting is unchanged; the ARP exception costs one boolean and one first-poll status print per watch invocation.
+5. Nothing was added to `system` or `protocol/*`, and no maintainer approval for such a change was needed or sought.
+6. The M1/M2 historical measurements are qualified as dirty-tree runs; the previous V verdict belongs to `dd94117f`, and a new final verify on the ARP review head is pending and must be recorded before merge.
+7. The x86_32 cost is the user-space `arp` app's boolean and first-poll status output, with no kernel or protocol footprint and no zero-cost claim; the 486 ISA gate passed on the edited tree.
 
 ## Friction log
 

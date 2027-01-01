@@ -4,6 +4,7 @@
 > **Origin:** the integration suites dominate the development loop. `plans/integration-speedup-plan.md` brought the `x86_64` suite to 246 s; CI run 53056475577 shows 489 s.
 > **Evidence base:** `tests-integration/src/console/io.rs`, `tests-integration/src/output.rs`, `tests-integration/tests/{tcp_http,tcp_listen,tcp_slirp,tcp_load,ipc_bugs,arp_watch}.rs`, CI run 53056475577, a local `x86_64` run with per-test times, `docs/todo/tcpd-reads-ip-config-only-at-bind-time.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the architecture doc of each subsystem you touch first.
+> **Review scope exception (2027-01-01):** the maintainer explicitly authorized comment `5116876779` to add one `apps/arp` polling-ready announcement and the corresponding test wait. The original no-`apps/` restriction otherwise remains unchanged; no ABI, `system/`, `protocol/*`, `kernel/`, unsafe-count or 486-floor change is authorized.
 
 ## Goal
 

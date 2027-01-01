@@ -102,8 +102,14 @@ struct WatchTally {
 fn watch(nic: &Ne2k, seconds: u64) {
     let deadline = Syscall::now() + seconds * 1000;
     let mut tally = WatchTally { arp_frames: 0, malformed: 0, other: 0 };
+    let mut first_poll = true;
     loop {
-        match nic.poll() {
+        let polled = nic.poll();
+        if first_poll {
+            println!("arp watch polling");
+            first_poll = false;
+        }
+        match polled {
             Ok(Some(frame)) => match ethernet::decode(&frame) {
                 Err(_) => {
                     tally.malformed += 1;
