@@ -4,6 +4,8 @@ Parent document: `plans/test-runtime.md`. Base: `main@784b367`. Running log of e
 
 Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10-02).
 
+The plan PR #272 was merged before the work finished. The execution continues on branch `plan-test-runtime-2`.
+
 ## Decisions taken
 
 - Each choice the plan left open, and each deviation from the plan, with the reason.
