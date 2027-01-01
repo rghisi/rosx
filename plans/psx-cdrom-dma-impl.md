@@ -16,6 +16,8 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - **M1 invariants:** the kernel alone writes `DPCR`; channel 3 is available to `cdd` only through the `IO_POOL` grant. Enable happens after SIO initialization and before any user task starts, with no scheduler, `system`, `protocol/*`, ABI, wire, dependency, or 486-floor change.
 - **Temporary spike unsafe (not committed):** `arch/mips/psx/src/main.rs:88` — one volatile `DPCR` read and bit-15 write just after SIO initialization to enable channel 3 for the spike. The spike and this token are reverted before the M0 gate and commit; the permanent M1 unsafe is recorded separately above.
 - **M2 invariants:** `cdd` remains behind `CdPorts`; the kernel alone owns `DPCR`, and `cdd` uses only its granted channel-3 window. The aligned `SectorBuffer` is owned by `CdDrive`, `dma_sector` is the only sector-transfer route, and `BFRD` is disarmed after a completed or failed transfer. No `system`, `protocol/*`, ABI, wire, scheduler, dependency, or 486-floor change is made; `cdd` adds no `unsafe` token.
+- **M2 commit and M3 method:** M2 is commit `90b87169778b`. The M3 idle runs use the same largest-file/uptime method as M0, with an exact checksum assertion added in the temporary harness. For the primary load comparison, the original M0 harness was restored so the harness does not change between the two heads; one additional stricter-harness trial is recorded separately. The harness is untracked and removed before the gate.
+- **M3 load follow-up:** all five primary M3 trials had zero failed reads and zero wrong checksums. This is a proposal to close `docs/todo/psx-disc-reads-fail-under-cpu-load.md` for the maintainer, not a unilateral closure or a hardware claim; the todo remains open pending that decision.
 
 ## Milestones
 
@@ -78,6 +80,25 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 
 **Not run at M2:** the M3 before/after measurements and real-hardware validation. The full PSX integration suite and `cargo xtask check` passed as named above.
 
+### M3 — measure
+
+- **Heads and timing values:** the M0 baseline is **11 s** on `af82f27f439c` for `/srv/vfsd` (334236 bytes), using the one-second `mem` uptime resolution. The M2/M3 head is `90b87169778b`. Three valid idle trials on that head — `m3-time-2`, `m3-time-3b`, and `m3-time-4` — each measured **10 s**, with the exact expected byte count and checksum `21ef372f`; their spread is 0 s at this resolution. The observed difference is `(10 − 11) / 11 = −9.09%` (9.09% faster in these emulator trials), not a hardware timing claim. `m3-time-1` and `m3-time-3` did not run because the host filesystem filled while writing harness output; they are not measurements and are in the friction log.
+- **Load values:** on M0 head `af82f27f439c`, the five valid original-harness trials `m0-load-1`, `m0-load-2b`, `m0-load-3c`, `m0-load-4`, and `m0-load-5` reported failed-read counts **30, 18, 27, 24, 38** (mean 27.4; range 18–38), with `wrong_checksums=0`. On M3 head `90b87169778b`, the five like-for-like original-harness trials `m3-load-original-1` through `m3-load-original-5` each reported **failed_reads=0, wrong_checksums=0, spinner_launched=true**. The observed failed-read mean difference is **−100%** in this five-trial set; wrong checksums stayed at zero. The additional stricter-harness trial `m3-load-1` also reported `failed_reads=0`, `wrong_checksums=0`, and `spinner_launched=true`. No wrong checksum was observed, so no measurement was stopped by that rule.
+- **Interpretation and follow-up:** DMA removed the observed load-related read failures in these PSX-emulator measurements, but this does not prove correct reads on real hardware or under every scheduling condition. With five trials showing no failure, I propose that the maintainer close `docs/todo/psx-disc-reads-fail-under-cpu-load.md`; it remains open here. No scheduler, retry-limit, bus-timing, or wire change was made.
+- **Gate:** after deleting the temporary harness, `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check-1 cargo xtask check` → `PASS m3-check-1 exit=0 head=90b87169778b seconds=83 DIRTY-TREE`. The M2 full PSX suite remains the runtime gate for the same production head `90b87169778b` (`m2-psx-suite-3`, PASS, 832 s).
+
+**M3 checklist answers:**
+
+1. **Documents:** the evidence log records both heads, all timing/load values, the harness choice, and the open todo proposal. The production architecture documents from M2 remain accurate; no hardware claim is added.
+2. **Layers:** M3 changes no production type or dependency; it only measures the existing `cdd` path and temporary test harness.
+3. **Routing and release:** no resource route or release path changed. The temporary spinner and harness sessions are torn down by the existing harness.
+4. **Cost:** the measurements use the existing `mem`, `wc`, and `spinner busy` paths. The timing resolution is one guest second; the load counts are observed outcomes, not a performance guarantee.
+5. **Contracts:** no `system`, `protocol/*`, ABI, wire format, third-party dependency, scheduler, or 486-floor change was made.
+6. **Numbers:** both SHAs and all values are recorded above; the timing difference is −9.09%, and the observed load mean difference is −100%. No memory pin or roster count changed.
+7. **x86_32:** no x86_32 runtime code changed. The gate's x86_32 ISA stage applies; all runtime measurements are PSX-emulator evidence only.
+
+**Not run at M3:** real-hardware validation and the final V suite. The M3 `cargo xtask check` gate passed as named above.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -95,3 +116,5 @@ M1 | initial check-style reported arch/mips/psx unsafe count 30 against baseline
 M2 | the first converted fake-drive test run did not compile because read_data and the old sector-position fields remained | TASK | completed the whole-sector DMA fake and replaced obsolete byte-copy assertions
 M2 | the first full PSX suite attempt returned exit 4 because another xtask was live | ENV-TRAP | suite not run; queued again
 M2 | the second queued PSX suite attempt also returned exit 4 after the quiet-host wait | ENV-TRAP | 1800 s waiting; the third attempt ran after the external verifies exited
+M3 | the first timing attempt could not write its harness output because the root filesystem was full | ENV-TRAP | removed a dead-PID PCSX tmpfs file and this worktree's incremental cache; trial not run
+M3 | a second timing attempt hit the same full-filesystem output failure | ENV-TRAP | cleared dead PCSX tmpfs state and regenerable incremental caches; trial not run
