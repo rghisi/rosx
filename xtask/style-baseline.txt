@@ -34,7 +34,7 @@ unsafe apps/bench 5
 unsafe apps/faultprb 2
 unsafe apps/stress 4
 unsafe apps/threads 1
-unsafe arch/mips/psx 29
+unsafe arch/mips/psx 30
 unsafe arch/riscv/riscv-generic 9
 unsafe arch/riscv/riscv-generic-kernel 16
 unsafe arch/riscv/riscv32 2

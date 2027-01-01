@@ -13,7 +13,10 @@ mod virt;
 
 use crate::cpu::Mips;
 use crate::elf_arch::PsxElfArch;
-use crate::virt::{CD_IO, CD_IO_LEN, DEBUG_PORT, RAM_BASE, RAM_SIZE_REG, RAM_WINDOW, SIO1_IO, SIO1_LEN};
+use crate::virt::{
+    CD_IO, CD_IO_LEN, DEBUG_PORT, DMA3_IO, DMA3_IO_LEN, DPCR, RAM_BASE, RAM_SIZE_REG, RAM_WINDOW,
+    SIO1_IO, SIO1_LEN,
+};
 use core::panic::PanicInfo;
 use kernel::future::FutureOwner;
 use kernel::kernel::Kernel;
@@ -38,6 +41,7 @@ impl Platform for PsxPlatform {
     const IO_POOL: &'static [IoRange] = &[
         IoRange::new(IoSpace::Memory, SIO1_IO, SIO1_LEN),
         IoRange::new(IoSpace::Memory, CD_IO, CD_IO_LEN),
+        IoRange::new(IoSpace::Memory, DMA3_IO, DMA3_IO_LEN),
     ];
 }
 
@@ -71,6 +75,15 @@ fn panic(info: &PanicInfo) -> ! {
     kernel::panic::handle_panic(info);
 }
 
+/// Enable CD-ROM DMA channel 3 while preserving every other DPCR field.
+/// See docs/rationale/mips-psx-machine-seams.md.
+fn enable_cd_dma() {
+    unsafe {
+        let dpcr = (DPCR as *const u32).read_volatile();
+        (DPCR as *mut u32).write_volatile(dpcr | (1 << 15));
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main() -> ! {
     kernel::platform::output::setup_default_output(&OUTPUT);
@@ -81,6 +94,7 @@ extern "C" fn kernel_main() -> ! {
     let rom = rom_window(top);
     let blocks = boot_memory(top, rom);
     sio::init();
+    enable_cd_dma();
     kernel::kernel::bootstrap(&blocks, &OUTPUT);
     kprintln!("[KERNEL] Initializing");
     let files = kernel::rom::validate(rom)
