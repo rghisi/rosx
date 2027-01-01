@@ -173,6 +173,7 @@ Added `rerun-failed.sh --container` and an optional absolute target-root argumen
 
 ## V — merge evidence
 
+PASS verify-container exit=0 head=dce942cc0656 seconds=1366
 - Suite `verify-container`, head `dce942cc065607b1165fd910c1e0c0583705a902`, clean tree: `bash .claude/skills/xtask-verify/scripts/suite.sh verify-container bash xtask/container/run.sh cargo xtask verify` — `PASS`, exit 0, 1366 seconds. The verdict and log name the scope `ran gate, x86_64, x86_64-mmu; left to CI: x86_32, riscv64, riscv32, psx, boot-test`.
 - This is the merge evidence for the verified code head `dce942cc`. The V commit that records this verdict and marks the plan complete is docs-only; no code changes follow the verified head. M3 commit: `dce942cc065607b1165fd910c1e0c0583705a902`.
 
