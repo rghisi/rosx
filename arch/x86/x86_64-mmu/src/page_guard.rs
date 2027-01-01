@@ -1,7 +1,7 @@
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use memory_guarded::{PAGE_SIZE, PageGuard};
-use rosx_boot_common::pagetable::{ENTRIES_PER_TABLE, PAGE_TABLE_BYTES};
+use rosx_boot_common::pagetable::{ENTRIES_PER_TABLE, PAGE_TABLE_BYTES, PRESENT};
 use system::boot_info::HIGHER_HALF_OFFSET;
 use x86_64::VirtAddr;
 use x86_64::instructions::tlb;
@@ -9,7 +9,6 @@ use x86_64_generic::pagetable;
 
 static TABLES_ROOT: AtomicU64 = AtomicU64::new(0);
 static MAPPED_2MIB: AtomicUsize = AtomicUsize::new(0);
-static LAST_GUARD_UNMAP: AtomicU64 = AtomicU64::new(u64::MAX);
 
 #[derive(Default)]
 pub struct X86PageGuard;
@@ -79,11 +78,6 @@ fn change_page(page: usize, mapped: bool) -> bool {
     if pagetable::set_page_mapped(&mut tables, root, mapped_2mib, physical, mapped).is_err() {
         return false;
     }
-    if mapped {
-        LAST_GUARD_UNMAP.store(u64::MAX, Ordering::SeqCst);
-    } else {
-        LAST_GUARD_UNMAP.store(physical, Ordering::SeqCst);
-    }
     tlb::flush(identity);
     tlb::flush(higher);
     true
@@ -93,8 +87,16 @@ pub(crate) fn report_guard_fault(address: u64) {
     let Some(physical) = physical_page_containing(address) else {
         return;
     };
-    let guard = LAST_GUARD_UNMAP.load(Ordering::SeqCst);
-    if physical == guard {
+    if physical == 0 {
+        return;
+    }
+    let Some((root, mapped_2mib, tables)) = table_context() else {
+        return;
+    };
+    let Ok(entry) = pagetable::page_entry(&tables, root, mapped_2mib, physical) else {
+        return;
+    };
+    if entry & PRESENT == 0 {
         kernel::kprintln!("[MMU] guard unmap={physical:#x}");
     }
 }

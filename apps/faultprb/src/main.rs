@@ -12,7 +12,7 @@ const SPEC: Spec = Spec {
     name: "faultprb",
     summary: "probe CPU faults on the x86_64-mmu port",
     usage: &[
-        "faultprb <null|text|high|overflow|thread|syscall>",
+        "faultprb <null|text|high|overflow|overflow-after-thread|thread|syscall>",
         "faultprb rodata <hex-address>",
     ],
     commands: &[
@@ -42,6 +42,11 @@ const SPEC: Spec = Spec {
             summary: "recurse into the task stack guard page",
         },
         Command {
+            name: "overflow-after-thread",
+            usage: "",
+            summary: "recurse into a stack guard after a worker exits",
+        },
+        Command {
             name: "thread",
             usage: "",
             summary: "fault in a second thread of the same program",
@@ -58,6 +63,7 @@ const SPEC: Spec = Spec {
         "faultprb high",
         "faultprb rodata <hex-address>",
         "faultprb overflow",
+        "faultprb overflow-after-thread",
         "faultprb thread",
         "faultprb syscall",
     ],
@@ -99,6 +105,7 @@ fn main() {
         ["overflow"] => {
             let _ = overflow_probe();
         }
+        ["overflow-after-thread"] => overflow_after_thread_probe(),
         ["thread"] => thread_probe(),
         ["syscall"] => syscall_probe(),
         [] => println!("{}", help::render(&SPEC, help::Topic::Overview)),
@@ -133,15 +140,20 @@ fn probe_access(address: u64, access: ProbeAccess) -> [u8; 4] {
                 for (index, byte) in original.iter().enumerate() {
                     pointer.add(index).write_volatile(*byte);
                 }
+                original
             }
             ProbeAccess::Restore(value) => {
                 for (index, byte) in value.iter().enumerate() {
                     pointer.add(index).write_volatile(*byte);
                 }
+                let mut restored = [0u8; 4];
+                for (index, byte) in restored.iter_mut().enumerate() {
+                    *byte = pointer.add(index).read_volatile();
+                }
+                restored
             }
-            ProbeAccess::Read | ProbeAccess::Zero => {}
+            ProbeAccess::Read | ProbeAccess::Zero => original,
         }
-        original
     }
 }
 
@@ -163,6 +175,19 @@ fn write_probe(address: u64, preserve: bool) {
         ProbeAccess::Zero
     };
     let _ = probe_access(address, access);
+}
+
+fn overflow_after_thread_probe() {
+    let Some(worker) = Syscall::spawn(noop as *const () as usize) else {
+        println!("faultprb overflow-after-thread: spawn failed");
+        return;
+    };
+    if Syscall::wait_for_exit_status(worker).is_err() {
+        println!("faultprb overflow-after-thread: wait failed");
+        return;
+    }
+    println!("faultprb overflow-after-thread: worker exited");
+    let _ = overflow_probe();
 }
 
 fn thread_probe() {
@@ -196,8 +221,12 @@ fn syscall_probe() {
         0,
         0,
     );
-    let _ = probe_access(KERNEL_TEXT, ProbeAccess::Restore(original));
-    println!("faultprb syscall: output write returned; original restored");
+    let restored = probe_access(KERNEL_TEXT, ProbeAccess::Restore(original));
+    if restored == original {
+        println!("faultprb syscall: output write returned; original restored");
+    } else {
+        println!("faultprb syscall: restore mismatch");
+    }
 }
 
 fn noop() {}

@@ -48,15 +48,30 @@ fn high_reports_and_ends_program_in_its_own_vm() {
 
 #[test]
 fn overflow_reports_and_ends_program_in_its_own_vm() {
-    if arch::current().facts().name != "x86_64-mmu" {
-        eprintln!("skip overflow: only x86_64-mmu has stack guards");
+    let _ = assert_overflow_guard("overflow");
+}
+
+#[test]
+fn overflow_after_thread_reports_and_ends_program_in_its_own_vm() {
+    let Some(report) = assert_overflow_guard("overflow-after-thread") else {
         return;
+    };
+    assert!(
+        report.contains("faultprb overflow-after-thread: worker exited"),
+        "the worker did not exit before the overflow:\n{report}"
+    );
+}
+
+fn assert_overflow_guard(case: &str) -> Option<String> {
+    if arch::current().facts().name != "x86_64-mmu" {
+        eprintln!("skip {case}: only x86_64-mmu has stack guards");
+        return None;
     }
     let mut session = QemuSession::spawn();
     let boot_mark = session.mark();
     session.expect_output("rose>", BOOT_BUDGET);
     let mark = session.mark();
-    session.send_line("faultprb overflow");
+    session.send_line(&format!("faultprb {case}"));
     session.expect_output_since(mark, "[FAULT] vector=14 error=0x2 addr=", OP_BUDGET);
     session.expect_output_since(mark, "[FAULT] app fault, ending program", OP_BUDGET);
     session.expect_output_since(mark, "faultprb faulted", OP_BUDGET);
@@ -128,6 +143,7 @@ fn overflow_reports_and_ends_program_in_its_own_vm() {
         session.is_running(),
         "the VM exited after the fault:\n{report}"
     );
+    Some(report)
 }
 
 #[test]
@@ -213,6 +229,10 @@ fn syscall_restores_kernel_text_on_flat_x86_ports() {
     std::thread::sleep(Duration::from_millis(500));
     let report = session.content_since(mark);
     assert!(!report.contains("[FAULT]"), "the flat probe faulted:\n{report}");
+    assert!(
+        !report.contains("faultprb syscall: restore mismatch"),
+        "the restored bytes differ from the original:\n{report}"
+    );
     assert!(session.is_running(), "the flat VM exited:\n{report}");
 }
 

@@ -35,7 +35,9 @@ whose RIP is in that function. M4 adds `thread`, which faults in a spawned worke
 main thread waits, and `syscall`, which uses a completed worker handle with kernel
 text as a WaitFuture output pointer. On the twin that write faults and halts the
 kernel; on flat x86 ports the probe reads and restores the original four bytes
-after `WaitFuture` returns. App-classified cases require the ending-program
+after `WaitFuture` returns, then reads them back before printing the success line.
+The `overflow-after-thread` case waits for a clean worker before recursing, covering
+fault-time guard classification after stack release. App-classified cases require the ending-program
 line, `faultprb faulted`, a later shell prompt and a still-running VM; the syscall
 case requires a kernel-classified halt and no later prompt on the twin. The optimized x86_64
 ELF disassembly shows a `0x408`-byte frame and an indirect recursive call, rather
