@@ -303,7 +303,7 @@ Gate: all three final runs passed on each of x86_64 and x86_32 at the recorded h
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`bash .claude/skills/xtask-verify/scripts/suite.sh --wait 3600 final-verify-dd94117f cargo xtask verify` on clean head `dd94117f92573e3712716d327d77340b493a2c99` printed `PASS final-verify-dd94117f exit=0 head=dd94117f9257 seconds=2268`. The raw log is `target/suite-logs/final-verify-dd94117f.log`; it covers the gate, build and integration on every registered architecture and the boot-test, and ends with `==> verify: gate, build, integration on every arch, and boot-test all green` and `exit=0`. This verdict belongs to `dd94117f`; the V evidence commit that follows changes only this implementation log, not the gate or code. The pre-commit `v-check-precommit-dd94117f` gate also printed `PASS v-check-precommit-dd94117f exit=0 head=dd94117f9257 seconds=45`.
 
 ## Friction log
 
