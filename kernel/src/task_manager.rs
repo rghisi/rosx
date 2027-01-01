@@ -85,6 +85,16 @@ impl TaskManager {
             .any(|task| task.group() == group && task.state() != Terminated)
     }
 
+    pub(crate) fn group_members(&self, group: GroupId) -> Vec<TaskHandle> {
+        let mut members = Vec::new();
+        self.tasks.visit_with_handles(|handle, task| {
+            if task.group() == group && task.state() != Terminated {
+                members.push(TaskHandle::from(handle));
+            }
+        });
+        members
+    }
+
     pub(crate) fn snapshot_processes(&self) -> Vec<ProcessSnapshot> {
         let mut rows: Vec<ProcessSnapshot> = Vec::new();
         self.tasks.visit(|task| {
@@ -230,6 +240,23 @@ mod tests {
         assert!(manager.group_has_live_members(group));
         manager.set_state(sibling, Terminated);
         assert!(!manager.group_has_live_members(group));
+    }
+
+    #[test]
+    fn group_members_lists_only_live_members_of_one_group() {
+        let mut manager = TaskManager::new();
+        let first = manager.add_task(Task::new("first", 0, 0)).unwrap();
+        let group = manager.get_group(first).unwrap();
+        let sibling = manager.add_task(new_entrypoint_task(0, group)).unwrap();
+        let dead = manager.add_task(new_entrypoint_task(0, group)).unwrap();
+        let other = manager.add_task(Task::new("other", 0, 0)).unwrap();
+        manager.set_state(dead, Terminated);
+
+        assert_eq!(manager.group_members(group), alloc::vec![first, sibling]);
+        assert_eq!(
+            manager.group_members(manager.get_group(other).unwrap()),
+            alloc::vec![other]
+        );
     }
 
     #[test]

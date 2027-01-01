@@ -149,6 +149,9 @@ mod tests {
         assert!(roster_has("riscv64", "uartd"));
         assert!(!roster_has("riscv64", "sio1d"));
         assert!(roster_has("x86_64", "ipcprobe"));
+        assert!(roster_has("x86_64", "syncprb"));
+        assert!(roster_has("riscv64", "syncprb"));
+        assert!(!roster_has("psx", "syncprb"));
         assert!(roster_has("x86_32", "atad"));
     }
 

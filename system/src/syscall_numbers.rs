@@ -40,6 +40,8 @@ pub enum SyscallNum {
     IpcListServices = 49,
     IoAcquire = 50,
     IoRelease = 51,
+    FutexWait = 52,
+    FutexWake = 53,
 }
 
 impl TryFrom<usize> for SyscallNum {
@@ -86,6 +88,8 @@ impl TryFrom<usize> for SyscallNum {
             49 => Ok(Self::IpcListServices),
             50 => Ok(Self::IoAcquire),
             51 => Ok(Self::IoRelease),
+            52 => Ok(Self::FutexWait),
+            53 => Ok(Self::FutexWake),
             _ => Err(()),
         }
     }
@@ -155,6 +159,8 @@ mod tests {
             SyscallNum::IpcListServices,
             SyscallNum::IoAcquire,
             SyscallNum::IoRelease,
+            SyscallNum::FutexWait,
+            SyscallNum::FutexWake,
         ];
         for number in live {
             assert_eq!(SyscallNum::try_from(number as usize).unwrap(), number);

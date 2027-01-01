@@ -49,7 +49,7 @@ pub const SEARCH_PATH: [Directory; 5] = [
     Directory::Stress,
 ];
 
-pub const APP_DIRECTORIES: [(&str, Directory); 56] = [
+pub const APP_DIRECTORIES: [(&str, Directory); 57] = [
     ("pi", Directory::Stress),
     ("randomd", Directory::Srv),
     ("echo", Directory::Srv),
@@ -65,6 +65,7 @@ pub const APP_DIRECTORIES: [(&str, Directory); 56] = [
     ("tetris", Directory::Games),
     ("conway", Directory::Games),
     ("threads", Directory::Tests),
+    ("syncprb", Directory::Tests),
     ("waitset", Directory::Tests),
     ("inputd", Directory::Srv),
     ("ps2d", Directory::Srv),
@@ -115,7 +116,7 @@ pub fn directory_of(app: &str) -> Option<Directory> {
         .map(|(_, directory)| *directory)
 }
 
-pub const RISCV64_APPS: [&str; 36] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ipcprobe", "ted", "exiter", "spinner", "mmio"];
+pub const RISCV64_APPS: [&str; 37] = ["mount", "vfsd", "inputd", "uartd", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "syncprb", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ipcprobe", "ted", "exiter", "spinner", "mmio"];
 
 pub const PSX_APPS: [&str; 38] = ["mount", "vfsd", "inputd", "sio1d", "cdd", "blockd", "attach", "shell", "init", "pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfs", "snake", "tetris", "conway", "threads", "waitset", "stress", "bench", "fsbench", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "leaky", "ted", "exiter", "spinner", "mmio"];
 
@@ -133,8 +134,8 @@ mod tests {
     }
 
     #[test]
-    fn table_carries_fifty_six_apps_with_unique_names() {
-        assert_eq!(APP_DIRECTORIES.len(), 56);
+    fn table_carries_fifty_seven_apps_with_unique_names() {
+        assert_eq!(APP_DIRECTORIES.len(), 57);
         for (name, _) in APP_DIRECTORIES {
             assert_eq!(
                 APP_DIRECTORIES.iter().filter(|(other, _)| *other == name).count(),
@@ -233,7 +234,7 @@ mod tests {
     fn tests_directory_taxonomy_is_pinned() {
         assert_eq!(
             apps_in(Directory::Tests).collect::<Vec<&str>>(),
-            ["bulk", "ping", "threads", "waitset", "leaky", "ipcprobe", "exiter", "spinner", "mmio", "faultprb"]
+            ["bulk", "ping", "threads", "syncprb", "waitset", "leaky", "ipcprobe", "exiter", "spinner", "mmio", "faultprb"]
         );
     }
 
@@ -259,8 +260,8 @@ mod tests {
     }
 
     #[test]
-    fn riscv64_roster_carries_thirty_six_unique_apps() {
-        assert_eq!(RISCV64_APPS.len(), 36);
+    fn riscv64_roster_carries_thirty_seven_unique_apps() {
+        assert_eq!(RISCV64_APPS.len(), 37);
         for name in RISCV64_APPS {
             assert_eq!(
                 RISCV64_APPS.iter().filter(|other| **other == name).count(),
@@ -343,5 +344,7 @@ mod tests {
         }
         assert!(!PSX_ROM_APPS.contains(&"uartd"));
         assert!(!PSX_ROM_APPS.contains(&"ipcprobe"));
+        assert!(!PSX_ROM_APPS.contains(&"syncprb"));
+        assert!(!PSX_APPS.contains(&"syncprb"));
     }
 }

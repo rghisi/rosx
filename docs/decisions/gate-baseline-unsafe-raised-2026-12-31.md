@@ -12,6 +12,10 @@ M0's fault probe deliberately performs volatile accesses to invalid or protected
 
 - apps/faultprb: 0 -> 1
 
+PR review 5113294917: the mutex guard derives shared and mutable references from UnsafeCell inside Deref/DerefMut; the atomic state and guard borrows provide exclusion that safe Rust cannot express.
+
+- usrlib: 73 -> 74
+
 ## Alternatives
 Fixing the cause so the baseline stays put.
 

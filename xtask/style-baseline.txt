@@ -52,5 +52,5 @@ unsafe kernel 387
 unsafe memory/flat 8
 unsafe memory/guarded 13
 unsafe tests-integration 6
-unsafe usrlib 73
+unsafe usrlib 74
 unsafe xtask 5
