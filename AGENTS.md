@@ -26,12 +26,14 @@ cargo xtask verify all               # gate + integration on every port + boot-t
 cargo xtask build [x86_64|x86_32]    # apps + ROM + kernel + boot artifacts (FAT boot disk needs mtools)
 cargo xtask run [x86_64|x86_32]      # boot QEMU to the shell prompt
 cargo xtask test [--skip-integration]
+bash .claude/skills/xtask-verify/scripts/suite.sh verify-container bash xtask/container/run.sh cargo xtask verify
+bash xtask/container/run.sh [--kvm] [--limit <count>] <command...>
 cargo xtask decisions                # open decisions and every todo, by priority
 cargo xtask install-hooks            # git pre-commit hook running the gate
 ```
 
 - `cargo xtask help` lists every subcommand; CI recipes are in `.github/workflows/ci.yml` and `build-artifacts.yml`.
-- Integration tests: `cargo xtask test` builds the release kernel and sets `ROSX_KERNEL_ELF`; by hand, `ROSX_KERNEL_ELF=<prebuilt release kernel — absolute path> cargo test -p tests-integration -- --test-threads=1` (add `ROSX_ARCH=x86_32` for the 32-bit port). With neither variable set the harness fails loudly; `ROSX_QEMU_PROFILE=dev|release` is the explicit opt-in to a harness-built kernel.
+- Integration tests: `cargo xtask test` builds the release kernel and sets `ROSX_KERNEL_ELF`; by hand, `ROSX_KERNEL_ELF=<prebuilt release kernel — absolute path> cargo test -p tests-integration -- --test-threads=1` (add `ROSX_ARCH=x86_32` for the 32-bit port). With neither variable set the harness fails loudly; `ROSX_QEMU_PROFILE=dev|release` is the explicit opt-in to a harness-built kernel. Host runs are serialized and wait for a quiet host. The Podman wrapper gives each run a separate `target-container`, caches and network and applies a labelled container limit; `suite.sh` detects it and skips the host quiet wait. For a failed container suite, `rerun-failed.sh <name> --arch <arch> --container` reads the host log and reruns through the wrapper with `target-container` artifacts.
 - Unit tests: `cargo test -p kernel -- --test-threads=1`, `cargo test -p rxfs`, `cargo test -p usrlib`.
 - `cargo build --workspace` is intentionally unsupported: bare-metal bins and PIE apps cannot compile for the host.
 - Boot media, QEMU wiring and harness facts: `docs/architecture/boot-media-and-harness.md`.
@@ -129,7 +131,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 Skills live in `.claude/skills/<name>/`. Both Claude Code (`/<name>`) and OpenCode (`@<name>` in a prompt) read them. Load the skill before the task it names.
 
-- `xtask-verify` — before `cargo xtask test` or `verify`, before you cite a suite result, and when an integration case fails. A verdict comes from the log files and belongs to the head it ran on; truncated output means the suite never ran.
+- `xtask-verify` — before `cargo xtask test` or `verify`, before you cite a suite result, and when an integration case fails. A verdict comes from the log files and belongs to the head it ran on; truncated output means the suite never ran. Container runs use `suite.sh ... bash xtask/container/run.sh ...`; `rerun-failed.sh --container` uses the host log and container artifacts.
 - `record-unsafe-or-baseline-raise` — before you add or remove an `unsafe` token, a comment, a doc comment on an unsafe item or a lint attribute, and when `check-style` reports a baseline change.
 - `design-review` — before you change a subsystem, a trait boundary, a crate dependency or a wire format, and again before you commit; it finds the architecture docs and checklist sections that apply.
 - `pr-description` — when you write or refresh a PR body, and after you push more commits to a PR; `update-pr.sh` checks the body against the commits.

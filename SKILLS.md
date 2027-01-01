@@ -52,7 +52,7 @@ Eleven skills turn the repeated procedures of this repository into short, loadab
 1. Take over: `new-plan-step/scripts/resume.sh <PR>`, then read the plan and the impl log.
 2. `scripts/plan-status.sh plans/<slug>.md` prints the milestone table and the next step (`NEXT: M2`, `NEXT: V` or `NEXT: finish`). The commits, not the agent's memory, hold the state, so a new session can resume.
 3. Per milestone: change, `design-review`, the gate through `xtask-verify`, `unsafe` records, the impl entry, one commit, `retro`.
-4. Merge evidence: `suite.sh verify cargo xtask verify` runs the gate and integration on x86_64 and x86_64-mmu by default; `verify all` runs every port and the boot test. Record the verdict lines in the impl log. CI is the final gate.
+4. Merge evidence: `suite.sh verify cargo xtask verify` runs the gate and integration on x86_64 and x86_64-mmu by default; `verify all` runs every port and the boot test. For the Podman environment, use `suite.sh verify-container bash xtask/container/run.sh cargo xtask verify`; the wrapper detects itself and skips the host quiet wait. Record the verdict lines in the impl log. CI is the final gate.
 5. Finish: `pr-description/scripts/update-pr.sh <PR> <body-file> --title "<result>"` drops the `Plan ` prefix and states what the PR now does.
 
 ## `xtask-verify`
@@ -62,10 +62,10 @@ Eleven skills turn the repeated procedures of this repository into short, loadab
 **Use it when** you run `cargo xtask test` or `verify`, cite a suite result as evidence, or an integration case fails.
 
 **How.**
-- `scripts/suite.sh <name> cargo xtask verify` waits for a quiet host, runs the suite and prints the verdict. Add `--no-quiet` for `cargo xtask check`.
+- `scripts/suite.sh <name> cargo xtask verify` waits for a quiet host, runs the suite and prints the verdict. Add `--no-quiet` for `cargo xtask check`. For a container run, use `suite.sh <name> bash xtask/container/run.sh cargo xtask verify`; automatic wrapper detection skips the quiet wait, while host runs keep it.
 - The verdict is `PASS`, `FAIL`, `INCOMPLETE` or `NEVER-RAN`, with `STALE-HEAD` and `DIRTY-TREE` notes. The exit code carries it.
 - `scripts/verdict.sh <name>` reads an earlier verdict. `scripts/quiet-host.sh` checks the host alone.
-- `scripts/rerun-failed.sh <name> --arch <x86_64|x86_64-mmu|x86_32>` reruns the one failed test target once. Only a second failure is real.
+- `scripts/rerun-failed.sh <name> --arch <x86_64|x86_64-mmu|x86_32> [--suite <target>] [--container]` reruns the one failed test target once. Only a second failure is real. `--container` reads the host suite log but uses `target-container` artifacts through the wrapper.
 
 ## `qemu-integration-debugging`
 
@@ -73,7 +73,7 @@ Eleven skills turn the repeated procedures of this repository into short, loadab
 
 **Use it when** you run the integration suites by hand, boot QEMU by hand, or an x86_32 run fails at once.
 
-**How.** `scripts/by-hand-env.sh <x86_64|x86_32>` prints `ROSX_ARCH` and the absolute `ROSX_KERNEL_ELF`, and names each missing boot file with the command that builds it. The skill lists the required QEMU flags, the flaky rows and the CI checks that mislead.
+**How.** `scripts/by-hand-env.sh <x86_64|x86_64-mmu|x86_32> [release|debug] [target-root]` prints `ROSX_ARCH` and the absolute `ROSX_KERNEL_ELF`, and names each missing boot file with the command that builds it. Pass an absolute `target-container` root for wrapper-built artifacts. The skill lists the required QEMU flags, the flaky rows and the CI checks that mislead.
 
 ## `record-unsafe-or-baseline-raise`
 
