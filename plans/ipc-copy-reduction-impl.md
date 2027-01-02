@@ -18,6 +18,7 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - `blockd` probes the device before allocating a write buffer. If probing fails or the size is invalid, it calls `read_data_into` with an empty destination solely to release the token, then returns the original `NotFound`/protocol error. Normal writes read exactly `count * block_size` bytes; `atad` uses `count * SECTOR_BYTES` on both ATA faces.
 - M2 leaves `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged: `RemoteWindow` and both volume probes pass their allocated buffers to the client instead of copying a returned vector.
 - M2 is commit `0dd274d09ca6b8194c8dcaeaaa036610d0d7770e`.
+- M3 is commit `57bbcaf789bfb113eb3372494d6a6409d952f0c0`.
 - M3's protocol-path trigger was checked against the actual diff: `Vfs::read_whole` and `VfsFile::read` change only user-space buffer handling; no VFS request/reply layout or `system` contract changes. The plan's 2026-12-30 approval covers the `protocol/vfs` client work.
 - M3 converts the `stat` size to `usize` before opening the file, preallocates the image and tracks `filled` separately. `VfsFile::read` bounds the destination with `min(count, space_left)`; an overlong object therefore returns the data error from `read_data_into` and releases its token instead of panicking in `copy_from_slice`.
 - The final `docs-for.sh` pass also names `fs-engines.md`; M3 does not change the `Engine` or `BlockDevice` traits, engine constructors, or any engine implementation, so those invariants remain untouched.
@@ -188,7 +189,49 @@ These prove the VFS read path on x86_64 and x86_32, including the 131072-byte `i
 
 ## V — merge evidence
 
-Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
+`cargo xtask verify all` ran on the clean final head `57bbcaf789bfb113eb3372494d6a6409d952f0c0`:
+
+```bash
+bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify all
+# PASS verify exit=0 head=57bbcaf789bf seconds=2420
+# ==> verify scope: ran gate, x86_64, x86_64-mmu, x86_32, riscv64, riscv32, psx, boot-test; left to CI: none
+```
+
+There was no `STALE-HEAD` or `DIRTY-TREE` note. The verdict belongs to `57bbcaf7`; the subsequent V evidence-log commit is docs-only.
+
+Final baseline: three TCG boots per port at the same head, using the temporary `zz_tmp_baseline.rs` test and `fsbench /fsbrun 2`. The temporary file was removed afterward. Each cell below is the `.best` line from that boot; `read_full` also records its iteration count and normalized ms/op. Raw logs are `target/suite-logs/v-baseline-x86_64.log` and `target/suite-logs/v-baseline-x86_32.log`.
+
+```bash
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet v-baseline-x86_64 env ROSX_ARCH=x86_64 ROSX_QEMU_ACCEL=tcg ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx/release/rosx cargo test -p tests-integration --test zz_tmp_baseline -- --test-threads=1 --nocapture
+# PASS v-baseline-x86_64 exit=0 head=57bbcaf789bf seconds=58 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet v-baseline-x86_32 env ROSX_ARCH=x86_32 ROSX_QEMU_ACCEL=tcg ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx-i486/release/rosx-x86_32 cargo test -p tests-integration --test zz_tmp_baseline -- --test-threads=1 --nocapture
+# PASS v-baseline-x86_32 exit=0 head=57bbcaf789bf seconds=61 DIRTY-TREE
+```
+
+| Port | Boot | `read_full` elapsed_ms | iterations | `read_full` ms/op | `read_small` ns/op | `elf_load` ns/op | `control` ns/op |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| x86_64 | 1 | 390 | 1 | 390 | 447916 | 33500000 | 110000 |
+| x86_64 | 2 | 1180 | 3 | 393.333333 | 442708 | 33666666 | 110000 |
+| x86_64 | 3 | 390 | 1 | 390 | 447916 | 32750000 | 110000 |
+| x86_32 | 1 | 560 | 1 | 560 | 588541 | 43333333 | 343750 |
+| x86_32 | 2 | 530 | 1 | 530 | 604166 | 44666666 | 341796 |
+| x86_32 | 3 | 550 | 1 | 550 | 562500 | 44166666 | 344444 |
+
+All M0 `read_full` best lines had one iteration, so the M0 table's ms values are directly comparable to the normalized V values. Percentages below are `(V best - comparison) / comparison * 100`; negative means faster. The threshold rule is `V best > M0 worst`, not a comparison with the M0 best.
+
+| Port | Row | M0 best | M0 worst | V best | V vs M0 best | V vs M0 worst | Threshold |
+|---|---|---:|---:|---:|---:|---:|---|
+| x86_64 | `read_full` (ms/op) | 450 | 470 | 390 | -13.333% | -17.021% | none |
+| x86_64 | `read_small` (ns/op) | 515625 | 520833 | 442708 | -14.141% | -15.000% | none |
+| x86_64 | `elf_load` (ns/op) | 39583333 | 42916666 | 32750000 | -17.263% | -23.689% | none |
+| x86_64 | `control` (ns/op) | 107500 | 110000 | 110000 | +2.326% | +0.000% | none; equal to worst M0 |
+| x86_32 | `read_full` (ms/op) | 560 | 630 | 530 | -5.357% | -15.873% | none |
+| x86_32 | `read_small` (ns/op) | 682291 | 739583 | 562500 | -17.557% | -23.944% | none |
+| x86_32 | `elf_load` (ns/op) | 45333333 | 54705882 | 43333333 | -4.412% | -20.789% | none |
+| x86_32 | `control` (ns/op) | 343750 | 345552 | 341796 | -0.568% | -1.087% | none |
+
+No row satisfies the plan's warning condition, so there are no `WARNING: threshold exceeded:` lines. The control row shows the expected host/run variation rather than a claimed speed-up.
 
 ## Friction log
 
