@@ -218,6 +218,7 @@ WARNING: threshold exceeded: other Free-memory delta with 4 held connections, Ki
 
 ## Review 6586838084
 
+- `5119597967`: fixed in `3f869d3f`. `poolhttp` continues after a per-connection `Share` error and stops on `Transport`; `review-tcp-http-final` passed all 3 HTTP tests in 121 s on clean head `87a458ec611c`. The reset cases do not force a `Share` error and are not evidence for the classification.
 - `5119597971`: fixed in `3f869d3f`. `shutdown` stores `STOP` while holding `HANDOFFS` before `notify_all`; the existing Ctrl-C cleanup case passed in the same suite.
 - `5119597975`: fixed in `3f869d3f`. `TcpState::retire_or_take` marks only connections with pending read/write state and purges idle connections; `cargo test -p tcp-protocol` passed 47 tests, including the new retirement regression test.
 - `5119597980`: merge `117bb924` retains both `poolhttp` and `faultprb` and updates the pinned app count to 58. `review-merge-check` passed `cargo xtask check` in 95 s on the resolved tree. `review-final-verify` passed `cargo xtask verify` on clean head `50b6d1993ffce11ca96b69935d77ab46af83b685` in 996 s; its scope was the gate, x86_64 and x86_64-mmu, with x86_32, riscv64, riscv32, psx and boot-test left to CI. CI run `53223955275` on `87a458ec` initially had a riscv64 `ipc_bugs` prompt-timeout failure; the authorized retry job `164828094393` passed, and the run finished with conclusion `success` and all check runs successful. `review-ipc-bugs-riscv64` also passed all 12 tests locally in 6 s on the same head.
@@ -227,6 +228,10 @@ WARNING: threshold exceeded: other Free-memory delta with 4 held connections, Ki
 
 - `5120001230`: fixed by `cd44d971`. `poolhttp::share_should_continue` now owns the failed-`Share` classification, and `share_errors_continue_except_for_transport` pins every `TcpClientError` variant: only `Transport` stops the accept loop. The pre-commit `review-share-predicate-tests-final` passed all 3 tests and `review-share-predicate-check-r2` passed the gate in 46 s; the first gate run failed because an import cleanup removed `TcpClientError` still used by the HTTP response signatures, and restoring it fixed the cause. `review-tcp-http-final` remains general HTTP regression coverage only: its reset cases do not force a `Share` error and are not evidence for this classification.
 - Clean code head `cd44d97141f9c636135ffff42a6ba5fe7fd7f29b`: `review-share-predicate-clean-check` **PASS exit=0, 42 s** (`cargo xtask check`); `review-share-predicate-clean-tests` **PASS exit=0, 1 s** (all 3 `poolhttp` tests). The docs-only commit recording these verdicts follows the verified code head.
+
+## Review 6587532730
+
+- `5120192210`: restored the `5119597967` disposition in `Review 6586838084`; the reset-case correction remains explicit there and in the `5120001230` record.
 
 ## Friction log
 
