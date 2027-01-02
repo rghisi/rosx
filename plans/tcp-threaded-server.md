@@ -1,6 +1,6 @@
 # TCP threaded server — a channel per connection and a worker pool
 
-> **Status:** complete locally (2027-01-02). Written against `main@3219e64`. M0–M4 and the review fixes are complete; `cargo xtask verify` passed on clean head `50b6d199` in 996 s for the gate, x86_64 and x86_64-mmu. The remaining ports and boot-test are left to CI, which is the final gate; this docs-only commit records the verdict.
+> **Status:** complete (2027-01-02). Written against `main@3219e64`. M0–M4 and the review fixes are complete; `cargo xtask verify` passed on clean head `50b6d199` in 996 s for the gate, x86_64 and x86_64-mmu. CI run `53223955275` on code head `87a458ec` passed after the authorized riscv64 retry, including the other ports and boot-test; this docs-only commit records the verdicts.
 > **Origin:** the second server design, compared with the event-loop server of `plans/tcp-event-loop-server.md`.
 > **Prerequisites, neither on `main` when this was written:** thread support (`plans/futex-locks.md`, PR #266, planned) and the event-loop server (PR #263, built, not merged). Stop and ask if either is missing.
 > **Evidence base:** `apps/tcpd/src/{server,core,connection}.rs`, `protocol/tcp/src/{wire,client}.rs`, `kernel/src/ipc/ipc_manager.rs`, `apps/httpd/src/main.rs`, `docs/architecture/network-and-ip.md`, `docs/decisions/tcpd-listeners-hold-a-lease.md`; the plan, results and `apps/evhttpd` on the branch of #263.
