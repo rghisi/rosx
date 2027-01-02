@@ -1,4 +1,5 @@
 use crate::error::CancelError;
+use crate::error::DataError;
 use crate::handle::UserFutureHandle;
 use crate::ipc::connection::Connection;
 use crate::ipc::select::Waitable;
@@ -61,6 +62,15 @@ impl<T: Transport> Channel<T> {
                 Err(error)
             }
         }
+    }
+
+    pub fn release(&self, token: u32) -> Result<(), IpcError> {
+        let result = self.connection.transport().borrow_mut().release(token);
+        let already_released = matches!(&result, Err(IpcError::Data(DataError::NotFound)));
+        if result.is_ok() || already_released {
+            self.held.borrow_mut().retain(|held| *held != token);
+        }
+        if already_released { Ok(()) } else { result }
     }
 
     pub fn receive(&self) -> Result<Message, IpcError> {
@@ -168,6 +178,7 @@ mod tests {
         wait_results: VecDeque<Result<[u8; MESSAGE_PAYLOAD_BYTES], IpcError>>,
         cancel_results: VecDeque<Result<(), CancelError>>,
         send_results: VecDeque<Result<(), IpcError>>,
+        release_results: VecDeque<Result<(), IpcError>>,
     }
 
     thread_local! {
@@ -314,7 +325,11 @@ mod tests {
 
         fn release(&mut self, token: u32) -> Result<(), IpcError> {
             self.script.borrow_mut().events.push(Event::Release(token));
-            Ok(())
+            self.script
+                .borrow_mut()
+                .release_results
+                .pop_front()
+                .unwrap_or(Ok(()))
         }
     }
 
@@ -557,6 +572,59 @@ mod tests {
                     .filter(|event| matches!(event, Event::Send(_)))
                     .count();
                 assert_eq!(sends_seen, 33);
+            },
+        );
+    }
+
+    #[test]
+    fn release_removes_a_held_push_before_the_cap_eviction() {
+        let sends: VecDeque<Result<(), IpcError>> = (0..33).map(|_| Ok(())).collect();
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                send_results: sends,
+                ..Script::default()
+            },
+            |script| {
+                let channel = connected_channel();
+                let frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+                for index in 0..2u32 {
+                    channel
+                        .send_holding(&frame, held_object(0x3000 + index))
+                        .unwrap();
+                }
+                channel.release(0x3000).unwrap();
+                for index in 2..33u32 {
+                    channel
+                        .send_holding(&frame, held_object(0x3000 + index))
+                        .unwrap();
+                }
+                let releases: Vec<u32> = events(script)
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::Release(token) => Some(*token),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(releases, vec![0x3000]);
+            },
+        );
+    }
+
+    #[test]
+    fn release_treats_an_already_consumed_token_as_released() {
+        with_script(
+            Script {
+                connect_results: VecDeque::from([Ok(())]),
+                release_results: VecDeque::from([Err(IpcError::Data(DataError::NotFound))]),
+                ..Script::default()
+            },
+            |_script| {
+                let channel = connected_channel();
+                let frame = [0u8; MESSAGE_PAYLOAD_BYTES];
+                channel.send_holding(&frame, held_object(0x3000)).unwrap();
+                channel.release(0x3000).unwrap();
+                assert!(channel.held.borrow().is_empty());
             },
         );
     }

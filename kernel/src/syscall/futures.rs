@@ -28,6 +28,10 @@ pub(crate) trait FuturesHost {
 
     fn timer_start(&self, millis: u64) -> Option<FutureHandle>;
 
+    fn futex_wait(&self, at: UserAddr) -> Option<FutureHandle>;
+
+    fn futex_wake(&self, at: UserAddr, count: usize) -> usize;
+
     fn cancel(&self, handle: FutureHandle) -> Result<(), CancelError>;
 }
 
@@ -58,6 +62,14 @@ pub(crate) enum Request {
     },
     TimerStart {
         millis: u64,
+    },
+    FutexWait {
+        at: UserAddr,
+        expected: u32,
+    },
+    FutexWake {
+        at: UserAddr,
+        count: usize,
     },
     Cancel {
         handle: FutureHandle,
@@ -103,6 +115,14 @@ pub(crate) fn decode(request: SyscallNum, arg1: usize, arg2: usize, arg3: usize)
             None => Decoded::Reply(0),
         },
         SyscallNum::TimerStart => Decoded::Request(Request::TimerStart { millis: arg1 as u64 }),
+        SyscallNum::FutexWait => Decoded::Request(Request::FutexWait {
+            at: UserAddr(arg1),
+            expected: arg2 as u32,
+        }),
+        SyscallNum::FutexWake => Decoded::Request(Request::FutexWake {
+            at: UserAddr(arg1),
+            count: arg2,
+        }),
         SyscallNum::FutureCancel => match FutureHandle::from_packed(arg1) {
             Some(handle) => Decoded::Request(Request::Cancel { handle }),
             None => Decoded::Reply(ErrorCode::FutureAlreadyConsumed.to_reg()),
@@ -170,6 +190,25 @@ pub(crate) fn handle<H: FuturesHost>(host: &H, user: &impl UserMemory, request: 
             Some(handle) => handle.pack(),
             None => ErrorCode::FutureCapacityExhausted.to_reg(),
         },
+        Request::FutexWait { at, expected } => {
+            let actual = match user.read_u32(at) {
+                Ok(value) => value,
+                Err(error) => return error.to_reg(),
+            };
+            if actual != expected {
+                return ErrorCode::FutexValueMismatch.to_reg();
+            }
+            match host.futex_wait(at) {
+                Some(handle) => handle.pack(),
+                None => ErrorCode::FutureCapacityExhausted.to_reg(),
+            }
+        }
+        Request::FutexWake { at, count } => {
+            if let Err(error) = user.read_u32(at) {
+                return error.to_reg();
+            }
+            host.futex_wake(at, count)
+        }
         Request::Cancel { handle } => match host.cancel(handle) {
             Ok(()) => 0,
             Err(error) => cancel_error(error).to_reg(),
@@ -246,6 +285,8 @@ mod tests {
         created: RefCell<Vec<Option<FutureHandle>>>,
         attach_results: RefCell<Vec<Result<(), AttachError>>>,
         timers: RefCell<Vec<(u64, Option<FutureHandle>)>>,
+        futex_waits: RefCell<Vec<Option<FutureHandle>>>,
+        futex_wakes: RefCell<Vec<usize>>,
         cancels: RefCell<Vec<Result<(), CancelError>>>,
     }
 
@@ -260,6 +301,8 @@ mod tests {
                 created: RefCell::new(Vec::new()),
                 attach_results: RefCell::new(Vec::new()),
                 timers: RefCell::new(Vec::new()),
+                futex_waits: RefCell::new(Vec::new()),
+                futex_wakes: RefCell::new(Vec::new()),
                 cancels: RefCell::new(Vec::new()),
             }
         }
@@ -320,6 +363,16 @@ mod tests {
         fn timer_start(&self, millis: u64) -> Option<FutureHandle> {
             self.record(format!("timer_start {millis}"));
             self.timers.borrow_mut().remove(0).1
+        }
+
+        fn futex_wait(&self, at: UserAddr) -> Option<FutureHandle> {
+            self.record(format!("futex_wait {}", at.0));
+            self.futex_waits.borrow_mut().remove(0)
+        }
+
+        fn futex_wake(&self, at: UserAddr, count: usize) -> usize {
+            self.record(format!("futex_wake {} {}", at.0, count));
+            self.futex_wakes.borrow_mut().remove(0)
         }
 
         fn cancel(&self, handle: FutureHandle) -> Result<(), CancelError> {
@@ -513,6 +566,59 @@ mod tests {
         let host = FakeHost::new();
         assert_eq!(handle(&host, &FakeUserMemory::new(), Request::DropWaitset { set: handle_at(14) }), 0);
         assert_eq!(host.calls(), vec![format!("drop_waitset {}", handle_at(14).pack())]);
+    }
+
+    #[test]
+    fn futex_wait_checks_the_value_before_registering() {
+        let host = FakeHost::new();
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(8);
+        fake.store(at, 9u32);
+
+        assert_eq!(
+            handle(&host, &fake, Request::FutexWait { at: UserAddr(at), expected: 4 }),
+            ErrorCode::FutexValueMismatch.to_reg()
+        );
+        assert!(host.calls().is_empty());
+
+        host.futex_waits.borrow_mut().push(Some(handle_at(20)));
+        assert_eq!(
+            handle(&host, &fake, Request::FutexWait { at: UserAddr(at), expected: 9 }),
+            handle_at(20).pack()
+        );
+        assert_eq!(host.calls(), vec![format!("futex_wait {at}")]);
+    }
+
+    #[test]
+    fn futex_wait_reports_capacity_and_invalid_addresses() {
+        let host = FakeHost::new();
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(8);
+        fake.store(at, 9u32);
+        host.futex_waits.borrow_mut().push(None);
+        assert_eq!(
+            handle(&host, &fake, Request::FutexWait { at: UserAddr(at), expected: 9 }),
+            ErrorCode::FutureCapacityExhausted.to_reg()
+        );
+        assert_eq!(
+            handle(&host, &fake, Request::FutexWait { at: UserAddr(0), expected: 9 }),
+            ErrorCode::UserPointerInvalid.to_reg()
+        );
+    }
+
+    #[test]
+    fn futex_wake_validates_the_word_and_returns_the_host_count() {
+        let host = FakeHost::new();
+        let fake = FakeUserMemory::new();
+        let at = fake.alloc(8);
+        fake.store(at, 9u32);
+        host.futex_wakes.borrow_mut().push(0);
+        assert_eq!(handle(&host, &fake, Request::FutexWake { at: UserAddr(at), count: 3 }), 0);
+        assert_eq!(host.calls(), vec![format!("futex_wake {at} 3")]);
+        assert_eq!(
+            handle(&host, &fake, Request::FutexWake { at: UserAddr(0), count: 3 }),
+            ErrorCode::UserPointerInvalid.to_reg()
+        );
     }
 
     #[test]

@@ -85,7 +85,6 @@ fn tcp_crosses_slirp_to_the_host() {
     let mut session = QemuSession::spawn_ne2k_pci();
     session.expect_output("rose>", BOOT_BUDGET);
     start_ipd(&mut session);
-    start_tcpd(&mut session);
 
     session.run_command(
         "ip config 10.0.2.15/24 gw 10.0.2.2",
@@ -93,6 +92,7 @@ fn tcp_crosses_slirp_to_the_host() {
         INPUT_ATTEMPTS,
         COMMAND_BUDGET,
     );
+    start_tcpd(&mut session);
 
     let exchange = session.run_command(
         &format!("tcp 10.0.2.2 {port} hello-tcpd"),
@@ -153,6 +153,7 @@ fn tcp_crosses_slirp_to_the_host() {
         "second-stream"
     );
 
+    let prompt = session.mark();
     let ping = session.run_command(
         "ip ping 10.0.2.2 2",
         |delta| delta.contains("% loss"),
@@ -164,6 +165,7 @@ fn tcp_crosses_slirp_to_the_host() {
         ping.contains("2 received"),
         "the protocol claim starved or stole ICMP\n{ping}"
     );
+    session.expect_output_since(prompt, "rose>", TCP_BUDGET);
 
     let refused = session.run_command(
         &format!("tcp 10.0.2.2 {refused_port} probe"),

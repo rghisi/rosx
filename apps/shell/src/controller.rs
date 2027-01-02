@@ -29,6 +29,7 @@ pub enum Completion {
 
 pub trait StageLauncher {
     fn create_link(&mut self) -> Option<u32>;
+    fn open_control(&mut self);
     fn start_stage(&mut self, index: usize, wiring: Wiring) -> Option<()>;
     fn kill_stage(&mut self, index: usize);
     fn close_link(&mut self, link: u32, end: u8);
@@ -67,6 +68,7 @@ pub fn run_foreground(
             status: None,
         };
     };
+    launcher.open_control();
     if !start_all(count, launcher, &links) {
         return ForegroundOutcome {
             lines: Vec::new(),
@@ -201,6 +203,7 @@ fn report_line(name: &str, status: ExitStatus) -> Option<String> {
         ExitStatus::Clean(0) | ExitStatus::Interrupted => None,
         ExitStatus::Clean(code) => Some(format!("{} exited with code {}", name, code)),
         ExitStatus::Panicked => Some(format!("{} panicked", name)),
+        ExitStatus::Faulted => Some(format!("{} faulted", name)),
         ExitStatus::Unknown { reason, code } => Some(format!(
             "{} exited with reason {} code {}",
             name, reason, code
@@ -231,6 +234,8 @@ mod tests {
         completions: Vec<Completion>,
         statuses: Vec<Option<ExitStatus>>,
         completed: Vec<bool>,
+        opens: usize,
+        events: Vec<&'static str>,
     }
 
     impl Fake {
@@ -245,6 +250,8 @@ mod tests {
                 completions: Vec::new(),
                 statuses,
                 completed: Vec::new(),
+                opens: 0,
+                events: Vec::new(),
             }
         }
 
@@ -255,6 +262,7 @@ mod tests {
 
     impl StageLauncher for Fake {
         fn create_link(&mut self) -> Option<u32> {
+            self.events.push("create_link");
             if self.create_fails_at == Some(self.creates) {
                 return None;
             }
@@ -263,7 +271,13 @@ mod tests {
             Some(id)
         }
 
+        fn open_control(&mut self) {
+            self.events.push("open_control");
+            self.opens += 1;
+        }
+
         fn start_stage(&mut self, index: usize, wiring: Wiring) -> Option<()> {
+            self.events.push("start_stage");
             if self.start_fails_at == Some(index) {
                 return None;
             }
@@ -430,13 +444,21 @@ mod tests {
     fn an_unknown_status_is_reported_with_its_fields() {
         let mut fake = Fake::new(
             1,
-            vec![Some(ExitStatus::Unknown { reason: 3, code: 5 })],
+            vec![Some(ExitStatus::Unknown { reason: 4, code: 5 })],
         );
         fake.queue(vec![Completion::StageDone(0)]);
         let outcome = run_foreground(&stages(&["a"]), &mut fake);
         assert_eq!(
             outcome.lines,
-            vec![String::from("a exited with reason 3 code 5")]
+            vec![String::from("a exited with reason 4 code 5")]
+        );
+    }
+
+    #[test]
+    fn a_faulted_status_is_reported_by_the_shell() {
+        assert_eq!(
+            report_line("faultprb", ExitStatus::Faulted),
+            Some(String::from("faultprb faulted"))
         );
     }
 
@@ -474,5 +496,35 @@ mod tests {
             Ok(_) => panic!("expected the link failure to be reported"),
         }
         assert!(fake.closes.is_empty());
+    }
+
+    #[test]
+    fn the_control_watcher_opens_before_the_first_stage_starts() {
+        let mut fake = Fake::new(2, vec![Some(ExitStatus::Clean(0)); 2]);
+        fake.queue(vec![Completion::StageDone(0), Completion::StageDone(1)]);
+        run_foreground(&stages(&["a", "b"]), &mut fake);
+        let opened = fake
+            .events
+            .iter()
+            .position(|event| *event == "open_control")
+            .expect("the foreground run opens the control watcher");
+        let first_start = fake
+            .events
+            .iter()
+            .position(|event| *event == "start_stage")
+            .expect("the foreground run starts a stage");
+        assert!(
+            opened < first_start,
+            "a ^C arriving before the first stage starts must still reach the watcher, got {:?}",
+            fake.events
+        );
+        assert_eq!(fake.opens, 1);
+    }
+
+    #[test]
+    fn a_background_run_never_opens_the_control_watcher() {
+        let mut fake = Fake::new(2, vec![Some(ExitStatus::Clean(0)); 2]);
+        start_background(&stages(&["a", "b"]), &mut fake).unwrap();
+        assert_eq!(fake.opens, 0, "background jobs have no foreground control watcher");
     }
 }

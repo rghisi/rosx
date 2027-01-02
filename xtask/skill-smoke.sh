@@ -36,6 +36,9 @@ expect "verdict never ran" 3 "$(run xtask-verify/scripts/verdict.sh ghost)"
 rm target/suite-logs/pass.end
 expect "verdict incomplete" 3 "$(run xtask-verify/scripts/verdict.sh pass)"
 grep -q INCOMPLETE "${work}/out" || { echo "FAIL incomplete text"; failures=$((failures + 1)); }
+bash "${skills}/xtask-verify/scripts/run-suite.sh" scoped bash -c 'echo "==> verify scope: ran gate, x86_64; left to CI: x86_32"' > /dev/null
+bash "${skills}/xtask-verify/scripts/verdict.sh" scoped > "${work}/out"
+expect "verdict scope" "==> verify scope: ran gate, x86_64; left to CI: x86_32" "$(sed -n '2p' "${work}/out")"
 bash "${skills}/xtask-verify/scripts/run-suite.sh" stale true > /dev/null
 git commit -q --allow-empty -m moved
 bash "${skills}/xtask-verify/scripts/verdict.sh" stale | grep -q STALE-HEAD || { echo "FAIL stale head"; failures=$((failures + 1)); }
@@ -150,6 +153,83 @@ git commit -q --allow-empty -m "M1 change it"
 bash "${skills}/execute-plan/scripts/plan-status.sh" plans/feat.md main | tail -n 1 | grep -q '^NEXT: V' || { echo "FAIL plan-status V"; failures=$((failures + 1)); }
 echo "PASS verify exit=0 head=abc123 seconds=1" >> plans/feat-impl.md
 bash "${skills}/execute-plan/scripts/plan-status.sh" plans/feat.md main | tail -n 1 | grep -q '^NEXT: finish' || { echo "FAIL plan-status finish"; failures=$((failures + 1)); }
+
+mkdir -p "${work}/bin"
+cat > "${work}/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -u
+printf '%s\n' "$*" >> "${FAKE_GH_LOG:-/dev/null}"
+if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
+  case "$*" in
+    *resolveReviewThread*)
+      printf '%s\n' '{"data":{"resolveReviewThread":{"thread":{"id":"T1","isResolved":true}}}}'
+      ;;
+    *)
+      printf '%s\n' '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"isOutdated":false,"comments":{"nodes":[{"databaseId":101,"body":"**Required.** Fix inline.","author":{"login":"bot"}}]}},{"id":"T2","isResolved":true,"isOutdated":false,"comments":{"nodes":[{"databaseId":102,"body":"**Note.** Done.","author":{"login":"bot"}}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}'
+      ;;
+  esac
+  exit 0
+fi
+[ "${1:-}" = "api" ] || exit 2
+shift
+method=GET
+if [ "${1:-}" = "-X" ]; then
+  method="$2"
+  shift 2
+fi
+if [ "${1:-}" = "--paginate" ]; then
+  shift
+fi
+endpoint="${1:-}"
+pr_json='{"number":7,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"topic"},"base":{"repo":{"full_name":"owner/repo"}}}'
+case "${method}:${endpoint}" in
+  "GET:repos/{owner}/{repo}")
+    printf '%s\n' 'owner/repo'
+    ;;
+  "GET:repos/owner/repo/pulls/7")
+    printf '%s\n' "${pr_json}"
+    ;;
+  "GET:repos/owner/repo/pulls/7/reviews?per_page=100")
+    printf '%s\n' '[{"id":10,"submitted_at":"2026-01-01T00:00:00Z","body":"<!-- pr-review:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -->"},{"id":11,"submitted_at":"2026-01-02T00:00:00Z","body":"## Review\n\n## Comments outside the diff\n\n**Required.** Fix the summary.\n\n<!-- pr-review:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->"}]'
+    ;;
+  "GET:repos/owner/repo/pulls/7/reviews/11/comments?per_page=100")
+    printf '%s\n' '[{"id":101,"in_reply_to_id":null,"body":"**Required.** Fix inline.","path":"file.txt","line":1,"original_line":1,"side":"RIGHT","commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"id":102,"in_reply_to_id":null,"body":"**Note.** Done.","path":"file.txt","line":2,"original_line":2,"side":"RIGHT","commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]'
+    ;;
+  "GET:repos/owner/repo/issues/7/comments?per_page=100")
+    printf '%s\n' '[]'
+    ;;
+  "POST:repos/owner/repo/pulls/7/comments/101/replies")
+    printf '%s\n' '{"html_url":"https://example.invalid/reply"}'
+    ;;
+  "POST:repos/owner/repo/issues/7/comments")
+    printf '%s\n' '{"html_url":"https://example.invalid/summary"}'
+    ;;
+  *)
+    echo "fake gh: unexpected ${method} ${endpoint}" >&2
+    exit 1
+    ;;
+esac
+GH
+chmod +x "${work}/bin/gh"
+export PATH="${work}/bin:${PATH}"
+export FAKE_GH_LOG="${work}/gh.log"
+: > "${FAKE_GH_LOG}"
+expect "review context" 0 "$(run pr-review-check/scripts/review-context.sh 7 "${work}/context")"
+grep -q 'inline comments: 2; unresolved: 1; answered: 0' "${work}/out" || { echo "FAIL review context counts"; failures=$((failures + 1)); }
+grep -q 'summary findings: present; answered: false' "${work}/out" || { echo "FAIL review context summary"; failures=$((failures + 1)); }
+expect "finish head mismatch" 3 "$(run pr-review-check/scripts/finish-review.sh 7 "${work}/context" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --dry-run)"
+expect "finish missing reply" 2 "$(run pr-review-check/scripts/finish-review.sh 7 "${work}/context" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --dry-run)"
+mkdir -p "${work}/context/replies"
+printf 'Fixed in `ccccccc`; `cargo xtask check` passed.\n' > "${work}/context/replies/101.md"
+printf 'Addressed the summary finding in `ccccccc`.\n' > "${work}/context/summary-reply.md"
+expect "finish dry run" 0 "$(run pr-review-check/scripts/finish-review.sh 7 "${work}/context" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --dry-run)"
+grep -q 'would reply to comment 101' "${work}/out" || { echo "FAIL finish dry-run reply"; failures=$((failures + 1)); }
+grep -q 'would resolve thread T1' "${work}/out" || { echo "FAIL finish dry-run resolve"; failures=$((failures + 1)); }
+: > "${FAKE_GH_LOG}"
+expect "finish posts" 0 "$(run pr-review-check/scripts/finish-review.sh 7 "${work}/context" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+grep -q 'POST repos/owner/repo/pulls/7/comments/101/replies' "${FAKE_GH_LOG}" || { echo "FAIL finish reply request"; failures=$((failures + 1)); }
+grep -q 'resolveReviewThread' "${FAKE_GH_LOG}" || { echo "FAIL finish resolve request"; failures=$((failures + 1)); }
+grep -q 'POST repos/owner/repo/issues/7/comments' "${FAKE_GH_LOG}" || { echo "FAIL finish summary request"; failures=$((failures + 1)); }
 
 if [ "${failures}" -ne 0 ]; then
   echo "skill-smoke: ${failures} failure(s)"

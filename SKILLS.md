@@ -1,13 +1,13 @@
 # RosX agent skills
 
-Ten skills turn the repeated procedures of this repository into short, loadable instructions. Most come with scripts, so the fixed steps run the same way every time. `AGENTS.md` holds the rules and the index. This file explains what each skill is for and how to use it.
+Eleven skills turn the repeated procedures of this repository into short, loadable instructions. Most come with scripts, so the fixed steps run the same way every time. `AGENTS.md` holds the rules and the index. This file explains what each skill is for and how to use it.
 
 ## How to use a skill
 
 - Skills live in `.claude/skills/<name>/`. Each has a `SKILL.md` and, where useful, `scripts/` and `references/`.
 - Claude Code: type `/<name>`, or let the agent load the skill from its description.
 - OpenCode: write `@<name>` in a prompt. The agent can also load a skill itself through the `skill` tool.
-- `plan-feature`, `execute-plan` and `pr-review` load only when you name them, because they commit, push or post to GitHub.
+- `plan-feature`, `execute-plan`, `pr-review` and `pr-review-check` load only when you name them, because they commit, push or post to GitHub.
 - Run a script from the repository root: `bash .claude/skills/<name>/scripts/<script>.sh`. A script that needs arguments prints its usage when you call it without them.
 - Scripts target Linux with GNU tools. macOS is out of scope.
 
@@ -27,6 +27,7 @@ Ten skills turn the repeated procedures of this repository into short, loadable 
 | `retro` | The same friction repeats from step to step | at the end of every plan step |
 | `pr-description` | A PR body disagrees with the real commits | when you write or refresh a PR body |
 | `pr-review` | A plan-driven PR needs a consistent review | when you ask for a review |
+| `pr-review-check` | A review needs fixes, replies and resolved inline threads | when you ask to address a review, as `@pr-review-check <PR>` |
 
 ## `plan-feature`
 
@@ -51,7 +52,7 @@ Ten skills turn the repeated procedures of this repository into short, loadable 
 1. Take over: `new-plan-step/scripts/resume.sh <PR>`, then read the plan and the impl log.
 2. `scripts/plan-status.sh plans/<slug>.md` prints the milestone table and the next step (`NEXT: M2`, `NEXT: V` or `NEXT: finish`). The commits, not the agent's memory, hold the state, so a new session can resume.
 3. Per milestone: change, `design-review`, the gate through `xtask-verify`, `unsafe` records, the impl entry, one commit, `retro`.
-4. Merge evidence: `suite.sh verify cargo xtask verify`, with the verdict lines in the impl log.
+4. Merge evidence: `suite.sh verify cargo xtask verify` runs the gate and integration on x86_64 and x86_64-mmu by default; `verify all` runs every port and the boot test. Record the verdict lines in the impl log. CI is the final gate.
 5. Finish: `pr-description/scripts/update-pr.sh <PR> <body-file> --title "<result>"` drops the `Plan ` prefix and states what the PR now does.
 
 ## `xtask-verify`
@@ -139,6 +140,20 @@ Ten skills turn the repeated procedures of this repository into short, loadable 
 3. The agent reads the diff, runs `design-review` and writes `summary.md` and one `NN-name.md` file per finding.
 4. `scripts/post-review.sh <PR> <dir> --footer-file .claude/skills/pr-review/references/footer-claude-code.md` lints the comments against STE and posts the review. Add `--dry-run` to preview.
 5. Exit codes: 1 STE lint failed, 2 bad format, 3 the PR head moved, 4 this head already has a review.
+
+## `pr-review-check`
+
+**Solves.** A `pr-review` review needs a repeatable path from its comments to fixes, verification, PR updates and resolved inline threads.
+
+**Use it when** you ask to address a review, as `@pr-review-check <PR>`. Explicit invocation authorizes commits and pushes to that PR branch, PR-body updates, short replies to inline comments and resolution of their review threads. It never merges or approves. Summary-level findings get a consolidated PR comment because they have no review thread to resolve.
+
+**How.**
+1. `new-plan-step/scripts/resume.sh <PR>` checks out the branch and refuses a dirty tree.
+2. `pr-review-check/scripts/review-context.sh <PR> target/pr-review-check/<PR>` selects the latest current-head `pr-review` review, or resumes the saved review after a push. Add `--review <id>` to select an earlier round explicitly.
+3. The agent lists each unresolved comment, fixes or explains it, records the outcome, runs the gates and commits related fixes together. Unrelated fixes get separate commits.
+4. The agent writes `replies/<comment-id>.md` and, when needed, `summary-reply.md`.
+5. `pr-review-check/scripts/finish-review.sh <PR> <dir> <pushed-head>` verifies the head, posts marked replies, resolves inline threads through GraphQL and posts the summary reply. Add `--dry-run` to preview.
+6. A later run skips marked replies and resolved threads. It never touches human comments or another review.
 
 ## Adding or changing a skill
 

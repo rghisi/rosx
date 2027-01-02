@@ -2,48 +2,55 @@
 
 ## Why this is hard
 
-`install_kernel_tables` swaps the running CPU's page-table root: it writes
-CR3 while the kernel executes from the very addresses the new tables must
-keep valid. A wrong root or a stale mapping faults the kernel in place,
-with no recovery; a dropped write is caught by the read-back, because CR3
-then still holds the loader's root.
+`install_kernel_tables` swaps the running CPU's page-table root while the kernel
+executes from addresses the new tables must keep valid. A wrong root or stale
+mapping faults the kernel in place, with no recovery. The table region is cut
+from a usable block before allocator bootstrap so the allocator cannot hand out
+memory that the CPU is using for page tables.
 
 ## Invariants relied on
 
-- The tables are a page-aligned static set in `.bss` (six tables, 24 KiB),
-  filled by `rosx_boot_common::pagetable::fill_identity_map` — the same
-  function stage2 uses — so the mappings equal the loader's by construction:
-  identity over 0..4 GiB plus the `0xFFFF_8000_0000_0000` window alias.
-- The physical base is the virtual address minus the linker window offset
-  `0xFFFF_8000_0000_0000`; the kernel image sits inside the first 4 GiB.
-- The tables live inside the kernel image, below `kernel_phys_end`, so the
-  usable-block clip at `kernel_end` keeps them out of `FlatMemory`.
-- Interrupts are off at the load (boot.S's `cli`; nothing enables them
-  until `Cpu::setup`), so no context can run on the old root mid-swap.
+- The twin refuses a boot map with dropped regions through
+  `ensure_complete_memory_map`; it does not derive a smaller ceiling from a
+  truncated block list. `reserve_table_region` chooses the largest free block,
+  aligns the region down to 4 KiB, and shrinks or removes that block before
+  `kernel::bootstrap`.
+- The pure builder in `x86_64-generic` reuses the boot loader's table constants
+  and entry constructors. Six base tables are followed by one 4 KiB leaf table
+  for each mapped 2 MiB chunk; the leaf count is capped at 2048 tables (8 MiB).
+- PML4 entries 0 and 256 alias the same PDPT. RAM-range entries become 4 KiB
+  leaves, page 0 is absent, and addresses above the mapped RAM range retain the
+  loader's 2 MiB pages, including the APIC range.
+- Linker symbols delimit `.text` and `.rodata`; their pages lose `WRITABLE`, and
+  `CR0.WP` is set after CR3 is loaded and read back. `.data`, `.got`, and `.bss`
+  remain writable.
+- Interrupts are off during table construction and the root switch (`boot.S`'s
+  `cli`; nothing enables them until `Cpu::setup`).
 
 ## What breaks if changed
 
-A root that is not the table set's physical address, or a table set that is
-not page-aligned, makes every instruction fetch fault the moment the write
-lands — before the comparison runs and before the IDT is loaded (the port
-installs its IDT in `Cpu::setup`, after this function). Such a fault has no
-handler and resets the machine before `[MMU]` appears. The read-back
-assertion reports only the failures that leave the kernel running: a CR3
-value that differs from `root`, for example a write that did not occur —
-then it panics naming both addresses.
+A root that is not the reserved region's physical address, or a region that is
+not page-aligned, makes instruction fetch fault when CR3 is written. Building
+the tables through the wrong virtual address can also corrupt memory before the
+read-back runs. Reserving after bootstrap would let the allocator return the
+same pages to a task. Clearing `WRITABLE` without setting `CR0.WP` would leave
+ring-0 writes to `.text` and `.rodata` allowed.
 
 ## Evidence
 
-A twin boot that reaches `[KERNEL] Starting` proves the mappings this
-port uses before that line: a wrong root faults the machine long before
-it. Wrong table content for a range not touched before that line would
-fault later — the boot alone does not rule that out; the full twin
-integration suite, running on these tables, and the shared
-`fill_identity_map` cover the practical risk.
-`the_twin_reports_its_tables_root_and_the_other_ports_skip` requires
-`[MMU] tables root=` plus `[KERNEL] Starting`, and the read-back
-assertion turns a dropped or skipped write into a panic.
+`cargo test -p x86_64-generic -- --test-threads=1` passes seven host tests:
+five for leaf conversion, high huge-page preservation, null/read-only entries,
+and validation, plus two for dropped boot maps. The M2 `fault_probe` run passes `null`, `text`, and `high` in separate
+real-twin VMs with their expected vector-14 reports; M4 requires app-classified
+cases to end the program and return to the shell, while kernel-classified cases halt.
+`m2-free-memory-repin` passes after measuring settled free memory at 127,450 KiB
+and updating the twin pin. The `faultprb rodata` case writes to the measured
+address supplied by the integration harness from the `rodata_start` symbol in
+`ROSX_KERNEL_ELF`, and requires the resulting write fault. The harness also
+checks that the symbol is beyond `text_end`, so a layout shift cannot silently
+turn the case into a `.text` probe. The complete twin suite is recorded in the
+plan's implementation log.
 
 ## Status
 
-verified
+verified in QEMU; unverified on hardware

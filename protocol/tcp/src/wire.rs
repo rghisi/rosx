@@ -12,6 +12,8 @@ pub const CLOSE: u8 = 0x04;
 pub const ABORT: u8 = 0x05;
 pub const LISTEN: u8 = 0x06;
 pub const ACCEPT: u8 = 0x07;
+pub const SHARE: u8 = 0x08;
+pub const ADOPT: u8 = 0x09;
 
 pub const REPLY_CONNECTED: u8 = 0x10;
 pub const REPLY_SENT: u8 = 0x11;
@@ -21,6 +23,7 @@ pub const REPLY_ACK: u8 = 0x14;
 pub const REPLY_ERR: u8 = 0x15;
 pub const REPLY_LISTENING: u8 = 0x16;
 pub const REPLY_ACCEPTED: u8 = 0x17;
+pub const REPLY_SHARED: u8 = 0x18;
 
 pub const LISTENER_BIT: u32 = 0x8000_0000;
 
@@ -119,6 +122,13 @@ pub enum Request {
     Accept {
         listener: u32,
     },
+    Share {
+        conn: u32,
+    },
+    Adopt {
+        conn: u32,
+        ticket: u32,
+    },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -153,6 +163,10 @@ pub enum Reply {
         conn: u32,
         address: [u8; IPV4_BYTES],
         port: u16,
+    },
+    Shared {
+        conn: u32,
+        ticket: u32,
     },
 }
 
@@ -222,6 +236,15 @@ impl Request {
                 frame[0] = ACCEPT;
                 frame[1..5].copy_from_slice(&listener.to_le_bytes());
             }
+            Request::Share { conn } => {
+                frame[0] = SHARE;
+                frame[1..5].copy_from_slice(&conn.to_le_bytes());
+            }
+            Request::Adopt { conn, ticket } => {
+                frame[0] = ADOPT;
+                frame[1..5].copy_from_slice(&conn.to_le_bytes());
+                frame[5..9].copy_from_slice(&ticket.to_le_bytes());
+            }
         }
         Ok(frame)
     }
@@ -280,6 +303,19 @@ impl Request {
                 zero_tail(frame, 5)?;
                 Ok(Request::Accept {
                     listener: read_u32(frame, 1),
+                })
+            }
+            SHARE => {
+                zero_tail(frame, 5)?;
+                Ok(Request::Share {
+                    conn: read_u32(frame, 1),
+                })
+            }
+            ADOPT => {
+                zero_tail(frame, 9)?;
+                Ok(Request::Adopt {
+                    conn: read_u32(frame, 1),
+                    ticket: read_u32(frame, 5),
                 })
             }
             _ => Err(ErrCode::Protocol),
@@ -344,6 +380,11 @@ impl Reply {
                 frame[1..5].copy_from_slice(&conn.to_le_bytes());
                 frame[5..9].copy_from_slice(address);
                 frame[9..11].copy_from_slice(&port.to_le_bytes());
+            }
+            Reply::Shared { conn, ticket } => {
+                frame[0] = REPLY_SHARED;
+                frame[1..5].copy_from_slice(&conn.to_le_bytes());
+                frame[5..9].copy_from_slice(&ticket.to_le_bytes());
             }
         }
         Ok(frame)
@@ -411,6 +452,13 @@ impl Reply {
                     port: read_u16(frame, 9),
                 })
             }
+            REPLY_SHARED => {
+                zero_tail(frame, 9)?;
+                Ok(Reply::Shared {
+                    conn: read_u32(frame, 1),
+                    ticket: read_u32(frame, 5),
+                })
+            }
             _ => Err(ErrCode::Protocol),
         }
     }
@@ -439,6 +487,8 @@ mod tests {
         assert_eq!(ABORT, 0x05);
         assert_eq!(LISTEN, 0x06);
         assert_eq!(ACCEPT, 0x07);
+        assert_eq!(SHARE, 0x08);
+        assert_eq!(ADOPT, 0x09);
         assert_eq!(REPLY_CONNECTED, 0x10);
         assert_eq!(REPLY_SENT, 0x11);
         assert_eq!(REPLY_DATA, 0x12);
@@ -447,10 +497,13 @@ mod tests {
         assert_eq!(REPLY_ERR, 0x15);
         assert_eq!(REPLY_LISTENING, 0x16);
         assert_eq!(REPLY_ACCEPTED, 0x17);
+        assert_eq!(REPLY_SHARED, 0x18);
         assert_eq!(LISTENER_BIT, 0x8000_0000);
         assert_eq!(FRAME_BYTES, 60);
         assert_eq!(MAX_PAYLOAD_BYTES, 4096);
-        let requests = [CONNECT, SEND, RECV, CLOSE, ABORT, LISTEN, ACCEPT];
+        let requests = [
+            CONNECT, SEND, RECV, CLOSE, ABORT, LISTEN, ACCEPT, SHARE, ADOPT,
+        ];
         let replies = [
             REPLY_CONNECTED,
             REPLY_SENT,
@@ -460,6 +513,7 @@ mod tests {
             REPLY_ERR,
             REPLY_LISTENING,
             REPLY_ACCEPTED,
+            REPLY_SHARED,
         ];
         for tag in replies {
             assert!(!requests.contains(&tag), "tag {tag:#04x} collides");
@@ -530,6 +584,11 @@ mod tests {
             Request::Accept {
                 listener: u32::MAX,
             },
+            Request::Share { conn: 12 },
+            Request::Adopt {
+                conn: 13,
+                ticket: 0x0102_0304,
+            },
         ];
         for request in cases {
             let frame = request.encode().expect("request encodes");
@@ -568,6 +627,10 @@ mod tests {
                 conn: 8,
                 address: ADDR,
                 port: 8_080,
+            },
+            Reply::Shared {
+                conn: 9,
+                ticket: 0x0102_0304,
             },
         ];
         for reply in cases {
@@ -647,6 +710,33 @@ mod tests {
         assert_eq!(&frame[5..9], &ADDR);
         assert_eq!(&frame[9..11], &[0xbb, 0x01]);
         assert!(frame[11..].iter().all(|byte| *byte == 0));
+
+        let frame = Request::Share { conn: 0x0102_0304 }.encode().unwrap();
+        assert_eq!(frame[0], SHARE);
+        assert_eq!(&frame[1..5], &[0x04, 0x03, 0x02, 0x01]);
+        assert!(frame[5..].iter().all(|byte| *byte == 0));
+
+        let frame = Request::Adopt {
+            conn: 0x0102_0304,
+            ticket: 0xdead_beef,
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(frame[0], ADOPT);
+        assert_eq!(&frame[1..5], &[0x04, 0x03, 0x02, 0x01]);
+        assert_eq!(&frame[5..9], &[0xef, 0xbe, 0xad, 0xde]);
+        assert!(frame[9..].iter().all(|byte| *byte == 0));
+
+        let frame = Reply::Shared {
+            conn: 0x0102_0304,
+            ticket: 0xdead_beef,
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(frame[0], REPLY_SHARED);
+        assert_eq!(&frame[1..5], &[0x04, 0x03, 0x02, 0x01]);
+        assert_eq!(&frame[5..9], &[0xef, 0xbe, 0xad, 0xde]);
+        assert!(frame[9..].iter().all(|byte| *byte == 0));
     }
 
     #[test]
@@ -675,7 +765,26 @@ mod tests {
         .unwrap();
         frame[11] = 1;
         assert_eq!(Reply::decode(&frame), Err(ErrCode::Protocol));
-        for tag in [0u8, 0x08, 0x0f, 0x18, 0xff] {
+        let mut frame = Request::Share { conn: 1 }.encode().unwrap();
+        frame[5] = 1;
+        assert_eq!(Request::decode(&frame), Err(ErrCode::Protocol));
+        let mut frame = Request::Adopt {
+            conn: 1,
+            ticket: 2,
+        }
+        .encode()
+        .unwrap();
+        frame[9] = 1;
+        assert_eq!(Request::decode(&frame), Err(ErrCode::Protocol));
+        let mut frame = Reply::Shared {
+            conn: 1,
+            ticket: 2,
+        }
+        .encode()
+        .unwrap();
+        frame[9] = 1;
+        assert_eq!(Reply::decode(&frame), Err(ErrCode::Protocol));
+        for tag in [0u8, 0x0a, 0x0f, 0x19, 0xff] {
             let mut frame = [0u8; FRAME_BYTES];
             frame[0] = tag;
             assert_eq!(Request::decode(&frame), Err(ErrCode::Protocol));
@@ -733,6 +842,19 @@ mod tests {
             Reply::Err {
                 code: ErrCode::Busy,
                 conn: 4,
+            }
+            .encode()
+            .unwrap(),
+            Request::Share { conn: 5 }.encode().unwrap(),
+            Request::Adopt {
+                conn: 6,
+                ticket: 7,
+            }
+            .encode()
+            .unwrap(),
+            Reply::Shared {
+                conn: 8,
+                ticket: 9,
             }
             .encode()
             .unwrap(),

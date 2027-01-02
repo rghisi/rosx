@@ -1,9 +1,9 @@
 use crate::buffer::RingBuffer;
 
 pub const MSS: u16 = 1460;
-pub const MAX_CONNECTIONS: usize = 8;
+pub const MAX_CONNECTIONS: usize = 32;
 pub const MAX_LISTENERS: usize = 4;
-pub const MAX_BACKLOG: usize = 4;
+pub const MAX_BACKLOG: usize = 16;
 pub const LISTENER_LEASE_MS: u64 = 30_000;
 pub const MAX_SEND_REQUEST_BYTES: usize = 4096;
 pub const EPHEMERAL_BASE: u16 = 49152;
@@ -39,6 +39,7 @@ pub enum CloseReason {
 pub struct Connection {
     pub state: State,
     pub owner: u32,
+    pub share_ticket: Option<u32>,
     pub source_port: u16,
     pub destination: [u8; 4],
     pub destination_port: u16,
@@ -75,6 +76,7 @@ impl Connection {
         Connection {
             state: State::SynSent,
             owner,
+            share_ticket: None,
             source_port,
             destination,
             destination_port,

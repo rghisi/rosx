@@ -5,35 +5,12 @@ mod shim {
     use super::bins::{
         Binner, SLAB_BYTES, chunk_size_of_class, realloc_same_class, small_class_of,
     };
+    use crate::sync::Mutex;
     use crate::syscall::Syscall;
     use core::alloc::{GlobalAlloc, Layout};
-    use core::cell::UnsafeCell;
     use core::ptr;
-    use core::sync::atomic::{AtomicBool, Ordering};
 
-    struct SharedBins {
-        inner: UnsafeCell<Binner>,
-    }
-
-    unsafe impl Sync for SharedBins {}
-
-    static ALLOC_LOCK: AtomicBool = AtomicBool::new(false);
-    static SHARED_BINS: SharedBins = SharedBins {
-        inner: UnsafeCell::new(Binner::new()),
-    };
-
-    fn acquire_lock() {
-        while ALLOC_LOCK
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            Syscall::task_yield();
-        }
-    }
-
-    fn release_lock() {
-        ALLOC_LOCK.store(false, Ordering::Release);
-    }
+    static SHARED_BINS: Mutex<Binner> = Mutex::new(Binner::new());
 
     pub struct UsrAllocator;
 
@@ -52,13 +29,11 @@ mod shim {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             match small_class_of(&layout) {
                 Some(class) => {
-                    acquire_lock();
-                    let binner = unsafe { &mut *SHARED_BINS.inner.get() };
+                    let mut binner = SHARED_BINS.lock();
                     let chunk = match unsafe { binner.take(class) } {
                         Some(chunk) => Some(chunk),
-                        None => unsafe { fill_bin_from_slab(binner, class) },
+                        None => unsafe { fill_bin_from_slab(&mut binner, class) },
                     };
-                    release_lock();
                     chunk.map_or(ptr::null_mut(), |chunk| chunk as *mut u8)
                 }
                 None => Syscall::alloc(layout.size(), layout.align()),
@@ -68,9 +43,8 @@ mod shim {
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
             match small_class_of(&layout) {
                 Some(class) => {
-                    acquire_lock();
-                    unsafe { (*SHARED_BINS.inner.get()).put(class, ptr as usize) };
-                    release_lock();
+                    let mut binner = SHARED_BINS.lock();
+                    unsafe { binner.put(class, ptr as usize) };
                 }
                 None => Syscall::dealloc(ptr, layout.size(), layout.align()),
             }

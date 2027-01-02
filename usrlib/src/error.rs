@@ -354,6 +354,42 @@ impl Display for TaskKillError {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum FutexError {
+    ValueMismatch,
+    CapacityExhausted,
+    PointerInvalid,
+    Cancelled,
+    Consumed,
+    Invalid,
+}
+
+impl From<ErrorCode> for FutexError {
+    fn from(code: ErrorCode) -> Self {
+        match code {
+            ErrorCode::FutexValueMismatch => Self::ValueMismatch,
+            ErrorCode::FutureCapacityExhausted => Self::CapacityExhausted,
+            ErrorCode::UserPointerInvalid => Self::PointerInvalid,
+            ErrorCode::FutureCancelled => Self::Cancelled,
+            ErrorCode::FutureAlreadyConsumed => Self::Consumed,
+            _ => Self::Invalid,
+        }
+    }
+}
+
+impl Display for FutexError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            FutexError::ValueMismatch => write!(f, "Futex value differs from expected"),
+            FutexError::CapacityExhausted => write!(f, "Futex waiter capacity exhausted"),
+            FutexError::PointerInvalid => write!(f, "Invalid futex address"),
+            FutexError::Cancelled => write!(f, "Futex wait cancelled"),
+            FutexError::Consumed => write!(f, "Futex waiter already consumed"),
+            FutexError::Invalid => write!(f, "Futex request invalid"),
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum RomMapError {
     Released,
     NotOwner,
@@ -568,5 +604,15 @@ mod tests {
         assert_eq!(TaskExitError::from(ErrorCode::Unknown), TaskExitError::NotFound);
         assert_eq!(TaskKillError::from(ErrorCode::Unknown), TaskKillError::TargetTerminated);
         assert_eq!(CancelError::from(ErrorCode::Unknown), CancelError::Consumed);
+        assert_eq!(FutexError::from(ErrorCode::Unknown), FutexError::Invalid);
+    }
+
+    #[test]
+    fn futex_errors_keep_the_kernel_reasons() {
+        assert_eq!(FutexError::from(ErrorCode::FutexValueMismatch), FutexError::ValueMismatch);
+        assert_eq!(FutexError::from(ErrorCode::FutureCapacityExhausted), FutexError::CapacityExhausted);
+        assert_eq!(FutexError::from(ErrorCode::UserPointerInvalid), FutexError::PointerInvalid);
+        assert_eq!(FutexError::from(ErrorCode::FutureCancelled), FutexError::Cancelled);
+        assert_eq!(FutexError::from(ErrorCode::FutureAlreadyConsumed), FutexError::Consumed);
     }
 }

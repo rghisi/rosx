@@ -489,7 +489,7 @@ struct BootOutcome {
     console: String,
 }
 
-pub fn run_boot_test() {
+pub fn run_boot_test() -> usize {
     require_host_tools();
     let mut failures = 0;
     let mut skipped = 0;
@@ -522,6 +522,7 @@ pub fn run_boot_test() {
     if failures > 0 {
         process::exit(1);
     }
+    skipped
 }
 
 fn require_host_tools() {

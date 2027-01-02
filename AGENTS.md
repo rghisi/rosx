@@ -10,7 +10,7 @@
 - **x86_64-mmu** — twin port on page tables its kernel owns (`arch/x86/x86_64-mmu/`); runs the same app binaries and the same integration suite as x86_64; roadmap step R1 (`plans/mmu-roadmap.md`).
 - **x86_32** — complete (custom BIOS chain on the unified boot disk, `arch/x86/x86_32/`); 486-class hardware is a maintained baseline.
 - **RISC-V** — `riscv64` boots on QEMU `virt` under OpenSBI to the shell: S-mode kernel, ramfs root unpacked from the ROM, UART input via `uartd`; no block device, no NIC. `riscv32` boots the same machine shape with the 32-bit mechanisms (two-word tick state, 128-byte trap frame, `DT_RELA` relocation). `arch/riscv/` holds `riscv-generic` (the family-shared crate: FDT, SBI, CSR, PLIC, tick, memmap, virt board facts), `riscv-generic-kernel` (the shared kernel crate both ports link: board facts, PLIC controller, ELF arch, clock, timer wiring, CPU, trap, boot — split from `riscv-generic` by who may link them), `riscv-runner` and the `riscv64`/`riscv32` kernel crates; invariants — `docs/architecture/riscv64-virt.md`, `docs/architecture/riscv32-virt.md`.
-- **MIPS (PSX)** — the PlayStation port on the pinned PCSX-Redux emulator (`arch/mips/`): boots to the shell over SIO1 with 8 MiB of dev memory; no block device, no NIC; every claim is an emulator claim. Invariants — `docs/architecture/psx.md`.
+- **MIPS (PSX)** — the PlayStation port on the pinned PCSX-Redux emulator (`arch/mips/`): boots to the shell over SIO1 with 8 MiB of dev memory, from the read-only ISO9660 CD-ROM mounted at `/` (ramfs at `/tmp`; the ROM carries only the bootstrap set); no NIC; every claim is an emulator claim. Invariants — `docs/architecture/psx.md`.
 - **ARM, m68k** — future; no `arch/` directories yet.
 
 x86_64 is the starting point due to tooling, not the focus: keep `kernel/` portable. The workspace layout is `Cargo.toml` plus the directory names (`kernel`, `system`, `usrlib`, `protocol/*`, `fs/*`, `arch/<family>/*`, `apps/*`).
@@ -21,7 +21,8 @@ x86_64 is the starting point due to tooling, not the focus: keep `kernel/` porta
 
 ```bash
 cargo xtask check                    # THE GATE: check-style, check-arch, check-isa, build surfaces, unit tests (QEMU integration excluded — use cargo xtask test)
-cargo xtask verify                   # MERGE EVIDENCE: the gate + full integration on BOTH arches + boot-test (minutes on a warm target; ~40 min is the cold-build case)
+cargo xtask verify                   # MERGE EVIDENCE: gate + integration on x86_64 and x86_64-mmu; CI is the final gate
+cargo xtask verify all               # gate + integration on every port + boot-test
 cargo xtask build [x86_64|x86_32]    # apps + ROM + kernel + boot artifacts (FAT boot disk needs mtools)
 cargo xtask run [x86_64|x86_32]      # boot QEMU to the shell prompt
 cargo xtask test [--skip-integration]
@@ -53,6 +54,7 @@ Each line links the file holding the detail; every file starts with its own inva
 - Input policy lives in `inputd`, device semantics in driver daemons. — `docs/architecture/input.md`
 - `kstatsd` is kernel-hosted; the ROM is never a VFS volume, and the ROM is not embedded in the kernel — it ships as `INITRD.BIN` on the boot volume and the kernel boots its `init` from it, and `init` releases the ROM's RAM after bootstrap. — `docs/architecture/kstatsd-and-rom.md`
 - Kernel pipes live in `kpiped` (kernel-hosted, `kstatsd`'s pattern); the wire contract lives only in `system::pipe`; parking and waking stay inside the pure `PipeTable`, a freed slot's generation bumps so a stale id fails closed, and a failed reply send is the only kernel-side peer-death notice; `usrlib::stdio::write` is the raw output entry that `cat` and `wc` ride — only the pipe path is byte-exact, the console `Print` replaces invalid UTF-8 with `U+FFFD`. — `docs/architecture/pipes.md`
+- Futex waiters are group-scoped, FIFO and notification-driven; wake, cancellation, task death and group release all remove the waiter through the future registry. — `docs/architecture/futex-and-locks.md`
 - Shell semantics. — `docs/architecture/shell.md`
 - Memory models: a port picks its model at compile time (`Platform::Memory`); `kernel/` defines the `MemoryModel` trait, names no implementation, and holds no `cfg(feature` — `check-modes` fails on any. — `docs/architecture/memory-models.md`
 - Every CLI app with more than one argument or option, and every daemon, answers `help`; the system must be usable without a manual. — `docs/architecture/cli-help.md`
@@ -114,7 +116,7 @@ Each line links the file holding the detail; every file starts with its own inva
 
 - `rust-toolchain.toml` pins **nightly** with `rust-src`; custom targets live in `arch/x86/x86_64/` (`rosx.json`, `rosx-user.json`), `arch/x86/x86_64-mmu/` (`rosx-mmu.json`; the user target is x86_64's `rosx-user.json`), `arch/x86/x86_32/` (`rosx-i486.json`, `rosx-i486-user.json`) and `arch/riscv/` (`riscv64/rosx-riscv64.json`, `riscv64/rosx-riscv64-user.json`, `riscv32/rosx-riscv32.json`, `riscv32/rosx-riscv32-user.json`).
 - No bootimage and no carrier: the x86 arches chain-boot the unified disk that `arch/x86/x86-runner` packs from `arch/x86/x86-bootloader`'s stage1/stage2 (per-arch stage2 flavor), attached at IDE index 0 with `bootindex=1`; the riscv ports chain-boot nothing — QEMU's `virt` machine loads OpenSBI itself and the runner hands the kernel ELF over as `-kernel` with the ROM as `-initrd`.
-- `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`).
+- `gh pr edit` fails on `rghisi/rosx` with a GraphQL error; the `pr-description` and `pr-review` skills post through `gh api` (`-F body=@<file>`; `-f` posts the literal `@<file>`). `pr-review-check` uses GraphQL to resolve review threads.
 - A shuffled kernel unit run is `cargo xtask kernel-shuffle <seed>`. `--test-threads=1` is a precondition for the kernel unit suite, which changes shared statics.
 - check-style surveys `git ls-files`: untracked files are invisible to it, so `git add` a new file before editing `xtask/style-baseline.txt` — an unstaged file makes the count read as a drop (baseline > actual → 'ratchet it down').
 - A long suite (`cargo xtask verify`, an integration run) started as a background shell command carries no explicit timeout: a timeout SIGTERMs the run mid-flight and its verdict is then refused INCOMPLETE, costing a full rerun (`plans/memory-request-purpose-impl.md`, V).
@@ -132,6 +134,7 @@ Skills live in `.claude/skills/<name>/`. Both Claude Code (`/<name>`) and OpenCo
 - `design-review` — before you change a subsystem, a trait boundary, a crate dependency or a wire format, and again before you commit; it finds the architecture docs and checklist sections that apply.
 - `pr-description` — when you write or refresh a PR body, and after you push more commits to a PR; `update-pr.sh` checks the body against the commits.
 - `pr-review` — only when the user asks for a PR review (`@pr-review <PR>` or `/pr-review <PR>`); it posts one `COMMENT` review.
+- `pr-review-check` — only when the user asks to address a PR review (`@pr-review-check <PR>`); it commits, pushes, updates the PR, replies to inline comments and resolves their threads.
 - `qemu-integration-debugging` — before you run the integration suites or boot QEMU by hand, and when a boot looks silent or an x86_32 run fails at once; `ROSX_KERNEL_ELF` must be an absolute path.
 - `plan-feature` — only when the user asks to plan a feature (`@plan-feature <description>`); it discusses without code, then commits the plan and its empty evidence log and opens the plan PR.
 - `execute-plan` — only when the user asks to take over a plan PR (`@execute-plan <PR>`); it runs the plan milestone by milestone and never merges.

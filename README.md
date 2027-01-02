@@ -28,7 +28,7 @@ RosX is a hobby operating system written in Rust, with minimal assembly. It star
 - [`AGENTS.md`](AGENTS.md) is the context document for coding agents: commands, invariants, working rules and autonomy limits. `CLAUDE.md` and `GEMINI.md` point to it.
 - [`SKILLS.md`](SKILLS.md) summarizes the agent skills in `.claude/skills/`: the problem each one solves, when to use it and how. Claude Code and OpenCode both load them.
 - `cargo xtask check` is the gate: style rules, architecture rules, the 486 ISA audit, builds and unit tests. A change that fails it is not committed.
-- `cargo xtask verify` is the merge evidence: the gate plus the full QEMU integration suite on both architectures.
+- `cargo xtask verify` runs the gate plus QEMU integration on x86_64 and x86_64-mmu by default. Named ports and `--boot-test` add work; `verify all` runs everything. CI is the final gate.
 - [`plans/`](plans/) holds the design notes and step-by-step plans agents work from.
 - [`docs/decisions/`](docs/decisions/) records open decisions, [`docs/todo/`](docs/todo/) holds out-of-scope work, and [`docs/rationale/`](docs/rationale/) explains low-level `unsafe` code.
 
@@ -43,7 +43,8 @@ cargo xtask run             # build and boot x86_64 in QEMU to the shell prompt
 cargo xtask run x86_32      # the same on the 32-bit port
 cargo xtask run riscv64     # the same on the RISC-V port (QEMU virt, direct kernel boot)
 cargo xtask check           # the gate
-cargo xtask verify          # gate + full integration on both architectures
+cargo xtask verify          # gate + integration on x86_64 and x86_64-mmu
+cargo xtask verify all      # gate + integration on every port + boot-test
 cargo xtask help            # every subcommand
 ```
 

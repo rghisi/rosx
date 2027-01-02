@@ -22,8 +22,8 @@ P2 and P3 do not depend on each other.
 |---|---|---|
 | R0 | The `MemoryModel` trait and `memory/flat` (`plans/memory-model-seam.md`) | Every existing port behaves as before |
 | R1 | An `x86_64-mmu` port that uses the flat model on page tables the kernel owns (`plans/x86-64-mmu-port.md`) | The integration suite of `x86_64` passes on it |
-| R2 | Hardening: null page unmapped, kernel text read-only, stack guard pages, faults reported | A deliberate bad access is caught |
-| R3 | User mode, a kernel stack for each task, TSS, user-side syscall entry | Apps run unprivileged |
+| R2 | Hardening: null page unmapped, kernel text read-only, stack guard pages, faults reported, TSS fault stacks, faulting programs ended (`plans/x86-64-mmu-hardening.md`) | A deliberate bad access is caught; the shell survives an app fault |
+| R3 | User mode, a kernel stack for each task, user-side syscall entry | Apps run unprivileged |
 | R4 | Page-granular user memory and permissions for each group | A task cannot read or write another group |
 | R5 | A virtual address space for each group | Two apps run at the same address |
 | R6 | a: zero-fill and stack growth. b: copy-on-write and lazy load. c: swap through a user-space pager | A workload larger than RAM completes |
@@ -35,7 +35,7 @@ R3 is the largest architecture change. R6c is the hardest design problem.
 | Item | Step |
 |---|---|
 | Where the x86_64 code that both ports need lives (`x86-generic` is for code that is not bit-width-specific) | R1 (`docs/decisions/x86-64-shared-code-home.md`) |
-| A new exit reason for a fault kill. This changes `system/` and needs the maintainer | R2 |
+| A new exit reason for a fault kill. Approved (`docs/decisions/mmu-faults-end-the-program-or-halt.md`) | R2 |
 | Page-aligned segments in `usrlib/linker.ld`. It makes every app larger, on the 486 too | R4 |
 | A page-frame allocator in `memory/paged`. The free list stays the kernel heap | R4 at the latest |
 | `usrlib` allocator changes, only after the page-rounding waste is measured | R4 |

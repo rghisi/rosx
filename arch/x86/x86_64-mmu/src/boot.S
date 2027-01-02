@@ -5,7 +5,7 @@
    The kernel is linked in the +2 TiB window (0xFFFF800000000000), outside
    every 32-bit addressing form, so all data references here are RIP-relative
    or full 64-bit quads, and the target uses the large code model. */
-.section .rodata
+.section .data
 .align 8
 gdt_start:
     .quad 0x0000000000000000                 /* 0x00: null descriptor */
@@ -13,6 +13,12 @@ gdt_start:
     .quad 0x00CF92000000FFFF                 /* 0x10: data,   base 0, limit 4G, D=1 G|P */
     .quad 0x00CFF2000000FFFF                 /* 0x18: user data (ring 3), same geometry */
     .quad 0x00AFFA000000FFFF                 /* 0x20: user code64 (ring 3), same geometry */
+.global tss_descriptor_low
+tss_descriptor_low:
+    .quad 0
+.global tss_descriptor_high
+tss_descriptor_high:
+    .quad 0
 gdt_end:
 
 /* GDTR operand: 16-bit limit followed by the 64-bit base at offset 2 (an
@@ -21,9 +27,12 @@ gdt_descriptor:
     .short gdt_end - gdt_start - 1
     .quad gdt_start
 
-/* 64 KB boot stack in BSS (zero-initialised, not included in the binary image) */
+/* 64 KB boot stack in BSS with a page-aligned guard below it */
 .section .bss
-.align 16
+.align 4096
+.global boot_stack_guard
+boot_stack_guard:
+    .skip 4096
 boot_stack_bottom:
     .skip 65536
 boot_stack_top:
@@ -35,6 +44,10 @@ boot_stack_top:
    data-selector loads consume rax, so the incoming pair is parked in the
    volatile r10/r11 first and rax is the only other scratch below. */
 .section .text
+.global reload_gdt
+reload_gdt:
+    lgdt fword ptr [rip + gdt_descriptor]
+    ret
 .global _start
 _start:
     cli

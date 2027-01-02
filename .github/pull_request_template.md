@@ -16,7 +16,7 @@ Anything the work found that contradicted the plan or the docs, and what was don
 
 ## Verification
 
-What was run and what it showed: `cargo xtask check` on the final head, the tests added and their counts, QEMU or integration suites per architecture, and any deliberate failure used to prove a gate. State exact commands and results, not "tests pass".
+What was run and what it showed: `cargo xtask check` on the final head, the tests added and their counts, QEMU or integration suites per architecture, and any deliberate failure used to prove a gate. State exact commands and results, not "tests pass". For `verify`, name the ports that ran and those left to CI, using the scope line.
 
 ## Not verified
 

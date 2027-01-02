@@ -1,6 +1,6 @@
 use crate::collections::arena::{ARENA_MAX_SLOTS, GenerationalArena};
 use crate::task::TaskState::Terminated;
-use crate::task::{GroupId, SharedTask, Task, TaskHandle, TaskState, YieldReason, TASK_NAME_BYTES};
+use crate::task::{GroupId, SharedTask, Task, TaskHandle, TaskName, TaskState, YieldReason, TASK_NAME_BYTES};
 use crate::task_stack::{StackObservation, STACK_WORDS};
 use alloc::vec::Vec;
 use core::ptr::null_mut;
@@ -59,6 +59,10 @@ impl TaskManager {
         }
     }
 
+    pub(crate) fn name_of(&self, handle: TaskHandle) -> Option<TaskName> {
+        self.tasks.borrow(handle.into()).ok().map(|task| task.owned_name())
+    }
+
     pub(crate) fn get_state(&self, handle: TaskHandle) -> TaskState {
         match self.tasks.borrow(handle.into()) {
             Ok(task) => task.state(),
@@ -76,9 +80,26 @@ impl TaskManager {
         self.tasks.borrow(handle.into()).ok().map(|task| task.group())
     }
 
+    pub(crate) fn is_user(&self, handle: TaskHandle) -> bool {
+        match self.tasks.borrow(handle.into()) {
+            Ok(task) => task.is_user(),
+            Err(_) => false,
+        }
+    }
+
     pub(crate) fn group_has_live_members(&self, group: GroupId) -> bool {
         self.tasks
             .any(|task| task.group() == group && task.state() != Terminated)
+    }
+
+    pub(crate) fn group_members(&self, group: GroupId) -> Vec<TaskHandle> {
+        let mut members = Vec::new();
+        self.tasks.visit_with_handles(|handle, task| {
+            if task.group() == group && task.state() != Terminated {
+                members.push(TaskHandle::from(handle));
+            }
+        });
+        members
     }
 
     pub(crate) fn snapshot_processes(&self) -> Vec<ProcessSnapshot> {
@@ -226,6 +247,23 @@ mod tests {
         assert!(manager.group_has_live_members(group));
         manager.set_state(sibling, Terminated);
         assert!(!manager.group_has_live_members(group));
+    }
+
+    #[test]
+    fn group_members_lists_only_live_members_of_one_group() {
+        let mut manager = TaskManager::new();
+        let first = manager.add_task(Task::new("first", 0, 0)).unwrap();
+        let group = manager.get_group(first).unwrap();
+        let sibling = manager.add_task(new_entrypoint_task(0, group)).unwrap();
+        let dead = manager.add_task(new_entrypoint_task(0, group)).unwrap();
+        let other = manager.add_task(Task::new("other", 0, 0)).unwrap();
+        manager.set_state(dead, Terminated);
+
+        assert_eq!(manager.group_members(group), alloc::vec![first, sibling]);
+        assert_eq!(
+            manager.group_members(manager.get_group(other).unwrap()),
+            alloc::vec![other]
+        );
     }
 
     #[test]

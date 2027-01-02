@@ -24,7 +24,6 @@ use vfs_protocol::client::{ClientError, EntityKind, Vfs, VfsFile};
 use vfs_protocol::wire::VfsError;
 
 const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
-const READ_CHUNK_BYTES: usize = 4096;
 const CHILD_EVENT_TAG: u32 = 0;
 const CONTROL_EVENT_TAG: u32 = u32::MAX;
 const KPIPED_CONNECT_ATTEMPTS: u32 = 10;
@@ -34,15 +33,17 @@ pub fn run(cmd: &Command) -> Option<UserFutureHandle> {
     let Some(prepared) = prepared.into_iter().next() else {
         return None;
     };
-    let Some(handle) = start_stage(&prepared, &Wiring::console()) else {
+    if cmd.background {
+        return start_stage(&prepared, &Wiring::console());
+    }
+    let watcher = ControlWatcher::open();
+    let handle = start_stage(&prepared, &Wiring::console());
+    let Some(handle) = handle else {
+        drop(watcher);
         return None;
     };
-    if cmd.background {
-        Some(handle)
-    } else {
-        wait_for_foreground(handle, &prepared.name);
-        None
-    }
+    wait_for_foreground(handle, &prepared.name, watcher);
+    None
 }
 
 pub struct Prepared {
@@ -204,16 +205,15 @@ fn resolve(vfs: &Vfs, name: &str) -> Result<Option<Located>, ClientError> {
 }
 
 fn read_whole_file(file: &mut VfsFile<'_>, name: &str, size: u64) -> Option<Vec<u8>> {
-    let mut image: Vec<u8> = Vec::new();
-    let mut staging = [0u8; READ_CHUNK_BYTES];
-    while (image.len() as u64) < size {
-        let wanted = (size - image.len() as u64).min(READ_CHUNK_BYTES as u64) as usize;
-        match file.read(&mut staging[..wanted]) {
+    let mut image = vec![0u8; size as usize];
+    let mut filled = 0usize;
+    while filled < image.len() {
+        match file.read(&mut image[filled..]) {
             Ok(0) => {
                 println!("Cannot read {}: truncated image", name);
                 return None;
             }
-            Ok(count) => image.extend_from_slice(&staging[..count]),
+            Ok(count) => filled += count,
             Err(error) => {
                 println!("Cannot read {}: {:?}", name, error);
                 return None;
@@ -302,6 +302,12 @@ impl StageLauncher for KernelPipeline {
         match decode_reply(reply.data()) {
             Some(PipeReply::Created { id }) => Some(id.raw()),
             _ => None,
+        }
+    }
+
+    fn open_control(&mut self) {
+        if self.watcher.is_none() && !self.control_closed {
+            self.watcher = ControlWatcher::open();
         }
     }
 
@@ -439,8 +445,8 @@ impl Drop for ControlWatcher {
     }
 }
 
-fn wait_for_foreground(child: UserFutureHandle, name: &str) {
-    let Some(watcher) = ControlWatcher::open() else {
+fn wait_for_foreground(child: UserFutureHandle, name: &str, watcher: Option<ControlWatcher>) {
+    let Some(watcher) = watcher else {
         report_wait(child, name);
         return;
     };
@@ -494,6 +500,7 @@ fn report_exit(name: &str, status: ExitStatus) {
         ExitStatus::Clean(code) => println!("{} exited with code {}", name, code),
         ExitStatus::Panicked => println!("{} panicked", name),
         ExitStatus::Interrupted => {}
+        ExitStatus::Faulted => println!("{} faulted", name),
         ExitStatus::Unknown { reason, code } => {
             println!("{} exited with reason {} code {}", name, reason, code)
         }

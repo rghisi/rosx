@@ -1,0 +1,11 @@
+[package]
+name = "memory-guarded"
+publish = false
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+kernel = { path = "../../kernel" }
+
+[lints]
+workspace = true

@@ -1,3 +1,4 @@
+pub(crate) mod futex;
 pub(crate) mod waitset;
 pub(crate) mod waitset_graph;
 
@@ -10,6 +11,7 @@ use crate::handle::FutureHandle;
 use crate::irq_guard::IrqCell;
 use crate::task::{GroupId, TaskHandle};
 use crate::ports::driven::ForWakingTasks;
+use self::futex::{FutexFuture, FutexKey, FutexTable, FutexWaiter};
 use self::waitset::{AttachError, WaitsetFuture, WaitsetTake};
 use self::waitset_graph::{FutureSlots, ParentRow, SlotKind, SlotState};
 use system::error::ErrorCode;
@@ -19,7 +21,7 @@ pub(crate) const FUTURE_SLOTS: usize = 1024;
 
 static FUTURE_SECTION: IrqCell = IrqCell::new("future_registry");
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum FutureOwner {
     Group(GroupId),
     Kernel,
@@ -38,6 +40,7 @@ pub enum FutureReport {
 pub enum CancelClass {
     Timer,
     Parked,
+    Futex,
     Refused,
 }
 
@@ -185,6 +188,7 @@ pub struct FutureRegistry {
     waiters: BTreeMap<FutureHandle, Vec<TaskHandle>>,
     by_owner: BTreeMap<TaskHandle, Vec<FutureHandle>>,
     by_group: BTreeMap<GroupId, Vec<FutureHandle>>,
+    futex: FutexTable,
     wake_controller: &'static dyn ForWakingTasks,
 }
 
@@ -215,11 +219,20 @@ impl FutureRegistry {
             waiters: BTreeMap::new(),
             by_owner: BTreeMap::new(),
             by_group: BTreeMap::new(),
+            futex: FutexTable::new(),
             wake_controller,
         }
     }
 
     pub fn register(
+        &mut self,
+        future: Box<dyn Future + Send + Sync>,
+        owner: FutureOwner,
+    ) -> Option<FutureHandle> {
+        self.register_inner(future, owner)
+    }
+
+    fn register_inner(
         &mut self,
         future: Box<dyn Future + Send + Sync>,
         owner: FutureOwner,
@@ -231,6 +244,43 @@ impl FutureRegistry {
             self.by_group.entry(group).or_default().push(FutureHandle::from(handle));
         }
         Some(FutureHandle::from(handle))
+    }
+
+    pub(crate) fn register_futex(
+        &mut self,
+        future: FutexFuture,
+        owner: FutureOwner,
+        key: FutexKey,
+    ) -> Option<FutureHandle> {
+        let _section = FUTURE_SECTION.acquire();
+        let task = future.owner();
+        let handle = self.register_inner(Box::new(future), owner)?;
+        self.futex.add(key, FutexWaiter { future: handle, task });
+        Some(handle)
+    }
+
+    pub(crate) fn futex_wake(&mut self, owner: FutureOwner, address: usize, count: usize) -> usize {
+        let _section = FUTURE_SECTION.acquire();
+        let key = FutexKey::new(owner, address);
+        let mut woken = 0;
+        while woken < count {
+            let Some(waiter) = self.futex.pop_first(key) else {
+                break;
+            };
+            let live = self
+                .arena
+                .borrow(waiter.future.into())
+                .is_ok_and(|entry| !entry.future.is_completed());
+            if !live {
+                continue;
+            }
+            if let Ok(entry) = self.arena.borrow_mut(waiter.future.into()) {
+                entry.future.complete();
+            }
+            self.notify_inner(waiter.future);
+            woken += 1;
+        }
+        woken
     }
 
     pub fn register_waiter(&mut self, future_handle: FutureHandle, task_handle: TaskHandle) {
@@ -253,6 +303,7 @@ impl FutureRegistry {
 
     fn consume_inner(&mut self, handle: FutureHandle) -> Result<Box<dyn Future + Send + Sync>, Error> {
         let mut removed = self.arena.remove(handle.into())?;
+        self.futex.remove(handle);
         let owner = removed.future.owner();
         if let Some(handles) = self.by_owner.get_mut(&owner) {
             handles.retain(|live| *live != handle);
@@ -319,8 +370,16 @@ impl FutureRegistry {
         self.waiters.contains_key(&handle)
     }
 
+    pub(crate) fn has_parents(&self, handle: FutureHandle) -> bool {
+        self.arena
+            .borrow(handle.into())
+            .ok()
+            .is_some_and(|entry| entry.parents.as_ref().is_some_and(|parents| !parents.is_empty()))
+    }
+
     pub(crate) fn cancel(&mut self, handle: FutureHandle) {
         let _section = FUTURE_SECTION.acquire();
+        self.futex.remove(handle);
         let parents = match self.arena.borrow_mut(handle.into()) {
             Ok(entry) => {
                 entry.future.cancel();
@@ -330,6 +389,21 @@ impl FutureRegistry {
         };
         waitset_graph::unlink_child(self, handle, parents);
         self.notify_inner(handle);
+    }
+
+    pub(crate) fn cancel_futex(&mut self, handle: FutureHandle) {
+        let _section = FUTURE_SECTION.acquire();
+        self.futex.remove(handle);
+        let cancelled = match self.arena.borrow_mut(handle.into()) {
+            Ok(entry) => {
+                entry.future.cancel();
+                true
+            }
+            Err(_) => false,
+        };
+        if cancelled {
+            self.notify_inner(handle);
+        }
     }
 
     pub(crate) fn completion_owner(&mut self, handle: FutureHandle) -> Option<TaskHandle> {
@@ -342,6 +416,7 @@ impl FutureRegistry {
 
     pub(crate) fn discard_waiter(&mut self, task: TaskHandle) {
         let _section = FUTURE_SECTION.acquire();
+        self.futex.remove_task(task);
         for waiters in self.waiters.values_mut() {
             waiters.retain(|waiter| *waiter != task);
         }
@@ -409,6 +484,7 @@ impl FutureRegistry {
 
     pub(crate) fn reclaim_group(&mut self, group: GroupId) {
         let _section = FUTURE_SECTION.acquire();
+        self.futex.remove_owner(FutureOwner::Group(group));
         let Some(abandoned) = self.by_group.remove(&group) else {
             return;
         };
@@ -1389,6 +1465,133 @@ mod tests {
 
         assert!(!registry.by_owner.contains_key(&victim));
         assert_eq!(registry.discard_owned(victim, None), alloc::vec![]);
+    }
+
+    fn register_test_futex(
+        registry: &mut FutureRegistry,
+        owner: FutureOwner,
+        address: usize,
+        task: TaskHandle,
+    ) -> FutureHandle {
+        let key = FutexKey::new(owner, address);
+        registry
+            .register_futex(FutexFuture::owned_by(task), owner, key)
+            .unwrap()
+    }
+
+    #[test]
+    fn futex_wake_without_a_waiter_answers_zero() {
+        let (mut registry, _) = recorded_registry();
+        let owner = FutureOwner::Group(GroupId::allocate());
+        assert_eq!(registry.futex_wake(owner, 0x2000, 4), 0);
+    }
+
+    #[test]
+    fn futex_wake_completes_the_requested_count_in_fifo_order() {
+        let (mut registry, recorder) = recorded_registry();
+        let owner = FutureOwner::Group(GroupId::allocate());
+        let address = 0x2000;
+        let first_task = TaskHandle::new(70, 0);
+        let second_task = TaskHandle::new(71, 0);
+        let third_task = TaskHandle::new(72, 0);
+        let first = register_test_futex(&mut registry, owner, address, first_task);
+        let second = register_test_futex(&mut registry, owner, address, second_task);
+        let third = register_test_futex(&mut registry, owner, address, third_task);
+        registry.register_waiter(first, first_task);
+        registry.register_waiter(second, second_task);
+        registry.register_waiter(third, third_task);
+
+        assert_eq!(registry.futex_wake(owner, address, 2), 2);
+        assert_eq!(registry.get(first), Some(true));
+        assert_eq!(registry.get(second), Some(true));
+        assert_eq!(registry.get(third), Some(false));
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![first_task], alloc::vec![second_task]]);
+
+        assert_eq!(registry.futex_wake(owner, address, 2), 1);
+        assert_eq!(registry.get(third), Some(true));
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![third_task]]);
+    }
+
+    #[test]
+    fn cancelling_a_futex_removes_its_waiter() {
+        let (mut registry, _) = recorded_registry();
+        let owner = FutureOwner::Group(GroupId::allocate());
+        let task = TaskHandle::new(73, 0);
+        let handle = register_test_futex(&mut registry, owner, 0x2000, task);
+
+        registry.cancel(handle);
+
+        assert_eq!(registry.get(handle), Some(true));
+        assert_eq!(registry.futex_wake(owner, 0x2000, 1), 0);
+        let future = registry.borrow_mut(handle).unwrap();
+        assert_eq!(future.report(), FutureReport::Failed(ErrorCode::FutureCancelled));
+    }
+
+    #[test]
+    fn a_killed_futex_waiter_does_not_take_a_wake() {
+        let (mut registry, recorder) = recorded_registry();
+        let owner = FutureOwner::Group(GroupId::allocate());
+        let address = 0x2000;
+        let dead = TaskHandle::new(74, 0);
+        let live = TaskHandle::new(75, 0);
+        let dead_future = register_test_futex(&mut registry, owner, address, dead);
+        let live_future = register_test_futex(&mut registry, owner, address, live);
+        registry.register_waiter(dead_future, dead);
+        registry.register_waiter(live_future, live);
+
+        registry.discard_waiter(dead);
+        registry.discard_owned(dead, None);
+
+        assert_eq!(registry.get(dead_future), None);
+        assert_eq!(registry.futex_wake(owner, address, 1), 1);
+        assert_eq!(registry.get(live_future), Some(true));
+        assert_eq!(recorder.take(), alloc::vec![alloc::vec![live]]);
+    }
+
+    #[test]
+    fn group_release_removes_only_that_groups_futex_waiters() {
+        let (mut registry, _) = recorded_registry();
+        let doomed = GroupId::allocate();
+        let live = GroupId::allocate();
+        let address = 0x2000;
+        let doomed_future = register_test_futex(
+            &mut registry,
+            FutureOwner::Group(doomed),
+            address,
+            TaskHandle::new(76, 0),
+        );
+        let live_future = register_test_futex(
+            &mut registry,
+            FutureOwner::Group(live),
+            address,
+            TaskHandle::new(77, 0),
+        );
+
+        registry.reclaim_group(doomed);
+
+        assert_eq!(registry.get(doomed_future), None);
+        assert_eq!(registry.futex_wake(FutureOwner::Group(doomed), address, 1), 0);
+        assert_eq!(registry.get(live_future), Some(false));
+        assert_eq!(registry.futex_wake(FutureOwner::Group(live), address, 1), 1);
+        assert_eq!(registry.get(live_future), Some(true));
+    }
+
+    #[test]
+    fn a_full_future_registry_does_not_add_a_futex_waiter() {
+        let (mut registry, _) = recorded_registry();
+        for _ in 0..FUTURE_SLOTS {
+            registry
+                .register(Box::new(DummyFuture(GHOST_OWNER)), FutureOwner::Kernel)
+                .unwrap();
+        }
+        let owner = FutureOwner::Group(GroupId::allocate());
+        let key = FutexKey::new(owner, 0x2000);
+        let before = registry.futex.len();
+
+        assert!(registry
+            .register_futex(FutexFuture::owned_by(GHOST_OWNER), owner, key)
+            .is_none());
+        assert_eq!(registry.futex.len(), before);
     }
 
     #[test]

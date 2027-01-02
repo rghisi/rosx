@@ -39,6 +39,8 @@ pub(crate) trait UserMemory {
 
     fn write_message(&self, at: UserAddr, message: &Message) -> Result<(), UserMemError>;
 
+    fn read_u32(&self, at: UserAddr) -> Result<u32, UserMemError>;
+
     fn write_u32(&self, at: UserAddr, value: u32) -> Result<(), UserMemError>;
 
     fn write_i32(&self, at: UserAddr, value: i32) -> Result<(), UserMemError>;
@@ -121,6 +123,11 @@ impl UserMemory for KernelUserMemory {
         validate_range(at, core::mem::size_of::<Message>(), core::mem::align_of::<Message>())?;
         self.poke(at, *message);
         Ok(())
+    }
+
+    fn read_u32(&self, at: UserAddr) -> Result<u32, UserMemError> {
+        validate_range(at, core::mem::size_of::<u32>(), core::mem::align_of::<u32>())?;
+        Ok(self.peek(at))
     }
 
     fn write_u32(&self, at: UserAddr, value: u32) -> Result<(), UserMemError> {
@@ -297,6 +304,11 @@ pub(crate) mod tests {
             self.validated(at, core::mem::size_of::<Message>(), core::mem::align_of::<Message>())?;
             self.poke(at, *message);
             Ok(())
+        }
+
+        fn read_u32(&self, at: UserAddr) -> Result<u32, UserMemError> {
+            let start = self.validated(at, core::mem::size_of::<u32>(), core::mem::align_of::<u32>())?;
+            Ok(self.view::<u32>(start, 1)[0])
         }
 
         fn write_u32(&self, at: UserAddr, value: u32) -> Result<(), UserMemError> {

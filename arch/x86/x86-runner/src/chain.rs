@@ -21,8 +21,8 @@ pub const PARTITION_START_LBA: u32 = 2048;
 pub const BOOTABLE: u8 = 0x80;
 pub const FAT16_TYPE: u8 = 0x06;
 pub const VOLUME_LABEL: &str = "ROSXBOOT";
-pub const HEADS: &str = "16";
-pub const SECTORS_PER_TRACK: &str = "63";
+pub const HEADS: u64 = 16;
+pub const SECTORS_PER_TRACK: u64 = 63;
 pub const SECTORS_PER_CLUSTER: &str = "2";
 
 pub fn stage2_blob(bin: &[u8]) -> Vec<u8> {

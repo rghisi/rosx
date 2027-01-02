@@ -111,6 +111,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cdd"
+version = "0.1.0"
+dependencies = [
+ "block-protocol",
+ "system",
+ "usrlib",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -165,6 +174,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evhttpd"
+version = "0.1.0"
+dependencies = [
+ "http-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "exiter"
 version = "0.1.0"
 dependencies = [
@@ -193,6 +212,14 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "faultprb"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
 
 [[package]]
 name = "format"
@@ -224,6 +251,20 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi",
+]
+
+[[package]]
+name = "http-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "httpd"
+version = "0.1.0"
+dependencies = [
+ "http-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
 ]
 
 [[package]]
@@ -349,6 +390,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "memory-guarded"
+version = "0.1.0"
+dependencies = [
+ "kernel",
+]
+
+[[package]]
 name = "mkdir"
 version = "0.1.0"
 dependencies = [
@@ -460,6 +508,16 @@ version = "0.1.0"
 dependencies = [
  "system",
  "usrlib",
+]
+
+[[package]]
+name = "poolhttp"
+version = "0.1.0"
+dependencies = [
+ "http-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
 ]
 
 [[package]]
@@ -626,7 +684,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "kernel",
- "memory-flat",
+ "memory-guarded",
  "pic8259",
  "rosx-boot-common",
  "spin",
@@ -748,6 +806,14 @@ dependencies = [
 
 [[package]]
 name = "stress"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
+name = "syncprb"
 version = "0.1.0"
 dependencies = [
  "system",
@@ -965,6 +1031,7 @@ version = "0.1.0"
 dependencies = [
  "kernel",
  "pic8259",
+ "rosx-boot-common",
  "spin",
  "system",
  "x86-generic",
@@ -975,9 +1042,11 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fs-core",
  "libc",
  "runner-core",
  "runner-registry",
+ "rxiso",
  "rxpart",
  "system",
 ]
