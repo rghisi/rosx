@@ -120,6 +120,27 @@ wrapper_present() {
     failures=$((failures + 1))
   fi
 }
+wrapper_dropped() {
+  local name="$1"
+  shift
+  local count output knob
+  count="$(grep -c '^container wrapper: dropping QEMU knobs:' "${work}/${name}.out")"
+  if [ "${count}" -ne 1 ]; then
+    echo "FAIL wrapper ${name} dropped-knob line count: ${count}"
+    failures=$((failures + 1))
+    return
+  fi
+  output="$(grep '^container wrapper: dropping QEMU knobs:' "${work}/${name}.out")"
+  for knob in "$@"; do
+    case "${output}" in
+      *"${knob}"*) ;;
+      *)
+        echo "FAIL wrapper ${name} dropped-knob line lacks ${knob}"
+        failures=$((failures + 1))
+        ;;
+    esac
+  done
+}
 wrapper_case verify-psx x86_64 cargo xtask verify psx
 wrapper_absent verify-psx 'ROSX_QEMU_'
 wrapper_absent verify-psx 'ROSX_PCSX_REDUX'
@@ -137,6 +158,9 @@ wrapper_case env-test-x86 psx env ROSX_ARCH=x86_64 cargo test -p tests-integrati
 wrapper_present env-test-x86 '--env ROSX_QEMU_ACCEL=tcg'
 wrapper_case unknown-command x86_64 cargo xtask unknown
 wrapper_absent unknown-command 'ROSX_QEMU_'
+wrapper_case unknown-kvm x86_64 --kvm timeout 900 cargo test
+wrapper_absent unknown-kvm 'ROSX_QEMU_'
+wrapper_dropped unknown-kvm ROSX_QEMU_ACCEL ROSX_QEMU_ICOUNT
 wrapper_case run-psx x86_64 cargo xtask run psx
 wrapper_absent run-psx 'ROSX_QEMU_'
 wrapper_case run-x86 x86_64 cargo xtask run x86_64

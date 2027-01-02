@@ -171,6 +171,7 @@ args=(
 if [ "${kvm}" -eq 1 ]; then
   args+=(--device /dev/kvm --group-add keep-groups)
 fi
+dropped_qemu_knobs=()
 for name in $(compgen -e ROSX_ || true); do
   case "${name}" in
     ROSX_PCSX_REDUX)
@@ -178,15 +179,22 @@ for name in $(compgen -e ROSX_ || true); do
       ;;
     ROSX_QEMU_ACCEL|ROSX_QEMU_ICOUNT)
       if [ "${psx_requested}" -eq 1 ]; then
+        dropped_qemu_knobs+=("${name}")
         continue
       fi
       if [ "${kvm}" -eq 0 ] && [ "${name}" = ROSX_QEMU_ACCEL ]; then
+        dropped_qemu_knobs+=("${name}")
         continue
       fi
       ;;
   esac
   args+=(--env "${name}")
 done
+if [ "${#dropped_qemu_knobs[@]}" -gt 0 ]; then
+  printf 'container wrapper: dropping QEMU knobs:'
+  printf ' %s' "${dropped_qemu_knobs[@]}"
+  printf '\n'
+fi
 if [ "${psx_requested}" -eq 0 ] && [ "${kvm}" -eq 0 ]; then
   args+=(--env ROSX_QEMU_ACCEL=tcg)
 fi

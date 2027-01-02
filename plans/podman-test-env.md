@@ -56,7 +56,7 @@ A shell script, so the host needs Podman and `git` only.
 - Gives each container its own named volumes for the Cargo registry and Git cache, so concurrent runs never unpack into shared writable state; the toolchain remains in the image. The wrapper removes those run-owned volumes when the container exits.
 - Runs rootless with `--userns=keep-id`.
 - Passes `/dev/kvm` only with `--kvm`. For QEMU ports, without it every run uses TCG; PSX leaves `ROSX_QEMU_ACCEL` and `ROSX_QEMU_ICOUNT` unset.
-- Passes `ROSX_*` variables through except `ROSX_PCSX_REDUX` (the image keeps its pinned `/opt/pcsx-redux`) and the QEMU knobs for any run that can select PSX, including `verify psx` and `verify all`.
+- Passes `ROSX_*` variables through except `ROSX_PCSX_REDUX` (the image keeps its pinned `/opt/pcsx-redux`) and the QEMU knobs for any run that can select PSX, including `verify psx` and `verify all`. If the wrapper drops a host QEMU knob, it prints one line naming every dropped knob.
 
 ### Container limit
 
