@@ -6,7 +6,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use block_protocol::wire as block_wire;
 use cdd::{
-    CdDrive, CdPorts, Fault, SERVICE_CLASS, SERVICE_STEM, SETMODE_SINGLE_924, BLOCK_BYTES,
+    CdDrive, CdPorts, Fault, SECTOR_BYTES, SectorBuffer, SERVICE_CLASS, SERVICE_STEM,
+    SETMODE_DOUBLE_924, BLOCK_BYTES,
 };
 use core::time::Duration;
 use usrlib::help;
@@ -18,6 +19,9 @@ use usrlib::syscall::Syscall;
 
 const CD_IO_BASE: usize = 0x1f80_1800;
 const CD_IO_LEN: usize = 0x4;
+const DMA_IO_BASE: usize = 0x1f80_10b0;
+const DMA_IO_LEN: usize = 0x0c;
+const DMA_POLL_LIMIT: u32 = 300_000;
 const CD_IRQ: u32 = 2;
 const REBIND_DELAY_MS: u64 = 250;
 const WAIT_TICK_MS: u64 = 250;
@@ -44,12 +48,21 @@ const SPEC: Spec = Spec {
 
 struct RegisterPorts {
     window: IoWindow,
+    dma_window: IoWindow,
     events: Option<EventSource<KernelTransport>>,
 }
 
 impl RegisterPorts {
-    fn new(window: IoWindow, events: Option<EventSource<KernelTransport>>) -> RegisterPorts {
-        RegisterPorts { window, events }
+    fn new(
+        window: IoWindow,
+        dma_window: IoWindow,
+        events: Option<EventSource<KernelTransport>>,
+    ) -> RegisterPorts {
+        RegisterPorts {
+            window,
+            dma_window,
+            events,
+        }
     }
 
     fn bank(&self, bank: u8) -> Result<(), Fault> {
@@ -68,9 +81,37 @@ impl CdPorts for RegisterPorts {
         self.window.read8(REG1).map_err(|_| Fault::Bus)
     }
 
-    fn read_data(&mut self) -> Result<u8, Fault> {
-        self.bank(BANK_COMMAND)?;
-        self.window.read8(REG2).map_err(|_| Fault::Bus)
+    fn dma_sector(&mut self, buffer: &mut SectorBuffer) -> Result<(), Fault> {
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        self.dma_window
+            .write32(0, buffer.0.as_mut_ptr() as usize as u32)
+            .map_err(|_| Fault::Bus)?;
+        self.dma_window
+            .write32(4, (SECTOR_BYTES / 4) as u32 | (1 << 16))
+            .map_err(|_| Fault::Bus)?;
+        self.dma_window
+            .write32(8, 0x1100_0000)
+            .map_err(|_| Fault::Bus)?;
+        let mut completed = false;
+        for _ in 0..DMA_POLL_LIMIT {
+            let chcr = match self.dma_window.read32(8) {
+                Ok(value) => value,
+                Err(_) => {
+                    let _ = self.dma_window.write32(8, 0);
+                    return Err(Fault::Bus);
+                }
+            };
+            if chcr & (1 << 24) == 0 {
+                completed = true;
+                break;
+            }
+        }
+        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        if !completed {
+            self.dma_window.write32(8, 0).map_err(|_| Fault::Bus)?;
+            return Err(Fault::Media);
+        }
+        Ok(())
     }
 
     fn write_param(&mut self, value: u8) -> Result<(), Fault> {
@@ -164,9 +205,19 @@ fn main() {
             Syscall::exit(EXIT_ACQUIRE_REFUSED);
         }
     };
+    let dma_window = match IoWindow::acquire_memory(DMA_IO_BASE, DMA_IO_LEN) {
+        Ok(window) => window,
+        Err(error) => {
+            println!("[CDD] DMA window {DMA_IO_BASE:#010x} refused ({error})");
+            Syscall::exit(EXIT_ACQUIRE_REFUSED);
+        }
+    };
     let events = bind_event_source(CD_IRQ);
-    let mut drive = CdDrive::new(RegisterPorts::new(window, events));
-    if let Err(fault) = drive.init().and_then(|()| drive.set_mode(SETMODE_SINGLE_924)) {
+    let mut drive = CdDrive::new(RegisterPorts::new(window, dma_window, events));
+    if let Err(fault) = drive
+        .init()
+        .and_then(|()| drive.set_mode(SETMODE_DOUBLE_924))
+    {
         println!("[CDD] drive init failed ({fault:?})");
         Syscall::exit(EXIT_INIT_REFUSED);
     }

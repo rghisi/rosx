@@ -7,7 +7,7 @@ use system::boot_disk::{PSX_APPS, PSX_ROM_APPS, RISCV64_APPS};
 
 use crate::workspace_root;
 
-pub const USER_APPS: [&str; 57] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "syncprb", "waitset", "inputd", "ps2d", "uartd", "sio1d", "stress", "bench", "fsbench", "atad", "cdd", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "httpd", "evhttpd", "poolhttp", "leaky", "ipcprobe", "ted", "init", "shell", "exiter", "spinner", "mmio"];
+pub const USER_APPS: [&str; 58] = ["pi", "randomd", "echo", "bulk", "pong", "ping", "mem", "ps", "ipc", "vfsd", "vfs", "snake", "tetris", "conway", "threads", "syncprb", "waitset", "inputd", "ps2d", "uartd", "sio1d", "stress", "bench", "fsbench", "atad", "cdd", "blockd", "ata", "format", "mount", "attach", "rm", "cp", "mkdir", "rmdir", "cat", "wc", "pcid", "ne2kd", "pci", "ne2k", "arp", "ipd", "ip", "tcpd", "tcp", "httpd", "evhttpd", "poolhttp", "leaky", "ipcprobe", "ted", "init", "shell", "exiter", "spinner", "mmio", "faultprb"];
 
 pub const BOOTSTRAP_APPS: [&str; 9] = ["atad", "blockd", "attach", "mount", "vfsd", "inputd", "ps2d", "shell", "init"];
 pub struct ArchSpec {
@@ -204,6 +204,15 @@ mod tests {
         for name in &registered {
             assert!(find(name).is_some());
         }
+    }
+
+    #[test]
+    fn all_specs_names_and_order_are_pinned() {
+        let names: Vec<&str> = all_specs().iter().map(|spec| spec.name).collect();
+        assert_eq!(
+            names,
+            ["x86_64", "x86_64-mmu", "x86_32", "riscv64", "riscv32", "psx"]
+        );
     }
 
     #[test]

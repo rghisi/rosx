@@ -1,6 +1,6 @@
 use crate::collections::arena::{ARENA_MAX_SLOTS, GenerationalArena};
 use crate::task::TaskState::Terminated;
-use crate::task::{GroupId, SharedTask, Task, TaskHandle, TaskState, YieldReason, TASK_NAME_BYTES};
+use crate::task::{GroupId, SharedTask, Task, TaskHandle, TaskName, TaskState, YieldReason, TASK_NAME_BYTES};
 use crate::task_stack::{StackObservation, STACK_WORDS};
 use alloc::vec::Vec;
 use core::ptr::null_mut;
@@ -59,6 +59,10 @@ impl TaskManager {
         }
     }
 
+    pub(crate) fn name_of(&self, handle: TaskHandle) -> Option<TaskName> {
+        self.tasks.borrow(handle.into()).ok().map(|task| task.owned_name())
+    }
+
     pub(crate) fn get_state(&self, handle: TaskHandle) -> TaskState {
         match self.tasks.borrow(handle.into()) {
             Ok(task) => task.state(),
@@ -74,6 +78,13 @@ impl TaskManager {
 
     pub(crate) fn get_group(&self, handle: TaskHandle) -> Option<GroupId> {
         self.tasks.borrow(handle.into()).ok().map(|task| task.group())
+    }
+
+    pub(crate) fn is_user(&self, handle: TaskHandle) -> bool {
+        match self.tasks.borrow(handle.into()) {
+            Ok(task) => task.is_user(),
+            Err(_) => false,
+        }
     }
 
     pub(crate) fn group_has_live_members(&self, group: GroupId) -> bool {

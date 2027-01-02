@@ -77,7 +77,9 @@ lives in `plans/mips-psx-port-impl.md`.
   disc read-only as `/` and a ramfs at `/tmp`, and hands off to
   `/bin/shell` — the ROM's `shell` is the fallback, so a missing or
   unreadable disc degrades to the ROM shell by the plan grammar's
-  log-and-continue. The app set lives on the disc, not in RAM: no
+  log-and-continue. `cdd` starts in double-speed 924h mode (`0xA0`);
+  the choice is pinned by the PSX-emulator A/B in
+  `docs/decisions/psx-cdd-drive-speed.md`, not by hardware evidence. The app set lives on the disc, not in RAM: no
   `unpack.recipe` rides the psx ROM. The ROM is a `Held` block the
   allocator can never hand out, and `RomMap` assumes the flat address
   space — there is no MMU here either. Two rosters: `PSX_ROM_APPS` (the
@@ -92,12 +94,17 @@ lives in `plans/mips-psx-port-impl.md`.
   only `-8mb` and `-2mb`) and the port's chosen setting
   (`docs/decisions/mips-psx-develops-with-8-mib.md`); fitting the 2 MiB
   retail machine is out of scope (`docs/todo/mips-psx-fit-in-2-mib.md`).
+- The kernel owns `DPCR` (`0x1f80_10f0`) and enables CD-ROM DMA channel 3
+  at boot, preserving every other field. `cdd` programs channel 3 only
+  through its granted `MADR`/`BCR`/`CHCR` window (`0x1f80_10b0`, len `0x0c`);
+  no user task can write `DPCR`.
 - MMIO device windows are granted through `IoAcquire` against the arch's
-  fixed `Platform::IO_POOL`, whose two entries name the SIO1 window
-  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`) and the CD-ROM register
-  window (`0x1f80_1800`, len `0x4`, `IoSpace::Memory`); `sio1d` and `cdd`
-  hold theirs for the daemon's life via `IoWindow::acquire_memory`, so a
-  probe of either answers busy.
+  fixed `Platform::IO_POOL`, whose three entries name the SIO1 window
+  (`0x1f80_1050`, len `0x10`, `IoSpace::Memory`), the CD-ROM register
+  window (`0x1f80_1800`, len `0x4`, `IoSpace::Memory`), and the channel 3
+  window (`0x1f80_10b0`, len `0x0c`, `IoSpace::Memory`); `sio1d` holds its
+  SIO1 window and `cdd` holds its CD and channel 3 windows for the daemon's
+  life via `IoWindow::acquire_memory`, so a probe of a held window answers busy.
 - Real hardware is untested: the HI/LO one-instruction-late commit hazard
   is accepted (`docs/decisions/mips-psx-hilo-hazard-accepted.md`), and
   controllers, graphics and sound are out of scope

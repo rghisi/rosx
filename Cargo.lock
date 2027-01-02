@@ -214,6 +214,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "faultprb"
+version = "0.1.0"
+dependencies = [
+ "system",
+ "usrlib",
+]
+
+[[package]]
 name = "format"
 version = "0.1.0"
 dependencies = [
@@ -379,6 +387,13 @@ version = "0.1.0"
 dependencies = [
  "kernel",
  "system",
+]
+
+[[package]]
+name = "memory-guarded"
+version = "0.1.0"
+dependencies = [
+ "kernel",
 ]
 
 [[package]]
@@ -669,7 +684,7 @@ version = "0.1.0"
 dependencies = [
  "input-protocol",
  "kernel",
- "memory-flat",
+ "memory-guarded",
  "pic8259",
  "rosx-boot-common",
  "spin",
@@ -1016,6 +1031,7 @@ version = "0.1.0"
 dependencies = [
  "kernel",
  "pic8259",
+ "rosx-boot-common",
  "spin",
  "system",
  "x86-generic",

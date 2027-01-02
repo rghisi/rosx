@@ -12,7 +12,8 @@ tcpd, so the first client connection after a late configuration answers
 `NotConfigured` (the `on_connect` path then asks for a fresh status, and the
 second connection succeeds). The B1b cases of `plans/ipc-bug-fixes.md` hit
 this as a 240 s `run_command` retry burn per case and work around it by
-configuring ipd before starting tcpd; `tcp_slirp` absorbs it with retries.
+configuring ipd before starting tcpd; `tcp_slirp` now does the same instead
+of absorbing the failure with retries.
 
 Possible directions: ipd pushes a status event on configuration change, or
 tcpd re-requests status when a connection attempt finds the core

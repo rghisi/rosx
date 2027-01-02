@@ -3,8 +3,8 @@
 ## Why this is hard
 Four seams in `arch/mips/psx` cross from Rust into the machine with no safe Rust
 equivalent: the hardware register window the pinned emulator fixes at
-`0x1f80_0000` (RAM_SIZE at `0x1f801060`, the debug port at `0x1f802080`), the
-RAM window itself at `0x8000_0000` whose real size is only observable by
+`0x1f80_0000` (RAM_SIZE at `0x1f801060`, DPCR at `0x1f8010f0`, the debug port
+at `0x1f802080`), the RAM window itself at `0x8000_0000` whose real size is only observable by
 aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
 `I_STAT`/`I_MASK`), and the exception vector the kernel must park at
 `0x8000_0080` itself. Each needs `unsafe` at exactly one point.
@@ -25,6 +25,9 @@ aliasing, the CPU control registers (Status, Cause, EPC, the root counter,
 - Volatile accesses only: the window is device and shared state, and the compiler
   must not merge, reorder or drop a probe word (`docs/rationale/mmio-window-volatile-access.md`
   is the user-side counterpart).
+- `DPCR` is read once and written once with channel 3's enable bit set, preserving
+  every other field. The kernel enables it after SIO initialization and before any
+  user task starts; the M0 spike read `0x0` and proved a 2340-byte DMA transfer.
 - The trap frame (37 words: 32 GPR slots, HI, LO, Cause, EPC, Status) rides the
   interrupted task's own stack, because a context switch inside `exc_dispatch`
   lets another task take its own exception and would overwrite any shared save

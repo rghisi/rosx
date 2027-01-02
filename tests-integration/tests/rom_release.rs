@@ -121,7 +121,7 @@ fn rom_is_released_once_after_the_boot_plan() {
     let free = settled_free_kib(&mut session);
     let pinned_free = match arch::current().facts().name {
         "x86_64" => 127716u64,
-        "x86_64-mmu" => 127688,
+        "x86_64-mmu" => 127332,
         "x86_32" => 128109,
         "riscv64" => 253017,
         "riscv32" => 253778,
