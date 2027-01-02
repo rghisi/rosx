@@ -4,11 +4,12 @@
 RosX has no MMU separation between user and kernel: a register from a syscall is a plain
 kernel address. Each syscall arm used to carry its own raw `from_raw_parts` / `ptr::write`, so
 the same trust was restated a dozen times and no unit test could reach the code. The seam moves
-every raw user access into `kernel/src/syscall/user_memory.rs`, validates it there, and hands
+typed raw user accesses into `kernel/src/syscall/user_memory.rs`, validates them there, and hands
 out copies: `validate_range` refuses null, a length above `isize::MAX`, `addr + len` overflow
 and a misaligned address before any copy happens, `process::print` checks UTF-8 on a kernel-owned chunk buffer, and the
 one borrow that crosses the adapter is the `LoadElf` image, stable while the caller is parked
-in the syscall.
+in the syscall. `Dealloc` remains an unchecked exception tracked in
+`docs/todo/dealloc-syscall-kernel-address.md`.
 
 ## Invariants relied on
 - Every user access goes through `validate_range`: a non-zero length refuses address zero, a
@@ -33,12 +34,15 @@ in the syscall.
 - The variable-size arguments cross as `(ptr, len)` register pairs and nothing else: names are
   copied into bounded kernel stack buffers, and the ELF image is the validated borrow above.
   No user-held pointer to a kernel-heap cell crosses the edge — the old boxed-cell wire was
-  retired by `plans/syscall-four-arguments.md`, so the kernel frees no user-requested
-  allocation at the syscall edge.
+  retired by `plans/syscall-four-arguments.md`. `Dealloc` is the remaining exception: its
+  register pointer reaches `KernelMemoryHost::dealloc_owned` without `UserMemory` validation.
+  M0 tracks the live-kernel-block risk in `docs/todo/dealloc-syscall-kernel-address.md`; M3
+  must add a checked release route before claiming every syscall pointer is checked.
 
 ## What breaks if changed
 Dereferencing a user address outside the adapter re-splits the validation and the syscall
-files stop being testable without real user memory. Handing out a borrow of user memory
+files stop being testable without real user memory. `Dealloc` is the current counterexample;
+M3 must put its release behind a checked route. Handing out a borrow of user memory
 re-introduces the aliasing risk the copy semantics retired — the one exception is the
 `LoadElf` image, borrowed after validation while the caller is parked in the syscall. A new
 typed method must carry its `validate_range` call — the helper is the single validation

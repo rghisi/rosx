@@ -12,7 +12,7 @@ const SPEC: Spec = Spec {
     name: "faultprb",
     summary: "probe CPU faults on the x86_64-mmu port",
     usage: &[
-        "faultprb <null|text|high|overflow|overflow-after-thread|thread|syscall>",
+        "faultprb <null|text|high|cli|overflow|overflow-after-thread|thread|syscall>",
         "faultprb rodata <hex-address>",
     ],
     commands: &[
@@ -30,6 +30,11 @@ const SPEC: Spec = Spec {
             name: "high",
             usage: "",
             summary: "write to 4 GiB",
+        },
+        Command {
+            name: "cli",
+            usage: "",
+            summary: "execute cli and restore the saved flags",
         },
         Command {
             name: "rodata",
@@ -61,6 +66,7 @@ const SPEC: Spec = Spec {
         "faultprb null",
         "faultprb text",
         "faultprb high",
+        "faultprb cli",
         "faultprb rodata <hex-address>",
         "faultprb overflow",
         "faultprb overflow-after-thread",
@@ -93,6 +99,7 @@ fn main() {
             write_probe(0x1_0000_0000, false);
             println!("faultprb high: write returned");
         }
+        ["cli"] => cli_probe(),
         ["rodata"] => println!("{}", help::render(&SPEC, help::Topic::Named("rodata"))),
         ["rodata", address] => {
             let Some(address) = parse_hex_address(address) else {
@@ -166,6 +173,22 @@ fn parse_hex_address(text: &str) -> Option<u64> {
         return None;
     }
     u64::from_str_radix(digits, 16).ok()
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn cli_probe() {
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::asm!("pushfq", "cli", "popfq");
+        #[cfg(target_arch = "x86")]
+        core::arch::asm!("pushfd", "cli", "popfd");
+    }
+    println!("faultprb cli: returned");
+}
+
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+fn cli_probe() {
+    println!("faultprb cli: unsupported on this port");
 }
 
 fn write_probe(address: u64, preserve: bool) {
