@@ -98,13 +98,15 @@ approximate psx-spx formula; not measured.
 alone: the BIOS writes a POST register at `0x041` and PCSX-Redux uses `0x080`.
 Each data port is aliased over 4 bytes so a 32-bit load or store works.
 
+The block is split so that each daemon can hold its own window: `IoAcquire` is
+exclusive, so no register is shared between storage and network. `0x100`-`0x11F`
+belongs to the kernel, `0x120`-`0x13F` to storage, `0x140`-`0x15F` to the network.
+
 | Offset | Name | Access | Meaning |
 |---|---|---|---|
 | `0x100` | `ID` | R | `0x5258` |
 | `0x102` | `VERSION` | R | `0x0001` |
 | `0x104` | `CAPS` | R | bit 0 storage, bit 1 network |
-| `0x106` | `IRQ_STATUS` | R/W1C | bit 0 storage done, bit 1 frame received, bit 2 transmit done |
-| `0x108` | `IRQ_ENABLE` | R/W | same bits |
 | `0x10A` | `CONTROL` | W | bit 0 clears `BOOT` |
 | `0x120` | `STO_CMD` | W | 1 read, 2 write, 3 flush |
 | `0x122` | `STO_STATUS` | R | bit 0 busy, bit 1 data ready, bit 2 error |
@@ -112,6 +114,8 @@ Each data port is aliased over 4 bytes so a 32-bit load or store works.
 | `0x128` | `STO_COUNT` | R/W | blocks, 1-128 |
 | `0x12A`/`0x12C` | `STO_SIZE_LO`/`HI` | R | device size in blocks |
 | `0x130` | `STO_DATA` | R/W | data port |
+| `0x13C` | `STO_IRQ_STATUS` | R/W1C | bit 0 command done |
+| `0x13E` | `STO_IRQ_ENABLE` | R/W | same bit; off after reset |
 | `0x140` | `NET_STATUS` | R | bit 0 frame waiting, bit 1 transmit free, bit 2 link up |
 | `0x142`/`0x144`/`0x146` | `NET_MAC0-2` | R | MAC address, first byte in bits 7:0 of `MAC0` |
 | `0x148` | `NET_RX_LEN` | R | bytes in the waiting frame |
@@ -119,11 +123,13 @@ Each data port is aliased over 4 bytes so a 32-bit load or store works.
 | `0x14C` | `NET_TX_LEN` | W | send the buffered frame of this length |
 | `0x150` | `NET_RX_DATA` | R | data port |
 | `0x154` | `NET_TX_DATA` | W | data port |
-| `0x160`-`0x17F` | `MAILBOX` | R/W | experiments |
+| `0x15C` | `NET_IRQ_STATUS` | R/W1C | bit 0 frame received, bit 1 transmit done |
+| `0x15E` | `NET_IRQ_ENABLE` | R/W | same bits |
+| `0x160`-`0x17F` | `MAILBOX` | R/W | experiments; kernel window |
 
-`/IRQ10` is asserted while `IRQ_STATUS & IRQ_ENABLE` is not zero. The console
-latches the interrupt on an edge (psx-spx), so a driver handles every pending bit
-after acknowledging.
+`/IRQ10` is asserted while any block has `IRQ_STATUS & IRQ_ENABLE` not zero. The
+console latches it on an edge (psx-spx), so a driver acknowledges the device,
+clears the line, then reads the status again before it waits.
 
 Ethernet is exposed as whole frames, so `ipd` and `tcpd` stay unchanged; a chip
 with its own TCP stack is used in raw-frame mode.
