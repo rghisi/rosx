@@ -1,5 +1,4 @@
 use alloc::string::String;
-use alloc::vec::Vec;
 use block_protocol::client::{Block, ClientError};
 use block_protocol::wire::BlockError;
 
@@ -16,7 +15,7 @@ pub struct ProviderGeometry {
 
 pub trait Provider {
     fn probe(&mut self, drive: u32) -> Result<ProviderGeometry, BlockError>;
-    fn read(&mut self, drive: u32, block: u64, count: u16) -> Result<Vec<u8>, BlockError>;
+    fn read(&mut self, drive: u32, block: u64, count: u16, destination: &mut [u8]) -> Result<(), BlockError>;
     fn write(&mut self, drive: u32, block: u64, count: u16, data: &[u8]) -> Result<(), BlockError>;
     fn flush(&mut self, drive: u32) -> Result<(), BlockError>;
 }
@@ -49,8 +48,10 @@ impl Provider for BlockProvider {
         }).map_err(provider_fault)
     }
 
-    fn read(&mut self, drive: u32, block: u64, count: u16) -> Result<Vec<u8>, BlockError> {
-        self.client.read_blocks(drive, block, count as usize).map_err(provider_fault)
+    fn read(&mut self, drive: u32, block: u64, count: u16, destination: &mut [u8]) -> Result<(), BlockError> {
+        self.client
+            .read_blocks_into(drive, block, count as usize, destination)
+            .map_err(provider_fault)
     }
 
     fn write(&mut self, drive: u32, block: u64, count: u16, data: &[u8]) -> Result<(), BlockError> {
