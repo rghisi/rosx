@@ -110,7 +110,11 @@ fn serve(port: u16, file: &'static str, workers: usize) {
         };
         match stream.share() {
             Ok((conn, ticket)) => enqueue(Handoff { conn, ticket }),
-            Err(_) => break,
+            Err(TcpClientError::Transport) => {
+                println!("poolhttp share channel failed: Transport");
+                break;
+            }
+            Err(_) => {}
         }
     }
     shutdown(&mut listener, handles);
@@ -127,7 +131,10 @@ fn wait_for_workers(count: usize) -> bool {
 }
 
 fn shutdown(listener: &mut TcpListener, handles: Vec<UserFutureHandle>) {
-    STOP.store(true, Ordering::SeqCst);
+    {
+        let _queue = HANDOFFS.lock();
+        STOP.store(true, Ordering::SeqCst);
+    }
     HANDOFF_READY.notify_all();
     for handle in handles {
         Syscall::wait_future(handle);

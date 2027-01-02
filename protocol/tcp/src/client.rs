@@ -91,6 +91,11 @@ struct TcpState {
     retired: Vec<u32>,
 }
 
+enum RetireAction {
+    Mark,
+    Purge(Vec<Reply>, Vec<(u32, u32)>),
+}
+
 impl TcpState {
     fn has_read(&self, conn: u32) -> bool {
         self.reads.contains(&conn)
@@ -157,6 +162,18 @@ impl TcpState {
             }
         })?;
         self.replies.remove(index)
+    }
+
+    fn retire_or_take(&mut self, conn: u32) -> RetireAction {
+        if self.has_read(conn) || self.has_write(conn) {
+            if !self.retired.contains(&conn) {
+                self.retired.push(conn);
+            }
+            RetireAction::Mark
+        } else {
+            let (replies, writes) = self.take_connection(conn);
+            RetireAction::Purge(replies, writes)
+        }
     }
 
     fn take_connection(&mut self, conn: u32) -> (Vec<Reply>, Vec<(u32, u32)>) {
@@ -379,13 +396,6 @@ impl Tcp {
         let _ = self.channel.release(token);
     }
 
-    fn mark_retired(&self, conn: u32) {
-        let mut state = self.state.borrow_mut();
-        if !state.retired.contains(&conn) {
-            state.retired.push(conn);
-        }
-    }
-
     fn handle_retired(&self, reply: &Reply) -> bool {
         let conn = reply_conn(reply);
         if !self.state.borrow().retired.contains(&conn) {
@@ -431,8 +441,23 @@ impl Tcp {
         }
     }
 
+    fn retire_or_purge(&self, conn: u32) {
+        let action = {
+            let mut state = self.state.borrow_mut();
+            state.retire_or_take(conn)
+        };
+        match action {
+            RetireAction::Mark => {}
+            RetireAction::Purge(replies, writes) => self.release_connection(replies, writes),
+        }
+    }
+
     fn purge_connection(&self, conn: u32) {
         let (replies, writes) = self.state.borrow_mut().take_connection(conn);
+        self.release_connection(replies, writes);
+    }
+
+    fn release_connection(&self, replies: Vec<Reply>, writes: Vec<(u32, u32)>) {
         for reply in replies {
             if let Reply::Data { token, length, .. } = reply {
                 if length > 0 {
@@ -735,14 +760,15 @@ impl TcpStream<'_> {
         let reply = self
             .source
             .tcp()
-            .receive_for(ReceiveKind::Share, self.conn, None)?
+            .receive_for(ReceiveKind::Share, self.conn, None)
+            .map_err(|_| TcpClientError::Transport)?
             .ok_or(TcpClientError::Transport)?;
         match reply {
             Reply::Shared {
                 conn: shared,
                 ticket,
             } if shared == self.conn => {
-                self.source.tcp().mark_retired(self.conn);
+                self.source.tcp().retire_or_purge(self.conn);
                 Ok((self.conn, ticket))
             }
             Reply::Err { code, .. } => Err(code.into()),
@@ -1265,6 +1291,31 @@ mod tests {
         assert_eq!(state.reads, [2]);
         assert_eq!(state.writes, [(2, 20)]);
         assert_eq!(state.retired, [2]);
+    }
+
+    #[test]
+    fn share_retirement_purges_idle_connections_and_marks_pending_ones() {
+        let mut state = TcpState::default();
+        state.replies.push_back(Reply::Data {
+            conn: 1,
+            token: 3,
+            length: 1,
+        });
+        match state.retire_or_take(1) {
+            RetireAction::Purge(replies, writes) => {
+                assert_eq!(replies.len(), 1);
+                assert!(writes.is_empty());
+            }
+            RetireAction::Mark => panic!("an idle connection must be purged"),
+        }
+        assert!(state.replies.is_empty());
+        assert!(state.retired.is_empty());
+
+        state.reads.push(2);
+        state.writes.push((3, 50));
+        assert!(matches!(state.retire_or_take(2), RetireAction::Mark));
+        assert!(matches!(state.retire_or_take(3), RetireAction::Mark));
+        assert_eq!(state.retired, [2, 3]);
     }
 
     #[test]

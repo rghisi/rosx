@@ -1,3 +1,5 @@
+#![feature(tcp_linger)]
+
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -83,6 +85,15 @@ fn http_get(host_port: u16, path: &str) -> Vec<u8> {
         "the guest httpd never answered the request for {path}"
     );
     response
+}
+
+fn reset_connection(host_port: u16, delay: Duration) {
+    let stream = TcpStream::connect(("127.0.0.1", host_port)).expect("connect a reset client");
+    thread::sleep(delay);
+    stream
+        .set_linger(Some(Duration::ZERO))
+        .expect("request a reset on drop");
+    drop(stream);
 }
 
 fn assert_file_response(response: &[u8]) {
@@ -265,6 +276,11 @@ fn poolhttp_serves_concurrently_and_cleans_up() {
     assert_eq!(http_get(host_port, "/"), ROOT_RESPONSE);
     assert_file_response(&http_get(host_port, "/file"));
     assert_eq!(http_get(host_port, "/nope"), NOT_FOUND_RESPONSE);
+
+    for delay in [Duration::ZERO, Duration::from_millis(1), Duration::from_millis(5)] {
+        reset_connection(host_port, delay);
+    }
+    assert_eq!(http_get(host_port, "/"), ROOT_RESPONSE);
 
     let silent = TcpStream::connect(("127.0.0.1", host_port)).expect("connect a silent client");
     silent
