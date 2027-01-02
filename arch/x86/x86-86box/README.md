@@ -78,7 +78,7 @@ The era media **is** the production artifact — no parallel bootloader stack:
 cargo xtask build x86_32    # kernel + apps + ROM + target/rosx-i486-boot-disk.img
 ```
 
-`target/rosx-i486-boot-disk.img` (64 MiB: MBR stage1, stage2-32, a FAT16
+`target/rosx-i486-boot-disk.img` (131/16/63, just over 64 MiB: MBR stage1, stage2-32, a FAT16
 ROSXBOOT partition holding `KERNEL.ELF` and the ROM) is copied whole into
 the VM directory as the file the cfg names in `hdd_01_fn`. It boots as
 shipped; growing it (`truncate -s 512483328`) only exercises big-CHS

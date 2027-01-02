@@ -42,6 +42,17 @@ const CAPACITY_HIGH_WORD: usize = 61;
 const CHS_SECTORS_PER_TRACK_WORD: usize = 1;
 const CHS_HEADS_WORD: usize = 3;
 const CHS_CYLINDERS_WORD: usize = 6;
+const COMMAND_SET_WORD: usize = 83;
+const COMMAND_SET_VALID_MASK: u16 = 0xC000;
+const COMMAND_SET_VALID: u16 = 0x4000;
+const COMMAND_SET_FLUSH_CACHE: u16 = 0x1000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Await {
+    Idle,
+    Completion,
+    Data,
+}
 
 pub trait Bus {
     fn read_byte(&mut self, port: u16) -> Result<u8, IoError>;
@@ -80,6 +91,7 @@ pub struct Identity {
     pub model: String,
     pub firmware_rev: String,
     pub sectors: u64,
+    pub flush_cache: bool,
 }
 
 pub struct AtaDrive<B: Bus> {
@@ -115,7 +127,7 @@ impl<B: Bus> AtaDrive<B> {
             .write_byte(COMMAND_PORT, IDENTIFY_DEVICE_COMMAND)
             .map_err(|_| DriveFault::Denied)?;
         self.settle()?;
-        self.wait_ready(true)?;
+        self.wait_ready(Await::Data)?;
         let mut block = [0u16; IDENTIFY_WORD_COUNT];
         self.bus
             .read_words(DATA_PORT, &mut block)
@@ -136,7 +148,7 @@ impl<B: Bus> AtaDrive<B> {
         self.stage_transfer(lba, count, READ_SECTORS_COMMAND)?;
         let mut words = [0u16; WORDS_PER_SECTOR];
         for sector in 0..count as usize {
-            self.wait_ready(true)?;
+            self.wait_ready(Await::Data)?;
             self.bus
                 .read_words(DATA_PORT, &mut words)
                 .map_err(|_| DriveFault::Denied)?;
@@ -146,7 +158,7 @@ impl<B: Bus> AtaDrive<B> {
                 target[index * 2 + 1] = (*word >> 8) as u8;
             }
         }
-        self.wait_ready(false)
+        self.wait_ready(Await::Completion)
     }
 
     pub fn write_sectors(&mut self, lba: u32, data: &[u8]) -> Result<(), DriveFault> {
@@ -158,7 +170,7 @@ impl<B: Bus> AtaDrive<B> {
         self.stage_transfer(lba, count as u8, WRITE_SECTORS_COMMAND)?;
         let mut words = [0u16; WORDS_PER_SECTOR];
         for sector in 0..count {
-            self.wait_ready(true)?;
+            self.wait_ready(Await::Data)?;
             let source = &data[sector * SECTOR_BYTES..(sector + 1) * SECTOR_BYTES];
             for (index, word) in words.iter_mut().enumerate() {
                 *word = u16::from_le_bytes([source[index * 2], source[index * 2 + 1]]);
@@ -166,18 +178,21 @@ impl<B: Bus> AtaDrive<B> {
             self.bus
                 .write_words(DATA_PORT, &words)
                 .map_err(|_| DriveFault::Denied)?;
-            self.wait_ready(false)?;
+            self.wait_ready(Await::Completion)?;
         }
         Ok(())
     }
 
     pub fn flush(&mut self) -> Result<(), DriveFault> {
-        self.identity.as_ref().ok_or(DriveFault::NotFound)?;
+        let identity = self.identity.as_ref().ok_or(DriveFault::NotFound)?;
+        if !identity.flush_cache {
+            return Ok(());
+        }
         self.bus
             .write_byte(COMMAND_PORT, FLUSH_CACHE_COMMAND)
             .map_err(|_| DriveFault::Denied)?;
         self.settle()?;
-        self.wait_ready(false)
+        self.wait_ready(Await::Completion)
     }
 
     fn guard(&self, lba: u32, count: u8) -> Result<(), DriveFault> {
@@ -216,7 +231,7 @@ impl<B: Bus> AtaDrive<B> {
             .write_byte(ALTERNATE_STATUS_PORT, 0)
             .map_err(|_| DriveFault::Denied)?;
         self.settle()?;
-        self.wait_ready(false)
+        self.wait_ready(Await::Completion)
     }
 
     fn select_drive(&mut self, head_nibble_base: u8) -> Result<(), DriveFault> {
@@ -224,7 +239,7 @@ impl<B: Bus> AtaDrive<B> {
             .write_byte(DRIVE_HEAD_PORT, head_nibble_base | (self.drive << 4))
             .map_err(|_| DriveFault::Denied)?;
         self.settle()?;
-        self.wait_ready(false)
+        self.wait_ready(Await::Idle)
     }
 
     fn settle(&mut self) -> Result<(), DriveFault> {
@@ -246,7 +261,7 @@ impl<B: Bus> AtaDrive<B> {
         Ok(sector_count <= 1 && lba_mid == 0 && lba_high == 0)
     }
 
-    fn wait_ready(&mut self, require_data_request: bool) -> Result<(), DriveFault> {
+    fn wait_ready(&mut self, awaited: Await) -> Result<(), DriveFault> {
         let mut slept_ticks = 0u64;
         loop {
             for _ in 0..STATUS_SPINS_BEFORE_SLEEP {
@@ -255,7 +270,10 @@ impl<B: Bus> AtaDrive<B> {
                     .read_byte(ALTERNATE_STATUS_PORT)
                     .map_err(|_| DriveFault::Denied)?;
                 if status & STATUS_BUSY == 0 {
-                    if require_data_request && status & STATUS_DRIVE_PRESENT == 0 {
+                    if awaited == Await::Idle {
+                        return Ok(());
+                    }
+                    if awaited == Await::Data && status & STATUS_DRIVE_PRESENT == 0 {
                         return Err(DriveFault::NotFound);
                     }
                     if status & STATUS_ERROR != 0 {
@@ -268,7 +286,7 @@ impl<B: Bus> AtaDrive<B> {
                             status,
                         });
                     }
-                    if !require_data_request || status & STATUS_DATA_REQUEST != 0 {
+                    if awaited == Await::Completion || status & STATUS_DATA_REQUEST != 0 {
                         return Ok(());
                     }
                 }
@@ -287,6 +305,7 @@ fn parse_identity(block: &[u16; IDENTIFY_WORD_COUNT]) -> Identity {
         model: decode_identity_text(block, MODEL_FIRST_WORD, MODEL_LAST_WORD),
         firmware_rev: decode_identity_text(block, FIRMWARE_FIRST_WORD, FIRMWARE_LAST_WORD),
         sectors: decode_capacity(block),
+        flush_cache: decode_flush_cache(block),
     }
 }
 
@@ -302,6 +321,12 @@ fn decode_identity_text(block: &[u16; IDENTIFY_WORD_COUNT], first: usize, last: 
         }
     }
     text.trim_end().to_string()
+}
+
+fn decode_flush_cache(block: &[u16; IDENTIFY_WORD_COUNT]) -> bool {
+    let command_set = block[COMMAND_SET_WORD];
+    command_set & COMMAND_SET_VALID_MASK == COMMAND_SET_VALID
+        && command_set & COMMAND_SET_FLUSH_CACHE != 0
 }
 
 fn decode_capacity(block: &[u16; IDENTIFY_WORD_COUNT]) -> u64 {
@@ -355,6 +380,8 @@ mod tests {
         data_writes: usize,
         sleeps: u64,
         alternate_reads: usize,
+        rejected_command: Option<u8>,
+        error_latched: bool,
         deny_reads: bool,
         deny_writes: bool,
     }
@@ -379,6 +406,8 @@ mod tests {
                 data_writes: 0,
                 sleeps: 0,
                 alternate_reads: 0,
+                rejected_command: None,
+                error_latched: false,
                 deny_reads: false,
                 deny_writes: false,
             }
@@ -387,6 +416,8 @@ mod tests {
         fn alternate_status(&self) -> u8 {
             if self.busy_stuck {
                 STATUS_BUSY
+            } else if self.error_latched {
+                FAULTED
             } else if self.slave_selected {
                 self.slave_status.unwrap_or(READY_WITH_DRQ)
             } else if self.data_reads >= self.fault_status_after_reads {
@@ -425,6 +456,9 @@ mod tests {
             }
             if port == DRIVE_HEAD_PORT {
                 self.slave_selected = value & 0x10 != 0;
+            }
+            if port == COMMAND_PORT {
+                self.error_latched = self.rejected_command == Some(value);
             }
             self.ops.push(Op::Out(port, value));
             Ok(())
@@ -503,6 +537,7 @@ mod tests {
         put_text(&mut block, MODEL_FIRST_WORD, "QEMU HARDDISK");
         block[CAPACITY_LOW_WORD] = 7106;
         block[CAPACITY_HIGH_WORD] = 0;
+        block[83] = 0x5000;
         block.to_vec()
     }
 
@@ -807,6 +842,37 @@ mod tests {
         let mut drive = probed_drive();
         drive.flush().unwrap();
         assert_eq!(drive.bus.ops, vec![Op::Out(COMMAND_PORT, FLUSH_CACHE_COMMAND)]);
+    }
+
+    #[test]
+    fn flush_is_not_sent_to_a_drive_that_does_not_advertise_it() {
+        let mut bus = MockBus::ready();
+        let mut words = identify_block_words();
+        words[83] = 0;
+        bus.disk_words.extend(words);
+        let mut drive = drive_on(bus);
+        drive.probe().unwrap();
+        drive.bus.ops.clear();
+        assert_eq!(drive.flush(), Ok(()));
+        assert_eq!(drive.bus.ops, vec![]);
+    }
+
+    #[test]
+    fn a_rejected_command_does_not_block_the_next_transfer() {
+        let mut drive = probed_drive();
+        drive.bus.rejected_command = Some(FLUSH_CACHE_COMMAND);
+        drive.bus.error_register = ABORT;
+        assert_eq!(
+            drive.flush(),
+            Err(DriveFault::Device {
+                error_register: ABORT,
+                status: FAULTED,
+            })
+        );
+        drive.bus.disk_words.extend(sector_words(0));
+        let mut buffer = vec![0u8; SECTOR_BYTES];
+        assert_eq!(drive.read_sectors(0, SECTOR_ONE, &mut buffer), Ok(()));
+        assert_eq!(buffer, sector_pattern(0));
     }
 
     #[test]

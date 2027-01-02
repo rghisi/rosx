@@ -15,9 +15,14 @@ use crate::boot_image;
 use crate::check_isa::on_path;
 use crate::workspace_root;
 
-const BOOT_DISK_BYTES: u64 = 64 * 1024 * 1024;
+const BOOT_DISK_MIN_BYTES: u64 = 64 * 1024 * 1024;
+const BOOT_DISK_BYTES: u64 = whole_cylinders(BOOT_DISK_MIN_BYTES);
 const MAX_FAT_NAME_BYTES: usize = 8;
 pub const KERNEL_VOLUME_NAME: &str = "KERNEL.ELF";
+
+const fn whole_cylinders(minimum_bytes: u64) -> u64 {
+    minimum_bytes.next_multiple_of(chain::HEADS * chain::SECTORS_PER_TRACK * SECTOR_BYTES as u64)
+}
 
 pub fn boot_disk_path(spec: &ArchSpec) -> PathBuf {
     spec.facts
@@ -155,5 +160,22 @@ fn fill_volume(path: &Path, partition_start_lba: u32, debug: bool, spec: &ArchSp
             process::exit(1);
         }
         chain::mcopy_file(path, partition_start_lba, &source, &destination);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_requested_size_rounds_up_to_whole_cylinders() {
+        let cylinder = 16 * 63 * SECTOR_BYTES as u64;
+        for mib in [1, 16, 32, 64, 128, 504] {
+            let minimum = mib * 1024 * 1024;
+            let bytes = whole_cylinders(minimum);
+            assert_eq!(bytes % cylinder, 0, "{mib} MiB");
+            assert!(bytes >= minimum && bytes - minimum < cylinder, "{mib} MiB");
+        }
+        assert_eq!(whole_cylinders(3 * cylinder), 3 * cylinder);
     }
 }
