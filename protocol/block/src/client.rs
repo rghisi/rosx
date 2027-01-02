@@ -1,9 +1,8 @@
 use crate::wire::{self, BlockError, Reply, Request, MAX_BLOCKS_PER_REQUEST};
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::cmp::min;
 use usrlib::error::DataError;
-use usrlib::ipc::{Connection, IpcError, KernelTransport, Retry, read_data};
+use usrlib::ipc::{Connection, IpcError, KernelTransport, Retry, read_data_into};
 
 const CONNECT_ATTEMPTS: u32 = 50;
 
@@ -73,11 +72,23 @@ impl Block {
         }
     }
 
-    pub fn read_blocks(&self, device: u32, block: u64, blocks: usize) -> Result<Vec<u8>, ClientError> {
-        let mut payload = Vec::new();
+    pub fn read_blocks_into(
+        &self,
+        device: u32,
+        block: u64,
+        blocks: usize,
+        destination: &mut [u8],
+    ) -> Result<(), ClientError> {
+        if blocks == 0 || destination.is_empty() || destination.len() % blocks != 0 {
+            return Err(ClientError::Protocol);
+        }
+        let bytes_per_block = destination.len() / blocks;
         let mut requested = 0usize;
+        let mut requested_bytes = 0usize;
         while requested < blocks {
             let chunk_blocks = min(blocks - requested, MAX_BLOCKS_PER_REQUEST) as u16;
+            let chunk_bytes = chunk_blocks as usize * bytes_per_block;
+            let chunk_end = requested_bytes + chunk_bytes;
             let request = Request::Read {
                 device,
                 block: block + requested as u64,
@@ -86,18 +97,22 @@ impl Block {
             let frame = self.transact(request)?;
             match Reply::decode(&frame).map_err(ClientError::Block)? {
                 Reply::Data { token } => {
-                    let chunk = read_data(token).map_err(ClientError::from)?;
-                    if chunk.is_empty() {
+                    let copied = read_data_into(token, &mut destination[requested_bytes..chunk_end])
+                        .map_err(|error| match error {
+                            IpcError::Data(DataError::TooLarge) => ClientError::Protocol,
+                            error => ClientError::from(error),
+                        })?;
+                    if copied != chunk_bytes {
                         return Err(ClientError::Protocol);
                     }
-                    payload.extend_from_slice(&chunk);
                 }
                 Reply::Err(error) => return Err(ClientError::Block(error)),
                 _ => return Err(ClientError::Protocol),
             }
             requested += chunk_blocks as usize;
+            requested_bytes = chunk_end;
         }
-        Ok(payload)
+        Ok(())
     }
 
     pub fn write_blocks(

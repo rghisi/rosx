@@ -12,16 +12,21 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M0 is commit `428348fcc1280911fa0839229db35ffa18ecc226`.
 - M1 keeps the loop private and pure over a reader closure. `Destination::Vec` reads into newly allocated tail space; `Destination::Slice` reads into the caller's slice. A probe byte is appended to the next 4096-byte chunk rather than discarded, and a full fixed destination returns `IpcError::Data(DataError::TooLarge)` when another byte remains. `read_data_into` is exported now but has no production caller until M2, as the plan specifies.
 - The later `docs-for.sh` pass also names `exit-status-and-ownership.md` and `syscall-edge.md` through the handle and syscall imports. M1 changes neither kernel ownership nor the syscall edge; it preserves the existing `UserDataHandle` release guard and adds no wire layout or `system`/`protocol/*` contract.
+- M1 is commit `9679824ac25b168a5eceb7ecc1e314b403e74111`.
+- M2's protocol-path stop-and-ask trigger was checked against the real diff: only client method signatures and buffer ownership change; no request/reply layout, `system` contract, syscall ABI or wire value changes. The plan records maintainer approval for the `protocol/block` and `protocol/vfs` client changes on 2026-12-30.
+- M2 uses checked `count * block_size` allocation in `DeviceTable`, and `read_blocks_into` rejects zero blocks, an empty destination or a destination not divisible by the block count. An overlong data object maps `DataError::TooLarge` to `ClientError::Protocol`; a short object is rejected by the exact copied-byte check.
+- `blockd` probes the device before allocating a write buffer. If probing fails or the size is invalid, it calls `read_data_into` with an empty destination solely to release the token, then returns the original `NotFound`/protocol error. Normal writes read exactly `count * block_size` bytes; `atad` uses `count * SECTOR_BYTES` on both ATA faces.
+- M2 leaves `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged: `RemoteWindow` and both volume probes pass their allocated buffers to the client instead of copying a returned vector.
 
 ## Review questions
 
-1. The architecture docs still match the code: M0 only characterized `DeviceTable::read`, and M1 preserves the IPC release rule while implementing the plan's read loop. No documentation claim was invalidated.
-2. `DeviceTable` names the lower-layer `Provider` trait. M1's `Destination` is a private enum and the syscall is behind a closure; no concrete lower-layer type enters a public signature.
-3. Both public M1 read functions retain the `UserDataHandle` guard on every return and error path. The pure loop creates no resource and adds no release route.
-4. The M1 vector loop allocates at most one 4096-byte tail per data read, plus a one-byte probe when a chunk ends; it has no 4096-byte stack bounce buffer. The fixed-slice path allocates nothing. M2 and V will measure the production path.
-5. Nothing is added to `system` or `protocol/*`; the maintainer approval question is not triggered.
-6. The M0 table is the current baseline. M1 has no performance claim yet; V will compare its final measurements against M0 rather than the old `d03602b` figures.
-7. M1 uses the same 4096-byte bound on x86_32, adds no unsafe code or atomics, and has no production caller until M2. The x86_32 integration and final baseline runs remain required.
+1. The architecture docs still match the code: M0 characterized the namespace, M1 preserved the IPC release rule, and M2 keeps `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged. No documentation claim was invalidated.
+2. `DeviceTable` still names the lower-layer `Provider` trait; M1's `Destination` is private and M2's clients use the existing transport and error types. No concrete lower-layer implementation enters a public signature.
+3. Both public M1 read functions retain the `UserDataHandle` guard on every return and error path. M2's unknown-device write path explicitly releases the token through an empty-destination read before answering `NotFound`.
+4. The M1 vector loop allocates at most one 4096-byte tail per data read, plus a one-byte probe when a chunk ends; the fixed-slice path allocates nothing. M2 allocates only the known block/write size and removes the intermediate payload vectors on the read path. V will measure the production loop.
+5. M2 changes no `system` or wire layout. The protocol client changes are covered by the maintainer approval recorded in the plan; the path trigger was checked against the actual diff.
+6. The M0 table remains the baseline. M2 has integration evidence but no new performance claim; V will compare final measurements against M0 rather than the old `d03602b` figures.
+7. M2 uses the same 4096-byte IPC read bound on x86_32 and adds no unsafe code or atomics. The x86_32 block-path integration list passed in M2; the final baseline run remains required for V.
 
 ## Milestones
 
@@ -101,6 +106,48 @@ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtas
 
 These prove the pure loop's scripted behavior and the workspace gate. No QEMU suite is claimed for M1; M2 runs the block-path integration list after its production callers are added.
 
+### M2 — one buffer on the block path
+
+Edits: `Block::read_blocks` and `Manager::read_blocks` are replaced by `read_blocks_into`; `Provider::read` fills a destination; `DeviceTable` and the MBR reader allocate the required block-sized buffer; `blockd` and both `atad` write faces use `read_data_into`; `RemoteWindow` and the VFS volume probes pass their buffers directly. The namespace tests now include a 1024-byte-block, three-block slice read and check the exact payload and forwarded base+block tuple.
+
+The first package-test command failed at compile time because `Manager::list` still needed `read_data`; the import was restored and the identical command then passed all four packages. The new test was also run by its full name: 1 passed, 0 failed.
+
+```bash
+cargo test -p blockd -p vfsd -p atad -p block-protocol -- --test-threads=1
+# first run: exit=101, missing read_data import; fixed at the cause
+# rerun: exit=0, all blockd, vfsd, atad and block-protocol tests passed
+
+cargo test -p blockd namespace::tests::read_allocates_count_times_a_nonstandard_block_size -- --exact --test-threads=1
+# 1 passed; 0 failed; 31 filtered out
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-check cargo xtask check
+# PASS m2-check exit=0 head=9679824ac25b seconds=50 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-build-x86_64 cargo xtask build x86_64
+# PASS m2-build-x86_64 exit=0 head=9679824ac25b seconds=2 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-build-x86_32 cargo xtask build x86_32
+# PASS m2-build-x86_32 exit=0 head=9679824ac25b seconds=1 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-build-psx cargo xtask build psx
+# PASS m2-build-psx exit=0 head=9679824ac25b seconds=1 DIRTY-TREE
+```
+
+The M0 integration list was rerun on the M2 tree with the same absolute kernel paths:
+
+```bash
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-integration-x86_64 env ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx/release/rosx cargo test -p tests-integration --test ipc_vfs --test ipc_bulk --test vfs_hdd_flow --test partitioned_hdd_flow --test fat_partition_flow --test iso_flow --test blockd_refresh_witness --test tcp_slirp --test ip_slirp -- --test-threads=1
+# PASS m2-integration-x86_64 exit=0 head=9679824ac25b seconds=60 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-integration-x86_32 env ROSX_ARCH=x86_32 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx-i486/release/rosx-x86_32 cargo test -p tests-integration --test ipc_vfs --test ipc_bulk --test vfs_hdd_flow --test partitioned_hdd_flow --test fat_partition_flow --test iso_flow --test blockd_refresh_witness --test tcp_slirp --test ip_slirp -- --test-threads=1
+# PASS m2-integration-x86_32 exit=0 head=9679824ac25b seconds=61 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-integration-psx env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx-psx/release/psx cargo test -p tests-integration --test cd_rom_flow -- --test-threads=1
+# PASS m2-integration-psx exit=0 head=9679824ac25b seconds=78 DIRTY-TREE
+```
+
+These prove the block path on x86_64, x86_32 and PSX, including writes and reads through `vfsd`, partitioned disks, ISO media and the PSX disc checksum flow. No performance result is claimed from these runs.
+
 ## V — merge evidence
 
 Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` verdict.
@@ -108,3 +155,4 @@ Suite name, head SHA, exit code and elapsed seconds, from the `xtask-verify` ver
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
+M2 | The first block-path package test run failed because Manager::list still needed read_data after the import was narrowed; restored the import and reran successfully | UNGUARDED | one compile/test rerun

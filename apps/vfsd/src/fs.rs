@@ -47,7 +47,14 @@ fn probe_volume(
     let head_blocks = (superblock_offset + FS_MAGIC.len())
         .max(BOOT_SECTOR_BYTES as usize)
         .div_ceil(device_block_bytes as usize) as usize;
-    let head = client.read_blocks(device, 0, head_blocks).map_err(error_map::block)?;
+    let head_bytes = (head_blocks as u64)
+        .checked_mul(device_block_bytes)
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .ok_or(VfsError::Unsupported)?;
+    let mut head = vec![0u8; head_bytes];
+    client
+        .read_blocks_into(device, 0, head_blocks, &mut head)
+        .map_err(error_map::block)?;
     let superblock_region = superblock_offset..superblock_offset + FS_MAGIC.len();
     if head.get(superblock_region) == Some(FS_MAGIC.as_slice()) {
         return Ok(VolumeKind::Rxfs);
@@ -89,8 +96,12 @@ fn probe_iso(
     }
     let first_block = (pvd_offset / device_block_bytes) as u64;
     let span = (ISO_BLOCK_BYTES / device_block_bytes) as usize;
-    let region = client
-        .read_blocks(device, first_block, span)
+    let region_bytes = span
+        .checked_mul(device_block_bytes as usize)
+        .ok_or(VfsError::Unsupported)?;
+    let mut region = vec![0u8; region_bytes];
+    client
+        .read_blocks_into(device, first_block, span, &mut region)
         .map_err(error_map::block)?;
     match rxiso::descriptor::parse(&region) {
         Ok(_) => Ok(VolumeKind::Iso),

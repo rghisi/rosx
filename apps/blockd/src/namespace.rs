@@ -133,8 +133,16 @@ impl DeviceTable {
     }
 
     pub fn read(&mut self, name: &str, block: u64, count: u16) -> Result<Vec<u8>, BlockError> {
+        let block_size = self.lookup(name)?.block_size;
+        let payload_len = (count as usize)
+            .checked_mul(block_size as usize)
+            .ok_or(BlockError::BadAddress)?;
         let (slot, drive, device_block) = self.resolve(name, block, count as u64)?;
-        self.providers[slot].provider.read(drive, device_block, count)
+        let mut payload = vec![0u8; payload_len];
+        self.providers[slot]
+            .provider
+            .read(drive, device_block, count, &mut payload)?;
+        Ok(payload)
     }
 
     pub fn write(&mut self, name: &str, block: u64, count: u16, data: &[u8]) -> Result<(), BlockError> {
@@ -169,7 +177,11 @@ fn read_master_boot_record(
     block_size: u32,
 ) -> Result<[u8; SECTOR_BYTES], BlockError> {
     let blocks = (SECTOR_BYTES / block_size.max(1) as usize).max(1) as u16;
-    let payload = provider.read(drive, 0, blocks)?;
+    let payload_len = (blocks as usize)
+        .checked_mul(block_size.max(1) as usize)
+        .ok_or(BlockError::Device)?;
+    let mut payload = vec![0u8; payload_len];
+    provider.read(drive, 0, blocks, &mut payload)?;
     let record: &[u8; SECTOR_BYTES] = payload
         .get(..SECTOR_BYTES)
         .ok_or(BlockError::Device)?
@@ -385,20 +397,29 @@ mod tests {
             }
         }
 
-        fn read(&mut self, drive: u32, block: u64, count: u16) -> Result<Vec<u8>, BlockError> {
+        fn read(&mut self, drive: u32, block: u64, count: u16, destination: &mut [u8]) -> Result<(), BlockError> {
             self.log.borrow_mut().reads.push((drive, block, count));
             if *self.io_faulting.borrow() {
                 return Err(BlockError::Device);
             }
+            let block_size = match self.geometries.get(drive as usize) {
+                Some(Some((_, size))) => (*size as usize).max(1),
+                _ => SECTOR_BYTES,
+            };
             let scripted = self.sectors.get(drive as usize).cloned().flatten();
             let read_fill = self.read_fill;
-            Ok((0..count as u64)
-                .flat_map(|offset| match (block + offset, scripted, read_fill) {
-                    (0, Some(sector), _) => sector.to_vec(),
-                    (_, _, Some(fill)) => vec![fill; SECTOR_BYTES],
-                    _ => vec![0u8; SECTOR_BYTES],
-                })
-                .collect())
+            for (offset, chunk) in destination.chunks_mut(block_size).enumerate() {
+                chunk.fill(0);
+                match (block + offset as u64, scripted, read_fill) {
+                    (0, Some(sector), _) => {
+                        let copied = chunk.len().min(SECTOR_BYTES);
+                        chunk[..copied].copy_from_slice(&sector[..copied]);
+                    }
+                    (_, _, Some(fill)) => chunk.fill(fill),
+                    _ => {}
+                }
+            }
+            Ok(())
         }
 
         fn write(&mut self, drive: u32, block: u64, count: u16, data: &[u8]) -> Result<(), BlockError> {
@@ -692,6 +713,19 @@ mod tests {
         let payload = table.read("ata0d0p0", 5, 3).unwrap();
         assert_eq!(payload, vec![0xA5; 3 * SECTOR_BYTES]);
         assert_eq!(log.borrow().reads.last().unwrap(), &(0u32, 2053u64, 3u16));
+    }
+
+    #[test]
+    fn read_allocates_count_times_a_nonstandard_block_size() {
+        let log = Rc::new(RefCell::new(CallLog::default()));
+        let sector = master_boot_record(&[(0, 0x83, 2048, 102_400)]);
+        let provider = FakeProvider::scripted(vec![Some((204_800, 1024))], log.clone())
+            .with_sector(0, sector)
+            .with_read_fill(0x5A);
+        let mut table = table_of(provider);
+        let payload = table.read("ata0d0p0", 2, 3).unwrap();
+        assert_eq!(payload, vec![0x5A; 3 * 1024]);
+        assert_eq!(log.borrow().reads.last().unwrap(), &(0u32, 2050u64, 3u16));
     }
 
     #[test]

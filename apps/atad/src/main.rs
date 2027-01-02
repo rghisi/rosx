@@ -13,7 +13,7 @@ use usrlib::error::IoError;
 use usrlib::io::IoWindow;
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::{Service, read_data};
+use usrlib::ipc::{Service, read_data_into};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -174,24 +174,27 @@ fn dispatch(
             lba,
             count,
             token,
-        } => match read_data(token) {
-            Err(_) => ata_plain_reply(request, &error_reply(AtaError::Protocol, 0, 0)),
-            Ok(payload) if payload.len() != count as usize * SECTOR_BYTES => {
-                ata_plain_reply(request, &error_reply(AtaError::Protocol, 0, 0));
-            }
-            Ok(payload) => match drive_of(drives, drive) {
-                None => ata_plain_reply(request, &error_reply(AtaError::NotFound, 0, 0)),
-                Some(engine) => {
-                    let reply = engine
-                        .write_sectors(lba, &payload)
-                        .map(|()| Reply::Ack)
-                        .unwrap_or_else(|fault| {
-                            let (error, error_register, status) = fault.wire_error();
-                            error_reply(error, error_register, status)
-                        });
-                    ata_plain_reply(request, &reply);
+        } => {
+            let mut payload = vec![0u8; count as usize * SECTOR_BYTES];
+            match read_data_into(token, &mut payload) {
+                Err(_) => ata_plain_reply(request, &error_reply(AtaError::Protocol, 0, 0)),
+                Ok(copied) if copied != payload.len() => {
+                    ata_plain_reply(request, &error_reply(AtaError::Protocol, 0, 0));
                 }
-            },
+                Ok(_) => match drive_of(drives, drive) {
+                    None => ata_plain_reply(request, &error_reply(AtaError::NotFound, 0, 0)),
+                    Some(engine) => {
+                        let reply = engine
+                            .write_sectors(lba, &payload)
+                            .map(|()| Reply::Ack)
+                            .unwrap_or_else(|fault| {
+                                let (error, error_register, status) = fault.wire_error();
+                                error_reply(error, error_register, status)
+                            });
+                        ata_plain_reply(request, &reply);
+                    }
+                },
+            }
         },
         Request::Flush { drive } => match drive_of(drives, drive) {
             None => ata_plain_reply(request, &error_reply(AtaError::NotFound, 0, 0)),
@@ -365,8 +368,10 @@ fn write_block_payload(
     token: u32,
 ) -> Result<(), block_wire::BlockError> {
     let lba = block_lba(block, count)?;
-    let payload = read_data(token).map_err(|_| block_wire::BlockError::Protocol)?;
-    if payload.len() != count as usize * SECTOR_BYTES {
+    let mut payload = vec![0u8; count as usize * SECTOR_BYTES];
+    let copied = read_data_into(token, &mut payload)
+        .map_err(|_| block_wire::BlockError::Protocol)?;
+    if copied != payload.len() {
         return Err(block_wire::BlockError::Protocol);
     }
     let engine = block_drive_of(drives, device).ok_or(block_wire::BlockError::NotFound)?;

@@ -59,15 +59,14 @@ impl BlockDevice for RemoteWindow {
             return Err(IoError::Device);
         }
         let device_block = self.device_block(unit).ok_or(IoError::Device)?;
-        let data = self
-            .client
-            .read_blocks(&self.name, device_block, self.device_blocks_per_unit as usize)
-            .map_err(|_| IoError::Device)?;
-        if data.len() as u64 != self.unit_bytes {
-            return Err(IoError::Device);
-        }
-        buf.copy_from_slice(&data);
-        Ok(())
+        self.client
+            .read_blocks_into(
+                &self.name,
+                device_block,
+                self.device_blocks_per_unit as usize,
+                buf,
+            )
+            .map_err(|_| IoError::Device)
     }
 
     fn write_block(&mut self, unit: u64, buf: &[u8]) -> Result<(), IoError> {
@@ -93,15 +92,9 @@ impl BlockDevice for RemoteWindow {
         let (start, blocks) =
             device_range(first, count as u64, self.units, self.device_blocks_per_unit)
                 .ok_or(IoError::Device)?;
-        let data = self
-            .client
-            .read_blocks(&self.name, start, blocks)
-            .map_err(|_| IoError::Device)?;
-        if data.len() != dest.len() {
-            return Err(IoError::Device);
-        }
-        dest.copy_from_slice(&data);
-        Ok(())
+        self.client
+            .read_blocks_into(&self.name, start, blocks, dest)
+            .map_err(|_| IoError::Device)
     }
 
     fn write_blocks(&mut self, first: u64, count: usize, data: &[u8]) -> Result<(), IoError> {

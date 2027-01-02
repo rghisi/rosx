@@ -3,13 +3,14 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use alloc::vec;
 use block_protocol::manager::wire::{self, Reply, Request};
 use block_protocol::wire::BlockError;
 use blockd::namespace::DeviceTable;
 use blockd::provider::{BlockProvider, Provider};
 use usrlib::help;
 use usrlib::help::Spec;
-use usrlib::ipc::{Service, read_data};
+use usrlib::ipc::{Service, read_data_into};
 use usrlib::println;
 use usrlib::syscall::Syscall;
 
@@ -105,18 +106,37 @@ fn dispatch(
             block,
             count,
             token,
-        } => match read_data(token) {
-            Err(_) => {
-                let _ = request.reply(&encode_reply(&Reply::Err(BlockError::Protocol)));
-            }
-            Ok(payload) => match table.write(name, block, count, &payload) {
+        } => {
+            let expected = match table.probe(&name) {
+                Ok(device) => (count as usize).checked_mul(device.block_size as usize),
                 Err(error) => {
+                    release_write_object(token);
                     let _ = request.reply(&encode_reply(&Reply::Err(error)));
+                    return;
                 }
-                Ok(()) => {
-                    let _ = request.reply(&encode_reply(&Reply::Ack));
+            };
+            let expected = match expected {
+                Some(expected) if expected != 0 => expected,
+                _ => {
+                    release_write_object(token);
+                    let _ = request.reply(&encode_reply(&Reply::Err(BlockError::Protocol)));
+                    return;
                 }
-            },
+            };
+            let mut payload = vec![0u8; expected];
+            match read_data_into(token, &mut payload) {
+                Ok(copied) if copied == expected => match table.write(name, block, count, &payload) {
+                    Err(error) => {
+                        let _ = request.reply(&encode_reply(&Reply::Err(error)));
+                    }
+                    Ok(()) => {
+                        let _ = request.reply(&encode_reply(&Reply::Ack));
+                    }
+                },
+                _ => {
+                    let _ = request.reply(&encode_reply(&Reply::Err(BlockError::Protocol)));
+                }
+            }
         },
         Request::Flush { name } => match table.flush(name) {
             Err(error) => {
@@ -143,6 +163,11 @@ fn register(table: &mut DeviceTable, service: &str) -> [u8; wire::FRAME_BYTES] {
             encode_reply(&Reply::Ack)
         }
     }
+}
+
+fn release_write_object(token: u32) {
+    let mut empty: [u8; 0] = [];
+    let _ = read_data_into(token, &mut empty);
 }
 
 fn payload_reply(service: &Service, request: usrlib::ipc::Request<'_>, payload: &[u8]) {
