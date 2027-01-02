@@ -69,7 +69,7 @@ A fault is the app's when the saved `CS` has privilege level 3. This replaces th
 
 ## Milestones
 
-Every milestone that touches `kernel/` runs the gate, the twin suite and the default suite, which covers `x86_64` and `x86_64-mmu`. Also run `ROSX_ARCH=x86_32 cargo xtask test`.
+`cargo xtask test` runs one port: `x86_64`, or the one `ROSX_ARCH` names. A milestone that touches `kernel/` runs it for `x86_64`, `x86_64-mmu` and `x86_32`.
 
 ### M0 — pin the behaviour
 `faultprb cli` and a test that it runs today without a fault. Record memory per task, syscall cost and kernel size on the twin. Settle the **Unverified:** claims in `plans/x86-64-mmu-user-mode-impl.md`.
@@ -77,7 +77,7 @@ Gate: `cargo xtask check`; `ROSX_ARCH=x86_64-mmu cargo xtask test`.
 
 ### M1 — two stacks, still ring 0
 `UserMode`, the second stack, direct entry to the app, the syscall stack switch, the `iretq` paths with ring 0 selectors. Remove the wrappers' fallback only where the port no longer uses them. Behaviour does not change.
-Gate: `cargo xtask check`; `cargo xtask test`; `ROSX_ARCH=x86_32 cargo xtask test`.
+Gate: `cargo xtask check`; `cargo xtask test`; `ROSX_ARCH=x86_64-mmu cargo xtask test`; `ROSX_ARCH=x86_32 cargo xtask test`.
 
 ### M2 — ring 3
 User bits, supervisor kernel stacks, user selectors, the fault test by `CS`. `cli`, `hlt` and `data` end the program.
@@ -92,7 +92,7 @@ Update `memory-models.md`, `memory.md`, `scheduling-and-interrupts.md`, `syscall
 Gate: `cargo xtask check`; `fault_probe` passes three times in a row on the twin.
 
 ### V — merge evidence
-`cargo xtask verify` through the `xtask-verify` skill on the final head.
+`cargo xtask verify all --boot-test` through the `xtask-verify` skill on the final head. The default `verify` covers only the two x86_64 ports, and `kernel/` changes here.
 
 New `unsafe` tokens get records through the `record-unsafe-or-baseline-raise` skill. Move the free-memory pins in `rom_release.rs` in the commit that changes them.
 
