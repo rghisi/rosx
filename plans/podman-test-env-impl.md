@@ -179,6 +179,16 @@ PASS verify-container exit=0 head=dce942cc0656 seconds=1366
 - Suite `verify-container`, head `dce942cc065607b1165fd910c1e0c0583705a902`, clean tree: `bash .claude/skills/xtask-verify/scripts/suite.sh verify-container bash xtask/container/run.sh cargo xtask verify` — `PASS`, exit 0, 1366 seconds. The verdict and log name the scope `ran gate, x86_64, x86_64-mmu; left to CI: x86_32, riscv64, riscv32, psx, boot-test`.
 - This is the merge evidence for the verified code head `dce942cc`. The V commit that records this verdict and marks the plan complete is docs-only; no code changes follow the verified head. M3 commit: `dce942cc065607b1165fd910c1e0c0583705a902`.
 
+### Review round 6586968151
+
+Code commit: `151d6c150c7be8679ee7935c9f04791c21ed1226`.
+
+- Pre-commit gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review-fix-precommit-check cargo xtask check` — `PASS review-fix-precommit-check exit=0 head=61ce82d85d4a seconds=51 DIRTY-TREE`. This is the staged review-tree check, not merge evidence.
+- Clean-head gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review-fix-head-check cargo xtask check` — `PASS review-fix-head-check exit=0 head=151d6c150c7b seconds=54`, clean tree. It includes `check-skills` and the expanded `skill-smoke` wrapper fixture. `bash xtask/skill-smoke.sh` and the scratch stub-Podman harness also passed on the same review tree before the commit.
+- Final review-round container verify: `bash .claude/skills/xtask-verify/scripts/suite.sh review-fix-verify-container bash xtask/container/run.sh cargo xtask verify` — `PASS review-fix-verify-container exit=0 head=151d6c150c7b seconds=1127`, clean tree. Scope: `ran gate, x86_64, x86_64-mmu; left to CI: x86_32, riscv64, riscv32, psx, boot-test`.
+- This evidence commit is docs-only: it records the verdict and clarifies that the Rust toolchain and PCSX-Redux are pinned, while QEMU, other apt packages and the base image tag are not version- or digest-pinned. The verified code head remains `151d6c15`.
+- Design-review answers: the document claims match the reviewed code; no lower-layer types or dependencies were added; `run.sh` remains the owner of container and run-resource cleanup; create/release remains O(1) per run plus O(running containers) for admission, bounded by the configured limit; no `system` or `protocol/*` change was made; benchmark and image-size numbers remain attached to their recorded heads; and the x86_32 cost is zero because this shell-tooling and documentation change touches no x86_32 kernel, instruction or footprint.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
