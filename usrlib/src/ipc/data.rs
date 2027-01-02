@@ -39,10 +39,22 @@ enum Destination<'a> {
 }
 
 impl Destination<'_> {
-    fn is_full(&self, filled: usize) -> bool {
+    fn needs_probe(&self, filled: usize, chunk_remaining: usize) -> bool {
         match self {
-            Self::Vec(_) => false,
+            Self::Vec(_) => chunk_remaining == 0,
             Self::Slice(destination) => filled >= destination.len(),
+        }
+    }
+
+    fn restart_chunk(&self, filled: usize, chunk_remaining: usize) -> usize {
+        match self {
+            Self::Vec(_) => chunk_remaining,
+            Self::Slice(destination)
+                if chunk_remaining == 0 && filled < destination.len() =>
+            {
+                READ_CHUNK_BYTES
+            }
+            _ => chunk_remaining,
         }
     }
 
@@ -130,7 +142,7 @@ fn read_into(
     let mut filled = 0;
     let mut chunk_remaining = READ_CHUNK_BYTES;
     loop {
-        if chunk_remaining == 0 || destination.is_full(filled) {
+        if destination.needs_probe(filled, chunk_remaining) {
             if !read_probe(destination, filled, &mut read)? {
                 return Ok(filled);
             }
@@ -138,6 +150,7 @@ fn read_into(
             chunk_remaining = READ_CHUNK_BYTES - 1;
             continue;
         }
+        chunk_remaining = destination.restart_chunk(filled, chunk_remaining);
         let requested = destination.request(filled, chunk_remaining);
         let copied = destination.read_chunk(filled, requested, &mut read)?;
         if copied == 0 || copied < requested {
@@ -255,6 +268,29 @@ mod tests {
             reader.requests,
             [READ_CHUNK_BYTES, 1, READ_CHUNK_BYTES - 1, 1]
         );
+    }
+
+    #[test]
+    fn a_slice_with_free_space_does_not_probe_between_chunks() {
+        let bytes = vec![0x5A; 16 * READ_CHUNK_BYTES];
+        let mut destination = vec![0u8; 32 * READ_CHUNK_BYTES];
+        let mut reader = ScriptedReader::new(&bytes);
+        assert_eq!(read_slice_from(&mut reader, &mut destination), Ok(bytes.len()));
+        assert_eq!(&destination[..bytes.len()], bytes.as_slice());
+        assert_eq!(reader.requests, vec![READ_CHUNK_BYTES; 17]);
+    }
+
+    #[test]
+    fn a_vec_many_chunks_retains_the_probe_cost() {
+        let bytes = vec![0x5A; 16 * READ_CHUNK_BYTES];
+        let mut reader = ScriptedReader::new(&bytes);
+        assert_eq!(read_vec_from(&mut reader), Ok(bytes));
+        let mut expected = vec![READ_CHUNK_BYTES];
+        for _ in 1..16 {
+            expected.extend([1, READ_CHUNK_BYTES - 1]);
+        }
+        expected.push(1);
+        assert_eq!(reader.requests, expected);
     }
 
     #[test]

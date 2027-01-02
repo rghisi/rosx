@@ -20,15 +20,15 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2 is commit `0dd274d09ca6b8194c8dcaeaaa036610d0d7770e`.
 - M3 is commit `57bbcaf789bfb113eb3372494d6a6409d952f0c0`.
 - M3's protocol-path trigger was checked against the actual diff: `Vfs::read_whole` and `VfsFile::read` change only user-space buffer handling; no VFS request/reply layout or `system` contract changes. The plan's 2026-12-30 approval covers the `protocol/vfs` client work.
-- M3 converts the `stat` size to `usize` before opening the file, preallocates the image and tracks `filled` separately. `VfsFile::read` bounds the destination with `min(count, space_left)`; an overlong object therefore returns the data error from `read_data_into` and releases its token instead of panicking in `copy_from_slice`.
+- M3 converts the `stat` size to `usize` before opening the file, preallocates the image and tracks `filled` separately. The review fix makes `VfsFile::read` distinguish a length/count mismatch (`Protocol`) from a count that exceeds the remaining buffer (`Data(TooLarge)` when the object length equals `count`); a `TooLarge` from a bounded read is mapped to `Protocol`, and every path releases the token.
 - The final `docs-for.sh` pass also names `fs-engines.md`; M3 does not change the `Engine` or `BlockDevice` traits, engine constructors, or any engine implementation, so those invariants remain untouched.
 
 ## Review questions
 
-1. The architecture docs still match the code: M0 characterized the namespace, M1 preserved the IPC release rule, M2 kept `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged, and M3 changes no VFS wire contract. No documentation claim was invalidated.
+1. The architecture docs still match the code: M0 characterized the namespace, M1 preserved the IPC release rule, M2 kept `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged, and M3 changes no VFS wire contract. The review's stale `read_whole` todo was updated in the same review-fix commit; no architecture invariant was invalidated.
 2. `DeviceTable` still names the lower-layer `Provider` trait; M1's `Destination` is private and the protocol clients use the existing transport and error types. No concrete lower-layer implementation enters a public signature.
-3. Both public M1 read functions retain the `UserDataHandle` guard on every return and error path. M2's unknown-device write path explicitly releases the token through an empty-destination read before answering `NotFound`; M3 propagates data errors from the same guarded read path.
-4. The M1 vector loop allocates at most one 4096-byte tail per data read, plus a one-byte probe when a chunk ends; the fixed-slice path allocates nothing. M2 allocates only known block/write sizes, and M3 preallocates exactly the `stat` image size without a staging array. V will measure the production loop.
+3. Both public M1 read functions retain the `UserDataHandle` guard on every return and error path. M2's unknown-device write path explicitly releases the token through an empty-destination read before answering `NotFound`; M3 uses the same guarded read path and maps a bounded-read `TooLarge` to `Protocol` only when the object length differs from the reply's `count`.
+4. The M1 vector loop allocates at most one 4096-byte tail per data read, plus a one-byte probe when a chunk ends; the fixed-slice path allocates nothing and probes only when full. M2 allocates only known block/write sizes, and M3 preallocates exactly the `stat` image size without a staging array. A 64 KiB scripted object uses 32 requests on the vector path (the retained probe cost) and 17 on a slice with free space; V measured the production loop before this review fix, so the new head needs fresh verification.
 5. M3 changes no `system` or wire layout. The protocol client changes are covered by the maintainer approval recorded in the plan; the path trigger was checked against the actual diff.
 6. The M0 table remains the baseline. M3 has integration evidence but no new performance claim; V will compare final measurements against M0 rather than the old `d03602b` figures.
 7. M3 uses the same 4096-byte IPC read bound on x86_32 and adds no unsafe code or atomics. The x86_32 VFS integration list passed in M3; the final baseline run remains required for V.
@@ -235,9 +235,19 @@ All M0 `read_full` best lines had one iteration, so the M0 table's ms values are
 
 No row satisfies the plan's warning condition, so there are no `WARNING: threshold exceeded:` lines. The control row shows the expected host/run variation rather than a claimed speed-up.
 
+## Review fixes — PR #262 review 6589844739
+
+- Inline comment `5122215945` (`usrlib/src/ipc/data.rs`): `Destination::needs_probe` now probes a slice only when it is full; `restart_chunk` starts a fresh 4096-byte chunk when free space remains. `a_slice_with_free_space_does_not_probe_between_chunks` pins 17 requests of 4096 bytes for a 64 KiB object. The vector path retains its one-byte boundary probe, and `a_vec_many_chunks_retains_the_probe_cost` pins the resulting 32 requests; the PR description states that cost.
+- Inline comment `5122215948` (`protocol/vfs/src/client.rs`): the maintainer confirmed `Protocol` for an object longer than `count`. A bounded read maps `TooLarge` to `Protocol`; when `count` exceeds the remaining buffer, the client reads the object once, returns `Protocol` if its length differs from `count`, and returns `Data(TooLarge)` only for an exact object that cannot fit. Both paths retain the handle guard.
+- The review-body finding about `docs/todo/vfs-read-whole-4k-staging.md` is addressed by describing the direct destination reads while retaining the 4096-byte per-read cap and its follow-up trigger.
+- `docs-for.sh main` was rerun. The `protocol/vfs` path trigger is covered by the maintainer approval recorded in the plan; the diff changes no request/reply layout, `system` contract, syscall ABI, kernel code, dependency or `unsafe` token.
+- Current review-question answers: (1) the stale todo is corrected and the architecture invariants remain unchanged; (2) no lower-layer concrete type was added; (3) the existing `UserDataHandle` guard owns every read/release path; (4) the vector path adds one probe request after each non-final full 4096-byte chunk and is pinned by the scripted tests; (5) no new `system` or wire contract was added, and the existing protocol-client approval applies; (6) the earlier `57bbcaf7` measurements are historical for this review-fix head, and no new performance claim is made; (7) x86_32 keeps the same 4096-byte bound and gains no unsafe code or atomics.
+- Focused checks on the review-fix working tree: `cargo test -p usrlib -- --test-threads=1` passed 151 unit tests, 3 handle-kind guard tests and 11 thread guard tests; `cargo test -p vfs-protocol -- --test-threads=1` passed 78 tests. `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review-check cargo xtask check` passed with exit 0 in 70 seconds at `38e7a48371b3` (`DIRTY-TREE`, before the review-fix commit).
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M2 | The first block-path package test run failed because Manager::list still needed read_data after the import was narrowed; restored the import and reran successfully | UNGUARDED | one compile/test rerun
 M2 | An --exact test filter selected zero tests; reran the new namespace test with its full path | ENV-TRAP | one test rerun
 V | plan-status.sh did not recognize the commented PASS verdict; added a standalone PASS line | ENV-TRAP | one docs-only commit
+Review | cargo test -p usrlib with two test-name filters was rejected by cargo; reran the ipc::data::tests:: filter | ENV-TRAP | one test rerun

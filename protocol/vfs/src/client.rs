@@ -196,12 +196,19 @@ impl<'a> VfsFile<'a> {
             match self.vfs.transact(request)? {
                 Reply::Eof => break,
                 Reply::ReadData { token, count } => {
-                    let destination_len = min(count as usize, buf.len() - total);
-                    let copied = read_data_into(
-                        token,
-                        &mut buf[total..total + destination_len],
-                    )
-                    .map_err(ClientError::from)?;
+                    let space_left = buf.len() - total;
+                    if count as usize > space_left {
+                        let chunk = read_data(token).map_err(ClientError::from)?;
+                        if chunk.len() as u32 != count {
+                            return Err(ClientError::Protocol);
+                        }
+                        return Err(ClientError::Data(DataError::TooLarge));
+                    }
+                    let copied = read_data_into(token, &mut buf[total..total + count as usize])
+                        .map_err(|error| match error {
+                            IpcError::Data(DataError::TooLarge) => ClientError::Protocol,
+                            error => ClientError::from(error),
+                        })?;
                     if copied as u32 != count {
                         return Err(ClientError::Protocol);
                     }
