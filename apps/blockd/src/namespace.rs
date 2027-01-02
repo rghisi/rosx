@@ -314,6 +314,7 @@ mod tests {
         probe_fault: Option<(u32, BlockError)>,
         io_faulting: Rc<RefCell<bool>>,
         log: Rc<RefCell<CallLog>>,
+        read_fill: Option<u8>,
     }
 
     impl FakeProvider {
@@ -325,6 +326,7 @@ mod tests {
                 probe_fault: None,
                 io_faulting: Rc::new(RefCell::new(false)),
                 log: Rc::new(RefCell::new(CallLog::default())),
+                read_fill: None,
             }
         }
 
@@ -348,6 +350,11 @@ mod tests {
 
         fn with_probe_fault(mut self, drive: u32, error: BlockError) -> FakeProvider {
             self.probe_fault = Some((drive, error));
+            self
+        }
+
+        fn with_read_fill(mut self, fill: u8) -> FakeProvider {
+            self.read_fill = Some(fill);
             self
         }
 
@@ -384,9 +391,11 @@ mod tests {
                 return Err(BlockError::Device);
             }
             let scripted = self.sectors.get(drive as usize).cloned().flatten();
+            let read_fill = self.read_fill;
             Ok((0..count as u64)
-                .flat_map(|offset| match (block + offset, scripted) {
-                    (0, Some(sector)) => sector.to_vec(),
+                .flat_map(|offset| match (block + offset, scripted, read_fill) {
+                    (0, Some(sector), _) => sector.to_vec(),
+                    (_, _, Some(fill)) => vec![fill; SECTOR_BYTES],
                     _ => vec![0u8; SECTOR_BYTES],
                 })
                 .collect())
@@ -670,6 +679,19 @@ mod tests {
             [(0u32, 104_448u64, 1u16), (0u32, 204_799u64, 1u16)],
             "slice block 0 lands on the partition start"
         );
+    }
+
+    #[test]
+    fn slice_read_returns_the_provider_payload_at_the_slice_base() {
+        let log = Rc::new(RefCell::new(CallLog::default()));
+        let sector = master_boot_record(&[(0, 0x83, 2048, 102_400)]);
+        let provider = FakeProvider::scripted(vec![Some((204_800, 512))], log.clone())
+            .with_sector(0, sector)
+            .with_read_fill(0xA5);
+        let mut table = table_of(provider);
+        let payload = table.read("ata0d0p0", 5, 3).unwrap();
+        assert_eq!(payload, vec![0xA5; 3 * SECTOR_BYTES]);
+        assert_eq!(log.borrow().reads.last().unwrap(), &(0u32, 2053u64, 3u16));
     }
 
     #[test]
