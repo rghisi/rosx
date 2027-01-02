@@ -41,7 +41,7 @@ Trials on 2027-01-01, in a cloud container, as root, Podman 4.9.3:
 ### Image — `xtask/container/Containerfile`
 
 - Base `ubuntu:26.04`, which CI's `ubuntu-latest` also is (comment in `.github/workflows/ci.yml`).
-- Tools only: the pinned toolchain read from `rust-toolchain.toml`, a C linker, `git`, `curl`, `unzip`, `mtools`, `qemu-system-x86`, `qemu-system-riscv`, and the extracted PCSX-Redux with `ROSX_PCSX_REDUX` set to it.
+- Tools only: the Rust toolchain read from `rust-toolchain.toml` and the extracted PCSX-Redux with `ROSX_PCSX_REDUX` set to it are pinned. The C linker, `git`, `curl`, `unzip`, `mtools`, `qemu-system-x86` and `qemu-system-riscv` come from the Ubuntu repositories and are not version-pinned; the base image tag is not digest-pinned.
 - The PCSX-Redux URL, checksum and member name are build arguments that the wrapper reads from `arch/mips/psx-runner/src/lib.rs`. The `Containerfile` holds no copy of them.
 - The tag is `rosx-test:<hash>`, over the `Containerfile`, `rust-toolchain.toml` and the three pin values.
 
@@ -56,7 +56,7 @@ A shell script, so the host needs Podman and `git` only.
 - Gives each container its own named volumes for the Cargo registry and Git cache, so concurrent runs never unpack into shared writable state; the toolchain remains in the image. The wrapper removes those run-owned volumes when the container exits.
 - Runs rootless with `--userns=keep-id`.
 - Passes `/dev/kvm` only with `--kvm`. For QEMU ports, without it every run uses TCG; PSX leaves `ROSX_QEMU_ACCEL` and `ROSX_QEMU_ICOUNT` unset.
-- Passes `ROSX_*` variables through.
+- Passes `ROSX_*` variables through except `ROSX_PCSX_REDUX` (the image keeps its pinned `/opt/pcsx-redux`) and the QEMU knobs for any run that can select PSX, including `verify psx` and `verify all`.
 
 ### Container limit
 

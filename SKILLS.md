@@ -52,7 +52,7 @@ Eleven skills turn the repeated procedures of this repository into short, loadab
 1. Take over: `new-plan-step/scripts/resume.sh <PR>`, then read the plan and the impl log.
 2. `scripts/plan-status.sh plans/<slug>.md` prints the milestone table and the next step (`NEXT: M2`, `NEXT: V` or `NEXT: finish`). The commits, not the agent's memory, hold the state, so a new session can resume.
 3. Per milestone: change, `design-review`, the gate through `xtask-verify`, `unsafe` records, the impl entry, one commit, `retro`.
-4. Merge evidence: `suite.sh verify cargo xtask verify` runs the gate and integration on x86_64 and x86_64-mmu by default; `verify all` runs every port and the boot test. For the Podman environment, use `suite.sh verify-container bash xtask/container/run.sh cargo xtask verify`; the wrapper detects itself and skips the host quiet wait. Record the verdict lines in the impl log. CI is the final gate.
+4. Merge evidence: `suite.sh verify cargo xtask verify` runs the gate and integration on x86_64 and x86_64-mmu by default; `verify all` runs every port and the boot test. For the Podman environment, use `suite.sh verify-container bash xtask/container/run.sh cargo xtask verify`; `suite.sh` detects the wrapper and skips the host quiet wait. Record the verdict lines in the impl log. CI is the final gate.
 5. Finish: `pr-description/scripts/update-pr.sh <PR> <body-file> --title "<result>"` drops the `Plan ` prefix and states what the PR now does.
 
 ## `xtask-verify`

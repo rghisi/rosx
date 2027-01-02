@@ -51,7 +51,62 @@ if [ "${limit}" -lt 1 ]; then
   exit 2
 fi
 
+psx_requested=1
+run_command=("$@")
 arch="${ROSX_ARCH:-x86_64}"
+command_index=0
+if [ "${run_command[0]:-}" = env ]; then
+  command_index=1
+  while [ "${command_index}" -lt "${#run_command[@]}" ]; do
+    case "${run_command[command_index]}" in
+      ROSX_ARCH=*)
+        arch="${run_command[command_index]#ROSX_ARCH=}"
+        command_index=$((command_index + 1))
+        ;;
+      *=*)
+        command_index=$((command_index + 1))
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+fi
+subcommand=
+if [ "${run_command[command_index]:-}" = cargo ]; then
+  if [ "${run_command[command_index + 1]:-}" = test ]; then
+    subcommand=test
+  elif [ "${run_command[command_index + 1]:-}" = xtask ]; then
+    subcommand="${run_command[command_index + 2]:-}"
+  fi
+fi
+case "${subcommand}" in
+  test)
+    psx_requested=0
+    if [ "${arch}" = psx ]; then
+      psx_requested=1
+    fi
+    ;;
+  verify)
+    psx_requested=0
+    for ((j = command_index + 3; j < ${#run_command[@]}; j++)); do
+      case "${run_command[j]}" in
+        psx|all)
+          psx_requested=1
+          ;;
+      esac
+    done
+    ;;
+  run)
+    psx_requested=0
+    if [ "${run_command[command_index + 3]:-}" = psx ]; then
+      psx_requested=1
+    fi
+    ;;
+  boot-test|bench-ab)
+    psx_requested=0
+    ;;
+esac
 tag="$(bash "${root}/xtask/container/build.sh" --tag)"
 image_lock="${common}/rosx-test-image-build.lock"
 exec 8>"${image_lock}"
@@ -118,8 +173,11 @@ if [ "${kvm}" -eq 1 ]; then
 fi
 for name in $(compgen -e ROSX_ || true); do
   case "${name}" in
+    ROSX_PCSX_REDUX)
+      continue
+      ;;
     ROSX_QEMU_ACCEL|ROSX_QEMU_ICOUNT)
-      if [ "${arch}" = psx ]; then
+      if [ "${psx_requested}" -eq 1 ]; then
         continue
       fi
       if [ "${kvm}" -eq 0 ] && [ "${name}" = ROSX_QEMU_ACCEL ]; then
@@ -129,7 +187,7 @@ for name in $(compgen -e ROSX_ || true); do
   esac
   args+=(--env "${name}")
 done
-if [ "${arch}" != psx ] && [ "${kvm}" -eq 0 ]; then
+if [ "${psx_requested}" -eq 0 ] && [ "${kvm}" -eq 0 ]; then
   args+=(--env ROSX_QEMU_ACCEL=tcg)
 fi
 
@@ -161,7 +219,7 @@ while :; do
 
   while :; do
     if [ -s "${cidfile}" ]; then
-      registered="$(podman ps -a --filter "label=${run_label}" --format '{{.ID}}' 2>/dev/null || true)"
+      registered="$(podman ps --filter "label=${run_label}" --format '{{.ID}}' 2>/dev/null || true)"
       if [ -n "${registered}" ]; then
         break
       fi
