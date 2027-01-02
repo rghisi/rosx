@@ -1,0 +1,63 @@
+FROM ubuntu:26.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    git \
+    jq \
+    libasound2t64 \
+    libfuse2t64 \
+    libgl1 \
+    libpulse0 \
+    libx11-6 \
+    libxcursor1 \
+    libxext6 \
+    libxi6 \
+    libxinerama1 \
+    libxrandr2 \
+    libxrender1 \
+    libxxf86vm1 \
+    mtools \
+    qemu-system-riscv \
+    qemu-system-x86 \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/opt/rustup \
+    CARGO_HOME=/opt/cargo \
+    PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ARG RUST_CHANNEL
+ARG RUST_COMPONENT_ARGS
+RUN curl --fail --location --silent --show-error https://sh.rustup.rs --output /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
+       --default-toolchain "${RUST_CHANNEL}" \
+       ${RUST_COMPONENT_ARGS} \
+    && rm -f /tmp/rustup-init.sh
+
+ARG PCSX_URL
+ARG PCSX_SHA256
+ARG APPIMAGE_MEMBER
+RUN mkdir -p /tmp/pcsx /opt \
+    && curl --fail --location --output /tmp/pcsx.zip "${PCSX_URL}" \
+    && echo "${PCSX_SHA256}  /tmp/pcsx.zip" | sha256sum -c - \
+    && unzip -q /tmp/pcsx.zip -d /tmp/pcsx \
+    && chmod +x "/tmp/pcsx/${APPIMAGE_MEMBER}" \
+    && cd /tmp/pcsx \
+    && "./${APPIMAGE_MEMBER}" --appimage-extract \
+    && mv /tmp/pcsx/squashfs-root /opt/pcsx-redux \
+    && chmod -R a+rX /opt/pcsx-redux \
+    && test -x /opt/pcsx-redux/usr/bin/pcsx-redux \
+    && rm -rf /tmp/pcsx /tmp/pcsx.zip
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libfreetype6 \
+    libfontconfig1 \
+    libharfbuzz0b \
+    libfribidi0 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV ROSX_PCSX_REDUX=/opt/pcsx-redux
+RUN chmod -R a+rwX /opt/cargo /opt/rustup
+WORKDIR /workspace

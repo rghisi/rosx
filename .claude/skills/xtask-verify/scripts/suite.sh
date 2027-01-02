@@ -16,7 +16,39 @@ if [ "$#" -lt 2 ]; then
 fi
 
 here="$(dirname "$0")"
-if [ "${quiet}" -eq 1 ]; then
+
+is_container_wrapper() {
+  case "${1:-}" in
+    xtask/container/run.sh|*/xtask/container/run.sh)
+      return 0
+      ;;
+    bash|sh)
+      case "${2:-}" in
+        xtask/container/run.sh|*/xtask/container/run.sh)
+          return 0
+          ;;
+      esac
+      ;;
+    env)
+      previous=''
+      for arg in "$@"; do
+        case "${previous}" in
+          env|bash|sh)
+            case "${arg}" in
+              xtask/container/run.sh|*/xtask/container/run.sh)
+                return 0
+                ;;
+            esac
+            ;;
+        esac
+        previous="${arg}"
+      done
+      ;;
+  esac
+  return 1
+}
+
+if [ "${quiet}" -eq 1 ] && ! is_container_wrapper "${@:2}"; then
   bash "${here}/quiet-host.sh" --wait "${wait_seconds}" || exit 4
 fi
 exec bash "${here}/run-suite.sh" "$@"

@@ -12,7 +12,7 @@ Each rule below comes from a friction-log entry in `plans/`. The harness facts a
 1. Run `bash .claude/skills/qemu-integration-debugging/scripts/by-hand-env.sh <x86_64|x86_64-mmu|x86_32>`. It prints `ROSX_ARCH` and the absolute `ROSX_KERNEL_ELF`. It names each missing kernel or boot-chain file and the command that builds it.
 2. `ROSX_KERNEL_ELF` must be an absolute path. The harness canonicalizes it against the test process directory, so a relative path fails at once.
 3. The kernel directory is not the package name. The x86_32 kernel is `target/rosx-i486/release/rosx-x86_32`. Take the path from the script. Do not write it by hand.
-4. Run the suite with `ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<path> cargo test -p tests-integration -- --test-threads=1`.
+4. Run the suite with `ROSX_ARCH=<arch> ROSX_KERNEL_ELF=<path> cargo test -p tests-integration -- --test-threads=1`. For artifacts built by the container wrapper, pass the absolute container target root as the third argument: `by-hand-env.sh <arch> release "$PWD/target-container"`. `rerun-failed.sh <name> --arch <arch> --container` uses that same target root automatically.
 5. The accelerator knob is `ROSX_QEMU_ACCEL=kvm|tcg`. Unset, QEMU picks kvm silently when `/dev/kvm` is usable. `kvm` aborts the run at once when `/dev/kvm` is not usable. Which accelerator ran is stated in the bench record header (`accel`). The icount knob is `ROSX_QEMU_ICOUNT=1`: it appends `-icount shift=0,sleep=off` and panics unless `ROSX_QEMU_ACCEL=tcg` is set explicitly; `icount` is in the record header's comparable set.
 
 ## Which arch a command covers
@@ -24,7 +24,7 @@ Each rule below comes from a friction-log entry in `plans/`. The harness facts a
 ## Do not break your own run
 
 - Do not start a build in the background while you still edit the tree. It compiles the half-edited tree and fails.
-- Do not start the x86_32 suite while the x86_64 suite runs. Both share `target/`. A log tail of a running suite is not a verdict.
+- Do not start a host x86_32 suite while a host x86_64 suite runs. Host runs share `target/`; container runs use separate `target-container` trees and the wrapper's limit and networks. A log tail of a running suite is not a verdict.
 - Do not delete `target/suite-logs/` or other raw logs before you write their numbers in the impl file.
 
 ## Read a boot correctly
