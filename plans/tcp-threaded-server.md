@@ -1,6 +1,6 @@
 # TCP threaded server — a channel per connection and a worker pool
 
-> **Status:** complete (2027-01-01). Written against `main@3219e64`. M0–M4 are complete; V passed `cargo xtask verify` on clean head `3acee85b36c3` in 3253 s, and this docs-only commit records the verdict.
+> **Status:** in progress (2027-01-02 review fixes). Written against `main@3219e64`. M0–M4 are complete; the earlier V pass on `3acee85b36c3` predates the review merge and fixes, so final verification on the new head remains.
 > **Origin:** the second server design, compared with the event-loop server of `plans/tcp-event-loop-server.md`.
 > **Prerequisites, neither on `main` when this was written:** thread support (`plans/futex-locks.md`, PR #266, planned) and the event-loop server (PR #263, built, not merged). Stop and ask if either is missing.
 > **Evidence base:** `apps/tcpd/src/{server,core,connection}.rs`, `protocol/tcp/src/{wire,client}.rs`, `kernel/src/ipc/ipc_manager.rs`, `apps/httpd/src/main.rs`, `docs/architecture/network-and-ip.md`, `docs/decisions/tcpd-listeners-hold-a-lease.md`; the plan, results and `apps/evhttpd` on the branch of #263.
@@ -34,7 +34,7 @@ The maintainer approved on 2026-12-31 this design and two new `tcpd` requests, a
 | `Share{conn}` | the owner | records a ticket on the connection | `Shared{conn, ticket}` |
 | `Adopt{conn, ticket}` | any channel | the sender becomes the owner | `Ack{conn}` |
 
-- `Share` needs no pending `send` or `recv` on the connection. It clears the handed mark. A second `Share` replaces the ticket.
+- `Share` may leave a pending `send` or `recv` on the old channel. It clears the handed mark. A second `Share` replaces the ticket. A successful `Adopt` completes those old requests with `Closed(Local)` before the new owner's `Ack`; an idle shared connection is purged on the old channel.
 - A ticket works once. A wrong conn or ticket answers `BadConnection` and changes nothing.
 - Until `Adopt`, the connection is the sharer's: it can abort it, and its death or the 300 s idle reap ends it.
 - After `Adopt`, the connection keeps its listener origin, so it still holds the lease.
