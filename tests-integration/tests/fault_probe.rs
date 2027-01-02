@@ -47,6 +47,27 @@ fn high_reports_and_ends_program_in_its_own_vm() {
 }
 
 #[test]
+fn cli_returns_cleanly_on_the_unprotected_twin() {
+    if arch::current().facts().name != "x86_64-mmu" {
+        eprintln!("skip cli: the unprotected twin is the characterization port");
+        return;
+    }
+    let mut session = QemuSession::spawn();
+    session.expect_output("rose>", BOOT_BUDGET);
+    let mark = session.mark();
+    session.send_line("faultprb cli");
+    session.expect_output_since(mark, "faultprb cli: returned", OP_BUDGET);
+    session.expect_output_since(mark, "rose>", OP_BUDGET);
+    std::thread::sleep(Duration::from_millis(500));
+    let report = session.content_since(mark);
+    assert!(!report.contains("[FAULT]"), "the cli probe faulted:\n{report}");
+    assert!(!report.contains("faultprb faulted"), "the cli probe ended abnormally:\n{report}");
+    assert!(!report.contains("panicked"), "the cli probe panicked:\n{report}");
+    assert!(!report.contains("[IRQGUARD]"), "the cli probe tripped the IRQ guard:\n{report}");
+    assert!(session.is_running(), "the VM exited after the cli probe:\n{report}");
+}
+
+#[test]
 fn overflow_reports_and_ends_program_in_its_own_vm() {
     let _ = assert_overflow_guard("overflow");
 }

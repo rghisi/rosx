@@ -27,4 +27,6 @@ token through every owner-block holder while leaving the group sweep untyped.
 
 ## Consequences
 Misroutes panic in debug and report `BAD-FREE outside-arenas` in release; the handle stays open
-here if release-build misroutes ever show up.
+here if release-build misroutes ever show up. This slab guard does not cover a large Tier 0
+`BlockOwner::Kernel` block reached through the syscall `Dealloc` exception; M0 tracks that separate
+boundary gap in `docs/todo/dealloc-syscall-kernel-address.md`.

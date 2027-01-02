@@ -296,6 +296,30 @@ mod tests {
     }
 
     #[test]
+    fn dealloc_of_kernel_text_currently_answers_zero() {
+        with_stub_kernel(|| {
+            let caller = kernel().execution_state.current_task();
+            let group = services().task_manager.borrow().get_group(caller).unwrap();
+            let bytes_before = services().memory_manager.group_bytes(group);
+            let reports_before = BAD_FREE_COUNT.load(Ordering::Relaxed);
+            assert_eq!(
+                handle_syscall(SyscallNum::Dealloc as usize, 0xFFFF_8000_0010_0000, 64, 8, 0),
+                0
+            );
+            assert_eq!(
+                services().memory_manager.group_bytes(group),
+                bytes_before,
+                "the outside-region kernel address releases no group block"
+            );
+            assert_eq!(
+                BAD_FREE_COUNT.load(Ordering::Relaxed),
+                reports_before + 1,
+                "the allocator rejects the outside-region free"
+            );
+        });
+    }
+
+    #[test]
     fn is_future_completed_with_untokenized_handle_returns_zero() {
         assert_eq!(handle_syscall(SyscallNum::IsFutureCompleted as usize, NOT_A_TOKEN, 0, 0, 0), 0);
     }
