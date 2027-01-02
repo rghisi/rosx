@@ -39,6 +39,13 @@ enum Destination<'a> {
 }
 
 impl Destination<'_> {
+    fn is_full(&self, filled: usize) -> bool {
+        match self {
+            Self::Vec(_) => false,
+            Self::Slice(destination) => filled >= destination.len(),
+        }
+    }
+
     fn needs_probe(&self, filled: usize, chunk_remaining: usize) -> bool {
         match self {
             Self::Vec(_) => chunk_remaining == 0,
@@ -161,12 +168,37 @@ fn read_into(
     }
 }
 
+fn read_vec_into(
+    destination: &mut Destination<'_>,
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, IpcError>,
+) -> Result<usize, IpcError> {
+    let mut filled = 0;
+    let mut chunk_remaining = READ_CHUNK_BYTES;
+    loop {
+        if chunk_remaining == 0 || destination.is_full(filled) {
+            if !read_probe(destination, filled, &mut read)? {
+                return Ok(filled);
+            }
+            filled += 1;
+            chunk_remaining = READ_CHUNK_BYTES - 1;
+            continue;
+        }
+        let requested = destination.request(filled, chunk_remaining);
+        let copied = destination.read_chunk(filled, requested, &mut read)?;
+        if copied == 0 || copied < requested {
+            return Ok(filled + copied);
+        }
+        filled += copied;
+        chunk_remaining -= copied;
+    }
+}
+
 pub fn read_data(token: u32) -> Result<Vec<u8>, IpcError> {
     let _object = UserDataHandle::from_token(token as usize);
     let mut payload = Vec::new();
     {
         let mut destination = Destination::Vec(&mut payload);
-        read_into(&mut destination, |buffer| {
+        read_vec_into(&mut destination, |buffer| {
             Syscall::ipc_data_read(token as usize, buffer).map_err(IpcError::Data)
         })?;
     }
@@ -183,7 +215,7 @@ pub fn read_data_into(token: u32, destination: &mut [u8]) -> Result<usize, IpcEr
 
 #[cfg(test)]
 mod tests {
-    use super::{read_into, Destination, READ_CHUNK_BYTES};
+    use super::{read_into, read_vec_into, Destination, READ_CHUNK_BYTES};
     use crate::error::DataError;
     use crate::ipc::IpcError;
     use alloc::vec;
@@ -231,7 +263,7 @@ mod tests {
         let mut payload = Vec::new();
         {
             let mut destination = Destination::Vec(&mut payload);
-            read_into(&mut destination, |buffer| reader.read(buffer))?;
+            read_vec_into(&mut destination, |buffer| reader.read(buffer))?;
         }
         Ok(payload)
     }
