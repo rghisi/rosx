@@ -1,6 +1,6 @@
 # IPC copy reduction — stop copying a payload that is already in place
 
-> **Status:** planned (2026-12-30). Written against `main@d03602b`. Nothing in this plan is built yet.
+> **Status:** planned (2026-12-30). Written against `main@d03602b`, updated on 2027-01-02 against `main@668c14a`. Nothing in this plan is built yet.
 > **Origin:** a review of the `vfsd` → `blockd` → `atad` and `tcpd` → `ipd` → `ne2kd` stacks. The maintainer chose to remove incidental copies first, with no service merged.
 > **Evidence base:** `usrlib/src/ipc/data.rs`, `protocol/block/src/client.rs`, `protocol/block/src/manager/client.rs`, `protocol/vfs/src/client.rs`, `apps/blockd/src/{main,provider,namespace}.rs`, `apps/atad/src/main.rs`, `apps/vfsd/src/{blk,fs}.rs`, `kernel/src/syscall/ipc.rs`, `kernel/src/ipc/{data_manager,ipc_manager}.rs`, `docs/architecture/ipc-and-futures.md`, `docs/architecture/disk-and-blockd.md`.
 > **Audience:** an agent that executes this plan with no other context. Read `AGENTS.md`, `docs/architecture/design-review-checklist.md` and the two architecture docs above first.
@@ -9,7 +9,7 @@
 
 - **A.** `read_data` reads into its destination. It uses no stack bounce buffer.
 - **B.** The block data path (`blockd`, `atad` writes, `vfsd`'s `RemoteWindow` and volume probe) fills one buffer of known size instead of copying between several.
-- **C.** `VfsFile::read` reads straight into the caller's buffer.
+- **C.** `VfsFile::read` reads straight into the caller's buffer, and `Vfs::read_whole` reads straight into the image it returns.
 
 The wire format, `system/`, the syscall ABI, the kernel and the 486 floor do not change. No new `unsafe`. The maintainer approved the client code changes under `protocol/block` and `protocol/vfs` on 2026-12-30.
 
@@ -21,7 +21,9 @@ This plan promises no speed-up. See **Baseline**.
 
 The kernel returns `min(dst.len(), remaining)` bytes (`IpcDataManager::copy_out`), so a short read means the object is drained.
 
-`Block::read_blocks` and `Manager::read_blocks` take the `Vec` from `read_data` and `extend_from_slice` it into a second `Vec`. `RemoteWindow::read_block` and `read_blocks` then `copy_from_slice` that into the engine's buffer. `VfsFile::read` copies the `read_data` result into the caller's buffer.
+`Block::read_blocks` and `Manager::read_blocks` take the `Vec` from `read_data` and `extend_from_slice` it into a second `Vec`. `RemoteWindow::read_block` and `read_blocks` then `copy_from_slice` that into the engine's buffer. `VfsFile::read` copies the `read_data` result into the caller's buffer. `Vfs::read_whole` reads into a 4096-byte staging array and then appends that to the image it returns.
+
+`blockd` has two providers, `ata` (`atad`) and `cd` (`cdd`, psx), both behind `BlockProvider`. `cdd` is read-only and only attaches the objects it replies with, so it needs no change. The psx root volume is read through `blockd` and `RemoteWindow`, so this plan changes its read path.
 
 Copies of a disk read payload between `atad`'s buffer and the engine's buffer, counting one data write syscall or one data read syscall as one copy:
 
@@ -38,6 +40,8 @@ A write goes from 6 copies to 4: attach, read, attach, read.
 The kernel makes two copies inside each of those syscalls, through a temporary buffer (`Request::ReadData` and `Request::WriteData` in `kernel/src/syscall/ipc.rs`). This plan does not change that: `docs/todo/ipc-data-syscalls-bounce-buffer.md`. The temporary buffer for a read is allocated and zeroed at the length the caller passes, with IF=0, so user space keeps each read at 4096 bytes or less.
 
 ### Baseline
+
+These figures predate `main@668c14a`, which changed how `atad` waits and flushes. Do not compare a new run with them: M0 measures again.
 
 `fsbench /fsbrun 2`, best of 3 windows, three boots per port, QEMU 8.2.2 under TCG (no KVM), 4 cores, at `d03602b`:
 
@@ -102,6 +106,8 @@ pub fn read_data_into(token: u32, destination: &mut [u8]) -> Result<usize, IpcEr
 
 ### VFS client
 
+`Vfs::read_whole` sizes the image from `stat` and reads into its unfilled part, without the staging array. It still asks for at most `DATA_READ_CHUNK_BYTES` (4096) at a time: a larger request is `docs/todo/vfs-read-whole-4k-staging.md` and needs its own measurement. A size that does not fit `usize` is `ClientError::Protocol`. A read of 0 before the end stays `ClientError::Truncated`, and the file is closed on every error path, as today.
+
 `VfsFile::read` calls `read_data_into` on `buf[total..total + min(count, buf.len() - total)]` and answers `ClientError::Protocol` when the result differs from `count`. A `count` larger than the space left then fails as a data error and releases the object, where today it panics in `copy_from_slice`.
 
 ### Invariants
@@ -120,7 +126,7 @@ No production change.
 - Run the suites below on the unchanged code and record the verdicts in the evidence log. `ipc_vfs` writes and reads back 131072 bytes, which spans several requests.
 - Run **Baseline** again on the host that executes the plan and record it. A baseline from another host is not comparable.
 
-Gate: `cargo xtask check` passes. `ipc_vfs`, `ipc_bulk`, `vfs_hdd_flow`, `partitioned_hdd_flow`, `fat_partition_flow`, `iso_flow`, `blockd_refresh_witness`, `tcp_slirp` and `ip_slirp` pass on x86_64 and x86_32. Load `qemu-integration-debugging` first.
+Gate: `cargo xtask check` passes. `ipc_vfs`, `ipc_bulk`, `vfs_hdd_flow`, `partitioned_hdd_flow`, `fat_partition_flow`, `iso_flow`, `blockd_refresh_witness`, `tcp_slirp` and `ip_slirp` pass on x86_64 and x86_32. `cd_rom_flow`, which checksums every program read from the disc, passes on psx after `cargo xtask build psx`. Load `qemu-integration-debugging` first. If this host cannot run psx, say so in the evidence log and leave that row to CI.
 
 ### M1 — `usrlib` reads in place
 
@@ -136,17 +142,17 @@ Files: `protocol/block/src/client.rs`, `protocol/block/src/manager/client.rs`, `
 
 Update the `FakeProvider` in `namespace.rs`. Add a `blockd` test that `DeviceTable::read` hands the provider a buffer of `count * block_size` for a block size other than 512.
 
-Gate: `cargo test -p blockd -p vfsd -p atad -p block-protocol` and `cargo xtask check` pass. The M0 integration list passes on x86_64 and x86_32.
+Gate: `cargo test -p blockd -p vfsd -p atad -p block-protocol` and `cargo xtask check` pass. The M0 integration list passes on x86_64, x86_32 and psx (`cd_rom_flow`).
 
 ### M3 — the VFS client reads in place
 
 File: `protocol/vfs/src/client.rs`.
 
-Gate: `cargo test -p vfs-protocol` and `cargo xtask check` pass. `ipc_vfs`, `pipes`, `elf_launch_failure` and `ted_edit` pass on x86_64 and x86_32.
+Gate: `cargo test -p vfs-protocol` and `cargo xtask check` pass. `ipc_vfs`, `pipes`, `elf_launch_failure` and `ted_edit` pass on x86_64 and x86_32. `cd_rom_flow` passes on psx.
 
 ### V — merge evidence
 
-`cargo xtask verify` through the `xtask-verify` skill, on the final head. Then **Baseline** again, three boots per port. Record every value, the SHA of each tree and the percent difference. If the best of the three new runs is worse than the worst M0 run for a row, write `WARNING: threshold exceeded:` with the row, the port, the percent and `(limit: worst M0 run)` in the evidence log and in the PR description. `fsbench_control` shows how much of a difference is the host.
+`cargo xtask verify all` through the `xtask-verify` skill, on the final head. Plain `verify` covers only x86_64 and x86_64-mmu, and `usrlib` changes every port. The container run in `AGENTS.md` is an option when the host lacks a port's tools. Then **Baseline** again, three boots per port. Record every value, the SHA of each tree and the percent difference. If the best of the three new runs is worse than the worst M0 run for a row, write `WARNING: threshold exceeded:` with the row, the port, the percent and `(limit: worst M0 run)` in the evidence log and in the PR description. `fsbench_control` shows how much of a difference is the host.
 
 ## Out of scope
 
@@ -155,4 +161,5 @@ Gate: `cargo test -p vfs-protocol` and `cargo xtask check` pass. `ipc_vfs`, `pip
 - Forwarding payloads past `ipd`: `docs/todo/ipd-forwards-payloads.md`.
 - The kernel's temporary buffers: `docs/todo/ipc-data-syscalls-bounce-buffer.md`.
 - The second copy in the `ata` client (`protocol/ata`, used by the `ata` CLI only): `docs/todo/ata-client-second-copy.md`.
+- A larger request size in `Vfs::read_whole`: `docs/todo/vfs-read-whole-4k-staging.md`.
 - `read_data` callers that do not know the size (network daemons and clients, `vfsd` writes) get **A** and nothing more.
