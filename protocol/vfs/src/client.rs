@@ -1,9 +1,10 @@
 use crate::wire::{self, Reply, Request, VfsError};
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::min;
 use usrlib::error::DataError;
-use usrlib::ipc::{Connection, IpcError, KernelTransport, Retry, read_data};
+use usrlib::ipc::{Connection, IpcError, KernelTransport, Retry, read_data, read_data_into};
 
 pub use crate::wire::{EntityKind, MODE_CREATE, MODE_WRITE};
 
@@ -108,18 +109,18 @@ impl Vfs {
 
     pub fn read_whole(&self, name: &str) -> Result<Vec<u8>, ClientError> {
         let entity = self.stat(name)?;
+        let image_len = usize::try_from(entity.size).map_err(|_| ClientError::Protocol)?;
+        let mut image = vec![0u8; image_len];
         let mut file = self.open(name, 0)?;
-        let mut image = Vec::new();
-        let mut staging = [0u8; DATA_READ_CHUNK_BYTES];
-        while (image.len() as u64) < entity.size {
-            let wanted =
-                (entity.size - image.len() as u64).min(DATA_READ_CHUNK_BYTES as u64) as usize;
-            match file.read(&mut staging[..wanted]) {
+        let mut filled = 0usize;
+        while filled < image.len() {
+            let wanted = min(image.len() - filled, DATA_READ_CHUNK_BYTES);
+            match file.read(&mut image[filled..filled + wanted]) {
                 Ok(0) => {
                     let _ = file.close();
                     return Err(ClientError::Truncated);
                 }
-                Ok(count) => image.extend_from_slice(&staging[..count]),
+                Ok(count) => filled += count,
                 Err(error) => {
                     let _ = file.close();
                     return Err(error);
@@ -195,13 +196,17 @@ impl<'a> VfsFile<'a> {
             match self.vfs.transact(request)? {
                 Reply::Eof => break,
                 Reply::ReadData { token, count } => {
-                    let chunk = read_data(token).map_err(ClientError::from)?;
-                    if chunk.len() as u32 != count {
+                    let destination_len = min(count as usize, buf.len() - total);
+                    let copied = read_data_into(
+                        token,
+                        &mut buf[total..total + destination_len],
+                    )
+                    .map_err(ClientError::from)?;
+                    if copied as u32 != count {
                         return Err(ClientError::Protocol);
                     }
-                    buf[total..total + chunk.len()].copy_from_slice(&chunk);
-                    total += chunk.len();
-                    self.offset += chunk.len() as u64;
+                    total += copied;
+                    self.offset += copied as u64;
                 }
                 Reply::Err(error) => return Err(ClientError::Vfs(error)),
                 _ => return Err(ClientError::Protocol),

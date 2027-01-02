@@ -17,16 +17,20 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M2 uses checked `count * block_size` allocation in `DeviceTable`, and `read_blocks_into` rejects zero blocks, an empty destination or a destination not divisible by the block count. An overlong data object maps `DataError::TooLarge` to `ClientError::Protocol`; a short object is rejected by the exact copied-byte check.
 - `blockd` probes the device before allocating a write buffer. If probing fails or the size is invalid, it calls `read_data_into` with an empty destination solely to release the token, then returns the original `NotFound`/protocol error. Normal writes read exactly `count * block_size` bytes; `atad` uses `count * SECTOR_BYTES` on both ATA faces.
 - M2 leaves `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged: `RemoteWindow` and both volume probes pass their allocated buffers to the client instead of copying a returned vector.
+- M2 is commit `0dd274d09ca6b8194c8dcaeaaa036610d0d7770e`.
+- M3's protocol-path trigger was checked against the actual diff: `Vfs::read_whole` and `VfsFile::read` change only user-space buffer handling; no VFS request/reply layout or `system` contract changes. The plan's 2026-12-30 approval covers the `protocol/vfs` client work.
+- M3 converts the `stat` size to `usize` before opening the file, preallocates the image and tracks `filled` separately. `VfsFile::read` bounds the destination with `min(count, space_left)`; an overlong object therefore returns the data error from `read_data_into` and releases its token instead of panicking in `copy_from_slice`.
+- The final `docs-for.sh` pass also names `fs-engines.md`; M3 does not change the `Engine` or `BlockDevice` traits, engine constructors, or any engine implementation, so those invariants remain untouched.
 
 ## Review questions
 
-1. The architecture docs still match the code: M0 characterized the namespace, M1 preserved the IPC release rule, and M2 keeps `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged. No documentation claim was invalidated.
-2. `DeviceTable` still names the lower-layer `Provider` trait; M1's `Destination` is private and M2's clients use the existing transport and error types. No concrete lower-layer implementation enters a public signature.
-3. Both public M1 read functions retain the `UserDataHandle` guard on every return and error path. M2's unknown-device write path explicitly releases the token through an empty-destination read before answering `NotFound`.
-4. The M1 vector loop allocates at most one 4096-byte tail per data read, plus a one-byte probe when a chunk ends; the fixed-slice path allocates nothing. M2 allocates only the known block/write size and removes the intermediate payload vectors on the read path. V will measure the production loop.
-5. M2 changes no `system` or wire layout. The protocol client changes are covered by the maintainer approval recorded in the plan; the path trigger was checked against the actual diff.
-6. The M0 table remains the baseline. M2 has integration evidence but no new performance claim; V will compare final measurements against M0 rather than the old `d03602b` figures.
-7. M2 uses the same 4096-byte IPC read bound on x86_32 and adds no unsafe code or atomics. The x86_32 block-path integration list passed in M2; the final baseline run remains required for V.
+1. The architecture docs still match the code: M0 characterized the namespace, M1 preserved the IPC release rule, M2 kept `vfsd` storage ownership and the `Engine`/`BlockDevice` treaties unchanged, and M3 changes no VFS wire contract. No documentation claim was invalidated.
+2. `DeviceTable` still names the lower-layer `Provider` trait; M1's `Destination` is private and the protocol clients use the existing transport and error types. No concrete lower-layer implementation enters a public signature.
+3. Both public M1 read functions retain the `UserDataHandle` guard on every return and error path. M2's unknown-device write path explicitly releases the token through an empty-destination read before answering `NotFound`; M3 propagates data errors from the same guarded read path.
+4. The M1 vector loop allocates at most one 4096-byte tail per data read, plus a one-byte probe when a chunk ends; the fixed-slice path allocates nothing. M2 allocates only known block/write sizes, and M3 preallocates exactly the `stat` image size without a staging array. V will measure the production loop.
+5. M3 changes no `system` or wire layout. The protocol client changes are covered by the maintainer approval recorded in the plan; the path trigger was checked against the actual diff.
+6. The M0 table remains the baseline. M3 has integration evidence but no new performance claim; V will compare final measurements against M0 rather than the old `d03602b` figures.
+7. M3 uses the same 4096-byte IPC read bound on x86_32 and adds no unsafe code or atomics. The x86_32 VFS integration list passed in M3; the final baseline run remains required for V.
 
 ## Milestones
 
@@ -147,6 +151,40 @@ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m2-integration-psx 
 ```
 
 These prove the block path on x86_64, x86_32 and PSX, including writes and reads through `vfsd`, partitioned disks, ISO media and the PSX disc checksum flow. No performance result is claimed from these runs.
+
+### M3 — the VFS client reads in place
+
+Edits: `protocol/vfs/src/client.rs` now preallocates `read_whole`'s image from `stat`, reads into its unfilled slices, and uses `read_data_into` for `VfsFile::read`. The server's `count` is bounded by the remaining destination space before any slice is formed; short results are `Protocol`, and an overlong object returns the guarded data error rather than panicking.
+
+```bash
+cargo test -p vfs-protocol -- --test-threads=1
+# 78 passed; 0 failed. The protocol clients have no host data-path tests; the integration cases below pin the real path.
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-check cargo xtask check
+# PASS m3-check exit=0 head=0dd274d09ca6 seconds=51 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-build-x86_64 cargo xtask build x86_64
+# PASS m3-build-x86_64 exit=0 head=0dd274d09ca6 seconds=1 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-build-x86_32 cargo xtask build x86_32
+# PASS m3-build-x86_32 exit=0 head=0dd274d09ca6 seconds=2 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-build-psx cargo xtask build psx
+# PASS m3-build-psx exit=0 head=0dd274d09ca6 seconds=1 DIRTY-TREE
+```
+
+```bash
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-integration-x86_64 env ROSX_ARCH=x86_64 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx/release/rosx cargo test -p tests-integration --test ipc_vfs --test pipes --test elf_launch_failure --test ted_edit -- --test-threads=1
+# PASS m3-integration-x86_64 exit=0 head=0dd274d09ca6 seconds=46 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-integration-x86_32 env ROSX_ARCH=x86_32 ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx-i486/release/rosx-x86_32 cargo test -p tests-integration --test ipc_vfs --test pipes --test elf_launch_failure --test ted_edit -- --test-threads=1
+# PASS m3-integration-x86_32 exit=0 head=0dd274d09ca6 seconds=43 DIRTY-TREE
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m3-integration-psx env ROSX_ARCH=psx ROSX_KERNEL_ELF=/home/ghisi/.local/share/opencode/worktree/854b47/swift-river/target/rosx-psx/release/psx cargo test -p tests-integration --test cd_rom_flow -- --test-threads=1
+# PASS m3-integration-psx exit=0 head=0dd274d09ca6 seconds=77 DIRTY-TREE
+```
+
+These prove the VFS read path on x86_64 and x86_32, including the 131072-byte `ipc_vfs` roundtrip, pipes, ELF launch failure handling and editor writes, plus the PSX disc checksum flow. No performance result is claimed from these runs.
 
 ## V — merge evidence
 
