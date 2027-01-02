@@ -3,6 +3,11 @@
 extern crate alloc;
 
 use alloc::collections::VecDeque;
+use tcp_protocol::client::TcpClientError;
+
+pub fn share_should_continue(error: &TcpClientError) -> bool {
+    !matches!(error, TcpClientError::Transport)
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Handoff {
@@ -65,5 +70,28 @@ mod tests {
     #[test]
     fn an_empty_queue_has_no_handoff() {
         assert_eq!(HandoffQueue::new().pop(), None);
+    }
+
+    #[test]
+    fn share_errors_continue_except_for_transport() {
+        let continuing = [
+            TcpClientError::NoService,
+            TcpClientError::NotConfigured,
+            TcpClientError::TooManyConnections,
+            TcpClientError::BadConnection,
+            TcpClientError::Busy,
+            TcpClientError::Oversize,
+            TcpClientError::Protocol,
+            TcpClientError::PortInUse,
+            TcpClientError::Local,
+            TcpClientError::Reset,
+            TcpClientError::Timeout,
+            TcpClientError::Refused,
+            TcpClientError::Unreachable,
+        ];
+        for error in continuing {
+            assert!(share_should_continue(&error), "{error:?} stopped the server");
+        }
+        assert!(!share_should_continue(&TcpClientError::Transport));
     }
 }

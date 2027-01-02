@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use http_protocol::{Parse, Request, Status, encode_response_head, parse_request_head};
-use poolhttp::{Handoff, HandoffQueue};
+use poolhttp::{Handoff, HandoffQueue, share_should_continue};
 use tcp_protocol::client::{Tcp, TcpClientError, TcpListener, TcpStream};
 use usrlib::handle::UserFutureHandle;
 use usrlib::help;
@@ -110,11 +110,13 @@ fn serve(port: u16, file: &'static str, workers: usize) {
         };
         match stream.share() {
             Ok((conn, ticket)) => enqueue(Handoff { conn, ticket }),
-            Err(TcpClientError::Transport) => {
-                println!("poolhttp share channel failed: Transport");
+            Err(error) => {
+                if share_should_continue(&error) {
+                    continue;
+                }
+                println!("poolhttp share channel failed: {error:?}");
                 break;
             }
-            Err(_) => {}
         }
     }
     shutdown(&mut listener, handles);

@@ -10,9 +10,11 @@ name = "poolhttp"
 bench = false
 test = false
 
+[dependencies]
+tcp-protocol = { path = "../../protocol/tcp" }
+
 [target.'cfg(target_os = "none")'.dependencies]
 http-protocol = { path = "../../protocol/http" }
-tcp-protocol = { path = "../../protocol/tcp" }
 usrlib = { path = "../../usrlib", features = ["runtime"] }
 vfs-protocol = { path = "../../protocol/vfs" }
 
