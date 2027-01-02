@@ -32,6 +32,147 @@ run() { bash "${skills}/$1" "${@:2}" > "${work}/out" 2>&1; echo $?; }
 expect "suite pass" 0 "$(run xtask-verify/scripts/suite.sh --no-quiet pass true)"
 expect "suite fail" 1 "$(run xtask-verify/scripts/suite.sh --no-quiet fail false)"
 expect "suite usage" 2 "$(run xtask-verify/scripts/suite.sh --no-quiet onlyname)"
+mkdir -p xtask/container
+cat > xtask/container/run.sh <<'SH'
+#!/usr/bin/env bash
+echo container-wrapper-ran
+SH
+expect "suite wrapper skips quiet" 0 "$(run xtask-verify/scripts/suite.sh --wait 0 wrapper bash xtask/container/run.sh)"
+grep -q container-wrapper-ran "${fixture}/target/suite-logs/wrapper.log" || { echo "FAIL wrapper command"; failures=$((failures + 1)); }
+if grep -q '^quiet:' "${work}/out"; then
+  echo "FAIL wrapper quiet check"
+  failures=$((failures + 1))
+fi
+expect "suite env wrapper skips quiet" 0 "$(run xtask-verify/scripts/suite.sh --wait 0 env-wrapper env ROSX_ARCH=x86_64 bash xtask/container/run.sh)"
+grep -q container-wrapper-ran "${fixture}/target/suite-logs/env-wrapper.log" || { echo "FAIL env wrapper command"; failures=$((failures + 1)); }
+if grep -q '^quiet:' "${work}/out"; then
+  echo "FAIL env wrapper quiet check"
+  failures=$((failures + 1))
+fi
+rm -rf xtask
+mkdir -p "${work}/wrapper-repo/xtask/container" "${work}/wrapper-bin" "${work}/wrapper-tmp"
+git init -q -b main "${work}/wrapper-repo"
+cp "${repo}/xtask/container/run.sh" "${work}/wrapper-repo/xtask/container/run.sh"
+cat > "${work}/wrapper-repo/xtask/container/build.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --tag ]; then
+  printf '%s\n' rosx-test:stub
+fi
+SH
+cat > "${work}/wrapper-bin/podman" <<'SH'
+#!/usr/bin/env bash
+set -u
+printf '%s\n' "$*" >> "${PODMAN_LOG}"
+case "${1:-}" in
+  image)
+    exit 0
+    ;;
+  ps)
+    case "$*" in
+      *org.rosx.test.run=*) printf 'stub-id\n' ;;
+    esac
+    ;;
+  run)
+    printf '%s\n' "$*" > "${PODMAN_RUN_LOG}"
+    cidfile=
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --cidfile ]; then
+        cidfile="$2"
+        shift 2
+      else
+        shift
+      fi
+    done
+    if [ -n "${cidfile}" ]; then
+      printf 'stub-id\n' > "${cidfile}"
+    fi
+    ;;
+esac
+exit 0
+SH
+chmod +x "${work}/wrapper-bin/podman"
+wrapper_case() {
+  local name="$1" arch="$2"
+  shift 2
+  : > "${work}/${name}.log"
+  : > "${work}/${name}.run"
+  (
+    cd "${work}/wrapper-repo" || exit 1
+    PATH="${work}/wrapper-bin:${PATH}" TMPDIR="${work}/wrapper-tmp" \
+      PODMAN_LOG="${work}/${name}.log" PODMAN_RUN_LOG="${work}/${name}.run" \
+      ROSX_ARCH="${arch}" ROSX_QEMU_ACCEL=kvm ROSX_QEMU_ICOUNT=1 \
+      ROSX_PCSX_REDUX=/host/pcsx ROSX_TEST_CONTAINERS=1 \
+      bash xtask/container/run.sh "$@"
+  ) > "${work}/${name}.out" 2>&1
+  expect "wrapper ${name}" 0 "$?"
+}
+wrapper_absent() {
+  local name="$1" pattern="$2"
+  if grep -q -e "${pattern}" "${work}/${name}.run"; then
+    echo "FAIL wrapper ${name} contains ${pattern}"
+    failures=$((failures + 1))
+  fi
+}
+wrapper_present() {
+  local name="$1" pattern="$2"
+  if ! grep -q -e "${pattern}" "${work}/${name}.run"; then
+    echo "FAIL wrapper ${name} missing ${pattern}"
+    failures=$((failures + 1))
+  fi
+}
+wrapper_dropped() {
+  local name="$1"
+  shift
+  local count output knob
+  count="$(grep -c '^container wrapper: dropping QEMU knobs:' "${work}/${name}.out")"
+  if [ "${count}" -ne 1 ]; then
+    echo "FAIL wrapper ${name} dropped-knob line count: ${count}"
+    failures=$((failures + 1))
+    return
+  fi
+  output="$(grep '^container wrapper: dropping QEMU knobs:' "${work}/${name}.out")"
+  for knob in "$@"; do
+    case "${output}" in
+      *"${knob}"*) ;;
+      *)
+        echo "FAIL wrapper ${name} dropped-knob line lacks ${knob}"
+        failures=$((failures + 1))
+        ;;
+    esac
+  done
+}
+wrapper_case verify-psx x86_64 cargo xtask verify psx
+wrapper_absent verify-psx 'ROSX_QEMU_'
+wrapper_absent verify-psx 'ROSX_PCSX_REDUX'
+wrapper_case verify-all x86_64 cargo xtask verify all
+wrapper_absent verify-all 'ROSX_QEMU_'
+wrapper_case verify-x86 psx cargo xtask verify x86_64
+wrapper_present verify-x86 '--env ROSX_QEMU_ACCEL=tcg'
+wrapper_case test-psx psx cargo xtask test
+wrapper_absent test-psx 'ROSX_QEMU_'
+wrapper_case direct-test-psx psx cargo test -p tests-integration
+wrapper_absent direct-test-psx 'ROSX_QEMU_'
+wrapper_case env-test-psx x86_64 env ROSX_ARCH=psx cargo xtask test
+wrapper_absent env-test-psx 'ROSX_QEMU_'
+wrapper_case env-test-x86 psx env ROSX_ARCH=x86_64 cargo test -p tests-integration
+wrapper_present env-test-x86 '--env ROSX_QEMU_ACCEL=tcg'
+wrapper_case unknown-command x86_64 cargo xtask unknown
+wrapper_absent unknown-command 'ROSX_QEMU_'
+wrapper_case unknown-kvm x86_64 --kvm timeout 900 cargo test
+wrapper_absent unknown-kvm 'ROSX_QEMU_'
+wrapper_dropped unknown-kvm ROSX_QEMU_ACCEL ROSX_QEMU_ICOUNT
+wrapper_case run-psx x86_64 cargo xtask run psx
+wrapper_absent run-psx 'ROSX_QEMU_'
+wrapper_case run-x86 x86_64 cargo xtask run x86_64
+wrapper_present run-x86 '--env ROSX_QEMU_ACCEL=tcg'
+if grep -q '^ps -a' "${work}/verify-psx.log"; then
+  echo "FAIL wrapper startup used podman ps -a"
+  failures=$((failures + 1))
+fi
+if ! grep -q '^ps --filter label=org.rosx.test.run=' "${work}/verify-psx.log"; then
+  echo "FAIL wrapper startup did not query the running label"
+  failures=$((failures + 1))
+fi
 expect "verdict never ran" 3 "$(run xtask-verify/scripts/verdict.sh ghost)"
 rm target/suite-logs/pass.end
 expect "verdict incomplete" 3 "$(run xtask-verify/scripts/verdict.sh pass)"

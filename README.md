@@ -48,6 +48,16 @@ cargo xtask verify all      # gate + integration on every port + boot-test
 cargo xtask help            # every subcommand
 ```
 
+### Optional Podman test runs
+
+`xtask/container/run.sh` runs a command in the test image with the Rust toolchain and PCSX-Redux pinned. It keeps `target-container` separate from the host `target`, gives each run its own Cargo/Git caches and Podman network, and removes those run-owned resources on exit. Use `--limit <count>` or `ROSX_TEST_CONTAINERS` to override the default of CPUs minus one (at least one), and `--kvm` only on a host where `/dev/kvm` is usable in the container.
+
+```bash
+bash .claude/skills/xtask-verify/scripts/suite.sh verify-container bash xtask/container/run.sh cargo xtask verify
+```
+
+`suite.sh` detects the wrapper and skips the quiet-host wait for container runs. Direct host commands keep the quiet-host check and the one-host-suite-at-a-time rule. For a failed container suite, use `rerun-failed.sh <name> --arch <arch> --container` to rerun its failed target through the wrapper.
+
 `cargo build --workspace` is intentionally unsupported: the bare-metal binaries and PIE apps cannot compile for the host. Use `cargo xtask`.
 
 ## Architecture
