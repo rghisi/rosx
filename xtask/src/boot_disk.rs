@@ -15,7 +15,9 @@ use crate::boot_image;
 use crate::check_isa::on_path;
 use crate::workspace_root;
 
-const BOOT_DISK_BYTES: u64 = 64 * 1024 * 1024;
+const BOOT_DISK_CYLINDERS: u64 = 131;
+const BOOT_DISK_BYTES: u64 =
+    BOOT_DISK_CYLINDERS * chain::HEADS * chain::SECTORS_PER_TRACK * SECTOR_BYTES as u64;
 const MAX_FAT_NAME_BYTES: usize = 8;
 pub const KERNEL_VOLUME_NAME: &str = "KERNEL.ELF";
 
@@ -155,5 +157,16 @@ fn fill_volume(path: &Path, partition_start_lba: u32, debug: bool, spec: &ArchSp
             process::exit(1);
         }
         chain::mcopy_file(path, partition_start_lba, &source, &destination);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_boot_disk_is_a_whole_number_of_cylinders() {
+        let cylinder_bytes = 16 * 63 * SECTOR_BYTES as u64;
+        assert_eq!(BOOT_DISK_BYTES % cylinder_bytes, 0);
     }
 }
