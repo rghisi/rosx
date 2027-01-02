@@ -9,16 +9,19 @@ Host: Linux x86_64, 4 cores. Toolchain: rustc 1.101.0-nightly (0abfedbc7 2026-10
 - M0 is test-only. `DeviceTable::read` keeps its existing `Provider` trait boundary, base translation and bounds checks; the new `FakeProvider` payload control exists only under `#[cfg(test)]`. No ABI, wire, kernel, `system`, `protocol/*`, dependency or `unsafe` change is needed.
 - The temporary baseline test repeats the plan's single-boot body three times per port to satisfy the required three boots per port. It is untracked and was removed after the runs. M0 establishes the new baseline; the plan forbids comparing these values with the superseded `d03602b` figures.
 - `docs-for.sh` maps this test change to `docs/architecture/disk-and-blockd.md` and checklist sections 1 and 2. No stop-and-ask trigger applies.
+- M0 is commit `428348fcc1280911fa0839229db35ffa18ecc226`.
+- M1 keeps the loop private and pure over a reader closure. `Destination::Vec` reads into newly allocated tail space; `Destination::Slice` reads into the caller's slice. A probe byte is appended to the next 4096-byte chunk rather than discarded, and a full fixed destination returns `IpcError::Data(DataError::TooLarge)` when another byte remains. `read_data_into` is exported now but has no production caller until M2, as the plan specifies.
+- The later `docs-for.sh` pass also names `exit-status-and-ownership.md` and `syscall-edge.md` through the handle and syscall imports. M1 changes neither kernel ownership nor the syscall edge; it preserves the existing `UserDataHandle` release guard and adds no wire layout or `system`/`protocol/*` contract.
 
 ## Review questions
 
-1. The M0 edit adds no production claim; the architecture docs and the unchanged `DeviceTable::read` behavior remain consistent with the code.
-2. `DeviceTable` names the lower-layer `Provider` trait, not a concrete provider; `FakeProvider` is test scaffolding.
-3. M0 creates and releases no IPC resource and adds no release route, so there is no new wrong-route caller to guard.
-4. No production create-one/release-one loop is added; the benchmark is a measurement, not a cost claim.
+1. The architecture docs still match the code: M0 only characterized `DeviceTable::read`, and M1 preserves the IPC release rule while implementing the plan's read loop. No documentation claim was invalidated.
+2. `DeviceTable` names the lower-layer `Provider` trait. M1's `Destination` is a private enum and the syscall is behind a closure; no concrete lower-layer type enters a public signature.
+3. Both public M1 read functions retain the `UserDataHandle` guard on every return and error path. The pure loop creates no resource and adds no release route.
+4. The M1 vector loop allocates at most one 4096-byte tail per data read, plus a one-byte probe when a chunk ends; it has no 4096-byte stack bounce buffer. The fixed-slice path allocates nothing. M2 and V will measure the production path.
 5. Nothing is added to `system` or `protocol/*`; the maintainer approval question is not triggered.
-6. The old baseline numbers are superseded by the M0 table below; V will compare against M0, not against `d03602b`.
-7. x86_32 runs the same test-only host change and has no guest footprint or instruction-cost change; its fresh baseline is recorded below.
+6. The M0 table is the current baseline. M1 has no performance claim yet; V will compare its final measurements against M0 rather than the old `d03602b` figures.
+7. M1 uses the same 4096-byte bound on x86_32, adds no unsafe code or atomics, and has no production caller until M2. The x86_32 integration and final baseline runs remain required.
 
 ## Milestones
 
@@ -83,6 +86,20 @@ bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m0-baseline-x86_32 
 | x86_32 | 3 | 590 | 682291 | 54705882 | 343750 |
 
 Percent difference against a baseline: not applicable at M0; this run is the new baseline. V will record the percent difference against these values. No threshold warning is due yet.
+
+### M1 — `usrlib` reads in place
+
+Edits: `usrlib/src/ipc/data.rs` now has the pure `read_into` loop and private vector/slice destinations; `usrlib/src/ipc/mod.rs` exports `read_data_into`. The scripted-reader tests cover empty and short objects, exact multiples and the one-byte probe, longer objects and probe-byte preservation, exact and insufficient destinations, first and later read errors, and the 4096-byte request bound.
+
+```bash
+cargo test -p usrlib -- --test-threads=1
+# 149 unit tests passed; 3 handle-kind guard tests and 11 thread guard tests passed; 0 failed.
+
+bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet m1-check cargo xtask check
+# PASS m1-check exit=0 head=428348fcc128 seconds=77 DIRTY-TREE
+```
+
+These prove the pure loop's scripted behavior and the workspace gate. No QEMU suite is claimed for M1; M2 runs the block-path integration list after its production callers are added.
 
 ## V — merge evidence
 

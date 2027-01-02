@@ -24,7 +24,7 @@ mod transport;
 
 pub use channel::Channel;
 pub use connection::{Connection, Retry};
-pub use data::{DataObject, read_data};
+pub use data::{DataObject, read_data, read_data_into};
 pub use select::{Selector, Waitable};
 pub use service::{EventSource, Peer, Request, Service};
 pub use transport::KernelTransport;
