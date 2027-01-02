@@ -1,6 +1,6 @@
 # MMU roadmap — from a flat address space to demand paging
 
-> **Status:** roadmap (2026-12-22). Written against `main@1f6812f`. P1, P2, P3 and R0 are built (2026-12-25); R1 is built (2026-12-26). Each step gets its own plan when the step before it has landed. Design: `docs/architecture/memory-models.md`.
+> **Status:** roadmap (2026-12-22). Written against `main@1f6812f`. P1, P2, P3 and R0 are built (2026-12-25); R1 is built (2026-12-26); R2 is built (2027-01-01). Each step gets its own plan when the step before it has landed. Design: `docs/architecture/memory-models.md`.
 
 ## Goal
 
@@ -23,7 +23,7 @@ P2 and P3 do not depend on each other.
 | R0 | The `MemoryModel` trait and `memory/flat` (`plans/memory-model-seam.md`) | Every existing port behaves as before |
 | R1 | An `x86_64-mmu` port that uses the flat model on page tables the kernel owns (`plans/x86-64-mmu-port.md`) | The integration suite of `x86_64` passes on it |
 | R2 | Hardening: null page unmapped, kernel text read-only, stack guard pages, faults reported, TSS fault stacks, faulting programs ended (`plans/x86-64-mmu-hardening.md`) | A deliberate bad access is caught; the shell survives an app fault |
-| R3 | User mode, a kernel stack for each task, user-side syscall entry | Apps run unprivileged |
+| R3 | User mode, a kernel stack for each task, user-side syscall entry, checked syscall pointers (`plans/x86-64-mmu-user-mode.md`) | Apps run unprivileged |
 | R4 | Page-granular user memory and permissions for each group | A task cannot read or write another group |
 | R5 | A virtual address space for each group | Two apps run at the same address |
 | R6 | a: zero-fill and stack growth. b: copy-on-write and lazy load. c: swap through a user-space pager | A workload larger than RAM completes |
