@@ -190,6 +190,15 @@ Code commit: `151d6c150c7be8679ee7935c9f04791c21ed1226`.
 - This evidence commit is docs-only: it records the verdict and clarifies that the Rust toolchain and PCSX-Redux are pinned, while QEMU, other apt packages and the base image tag are not version- or digest-pinned. The verified code head remains `151d6c15`.
 - Design-review answers: the document claims match the reviewed code; no lower-layer types or dependencies were added; `run.sh` remains the owner of container and run-resource cleanup; create/release remains O(1) per run plus O(running containers) for admission, bounded by the configured limit; no `system` or `protocol/*` change was made; benchmark and image-size numbers remain attached to their recorded heads; and the x86_32 cost is zero because this shell-tooling and documentation change touches no x86_32 kernel, instruction or footprint.
 
+### Review round 6587538837
+
+Code commit: `9df4bcc77947edb8fb9484c1c30b46be4ed03b4c`.
+
+- Pre-commit gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review-note-precommit-check cargo xtask check` — `PASS review-note-precommit-check exit=0 head=adda0a60b7b5 seconds=53 DIRTY-TREE`; this was the staged tree, not merge evidence.
+- Clean-head gate: `bash .claude/skills/xtask-verify/scripts/suite.sh --no-quiet review-note-head-check cargo xtask check` — `PASS review-note-head-check exit=0 head=9df4bcc77947 seconds=52`, clean tree. It includes the new dropped-knob diagnostic regression case. `bash xtask/skill-smoke.sh` and the scratch stub-Podman harness also passed on the same review tree before the commit.
+- Final review-note container verify: `bash .claude/skills/xtask-verify/scripts/suite.sh review-note-verify-container bash xtask/container/run.sh cargo xtask verify` — `PASS review-note-verify-container exit=0 head=9df4bcc77947 seconds=1120`, clean tree. Scope: `ran gate, x86_64, x86_64-mmu; left to CI: x86_32, riscv64, riscv32, psx, boot-test`.
+- This evidence commit is docs-only and records the verdict for comment 5120197564. The verified code head remains `9df4bcc7`; no kernel, `system`, `protocol/*`, dependency, ABI, wire-format, unsafe-count, or 486-floor change is made, and the x86_32 cost remains zero.
+
 ## Friction log
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
