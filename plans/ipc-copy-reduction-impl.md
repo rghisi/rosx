@@ -239,3 +239,5 @@ No row satisfies the plan's warning condition, so there are no `WARNING: thresho
 
 Format and cause classes: `.claude/skills/retro/references/friction-log.md`. One line per event: `<step> | <event> | <CAUSE-CLASS> | <cost>`.
 M2 | The first block-path package test run failed because Manager::list still needed read_data after the import was narrowed; restored the import and reran successfully | UNGUARDED | one compile/test rerun
+M2 | An --exact test filter selected zero tests; reran the new namespace test with its full path | ENV-TRAP | one test rerun
+V | plan-status.sh did not recognize the commented PASS verdict; added a standalone PASS line | ENV-TRAP | one docs-only commit
