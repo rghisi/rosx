@@ -2,6 +2,7 @@
 
 ## Invariants
 
+- `atad` sends `FLUSH CACHE` only to a drive whose IDENTIFY data advertises it, and a drive's latched error status never stops the next command from being issued; `apps/atad/src/taskfile.rs` tests pin both.
 - ATA command semantics live in `atad`; the kernel contributes only the mediated port capability, won through `IoAcquire` (exclusive across tasks, pool-bounded, idempotent for the holder, released on `IoRelease` or at task termination); the one `IO_POOL` entry naming the space is the pool's, and the grant answers `{ base, space }` through an out-struct (`docs/decisions/io-windows-are-granted-through-one-syscall-pair.md`).
 - `blockd` is the single block-device provider; consumers such as `vfsd` dial `"BLOCKD"` only, and every disk or slice is named by a globally unique stable name (`ata0d0`, `ata0d0p0`).
 - Registering a provider reads sector 0 of each drive and asks `rxpart` for the exposure verdict: a valid MBR exposes its slices and hides the whole drive; a corrupt table exposes the whole drive as `Corrupt`; otherwise the whole drive is exposed `Clean`.
