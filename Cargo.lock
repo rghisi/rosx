@@ -511,6 +511,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "poolhttp"
+version = "0.1.0"
+dependencies = [
+ "http-protocol",
+ "tcp-protocol",
+ "usrlib",
+ "vfs-protocol",
+]
+
+[[package]]
 name = "ps"
 version = "0.1.0"
 dependencies = [

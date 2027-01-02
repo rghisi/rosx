@@ -39,6 +39,7 @@ pub enum CloseReason {
 pub struct Connection {
     pub state: State,
     pub owner: u32,
+    pub share_ticket: Option<u32>,
     pub source_port: u16,
     pub destination: [u8; 4],
     pub destination_port: u16,
@@ -75,6 +76,7 @@ impl Connection {
         Connection {
             state: State::SynSent,
             owner,
+            share_ticket: None,
             source_port,
             destination,
             destination_port,

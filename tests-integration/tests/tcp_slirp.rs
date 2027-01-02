@@ -153,6 +153,7 @@ fn tcp_crosses_slirp_to_the_host() {
         "second-stream"
     );
 
+    let prompt = session.mark();
     let ping = session.run_command(
         "ip ping 10.0.2.2 2",
         |delta| delta.contains("% loss"),
@@ -164,6 +165,7 @@ fn tcp_crosses_slirp_to_the_host() {
         ping.contains("2 received"),
         "the protocol claim starved or stole ICMP\n{ping}"
     );
+    session.expect_output_since(prompt, "rose>", TCP_BUDGET);
 
     let refused = session.run_command(
         &format!("tcp 10.0.2.2 {refused_port} probe"),

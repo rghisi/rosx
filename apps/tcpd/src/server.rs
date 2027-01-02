@@ -186,6 +186,57 @@ impl Server {
         Vec::new()
     }
 
+    pub fn on_share(&mut self, owner: u32, conn: u32, now_ms: u64) -> Vec<Action> {
+        let id = ConnId::from_bits(conn);
+        if self.core.owner_of(id) != Some(owner) {
+            return vec![err_reply(owner, ErrCode::BadConnection, conn)];
+        }
+        let Some(ticket) = self.core.share(id, now_ms) else {
+            return vec![err_reply(owner, ErrCode::BadConnection, conn)];
+        };
+        self.clear_handed(owner, conn);
+        self.sync_attended(owner, conn, now_ms);
+        vec![Action::Reply {
+            owner,
+            reply: Reply::Shared { conn, ticket },
+        }]
+    }
+
+    pub fn on_adopt(
+        &mut self,
+        owner: u32,
+        conn: u32,
+        ticket: u32,
+        now_ms: u64,
+    ) -> Vec<Action> {
+        let id = ConnId::from_bits(conn);
+        let previous = self.core.owner_of(id);
+        if !self.core.adopt(id, ticket, owner, now_ms) {
+            return vec![err_reply(owner, ErrCode::BadConnection, conn)];
+        }
+        let mut actions = Vec::new();
+        if let Some(previous) = previous {
+            if let Some(index) = self
+                .owners
+                .iter()
+                .position(|state| state.owner == previous)
+            {
+                actions.extend(self.complete_handoff_for_owner(index, conn));
+            }
+        }
+        for state in &mut self.owners {
+            if state.handed.is_some_and(|(_, handed)| handed == conn) {
+                state.handed = None;
+            }
+        }
+        actions.push(Action::Reply {
+            owner,
+            reply: Reply::Ack { conn },
+        });
+        self.sync_attended(owner, conn, now_ms);
+        actions
+    }
+
     pub fn on_send(
         &mut self,
         owner: u32,
@@ -532,6 +583,44 @@ impl Server {
         actions
     }
 
+    fn complete_handoff_for_owner(&mut self, index: usize, conn: u32) -> Vec<Action> {
+        let owner = self.owners[index].owner;
+        let mut actions = Vec::new();
+        if self.owners[index]
+            .send
+            .iter()
+            .any(|(pending, _)| *pending == conn)
+        {
+            self.owners[index]
+                .send
+                .retain(|(pending, _)| *pending != conn);
+            actions.push(Action::Reply {
+                owner,
+                reply: Reply::Closed {
+                    conn,
+                    reason: Reason::Local,
+                },
+            });
+        }
+        if self.owners[index]
+            .recv
+            .iter()
+            .any(|(pending, _)| *pending == conn)
+        {
+            self.owners[index]
+                .recv
+                .retain(|(pending, _)| *pending != conn);
+            actions.push(Action::Reply {
+                owner,
+                reply: Reply::Closed {
+                    conn,
+                    reason: Reason::Local,
+                },
+            });
+        }
+        actions
+    }
+
     fn owner_state(&mut self, owner: u32) -> &mut OwnerState {
         if let Some(index) = self.owners.iter().position(|state| state.owner == owner) {
             return &mut self.owners[index];
@@ -842,6 +931,68 @@ mod tests {
                     )
                 })
                 .collect()
+        }
+
+        fn queue_connection(&mut self, source_port: u16, sequence: u32, now_ms: u64) {
+            self.server.output();
+            let syn = self.peer_to(source_port, LISTEN_PORT, Flags::SYN, sequence, 0, &[]);
+            assert!(self
+                .server
+                .on_ip_event(self.datagram(syn), now_ms)
+                .is_empty());
+            let emitted = self.emitted();
+            assert_eq!(emitted.len(), 1);
+            let our_isn = emitted[0].2;
+            let final_ack = self.peer_to(
+                source_port,
+                LISTEN_PORT,
+                Flags::ACK,
+                sequence.wrapping_add(1),
+                our_isn.wrapping_add(1),
+                &[],
+            );
+            assert!(self
+                .server
+                .on_ip_event(self.datagram(final_ack), now_ms + 1)
+                .is_empty());
+            self.server.output();
+        }
+
+        fn accept_queued(&mut self, owner: u32, listener: u32, now_ms: u64) -> u32 {
+            let actions = self.server.on_accept(owner, listener, now_ms);
+            match actions.as_slice() {
+                [Action::Reply {
+                    owner: replied,
+                    reply: Reply::Accepted { conn, .. },
+                }] if *replied == owner => *conn,
+                other => panic!("unexpected accept actions: {other:?}"),
+            }
+        }
+
+        fn accept_connection(
+            &mut self,
+            owner: u32,
+            listener: u32,
+            source_port: u16,
+            sequence: u32,
+            now_ms: u64,
+        ) -> u32 {
+            self.queue_connection(source_port, sequence, now_ms);
+            self.accept_queued(owner, listener, now_ms + 1)
+        }
+
+        fn share(&mut self, owner: u32, conn: u32, now_ms: u64) -> u32 {
+            let actions = self.server.on_share(owner, conn, now_ms);
+            match actions.as_slice() {
+                [Action::Reply {
+                    owner: replied,
+                    reply: Reply::Shared {
+                        conn: shared,
+                        ticket,
+                    },
+                }] if *replied == owner && *shared == conn => *ticket,
+                other => panic!("unexpected share actions: {other:?}"),
+            }
         }
     }
 
@@ -1718,6 +1869,151 @@ mod tests {
                     conn: 0,
                 },
             }]
+        );
+    }
+
+    #[test]
+    fn share_and_adopt_validate_owner_ticket_replacement_and_reuse() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        let conn = fixture.accept_connection(1, listener, 1_234, 5_000, 200);
+        assert_eq!(
+            fixture.server.on_share(2, conn, 300),
+            vec![bad_conn(2, conn)]
+        );
+        assert_eq!(
+            fixture.server.on_adopt(2, conn, 999, 300),
+            vec![bad_conn(2, conn)]
+        );
+        let first = fixture.share(1, conn, 300);
+        let second = fixture.share(1, conn, 310);
+        assert_ne!(first, second);
+        assert_eq!(
+            fixture.server.on_adopt(2, conn, first, 400),
+            vec![bad_conn(2, conn)]
+        );
+        assert_eq!(
+            fixture.server.core.owner_of(ConnId::from_bits(conn)),
+            Some(1)
+        );
+        assert_eq!(
+            fixture.server.on_adopt(2, conn, second, 400),
+            vec![Action::Reply {
+                owner: 2,
+                reply: Reply::Ack { conn },
+            }]
+        );
+        assert_eq!(
+            fixture.server.core.owner_of(ConnId::from_bits(conn)),
+            Some(2)
+        );
+        assert_eq!(
+            fixture.server.on_adopt(3, conn, second, 500),
+            vec![bad_conn(3, conn)]
+        );
+    }
+
+    #[test]
+    fn share_allows_a_pending_request_and_adopt_answers_it_on_the_old_channel() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        let conn = fixture.accept_connection(1, listener, 1_234, 5_000, 200);
+        assert!(fixture.server.on_recv(1, conn, 64, 300).is_empty());
+        let ticket = fixture.share(1, conn, 310);
+        assert_eq!(
+            fixture.server.on_recv(1, conn, 64, 320),
+            vec![busy_conn(1, conn)]
+        );
+        assert_eq!(
+            fixture.server.on_adopt(2, conn, ticket, 400),
+            vec![
+                Action::Reply {
+                    owner: 1,
+                    reply: Reply::Closed {
+                        conn,
+                        reason: Reason::Local,
+                    },
+                },
+                Action::Reply {
+                    owner: 2,
+                    reply: Reply::Ack { conn },
+                },
+            ]
+        );
+        assert_eq!(
+            fixture.server.on_recv(1, conn, 64, 500),
+            vec![bad_conn(1, conn)]
+        );
+        assert!(fixture.server.on_recv(2, conn, 64, 500).is_empty());
+    }
+
+    #[test]
+    fn share_clears_the_handed_mark_for_the_next_accept() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        let first = fixture.accept_connection(1, listener, 1_234, 5_000, 200);
+        fixture.queue_connection(2_345, 6_000, 300);
+        fixture.share(1, first, 310);
+        let second = fixture.accept_queued(1, listener, 400);
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn adopted_connection_keeps_its_listener_lease_origin() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 0);
+        let first = fixture.accept_connection(1, listener, 1_234, 5_000, 20);
+        fixture.queue_connection(2_345, 6_000, 25);
+        let ticket = fixture.share(1, first, 30);
+        assert_eq!(
+            fixture.server.on_adopt(2, first, ticket, 40),
+            vec![Action::Reply {
+                owner: 2,
+                reply: Reply::Ack { conn: first },
+            }]
+        );
+        fixture.server.on_timer(50_100);
+        fixture.server.output();
+        let second = fixture.accept_queued(1, listener, 50_200);
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn sharer_death_before_adopt_ends_the_connection() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        let conn = fixture.accept_connection(1, listener, 1_234, 5_000, 200);
+        let ticket = fixture.share(1, conn, 300);
+        fixture.server.fail_owner(1);
+        assert_eq!(
+            fixture.server.on_adopt(2, conn, ticket, 400),
+            vec![bad_conn(2, conn)]
+        );
+        assert_eq!(
+            fixture.server.on_recv(2, conn, 64, 400),
+            vec![bad_conn(2, conn)]
+        );
+    }
+
+    #[test]
+    fn adopter_death_ends_the_connection_after_the_sharer_leaves() {
+        let mut fixture = Fixture::new();
+        let listener = fixture.listen(1, LISTEN_PORT, 100);
+        let conn = fixture.accept_connection(1, listener, 1_234, 5_000, 200);
+        let ticket = fixture.share(1, conn, 300);
+        assert_eq!(
+            fixture.server.on_adopt(2, conn, ticket, 310),
+            vec![Action::Reply {
+                owner: 2,
+                reply: Reply::Ack { conn },
+            }]
+        );
+        fixture.server.fail_owner(1);
+        assert!(fixture.server.on_recv(2, conn, 64, 400).is_empty());
+        fixture.server.fail_owner(2);
+        assert_eq!(
+            fixture.server.on_recv(2, conn, 64, 500),
+            vec![bad_conn(2, conn)]
         );
     }
 }

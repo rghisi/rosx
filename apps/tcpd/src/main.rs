@@ -181,6 +181,10 @@ impl Daemon {
             TcpRequest::Abort { conn } => self.server.on_abort(owner, conn, now_ms),
             TcpRequest::Listen { port } => self.server.on_listen(owner, port, now_ms),
             TcpRequest::Accept { listener } => self.server.on_accept(owner, listener, now_ms),
+            TcpRequest::Share { conn } => self.server.on_share(owner, conn, now_ms),
+            TcpRequest::Adopt { conn, ticket } => {
+                self.server.on_adopt(owner, conn, ticket, now_ms)
+            }
         }
     }
 

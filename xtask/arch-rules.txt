@@ -48,6 +48,7 @@ pci-protocol: system usrlib
 pcid: pci-protocol system usrlib
 pi: system usrlib
 ping: system usrlib
+poolhttp: http-protocol tcp-protocol usrlib vfs-protocol
 pong: system usrlib
 ps: system usrlib
 ps2d: input-protocol usrlib
