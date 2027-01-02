@@ -197,7 +197,9 @@ bash .claude/skills/xtask-verify/scripts/suite.sh verify cargo xtask verify all
 # ==> verify scope: ran gate, x86_64, x86_64-mmu, x86_32, riscv64, riscv32, psx, boot-test; left to CI: none
 ```
 
-There was no `STALE-HEAD` or `DIRTY-TREE` note. The verdict belongs to `57bbcaf7`; the subsequent V evidence-log commit is docs-only.
+PASS verify exit=0 head=57bbcaf789bf seconds=2420
+
+There was no `STALE-HEAD` or `DIRTY-TREE` note. The verdict belongs to `57bbcaf7`; the subsequent V evidence-log commits are docs-only.
 
 Final baseline: three TCG boots per port at the same head, using the temporary `zz_tmp_baseline.rs` test and `fsbench /fsbrun 2`. The temporary file was removed afterward. Each cell below is the `.best` line from that boot; `read_full` also records its iteration count and normalized ms/op. Raw logs are `target/suite-logs/v-baseline-x86_64.log` and `target/suite-logs/v-baseline-x86_32.log`.
 
